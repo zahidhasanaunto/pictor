@@ -1,18 +1,49 @@
 import { StatusBar } from 'expo-status-bar'
-import { StyleSheet, Text, View } from 'react-native'
+import React, { useState } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { RenderLab } from './src/screens/RenderLab'
+
+const SCREENS = {
+  renderLab: { title: 'Render Lab', component: RenderLab },
+} as const
+
+type ScreenKey = keyof typeof SCREENS
 
 export default function App() {
+  const [screen, setScreen] = useState<ScreenKey | null>(null)
+
+  if (screen) {
+    const Active = SCREENS[screen].component
+    return (
+      <View style={styles.container}>
+        <Pressable onPress={() => setScreen(null)} style={styles.back}>
+          <Text style={styles.backText}>‹ back</Text>
+        </Pressable>
+        <Active />
+        <StatusBar style="light" />
+      </View>
+    )
+  }
+
   return (
-    <View style={styles.container}>
+    <View style={[styles.container, styles.menu]}>
       <Text style={styles.title}>Pictor</Text>
-      <Text style={styles.subtitle}>example app placeholder — Phase 0</Text>
+      {(Object.keys(SCREENS) as ScreenKey[]).map((key) => (
+        <Pressable key={key} onPress={() => setScreen(key)} style={styles.item}>
+          <Text style={styles.itemText}>{SCREENS[key].title}</Text>
+        </Pressable>
+      ))}
       <StatusBar style="light" />
     </View>
   )
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: '#000', alignItems: 'center', justifyContent: 'center' },
-  title: { color: '#fff', fontSize: 32, fontWeight: '700' },
-  subtitle: { color: '#888', marginTop: 8 },
+  container: { flex: 1, backgroundColor: '#000', paddingTop: 60 },
+  menu: { alignItems: 'center', justifyContent: 'center' },
+  title: { color: '#fff', fontSize: 32, fontWeight: '700', marginBottom: 24 },
+  item: { padding: 14, backgroundColor: '#1a1a1a', borderRadius: 10, marginVertical: 6, minWidth: 220 },
+  itemText: { color: '#fff', textAlign: 'center', fontSize: 16 },
+  back: { position: 'absolute', top: 14, left: 14, zIndex: 10, padding: 8 },
+  backText: { color: '#4af', fontSize: 16 },
 })

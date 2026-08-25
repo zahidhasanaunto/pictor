@@ -1,0 +1,183 @@
+import {
+  type EditorDocument,
+  type EditorRegistry,
+  type ExportSpec,
+  type ImageLayerData,
+  type Layer,
+  type LutRef,
+  type Renderer,
+  type StickerLayerData,
+} from '@pictor/core'
+import { drawAsImage, ImageFormat, type SkImage } from '@shopify/react-native-skia'
+import { type ReactNode } from 'react'
+import { createAssetCache, type AssetCache } from './assets'
+import { resolveExportSize } from './math/exportSize'
+import { renderDocumentNode, type RenderOptions } from './renderDocument'
+
+export interface SkiaRenderer extends Renderer<ReactNode> {
+  readonly registry: EditorRegistry
+  readonly assets: AssetCache
+  /** SkImage variant of renderThumbnail, for feeding <Image> directly. */
+  renderThumbnailImage(
+    doc: EditorDocument,
+    lut: LutRef | undefined,
+    size: number,
+  ): Promise<SkImage>
+}
+
+export class UnresolvedAssetsError extends Error {
+  constructor(public readonly layerIds: string[]) {
+    super(`export failed: unresolved assets on layer(s) ${layerIds.join(', ')}`)
+  }
+}
+
+function layerAssetSources(layer: Layer, registry: EditorRegistry): unknown[] {
+  const sources: unknown[] = []
+  if (layer.type === 'image') {
+    const data = layer.data as ImageLayerData
+    if (data.source != null) sources.push(data.source)
+    if (data.color.lut) {
+      const def = registry.luts.find((l) => l.id === data.color.lut!.id)
+      if (def) sources.push(def.source)
+    }
+  } else if (layer.type === 'sticker') {
+    const data = layer.data as StickerLayerData
+    if (data.source != null) sources.push(data.source)
+  }
+  return sources
+}
+
+const formatMap = { jpeg: ImageFormat.JPEG, png: ImageFormat.PNG, webp: ImageFormat.WEBP } as const
+
+export function createRenderer(registry: EditorRegistry): SkiaRenderer {
+  const assets = createAssetCache()
+  const thumbnailBytes = new Map<string, Promise<Uint8Array>>()
+  const thumbnailImages = new Map<string, Promise<SkImage>>()
+
+  function renderDocument(doc: EditorDocument, opts: RenderOptions): ReactNode {
+    return renderDocumentNode(doc, opts, registry, assets)
+  }
+
+  /** Preload every asset a document needs; rejects listing offending layers. */
+  async function preloadAssets(doc: EditorDocument): Promise<void> {
+    const failures: string[] = []
+    await Promise.all(
+      doc.layers.map(async (layer) => {
+        for (const source of layerAssetSources(layer, registry)) {
+          try {
+            await assets.ensure(source)
+          } catch {
+            failures.push(layer.id)
+          }
+        }
+      }),
+    )
+    if (failures.length > 0) throw new UnresolvedAssetsError([...new Set(failures)])
+  }
+
+  async function exportDocument(doc: EditorDocument, spec: ExportSpec): Promise<Uint8Array> {
+    await preloadAssets(doc)
+    const { width, height, scale } = resolveExportSize(doc.size, spec)
+    // Never snapshot the on-screen view: offscreen surface, same render path.
+    const element = renderDocument(doc, { scale, isExport: true })
+    const image = await drawAsImage(element as never, { width, height })
+    if (!image) throw new Error('offscreen export surface failed')
+    const quality = Math.round((spec.quality ?? 0.92) * 100)
+    return image.encodeToBytes(formatMap[spec.format], quality)
+  }
+
+  /** Base image layer of the doc = the bottom-most image layer. */
+  function baseImageLayer(doc: EditorDocument): Layer | undefined {
+    return doc.layers.find((l) => l.type === 'image')
+  }
+
+  function thumbKey(doc: EditorDocument, lut: LutRef | undefined, size: number): string {
+    const base = baseImageLayer(doc)
+    const data = base?.data as ImageLayerData | undefined
+    // keyed by source + crop/straighten (invalidate on crop change only) + lut
+    const cropKey = data?.crop
+      ? `${data.crop.x},${data.crop.y},${data.crop.width},${data.crop.height},${data.straighten ?? 0}`
+      : 'full'
+    const sourceKey = data?.source != null ? assets.keyFor(data.source) : 'none'
+    return `${sourceKey}|${cropKey}|${lut ? `${lut.id}@${lut.intensity}` : 'original'}|${size}`
+  }
+
+  async function makeThumbnailImage(
+    doc: EditorDocument,
+    lut: LutRef | undefined,
+    size: number,
+  ): Promise<SkImage> {
+    const base = baseImageLayer(doc)
+    if (!base) throw new Error('renderThumbnail: document has no image layer')
+    const data = base.data as ImageLayerData
+    await assets.ensure(data.source)
+    if (lut) {
+      const def = registry.luts.find((l) => l.id === lut.id)
+      if (def) await assets.ensure(def.source)
+    }
+    // derived doc: base image only, requested LUT, no other layers — rendered
+    // through the SAME renderDocument path at thumbnail scale.
+    const thumbDoc: EditorDocument = {
+      ...doc,
+      layers: [
+        {
+          ...base,
+          data: { ...data, color: { adjustments: {}, ...(lut ? { lut } : {}) } } satisfies ImageLayerData,
+        },
+      ],
+    }
+    const scale = size / Math.max(doc.size.width, doc.size.height)
+    const element = renderDocument(thumbDoc, { scale, isExport: true })
+    const image = await drawAsImage(element as never, {
+      width: Math.max(1, Math.round(doc.size.width * scale)),
+      height: Math.max(1, Math.round(doc.size.height * scale)),
+    })
+    if (!image) throw new Error('thumbnail surface failed')
+    return image
+  }
+
+  function renderThumbnailImage(
+    doc: EditorDocument,
+    lut: LutRef | undefined,
+    size: number,
+  ): Promise<SkImage> {
+    const key = thumbKey(doc, lut, size)
+    let hit = thumbnailImages.get(key)
+    if (!hit) {
+      hit = makeThumbnailImage(doc, lut, size).catch((err) => {
+        thumbnailImages.delete(key)
+        throw err
+      })
+      thumbnailImages.set(key, hit)
+    }
+    return hit
+  }
+
+  function renderThumbnail(
+    doc: EditorDocument,
+    lut: LutRef | undefined,
+    size: number,
+  ): Promise<Uint8Array> {
+    const key = thumbKey(doc, lut, size)
+    let hit = thumbnailBytes.get(key)
+    if (!hit) {
+      hit = renderThumbnailImage(doc, lut, size)
+        .then((image) => image.encodeToBytes(ImageFormat.PNG, 100))
+        .catch((err) => {
+          thumbnailBytes.delete(key)
+          throw err
+        })
+      thumbnailBytes.set(key, hit)
+    }
+    return hit
+  }
+
+  return {
+    registry,
+    assets,
+    renderDocument,
+    exportDocument,
+    renderThumbnail,
+    renderThumbnailImage,
+  }
+}

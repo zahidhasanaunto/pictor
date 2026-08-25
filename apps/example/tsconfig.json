@@ -1,8 +1,16 @@
 {
   "extends": "../../tsconfig.base.json",
   "compilerOptions": {
-    "lib": ["ES2020"],
-    "types": ["react"]
+    "lib": [
+      "ES2020"
+    ],
+    "types": [
+      "react"
+    ]
   },
-  "include": ["App.tsx", "src"]
+  "include": [
+    "App.tsx",
+    "src",
+    "../../packages/luts-classic/src/png.d.ts"
+  ]
 }

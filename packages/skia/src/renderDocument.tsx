@@ -1,0 +1,122 @@
+import {
+  type EditorDocument,
+  type EditorRegistry,
+  type Layer,
+} from '@pictor/core'
+import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
+import React from 'react'
+import { type AssetCache } from './assets'
+import { renderImageLayer } from './renderers/ImageLayer'
+import { renderPlaceholderLayer } from './renderers/Placeholder'
+import { renderShapeLayer } from './renderers/ShapeLayer'
+import { toSkiaBlendMode } from './renderers/blend'
+import { type LayerRendererFn, type SkiaRenderContext } from './renderers/types'
+import { renderSelectionChrome } from './selection'
+
+export interface RenderOptions {
+  /** document → output pixel ratio. THE only thing that differs preview↔export. */
+  scale: number
+  isExport: boolean
+  time?: number
+  selection?: string[]
+}
+
+/**
+ * Built-in renderers for the core layer types. corePlugin's definitions are
+ * render-free (core imports no Skia — invariant 5); this map supplies their
+ * actual drawing. Custom plugin layer types bring their own `render`.
+ */
+const builtinRenderers: Record<string, LayerRendererFn> = {
+  image: renderImageLayer,
+  shape: renderShapeLayer,
+}
+
+/** Extension point used by later phases (text/draw/sticker in Phase 6). */
+export function registerBuiltinRenderer(type: string, fn: LayerRendererFn): void {
+  builtinRenderers[type] = fn
+}
+
+function isLayerVisible(layer: Layer, time: number | undefined): boolean {
+  if (layer.hidden) return false
+  if (layer.time && time !== undefined) {
+    return time >= layer.time.start && time <= layer.time.end
+  }
+  return true
+}
+
+function renderBackground(doc: EditorDocument): React.ReactNode {
+  const bg = doc.background
+  if (bg.kind === 'transparent') return null
+  if (bg.kind === 'color') {
+    return <Rect x={0} y={0} width={doc.size.width} height={doc.size.height} color={bg.color} />
+  }
+  // gradient angle: 0 = left→right, measured clockwise
+  const cx = doc.size.width / 2
+  const cy = doc.size.height / 2
+  const r = Math.hypot(cx, cy)
+  const dx = Math.cos(bg.angle) * r
+  const dy = Math.sin(bg.angle) * r
+  return (
+    <Rect x={0} y={0} width={doc.size.width} height={doc.size.height}>
+      <LinearGradient start={vec(cx - dx, cy - dy)} end={vec(cx + dx, cy + dy)} colors={bg.colors} />
+    </Rect>
+  )
+}
+
+/**
+ * THE single render path (invariant 1). Preview and export both come through
+ * here; only `scale` and `isExport` may differ.
+ */
+export function renderDocumentNode(
+  doc: EditorDocument,
+  opts: RenderOptions,
+  registry: EditorRegistry,
+  assets: AssetCache,
+): React.ReactNode {
+  const children: React.ReactNode[] = []
+  for (const layer of doc.layers) {
+    if (!isLayerVisible(layer, opts.time)) continue
+    const ctx: SkiaRenderContext = {
+      layer,
+      document: doc,
+      scale: opts.scale,
+      isExport: opts.isExport,
+      time: opts.time,
+      resolveAsset: (source) => assets.resolve(source),
+      registry,
+      assets,
+    }
+    const builtin = builtinRenderers[layer.type]
+    const def = registry.layerTypes.get(layer.type)
+    let node: React.ReactNode
+    if (builtin) {
+      node = builtin(ctx)
+    } else if (def && def.render) {
+      const rendered = def.render(ctx)
+      // corePlugin placeholders return null for types this build doesn't draw yet
+      node = (rendered as React.ReactNode) ?? renderPlaceholderLayer(ctx)
+    } else {
+      node = renderPlaceholderLayer(ctx)
+    }
+    children.push(
+      <Group key={layer.id} opacity={layer.opacity} blendMode={toSkiaBlendMode(layer.blendMode)}>
+        {node}
+      </Group>,
+    )
+  }
+
+  return (
+    <Group transform={[{ scale: opts.scale }]}>
+      <Group
+        clip={{ x: 0, y: 0, width: doc.size.width, height: doc.size.height }}
+      >
+        {renderBackground(doc)}
+        {children}
+      </Group>
+      {/* selection chrome only when !isExport (invariant 1: export never sees it) */}
+      {!opts.isExport && opts.selection && opts.selection.length > 0
+        ? renderSelectionChrome(doc, opts.selection, registry, assets)
+        : null}
+    </Group>
+  )
+}

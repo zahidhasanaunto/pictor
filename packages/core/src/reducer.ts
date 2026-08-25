@@ -27,6 +27,11 @@ function deepMerge(base: unknown, patch: Record<string, unknown>): Record<string
   return out
 }
 
+/** Documents are JSON-serializable by design; avoids structuredClone (not on all Hermes versions). */
+function deepClone<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
 function clamp(n: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, n))
 }
@@ -101,7 +106,7 @@ export function reduce(doc: EditorDocument, cmd: Command): EditorDocument {
       if (index === -1) return doc
       const original = doc.layers[index]!
       const copy: Layer = {
-        ...structuredClone(original),
+        ...deepClone(original),
         id: createId(),
         ...(original.name !== undefined ? { name: `${original.name} copy` } : {}),
       }
