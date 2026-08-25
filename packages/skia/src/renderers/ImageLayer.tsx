@@ -2,6 +2,7 @@ import { type ImageLayerData, type LutDefinition } from '@pictor/core'
 import { Group, Image as SkiaImage, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'
+import { straightenCoverScale } from '../math/straighten'
 import { buildColorPipelineFilter, pipelinePaint } from '../pipeline'
 import { type SkiaRenderContext } from './types'
 
@@ -78,9 +79,13 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
 
   const content = (
     <Group clip={{ x: 0, y: 0, width: p.width, height: p.height }}>
-      {/* straighten about the crop-window centre, then map src→layer px */}
+      {/* straighten about the crop-window centre (zoomed to keep the window
+          covered, like IG), then map src→layer px */}
       <Group
-        transform={[{ rotate: data.straighten ?? 0 }]}
+        transform={[
+          { scale: straightenCoverScale(p.width, p.height, data.straighten ?? 0) },
+          { rotate: data.straighten ?? 0 },
+        ]}
         origin={{ x: p.width / 2, y: p.height / 2 }}
       >
         <Group transform={[{ scale: fit }, { translateX: -srcX }, { translateY: -srcY }]}>
