@@ -53,7 +53,6 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   const srcX = crop.x * intrinsic.width
   const srcY = crop.y * intrinsic.height
   const srcW = crop.width * intrinsic.width
-  const srcH = crop.height * intrinsic.height
   const fit = p.width / srcW // src px → layer px
 
   // color pipeline (LUT resolved through the registry + asset cache)
