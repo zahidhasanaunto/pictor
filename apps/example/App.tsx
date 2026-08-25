@@ -54,6 +54,6 @@ const styles = StyleSheet.create({
   title: { color: '#fff', fontSize: 32, fontWeight: '700', marginBottom: 24 },
   item: { padding: 14, backgroundColor: '#1a1a1a', borderRadius: 10, marginVertical: 6, minWidth: 220 },
   itemText: { color: '#fff', textAlign: 'center', fontSize: 16 },
-  back: { position: 'absolute', top: 14, left: 14, zIndex: 10, padding: 8 },
+  back: { position: 'absolute', top: 48, left: 14, zIndex: 10, padding: 8 },
   backText: { color: '#4af', fontSize: 16 },
 })
