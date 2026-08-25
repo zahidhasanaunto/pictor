@@ -4,7 +4,52 @@
 
 Pictor is a library, not an app. Drop in the default editor and get a polished post/story-style editing experience, or throw the UI away and build your own on the same headless core — filters, adjustments, crop, text, stickers, and drawing all keep working.
 
-> Status: pre-release. API is `@experimental` until 1.0. Post profile is the current focus.
+> Status: pre-release. API is `@experimental` until 1.0. All planned 0.1 + 0.2 features are implemented and unit-tested; on-device hardening is the current focus (see [Implementation status](#implementation-status)).
+
+## Implementation status
+
+All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 124 tests
+across the workspace and `build · test · typecheck · lint` green in CI.
+
+**Done and unit-tested**
+
+- **`@pictor/core`** — document model seeded from the types contract, pure reducer for the
+  full `Command` union, history with gesture batching (a drag = one undo step) and a
+  100-entry cap, serialize/deserialize with `schemaVersion` migrations (unknown layer types
+  round-trip), plugin registry (duplicate ids and unknown profile references throw at init),
+  vanilla store + `useSyncExternalStore` hooks (`EditorProvider`, `useEditor`, `useLayer`,
+  `useTools`, `useLuts`), hit-testing/snapping geometry, stroke math, drafts with pluggable
+  storage. ~95% line coverage; runs in plain Node.
+- **`@pictor/skia`** — the single render path (`<EditorCanvas/>` preview and offscreen
+  export both call the same `renderDocument`), image layer with crop/straighten, LUT
+  `RuntimeShader` (64³ strips, in-shader intensity mix), composed adjustment chain
+  (color-matrix product → SkSL highlights/shadows/vignette/grain → structure/sharpen
+  convolution; fixed documented order; each stage at 0 is skipped), async asset cache,
+  export with dimension clamping and unresolved-asset errors, cached thumbnails, text layer
+  (Paragraph, stroke/shadow, solid + `@experimental` per-line fill), draw layer
+  (pen/marker/neon/highlighter/eraser), stickers with tint, plugin fonts, eyedropper,
+  selection chrome.
+- **`@pictor/ui`** — slot-based `<Editor>` (TopBar / CanvasStage / ToolRail /
+  ToolPanelHost, all replaceable), theme tokens, filter strip with cached live thumbnails
+  and second-tap intensity, 13-adjustment slider with centre detent, crop tool (profile
+  aspects, 90° rotate, ±45° straighten), tap/pan/pinch/rotate gestures with snap callbacks,
+  text/draw/sticker/layout panels, layers panel, story drawing surface.
+- **`@pictor/luts-classic`** — 12 original looks as generated 512×512 strips
+  (`scripts/generate-luts.mjs`, zero dependencies).
+- **`apps/example`** — Post Editor (default UI), Story Editor, Render Lab (1× vs 4×
+  render-path comparison), and a Headless screen built only on core hooks +
+  `<EditorCanvas/>`, proving `@pictor/ui` is optional.
+
+**In progress: on-device hardening**
+
+The example app boots on device (Expo SDK 54 dev client, versions pinned to the SDK's
+native-module set). Still to verify on hardware: shader output correctness, filter-strip
+and slider performance budgets, export fidelity (preview vs 4× export comparison in Render
+Lab), gesture feel, and the manual checklists in `IMPLEMENTATION.md`. Expect fixes here —
+this is normal first-hardware territory, not missing features.
+
+**Not started (by design)** — see Roadmap: plugin API stabilization for 0.3, docs site,
+and the "later" packages (web renderer, video, cutout).
 
 ## Why
 
@@ -104,16 +149,43 @@ const STORY: EditorProfile = {
 
 ## Roadmap
 
-- **0.1** Post profile: LUT filters, 13 adjustments, crop/rotate/straighten, full-res export, headless hooks, default UI
-- **0.2** Story canvas: text (fonts, fill, stroke, shadow), drawing brushes, stickers, free-transform gestures, layouts, drafts
-- **0.3** Plugin API stabilization, theming, docs site
-- **Later / separate packages:** cutout stickers (native), video overlays, web renderer (CanvasKit)
+The goal: the default choice for photo editing in React Native — an embeddable,
+Instagram-grade editor with zero native code, where preview and export are the same
+pixels and any part of the UI can be replaced without forking.
+
+- **0.1** Post profile: LUT filters, 13 adjustments, crop/rotate/straighten, full-res export, headless hooks, default UI — *implemented, hardening on device*
+- **0.2** Story canvas: text (fonts, fill, stroke, shadow), drawing brushes, stickers, layouts, drafts — *implemented, hardening on device*
+- **0.3** Plugin API stabilization, theming polish, docs site, publish to npm
+- **Later / separate packages:** cutout stickers (native), video overlays, web renderer (CanvasKit) — `@pictor/core` already runs in any React app today; the full editor can run on web via react-native-web + CanvasKit
 
 Not planned in core: AR effects, music, anything requiring native code.
 
+## Development
+
+```sh
+pnpm i               # Node ≥20, pnpm 10
+pnpm build           # turbo build all packages
+pnpm test            # vitest — core is the bulk
+pnpm typecheck       # tsc --noEmit across the workspace
+pnpm lint            # eslint
+pnpm example         # Expo dev server for apps/example
+```
+
+Keep all five green before every commit — CI runs the same five.
+
+The example app needs a dev build (Skia/reanimated are native peers, so Expo Go won't
+work): `cd apps/example && npx expo run:android` (or `run:ios`). React and the native
+modules are pinned to Expo SDK 54's bundled set via `pnpm.overrides` in the root
+`package.json` — RN's bundled renderer requires the *exact* same react version, and the
+dev client's native side must match the JS side, so don't loosen those pins casually.
+
+See `CLAUDE.md` for the non-negotiable invariants, `ARCHITECTURE.md` for the design, and
+`IMPLEMENTATION.md` for the phase plan and per-phase test gates.
+
 ## Contributing
 
-pnpm monorepo. `pnpm i && pnpm test && pnpm example`. See `ARCHITECTURE.md` for design invariants — PRs that add native code or a second render path will be declined kindly. LUT packs, layer-type plugins, and alternative UIs make great community packages.
+PRs that add native code or a second render path will be declined kindly. LUT packs,
+layer-type plugins, and alternative UIs make great community packages.
 
 ## License
 
