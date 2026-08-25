@@ -7,6 +7,7 @@ import {
 } from '@pictor/core'
 import { lutsClassic } from '@pictor/luts-classic'
 import { EditorCanvas } from '@pictor/skia'
+import { EditorGestures } from '@pictor/ui'
 import React, { useMemo, useState } from 'react'
 import { Button, Image, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'
@@ -103,8 +104,10 @@ export function RenderLab() {
   return (
     <EditorProvider profile={POST_PROFILE} plugins={[lutsClassic]} initialDocument={initialDocument}>
       <ScrollView style={styles.root}>
-        <Text style={styles.label}>Preview A (large)</Text>
-        <EditorCanvas style={styles.large} />
+        <Text style={styles.label}>Preview A (large — tap to select, drag/pinch/rotate)</Text>
+        <EditorCanvas style={styles.large}>
+          <EditorGestures />
+        </EditorCanvas>
         <Text style={styles.label}>Preview B (small — same doc, smaller scale)</Text>
         <EditorCanvas style={styles.small} />
         <Controls />

@@ -115,7 +115,7 @@ export function renderDocumentNode(
       </Group>
       {/* selection chrome only when !isExport (invariant 1: export never sees it) */}
       {!opts.isExport && opts.selection && opts.selection.length > 0
-        ? renderSelectionChrome(doc, opts.selection, registry, assets)
+        ? renderSelectionChrome(doc, opts.selection, registry, assets, opts.scale)
         : null}
     </Group>
   )

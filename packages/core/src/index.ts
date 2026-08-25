@@ -27,3 +27,16 @@ export {
   useTools,
   type EditorProviderProps,
 } from './react'
+export {
+  CENTER_SNAP_THRESHOLD,
+  ROTATION_SNAP_THRESHOLD,
+  defaultHitTest,
+  docPointToLayerLocal,
+  hitTestDocument,
+  layerBoxPx,
+  layerNaturalSize,
+  snapCenter,
+  snapRotation,
+  type DocPoint,
+  type SnapResult,
+} from './geometry'

@@ -1,1 +1,8 @@
-export const VERSION = '0.1.0'
+export { EditorGestures, type EditorGesturesProps } from './gestures/EditorGestures'
+export {
+  createGestureController,
+  type GestureController,
+  type GestureControllerOptions,
+  type GestureMetrics,
+  type GestureSnapEvent,
+} from './gestures/controller'

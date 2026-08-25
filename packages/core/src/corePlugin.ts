@@ -24,16 +24,13 @@ export const corePlugin: EditorPlugin = {
         color: { adjustments: {} },
       }),
       render: () => null,
-      measure: (data: ImageLayerData, doc) => {
-        const { width, height } = data.crop
-          ? {
-              width: data.intrinsic.width * data.crop.width,
-              height: data.intrinsic.height * data.crop.height,
-            }
-          : data.intrinsic
+      // Natural size in DOCUMENT-WIDTH units: at scale 1 the (cropped) image
+      // spans the document width; height keeps the physical aspect.
+      measure: (data: ImageLayerData) => {
+        const width = data.crop ? data.intrinsic.width * data.crop.width : data.intrinsic.width
+        const height = data.crop ? data.intrinsic.height * data.crop.height : data.intrinsic.height
         if (width === 0 || height === 0) return { width: 1, height: 1 }
-        // natural size: layer spans document width at scale 1
-        return { width: 1, height: height / width / (doc.size.height / doc.size.width) }
+        return { width: 1, height: height / width }
       },
     },
     {
