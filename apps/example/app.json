@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Pictor Example",
+    "slug": "pictor-example",
+    "version": "0.1.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "dark",
+    "newArchEnabled": true,
+    "platforms": ["ios", "android"],
+    "ios": { "supportsTablet": false },
+    "android": { "package": "dev.pictor.example" }
+  }
+}

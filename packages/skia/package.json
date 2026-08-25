@@ -1,0 +1,42 @@
+{
+  "name": "@pictor/skia",
+  "version": "0.1.0",
+  "description": "Skia renderer for the Pictor photo editor: canvas, layer renderers, LUT + adjustment pipeline, export.",
+  "license": "MIT",
+  "sideEffects": false,
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "react-native": "./src/index.ts",
+  "source": "./src/index.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "react-native": "./src/index.ts",
+      "import": "./dist/index.mjs",
+      "require": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@pictor/core": "workspace:^",
+    "@shopify/react-native-skia": ">=1.5.0",
+    "react": ">=18.0.0",
+    "react-native": ">=0.76.0"
+  },
+  "devDependencies": {
+    "@pictor/core": "workspace:*",
+    "@shopify/react-native-skia": "^2.0.0",
+    "@types/react": "^19.0.0",
+    "react": "^19.1.0",
+    "react-native": "^0.81.0"
+  }
+}
