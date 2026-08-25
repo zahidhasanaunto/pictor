@@ -17,3 +17,4 @@ export const Gesture = {
 }
 export const GestureDetector = ({ children }: { children?: React.ReactNode }) =>
   React.createElement(React.Fragment, null, children)
+export const GestureHandlerRootView = GestureDetector

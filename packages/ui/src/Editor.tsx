@@ -10,6 +10,7 @@ import {
 import { EditorCanvas } from '@pictor/skia'
 import React, { useState, type ComponentType, type ReactNode } from 'react'
 import { View } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { DrawingSurface } from './gestures/DrawingSurface'
 import { EditorGestures } from './gestures/EditorGestures'
 import { UiStateProvider, useUiState } from './uiState'
@@ -108,12 +109,17 @@ function EditorBody({
 
   const { TopBar: Top, CanvasStage: Stage, ToolRail: Rail, ToolPanelHost: PanelHost } = slots
   return (
-    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-      {Top ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
-      {Stage ? <Stage /> : null}
-      {PanelHost ? <PanelHost /> : null}
-      {Rail ? <Rail /> : null}
-    </View>
+    // GestureDetector requires a GestureHandlerRootView ancestor; providing it
+    // here means consumers never have to know (nesting under an app-level one
+    // is harmless).
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+        {Top ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
+        {Stage ? <Stage /> : null}
+        {PanelHost ? <PanelHost /> : null}
+        {Rail ? <Rail /> : null}
+      </View>
+    </GestureHandlerRootView>
   )
 }
 

@@ -1,6 +1,7 @@
 import { StatusBar } from 'expo-status-bar'
 import React, { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Headless } from './src/screens/Headless'
 import { PostEditor } from './src/screens/PostEditor'
 import { RenderLab } from './src/screens/RenderLab'
@@ -21,13 +22,15 @@ export default function App() {
   if (screen) {
     const Active = SCREENS[screen].component
     return (
-      <View style={styles.container}>
-        <Pressable onPress={() => setScreen(null)} style={styles.back}>
-          <Text style={styles.backText}>‹ back</Text>
-        </Pressable>
-        <Active />
-        <StatusBar style="light" />
-      </View>
+      <GestureHandlerRootView style={styles.root}>
+        <View style={styles.container}>
+          <Pressable onPress={() => setScreen(null)} style={styles.back}>
+            <Text style={styles.backText}>‹ back</Text>
+          </Pressable>
+          <Active />
+          <StatusBar style="light" />
+        </View>
+      </GestureHandlerRootView>
     )
   }
 
@@ -45,6 +48,7 @@ export default function App() {
 }
 
 const styles = StyleSheet.create({
+  root: { flex: 1 },
   container: { flex: 1, backgroundColor: '#000', paddingTop: 60 },
   menu: { alignItems: 'center', justifyContent: 'center' },
   title: { color: '#fff', fontSize: 32, fontWeight: '700', marginBottom: 24 },
