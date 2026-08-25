@@ -30,7 +30,10 @@
   "pnpm": {
     "overrides": {
       "react": "19.1.4",
-      "react-dom": "19.1.4"
+      "react-dom": "19.1.4",
+      "react-native-worklets": "0.5.1",
+      "@shopify/react-native-skia": "2.2.12",
+      "react-native-reanimated": "~4.1.1"
     }
   }
 }
