@@ -30,8 +30,7 @@ function Thumb({ lut, label, active }: { lut: LutRef | undefined; label: string;
     return () => {
       alive = false
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [renderer, document.layers, lut?.id])
+  }, [renderer, document, lut?.id, lut?.intensity])
 
   return (
     <View style={{ alignItems: 'center', gap: 4 }}>

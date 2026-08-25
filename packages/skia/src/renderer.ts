@@ -11,12 +11,14 @@ import {
 import { drawAsImage, ImageFormat, type SkImage } from '@shopify/react-native-skia'
 import { type ReactNode } from 'react'
 import { createAssetCache, type AssetCache } from './assets'
+import { createFontStore, type FontStore } from './fonts'
 import { resolveExportSize } from './math/exportSize'
 import { renderDocumentNode, type RenderOptions } from './renderDocument'
 
 export interface SkiaRenderer extends Renderer<ReactNode> {
   readonly registry: EditorRegistry
   readonly assets: AssetCache
+  readonly fonts: FontStore
   /** SkImage variant of renderThumbnail, for feeding <Image> directly. */
   renderThumbnailImage(
     doc: EditorDocument,
@@ -51,11 +53,13 @@ const formatMap = { jpeg: ImageFormat.JPEG, png: ImageFormat.PNG, webp: ImageFor
 
 export function createRenderer(registry: EditorRegistry): SkiaRenderer {
   const assets = createAssetCache()
+  const fonts = createFontStore()
+  fonts.ensure(registry)
   const thumbnailBytes = new Map<string, Promise<Uint8Array>>()
   const thumbnailImages = new Map<string, Promise<SkImage>>()
 
   function renderDocument(doc: EditorDocument, opts: RenderOptions): ReactNode {
-    return renderDocumentNode(doc, opts, registry, assets)
+    return renderDocumentNode(doc, opts, registry, assets, fonts)
   }
 
   /** Preload every asset a document needs; rejects listing offending layers. */
@@ -175,6 +179,7 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
   return {
     registry,
     assets,
+    fonts,
     renderDocument,
     exportDocument,
     renderThumbnail,

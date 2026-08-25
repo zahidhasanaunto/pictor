@@ -13,6 +13,7 @@ export const Pressable = passthrough('Pressable')
 export const ScrollView = passthrough('ScrollView')
 export const ActivityIndicator = passthrough('ActivityIndicator')
 export const Image = passthrough('Image')
+export const TextInput = passthrough('TextInput')
 export const StyleSheet = {
   absoluteFill: {},
   create: <T,>(styles: T): T => styles,

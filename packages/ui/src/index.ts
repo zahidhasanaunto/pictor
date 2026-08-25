@@ -24,3 +24,12 @@ export {
 } from './gestures/controller'
 // Convenience re-exports so consumers of the default UI need one import
 export { POST_PROFILE, STORY_PROFILE } from '@pictor/core'
+export { TextPanel } from './panels/TextPanel'
+export { DrawPanel } from './panels/DrawPanel'
+export { StickerPanel, type StickerAsset } from './panels/StickerPanel'
+export { LayersPanel } from './panels/LayersPanel'
+export { LayoutPanel } from './panels/LayoutPanel'
+export { layoutCells, cellToTransformPatch, type LayoutCell, type LayoutPreset } from './panels/layoutMath'
+export { DrawingSurface, DEFAULT_BRUSH } from './gestures/DrawingSurface'
+export { createDrawController, type BrushConfig, type DrawController } from './gestures/drawController'
+export { UiStateProvider, useUiState, createUiStateStore, type UiStateStore } from './uiState'

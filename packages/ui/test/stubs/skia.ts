@@ -10,3 +10,4 @@ export const useCanvasMetrics = () => null
 export const useRenderer = () => {
   throw new Error('useRenderer stub: not available in node tests')
 }
+export const samplePixelColor = async () => null

@@ -4,9 +4,11 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { Headless } from './src/screens/Headless'
 import { PostEditor } from './src/screens/PostEditor'
 import { RenderLab } from './src/screens/RenderLab'
+import { StoryEditor } from './src/screens/StoryEditor'
 
 const SCREENS = {
   postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
+  storyEditor: { title: 'Story Editor', component: StoryEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },
   headless: { title: 'Headless (core hooks only)', component: Headless },
 } as const

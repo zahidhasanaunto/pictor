@@ -6,9 +6,13 @@ import {
 import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'
+import { type FontStore } from './fonts'
+import { renderDrawLayer } from './renderers/DrawLayer'
 import { renderImageLayer } from './renderers/ImageLayer'
 import { renderPlaceholderLayer } from './renderers/Placeholder'
 import { renderShapeLayer } from './renderers/ShapeLayer'
+import { renderStickerLayer } from './renderers/StickerLayer'
+import { renderTextLayer } from './renderers/TextLayer'
 import { toSkiaBlendMode } from './renderers/blend'
 import { type LayerRendererFn, type SkiaRenderContext } from './renderers/types'
 import { renderSelectionChrome } from './selection'
@@ -29,6 +33,9 @@ export interface RenderOptions {
 const builtinRenderers: Record<string, LayerRendererFn> = {
   image: renderImageLayer,
   shape: renderShapeLayer,
+  text: renderTextLayer,
+  draw: renderDrawLayer,
+  sticker: renderStickerLayer,
 }
 
 /**
@@ -75,6 +82,7 @@ export function renderDocumentNode(
   opts: RenderOptions,
   registry: EditorRegistry,
   assets: AssetCache,
+  fonts?: FontStore,
 ): React.ReactNode {
   const children: React.ReactNode[] = []
   for (const layer of doc.layers) {
@@ -88,6 +96,7 @@ export function renderDocumentNode(
       resolveAsset: (source) => assets.resolve(source),
       registry,
       assets,
+      fonts,
     }
     const builtin = builtinRenderers[layer.type]
     const def = registry.layerTypes.get(layer.type)

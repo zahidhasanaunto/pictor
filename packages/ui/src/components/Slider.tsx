@@ -62,7 +62,6 @@ export function Slider({
     }
     const finish = () => onEnd?.()
     return { begin, update, finish }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [min, max, centered, onChange, onStart, onEnd])
 
   const gesture = useMemo(

@@ -50,6 +50,7 @@ export function EditorCanvas({ style, onError: _onError, children }: EditorCanva
   const renderer = useMemo(() => createRenderer(store.registry), [store])
 
   useEffect(() => renderer.assets.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
+  useEffect(() => renderer.fonts.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
 
   useEffect(() => {
     store.setExporter((doc, spec) => renderer.exportDocument(doc, spec))

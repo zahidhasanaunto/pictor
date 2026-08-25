@@ -1,3 +1,5 @@
+import { distanceToStroke } from './strokes'
+import { estimateTextSize } from './textMeasure'
 import {
   type DrawLayerData,
   type EditorPlugin,
@@ -41,11 +43,30 @@ export const corePlugin: EditorPlugin = {
         maxWidth: 0.9,
       }),
       render: () => null,
+      // renderer-free estimate; the Skia renderer measures exactly
+      measure: (data: TextLayerData) => {
+        const { width, height } = estimateTextSize(data)
+        return { width, height }
+      },
     },
     {
       type: 'draw',
       defaultData: (): DrawLayerData => ({ strokes: [] }),
       render: () => null,
+      // a draw layer spans the whole document
+      measure: (_data: DrawLayerData, doc) => ({
+        width: 1,
+        height: doc.size.height / doc.size.width,
+      }),
+      // per-stroke distance test instead of the bounding box
+      hitTest: (data: DrawLayerData, local) => {
+        for (const stroke of data.strokes) {
+          if (stroke.brush === 'eraser') continue
+          const tolerance = Math.max(stroke.width * 0.75, 0.015)
+          if (distanceToStroke(stroke.points, local) <= tolerance) return true
+        }
+        return false
+      },
     },
     {
       type: 'sticker',
@@ -54,6 +75,13 @@ export const corePlugin: EditorPlugin = {
         intrinsic: { width: 0, height: 0 },
       }),
       render: () => null,
+      measure: (data: StickerLayerData) => {
+        if (data.intrinsic.width === 0 || data.intrinsic.height === 0) {
+          return { width: 0.3, height: 0.3 }
+        }
+        // stickers default to a third of the document width
+        return { width: 0.3, height: (0.3 * data.intrinsic.height) / data.intrinsic.width }
+      },
     },
     {
       type: 'shape',

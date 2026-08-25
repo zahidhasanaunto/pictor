@@ -40,3 +40,6 @@ export {
   type DocPoint,
   type SnapResult,
 } from './geometry'
+export { smoothStroke, distanceToStroke, type CubicSegment, type StrokePoint } from './strokes'
+export { estimateTextSize, AVG_GLYPH_WIDTH, type TextEstimate } from './textMeasure'
+export { createDraftStore, type DraftStorage, type DraftStore } from './drafts'

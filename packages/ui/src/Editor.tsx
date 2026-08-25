@@ -10,7 +10,10 @@ import {
 import { EditorCanvas } from '@pictor/skia'
 import React, { useState, type ComponentType, type ReactNode } from 'react'
 import { View } from 'react-native'
+import { DrawingSurface } from './gestures/DrawingSurface'
 import { EditorGestures } from './gestures/EditorGestures'
+import { UiStateProvider, useUiState } from './uiState'
+import { type StickerAsset } from './panels/StickerPanel'
 import { ThemeContext, mergeTheme, useTheme, type PartialTheme } from './theme'
 import { ToolPanelHost } from './ToolPanelHost'
 import { TopBar, type TopBarProps } from './components/TopBar'
@@ -33,9 +36,11 @@ export interface CanvasStageProps {
 }
 
 export function CanvasStage({ children }: CanvasStageProps) {
+  const { activeTool } = useEditor()
   return (
     <EditorCanvas style={{ flex: 1 }}>
-      <EditorGestures />
+      {/* while drawing, strokes capture the surface; otherwise transform gestures */}
+      {activeTool === 'draw' ? <DrawingSurface /> : <EditorGestures />}
       {children}
     </EditorCanvas>
   )
@@ -54,6 +59,8 @@ export interface EditorProps {
   exportSpec?: Partial<ExportSpec>
   slots?: Partial<EditorSlots>
   theme?: PartialTheme
+  /** Host-supplied sticker catalog for the built-in sticker panel. */
+  stickers?: StickerAsset[]
 }
 
 /** Merge slot overrides over the defaults. Pure — unit tested. */
@@ -73,10 +80,15 @@ function EditorBody({
   onCancel,
   onError,
   exportSpec,
-}: Pick<EditorProps, 'onExport' | 'onCancel' | 'onError' | 'exportSpec'> & {
+  stickers,
+}: Pick<EditorProps, 'onExport' | 'onCancel' | 'onError' | 'exportSpec' | 'stickers'> & {
   slots: EditorSlots
 }) {
   const { export: exportDoc } = useEditor()
+  const [, setStickers] = useUiState<StickerAsset[]>('stickers', [])
+  React.useEffect(() => {
+    if (stickers) setStickers(stickers)
+  }, [stickers, setStickers])
   const theme = useTheme()
   const [busy, setBusy] = useState(false)
 
@@ -121,6 +133,7 @@ export function Editor({
   exportSpec,
   slots,
   theme,
+  stickers,
 }: EditorProps) {
   return (
     <EditorProvider
@@ -131,13 +144,16 @@ export function Editor({
       initialDocument={initialDocument}
     >
       <ThemeContext.Provider value={mergeTheme(theme)}>
-        <EditorBody
-          slots={mergeSlots(slots)}
-          onExport={onExport}
-          onCancel={onCancel}
-          onError={onError}
-          exportSpec={exportSpec}
-        />
+        <UiStateProvider>
+          <EditorBody
+            slots={mergeSlots(slots)}
+            onExport={onExport}
+            onCancel={onCancel}
+            onError={onError}
+            exportSpec={exportSpec}
+            stickers={stickers}
+          />
+        </UiStateProvider>
       </ThemeContext.Provider>
     </EditorProvider>
   )
