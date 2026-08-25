@@ -31,7 +31,10 @@ const builtinRenderers: Record<string, LayerRendererFn> = {
   shape: renderShapeLayer,
 }
 
-/** Extension point used by later phases (text/draw/sticker in Phase 6). */
+/**
+ * Extension point used by later phases (text/draw/sticker in Phase 6).
+ * @experimental
+ */
 export function registerBuiltinRenderer(type: string, fn: LayerRendererFn): void {
   builtinRenderers[type] = fn
 }

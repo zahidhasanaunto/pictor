@@ -267,6 +267,9 @@ export interface LayerRenderContext<TData = unknown, TNode = unknown> {
   resolveAsset: (source: unknown) => TNode | null
 }
 
+/**
+ * @experimental The whole plugin API is experimental until 1.0.
+ */
 export interface LayerTypeDefinition<TData = unknown, TNode = unknown> {
   type: string
   defaultData: TData | (() => TData)
@@ -287,6 +290,9 @@ export interface ToolPanelProps {
 
 export type SurfaceKind = 'post' | 'story' | 'reel' | (string & {})
 
+/**
+ * @experimental The whole plugin API is experimental until 1.0.
+ */
 export interface ToolDefinition {
   id: string
   label: string
@@ -299,6 +305,9 @@ export interface ToolDefinition {
   isEnabled?: (ctx: { document: EditorDocument; selection: string[] }) => boolean
 }
 
+/**
+ * @experimental The whole plugin API is experimental until 1.0.
+ */
 export interface EditorPlugin {
   id: string
   layerTypes?: LayerTypeDefinition<any, any>[]

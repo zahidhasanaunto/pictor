@@ -1,0 +1,92 @@
+/**
+ * The README code examples, kept compiling as typechecked snippets
+ * (IMPLEMENTATION Phase 5). If the README drifts from the API, this file
+ * breaks the typecheck.
+ */
+import { EditorProvider, useEditor, useLuts, type EditorPlugin, type EditorProfile, type LutDefinition } from '@pictor/core'
+import { lutsClassic } from '@pictor/luts-classic'
+import { EditorCanvas } from '@pictor/skia'
+import { Editor, POST_PROFILE } from '@pictor/ui'
+import React from 'react'
+import { Pressable, Text } from 'react-native'
+
+// ── Quick start — batteries included ────────────────────────────────
+export function EditScreen({
+  photoUri,
+  onDone,
+}: {
+  photoUri: string
+  onDone: (bytes: Uint8Array) => void
+}) {
+  return (
+    <Editor
+      profile={POST_PROFILE}
+      plugins={[lutsClassic]}
+      source={{ uri: photoUri }}
+      onExport={async (bytes) => onDone(bytes)}
+    />
+  )
+}
+
+// ── Quick start — headless (your UI) ────────────────────────────────
+function Thumb({ lut, onPress }: { lut: LutDefinition; onPress: () => void }) {
+  return (
+    <Pressable onPress={onPress}>
+      <Text>{lut.label}</Text>
+    </Pressable>
+  )
+}
+
+function MyFilterStrip() {
+  const { document, dispatch } = useEditor()
+  const luts = useLuts()
+  const imageId = document.layers[0]!.id
+  return luts.map((lut) => (
+    <Thumb
+      key={lut.id}
+      lut={lut}
+      onPress={() =>
+        dispatch({
+          type: 'layer/patchData',
+          id: imageId,
+          patch: { color: { lut: { id: lut.id, intensity: 1 } } },
+        })
+      }
+    />
+  ))
+}
+
+export function MyEditor() {
+  return (
+    <EditorProvider profile={POST_PROFILE} plugins={[lutsClassic]}>
+      <EditorCanvas style={{ flex: 1 }} />
+      <MyFilterStrip />
+    </EditorProvider>
+  )
+}
+
+// ── Custom layer type (plugin) ──────────────────────────────────────
+declare function PriceTagSkia(props: { data: unknown; scale: number }): React.ReactNode
+declare function PricePanel(): React.ReactNode
+
+export const priceTag: EditorPlugin = {
+  id: 'acme.price-tag',
+  layerTypes: [
+    {
+      type: 'acme.priceTag',
+      defaultData: { amount: '$0', currency: 'USD' },
+      render: ({ layer, scale }) => <PriceTagSkia data={layer.data} scale={scale} />,
+      measure: () => ({ width: 0.3, height: 0.1 }),
+    },
+  ],
+  tools: [{ id: 'acme.priceTag', label: 'Price', surfaces: ['story'], Panel: PricePanel }],
+}
+
+// ── Profiles ────────────────────────────────────────────────────────
+export const STORY: EditorProfile = {
+  id: 'story',
+  canvas: { width: 1080, height: 1920 },
+  aspects: [9 / 16],
+  tools: ['sticker', 'text', 'draw', 'filter', 'adjust'],
+  export: { format: 'jpeg', quality: 0.9 },
+}

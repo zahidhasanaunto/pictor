@@ -22,3 +22,5 @@ export {
   type GestureMetrics,
   type GestureSnapEvent,
 } from './gestures/controller'
+// Convenience re-exports so consumers of the default UI need one import
+export { POST_PROFILE, STORY_PROFILE } from '@pictor/core'

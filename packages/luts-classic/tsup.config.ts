@@ -6,6 +6,7 @@ export default defineConfig({
   dts: true,
   sourcemap: true,
   clean: true,
-  external: ['@pictor/core'],
-  loader: { '.png': 'copy' },
+  // keep PNGs external: dist/index.* sits next to assets/, so the
+  // '../assets/*.png' specifiers still resolve — no duplicated megabytes
+  external: ['@pictor/core', /\.png$/],
 })
