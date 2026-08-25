@@ -1,0 +1,393 @@
+/**
+ * @pictor/core — pure TypeScript. No react-native, no @shopify/react-native-skia.
+ * This file is the contract, seeded from `editor-core.types.ts` (CLAUDE.md
+ * invariant 7). Additive changes only; changing or removing existing shapes
+ * requires explicit approval.
+ *
+ * The function signatures declared in the seed file (`reduce`,
+ * `createDocument`, `serialize`, `deserialize`, hooks) are implemented in
+ * sibling modules with identical signatures and re-exported from the package
+ * entry point.
+ */
+
+// ─────────────────────────────────────────────────────────────
+// Geometry
+// ─────────────────────────────────────────────────────────────
+
+export interface Size {
+  width: number
+  height: number
+}
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * NORMALIZED SPACE. x/y/width/height are 0..1 relative to document size.
+ * Never store pixels in the document. This is what makes preview and export
+ * pixel-identical without a second code path.
+ */
+export interface Transform {
+  x: number // 0..1, position of anchor within document
+  y: number
+  scale: number // 1 = layer's natural size at document width
+  rotation: number // radians
+  anchor?: { x: number; y: number } // 0..1 within the layer, default centre
+  flipX?: boolean
+  flipY?: boolean
+}
+
+export const IDENTITY: Transform = { x: 0.5, y: 0.5, scale: 1, rotation: 0 }
+
+// ─────────────────────────────────────────────────────────────
+// Colour pipeline
+// ─────────────────────────────────────────────────────────────
+
+export type AdjustmentKey =
+  | 'brightness'
+  | 'contrast'
+  | 'saturation'
+  | 'warmth'
+  | 'tint'
+  | 'exposure'
+  | 'highlights'
+  | 'shadows'
+  | 'fade'
+  | 'structure'
+  | 'sharpen'
+  | 'grain'
+  | 'vignette'
+
+/** All adjustments are -1..1 with 0 = untouched. Uniform range keeps UI generic. */
+export type Adjustments = Partial<Record<AdjustmentKey, number>>
+
+export interface LutRef {
+  id: string
+  intensity: number // 0..1
+}
+
+export interface ColorPipeline {
+  lut?: LutRef
+  adjustments: Adjustments
+  /** Escape hatch: raw SkSL appended after the built-in chain. */
+  customShader?: { source: string; uniforms: Record<string, number | number[]> }
+}
+
+/**
+ * LUTs are registered, never bundled. Consumers ship their own .cube-derived
+ * strips so the library stays small and nobody inherits your colour taste.
+ */
+export interface LutDefinition {
+  id: string
+  label: string
+  /** 64³ LUT flattened to a 512×512 strip. Resolved by the host app. */
+  source: unknown // require() result or remote URI — renderer resolves
+  size?: 16 | 32 | 64 // default 64
+}
+
+// ─────────────────────────────────────────────────────────────
+// Layers
+// ─────────────────────────────────────────────────────────────
+
+export type BlendMode =
+  | 'normal'
+  | 'multiply'
+  | 'screen'
+  | 'overlay'
+  | 'darken'
+  | 'lighten'
+  | 'colorDodge'
+  | 'colorBurn'
+  | 'softLight'
+  | 'hardLight'
+  | 'difference'
+  | 'exclusion'
+  | 'hue'
+  | 'saturation'
+  | 'color'
+  | 'luminosity'
+
+/** In/out points on a timeline. Absent = always visible (still images). */
+export interface TimeRange {
+  start: number
+  end: number
+} // seconds
+
+export interface LayerBase<TType extends string = string, TData = unknown> {
+  id: string
+  /**
+   * Deliberately `string`, not a closed union. Plugins register new types.
+   * Built-ins are namespaced bare ('image'); third-party should namespace
+   * ('acme.poll') to avoid collisions.
+   */
+  type: TType
+  name?: string
+  transform: Transform
+  opacity: number // 0..1
+  blendMode: BlendMode
+  locked?: boolean
+  hidden?: boolean
+  time?: TimeRange
+  /** Type-specific payload. Opaque to core; owned by the layer's plugin. */
+  data: TData
+}
+
+// ── Built-in layer data ──
+
+export interface ImageLayerData {
+  source: unknown // resolved by the renderer, not core
+  intrinsic: Size // natural pixel size, needed for crop math
+  crop?: Rect // normalized within the source image
+  straighten?: number // radians, applied before crop
+  color: ColorPipeline
+}
+
+export interface TextSpan {
+  text: string
+  fontFamily: string
+  fontSize: number // relative to document width (0..1)
+  fontWeight?: number
+  color: string
+  letterSpacing?: number
+  lineHeight?: number
+}
+
+export interface TextLayerData {
+  spans: TextSpan[]
+  align: 'left' | 'center' | 'right'
+  maxWidth: number // 0..1
+  /** The rounded-highlight treatment. Needs per-line run measurement. */
+  fill?: { color: string; radius: number; padding: number; mode: 'solid' | 'perLine' }
+  stroke?: { color: string; width: number }
+  shadow?: { color: string; blur: number; dx: number; dy: number }
+}
+
+export interface Stroke {
+  points: Array<{ x: number; y: number; pressure?: number }>
+  color: string
+  width: number // 0..1 of document width
+  brush: 'pen' | 'marker' | 'neon' | 'highlighter' | 'eraser'
+}
+
+export interface DrawLayerData {
+  strokes: Stroke[]
+}
+
+export interface StickerLayerData {
+  source: unknown
+  animated?: boolean
+  intrinsic: Size
+  tint?: string
+}
+
+export interface ShapeLayerData {
+  kind: 'rect' | 'ellipse' | 'path'
+  path?: string // SVG path data, normalized
+  fill?: string
+  stroke?: { color: string; width: number }
+  cornerRadius?: number
+}
+
+export type BuiltinLayer =
+  | LayerBase<'image', ImageLayerData>
+  | LayerBase<'text', TextLayerData>
+  | LayerBase<'draw', DrawLayerData>
+  | LayerBase<'sticker', StickerLayerData>
+  | LayerBase<'shape', ShapeLayerData>
+
+export type Layer = BuiltinLayer | LayerBase<string, unknown>
+
+// ─────────────────────────────────────────────────────────────
+// Document
+// ─────────────────────────────────────────────────────────────
+
+export interface EditorDocument {
+  id: string
+  /** Export resolution. Preview derives from this; nothing else knows pixels. */
+  size: Size
+  background:
+    | { kind: 'color'; color: string }
+    | { kind: 'gradient'; colors: string[]; angle: number }
+    | { kind: 'transparent' }
+  /** Bottom-first. Index is z-order. */
+  layers: Layer[]
+  schemaVersion: number
+  meta?: Record<string, unknown>
+}
+
+// ─────────────────────────────────────────────────────────────
+// Commands — the only way to mutate a document
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Closed set on purpose. Plugins don't add reducers; they own the opaque
+ * `data` blob on their layer type and update it via layer/patchData.
+ * One reducer means history, persistence and collaboration stay trivial.
+ */
+export type Command =
+  | { type: 'layer/add'; layer: Layer; at?: number }
+  | { type: 'layer/remove'; id: string }
+  | { type: 'layer/reorder'; id: string; to: number }
+  | { type: 'layer/transform'; id: string; patch: Partial<Transform> }
+  | { type: 'layer/patch'; id: string; patch: Partial<Omit<Layer, 'id' | 'type' | 'data'>> }
+  | { type: 'layer/patchData'; id: string; patch: Record<string, unknown> }
+  | { type: 'layer/duplicate'; id: string }
+  | { type: 'doc/patch'; patch: Partial<Pick<EditorDocument, 'size' | 'background' | 'meta'>> }
+  | { type: 'history/undo' }
+  | { type: 'history/redo' }
+  /** Wrap a gesture so drag → one undo step, not four hundred. */
+  | { type: 'history/beginBatch'; label?: string }
+  | { type: 'history/endBatch' }
+
+export type Dispatch = (cmd: Command) => void
+
+export interface Migration {
+  from: number
+  to: number
+  up(doc: any): any
+}
+
+// ─────────────────────────────────────────────────────────────
+// Plugins
+// ─────────────────────────────────────────────────────────────
+
+/** Passed to a layer renderer. Renderer packages narrow `Node` to Skia's type. */
+export interface LayerRenderContext<TData = unknown, TNode = unknown> {
+  layer: LayerBase<string, TData>
+  document: EditorDocument
+  /** Multiply normalized units by this to get device pixels. */
+  scale: number
+  /** true during export — skip selection chrome, use full quality sampling. */
+  isExport: boolean
+  /** Current playhead in seconds, for time-bound layers. */
+  time?: number
+  resolveAsset: (source: unknown) => TNode | null
+}
+
+export interface LayerTypeDefinition<TData = unknown, TNode = unknown> {
+  type: string
+  defaultData: TData | (() => TData)
+  render: (ctx: LayerRenderContext<TData, TNode>) => TNode
+  /** Natural size in normalized units. Used for hit-testing and fit-to-canvas. */
+  measure?: (data: TData, doc: EditorDocument) => Size
+  /** Override the default bounding-box hit test (e.g. per-stroke for draw). */
+  hitTest?: (data: TData, local: { x: number; y: number }) => boolean
+  migrate?: Migration[]
+}
+
+export interface ToolPanelProps {
+  document: EditorDocument
+  selection: string[]
+  dispatch: Dispatch
+  close: () => void
+}
+
+export type SurfaceKind = 'post' | 'story' | 'reel' | (string & {})
+
+export interface ToolDefinition {
+  id: string
+  label: string
+  icon?: unknown // host supplies; core stays render-free
+  surfaces?: SurfaceKind[] // omit = available everywhere
+  Panel?: unknown // ComponentType<ToolPanelProps>
+  /** Direct action tools (e.g. duplicate) skip the panel entirely. */
+  onActivate?: (ctx: { document: EditorDocument; dispatch: Dispatch }) => void
+  /** Grey out rather than hide when it doesn't apply to the selection. */
+  isEnabled?: (ctx: { document: EditorDocument; selection: string[] }) => boolean
+}
+
+export interface EditorPlugin {
+  id: string
+  layerTypes?: LayerTypeDefinition<any, any>[]
+  tools?: ToolDefinition[]
+  luts?: LutDefinition[]
+  fonts?: Array<{ family: string; source: unknown }>
+}
+
+// ─────────────────────────────────────────────────────────────
+// Profiles — how you get "post / story / reel" from one engine
+// ─────────────────────────────────────────────────────────────
+
+export interface ExportSpec {
+  format: 'jpeg' | 'png' | 'webp'
+  quality?: number // 0..1
+  /** Multiplier on document.size. 1 = native. */
+  scale?: number
+  maxDimension?: number
+}
+
+export interface EditorProfile {
+  id: string
+  canvas: Size
+  /** Allowed aspect ratios, first is default. 'free' permits any. */
+  aspects: Array<number | 'free'>
+  /** Ordered tool ids. This *is* the toolbar — no boolean flags anywhere. */
+  tools: string[]
+  luts?: string[] // subset + ordering of registered LUTs
+  adjustments?: AdjustmentKey[]
+  export: ExportSpec
+  timeline?: { enabled: boolean; maxDuration: number }
+}
+
+export const POST_PROFILE: EditorProfile = {
+  id: 'post',
+  canvas: { width: 1080, height: 1350 },
+  aspects: [4 / 5, 1, 16 / 9, 'free'],
+  tools: ['filter', 'adjust', 'crop'],
+  export: { format: 'jpeg', quality: 0.92 },
+}
+
+export const STORY_PROFILE: EditorProfile = {
+  id: 'story',
+  canvas: { width: 1080, height: 1920 },
+  aspects: [9 / 16],
+  tools: ['sticker', 'text', 'draw', 'filter', 'adjust', 'layout'],
+  export: { format: 'jpeg', quality: 0.9 },
+}
+
+// ─────────────────────────────────────────────────────────────
+// Renderer contract (@pictor/skia implements this)
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * THE INVARIANT: preview and export call renderDocument with the same
+ * document and differ only in `scale` and `isExport`. There is no second
+ * drawing path. Enforce this with a snapshot test that renders at 1x and
+ * 4x and compares downsampled output.
+ */
+export interface Renderer<TNode = unknown> {
+  renderDocument(
+    doc: EditorDocument,
+    opts: {
+      scale: number
+      isExport: boolean
+      time?: number
+      selection?: string[]
+    },
+  ): TNode
+
+  exportDocument(doc: EditorDocument, spec: ExportSpec): Promise<Uint8Array>
+
+  /** Cheap thumbnails for the filter strip. Cache by (sourceId, lutId). */
+  renderThumbnail(doc: EditorDocument, lut: LutRef | undefined, size: number): Promise<Uint8Array>
+}
+
+// ─────────────────────────────────────────────────────────────
+// Headless API (@pictor/core react bindings implement this)
+// ─────────────────────────────────────────────────────────────
+
+export interface EditorApi {
+  document: EditorDocument
+  profile: EditorProfile
+  selection: string[]
+  activeTool: string | null
+  canUndo: boolean
+  canRedo: boolean
+  dispatch: Dispatch
+  select: (ids: string[]) => void
+  setActiveTool: (id: string | null) => void
+  export: (spec?: Partial<ExportSpec>) => Promise<Uint8Array>
+}

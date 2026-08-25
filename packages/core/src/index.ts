@@ -1,1 +1,29 @@
-export const VERSION = '0.1.0'
+export * from './types'
+export { SCHEMA_VERSION, createDocument, createDocumentFromSource } from './document'
+export { reduce } from './reducer'
+export { createHistory, HISTORY_CAP, type History } from './history'
+export { serialize, deserialize, runMigrations, DeserializeError } from './serialize'
+export {
+  createRegistry,
+  RegistryError,
+  ALL_ADJUSTMENTS,
+  type EditorRegistry,
+} from './registry'
+export { corePlugin } from './corePlugin'
+export {
+  createEditorStore,
+  type CreateEditorStoreOptions,
+  type EditorState,
+  type EditorStore,
+  type Exporter,
+} from './store'
+export { createId } from './id'
+export {
+  EditorProvider,
+  useEditor,
+  useEditorStore,
+  useLayer,
+  useLuts,
+  useTools,
+  type EditorProviderProps,
+} from './react'
