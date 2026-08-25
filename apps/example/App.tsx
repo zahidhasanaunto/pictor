@@ -1,9 +1,11 @@
 import { StatusBar } from 'expo-status-bar'
 import React, { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { PostEditor } from './src/screens/PostEditor'
 import { RenderLab } from './src/screens/RenderLab'
 
 const SCREENS = {
+  postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },
 } as const
 

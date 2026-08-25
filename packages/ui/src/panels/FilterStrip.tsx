@@ -1,0 +1,142 @@
+import { useEditor, useLuts, type ImageLayerData, type LutRef } from '@pictor/core'
+import { useRenderer } from '@pictor/skia'
+import { Canvas, Image as SkiaImage, type SkImage } from '@shopify/react-native-skia'
+import React, { useEffect, useState } from 'react'
+import { Pressable, ScrollView, Text, View } from 'react-native'
+import { useTheme } from '../theme'
+import { Slider } from '../components/Slider'
+
+const THUMB = 84
+
+/** Find the editable base image layer (bottom-most image). */
+export function useBaseImageLayer() {
+  const { document } = useEditor()
+  return document.layers.find((l) => l.type === 'image')
+}
+
+function Thumb({ lut, label, active }: { lut: LutRef | undefined; label: string; active: boolean }) {
+  const { document } = useEditor()
+  const renderer = useRenderer()
+  const theme = useTheme()
+  const [image, setImage] = useState<SkImage | null>(null)
+
+  // cached by (source, crop, lut) inside the renderer — free after first render
+  useEffect(() => {
+    let alive = true
+    renderer
+      .renderThumbnailImage(document, lut, THUMB)
+      .then((img) => alive && setImage(img))
+      .catch(() => {})
+    return () => {
+      alive = false
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [renderer, document.layers, lut?.id])
+
+  return (
+    <View style={{ alignItems: 'center', gap: 4 }}>
+      <Text
+        style={{
+          color: active ? theme.colors.accent : theme.colors.textMuted,
+          fontSize: theme.font.sizeSm,
+        }}
+      >
+        {label}
+      </Text>
+      <View
+        style={{
+          width: THUMB,
+          height: THUMB,
+          borderRadius: theme.radii.sm,
+          overflow: 'hidden',
+          borderWidth: active ? 2 : 0,
+          borderColor: theme.colors.accent,
+          backgroundColor: theme.colors.surface,
+        }}
+      >
+        {image ? (
+          <Canvas style={{ width: THUMB, height: THUMB }}>
+            <SkiaImage image={image} x={0} y={0} width={THUMB} height={THUMB} fit="cover" />
+          </Canvas>
+        ) : null}
+      </View>
+    </View>
+  )
+}
+
+/**
+ * The LUT filter strip: live thumbnails, tap to apply, second tap on the
+ * active filter reveals the intensity slider.
+ */
+export function FilterStrip() {
+  const { dispatch } = useEditor()
+  const luts = useLuts()
+  const theme = useTheme()
+  const layer = useBaseImageLayer()
+  const [intensityFor, setIntensityFor] = useState<string | null>(null)
+
+  if (!layer) return null
+  const color = (layer.data as ImageLayerData).color
+  const activeLut = color.lut
+
+  const applyLut = (lutId: string | null) => {
+    if (lutId === null) {
+      dispatch({ type: 'layer/patchData', id: layer.id, patch: { color: { lut: undefined } } })
+      setIntensityFor(null)
+      return
+    }
+    if (activeLut?.id === lutId) {
+      // second tap → intensity slider
+      setIntensityFor((cur) => (cur === lutId ? null : lutId))
+      return
+    }
+    dispatch({
+      type: 'layer/patchData',
+      id: layer.id,
+      patch: { color: { lut: { id: lutId, intensity: 1 } } },
+    })
+  }
+
+  return (
+    <View style={{ backgroundColor: theme.colors.background }}>
+      {intensityFor && activeLut?.id === intensityFor ? (
+        <View style={{ paddingHorizontal: theme.spacing.lg }}>
+          <Slider
+            value={activeLut.intensity}
+            min={0}
+            max={1}
+            centered={false}
+            onStart={() => dispatch({ type: 'history/beginBatch', label: 'intensity' })}
+            onChange={(intensity) =>
+              dispatch({
+                type: 'layer/patchData',
+                id: layer.id,
+                patch: { color: { lut: { id: intensityFor, intensity } } },
+              })
+            }
+            onEnd={() => dispatch({ type: 'history/endBatch' })}
+          />
+        </View>
+      ) : null}
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        contentContainerStyle={{ gap: theme.spacing.sm, padding: theme.spacing.md }}
+        style={{ flexGrow: 0 }}
+      >
+        <Pressable onPress={() => applyLut(null)}>
+          <Thumb lut={undefined} label="Original" active={!activeLut} />
+        </Pressable>
+        {luts.map((lut) => (
+          <Pressable key={lut.id} onPress={() => applyLut(lut.id)}>
+            <Thumb
+              lut={{ id: lut.id, intensity: 1 }}
+              label={lut.label}
+              active={activeLut?.id === lut.id}
+            />
+          </Pressable>
+        ))}
+      </ScrollView>
+    </View>
+  )
+}

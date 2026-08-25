@@ -1,0 +1,121 @@
+import React, { useMemo, useRef, useState } from 'react'
+import { View, type LayoutChangeEvent } from 'react-native'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import Animated from 'react-native-reanimated'
+import { runOnJS } from 'react-native-worklets'
+import { useTheme } from '../theme'
+
+export interface SliderProps {
+  /** -1..1 when centered, 0..1 otherwise */
+  value: number
+  min?: number
+  max?: number
+  /** show a centre detent and snap to 0 within ±0.05 (adjustment sliders) */
+  centered?: boolean
+  onStart?: () => void
+  onChange: (value: number) => void
+  onEnd?: () => void
+  testID?: string
+}
+
+/** Snap a centered slider value into its detent. Pure — unit tested. */
+export function applyDetent(value: number, centered: boolean, width = 0.05): number {
+  if (centered && Math.abs(value) < width) return 0
+  return value
+}
+
+/** Dependency-free horizontal slider with an optional centre detent. */
+export function Slider({
+  value,
+  min = -1,
+  max = 1,
+  centered = true,
+  onStart,
+  onChange,
+  onEnd,
+  testID,
+}: SliderProps) {
+  const theme = useTheme()
+  const [width, setWidth] = useState(0)
+  const widthRef = useRef(0)
+  const startValue = useRef(value)
+  const valueRef = useRef(value)
+  valueRef.current = value
+
+  const onLayout = (e: LayoutChangeEvent) => {
+    setWidth(e.nativeEvent.layout.width)
+    widthRef.current = e.nativeEvent.layout.width
+  }
+
+  const handlers = useMemo(() => {
+    const begin = () => {
+      startValue.current = valueRef.current
+      onStart?.()
+    }
+    const update = (tx: number) => {
+      const w = widthRef.current
+      if (w === 0) return
+      const range = max - min
+      const raw = startValue.current + (tx / w) * range
+      const clamped = Math.min(max, Math.max(min, raw))
+      onChange(applyDetent(clamped, centered && min < 0))
+    }
+    const finish = () => onEnd?.()
+    return { begin, update, finish }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [min, max, centered, onChange, onStart, onEnd])
+
+  const gesture = useMemo(
+    () =>
+      Gesture.Pan()
+        .onStart(() => {
+          'worklet'
+          runOnJS(handlers.begin)()
+        })
+        .onUpdate((e) => {
+          'worklet'
+          runOnJS(handlers.update)(e.translationX)
+        })
+        .onFinalize(() => {
+          'worklet'
+          runOnJS(handlers.finish)()
+        }),
+    [handlers],
+  )
+
+  const t = (value - min) / (max - min)
+  const thumbX = width * t
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View
+        testID={testID}
+        onLayout={onLayout}
+        style={{ height: 36, justifyContent: 'center' }}
+      >
+        <View style={{ height: 2, borderRadius: 1, backgroundColor: theme.colors.track }} />
+        {centered && min < 0 ? (
+          <View
+            style={{
+              position: 'absolute',
+              left: width / 2 - 1,
+              width: 2,
+              height: 10,
+              backgroundColor: theme.colors.textMuted,
+            }}
+          />
+        ) : null}
+        <View
+          style={{
+            position: 'absolute',
+            left: Math.max(0, Math.min(width - 18, thumbX - 9)),
+            width: 18,
+            height: 18,
+            borderRadius: 9,
+            backgroundColor: theme.colors.thumb,
+          }}
+        />
+      </Animated.View>
+    </GestureDetector>
+  )
+}

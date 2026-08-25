@@ -1,0 +1,144 @@
+import {
+  EditorProvider,
+  useEditor,
+  type EditorPlugin,
+  type EditorProfile,
+  type EditorDocument,
+  type ExportSpec,
+  type Size,
+} from '@pictor/core'
+import { EditorCanvas } from '@pictor/skia'
+import React, { useState, type ComponentType, type ReactNode } from 'react'
+import { View } from 'react-native'
+import { EditorGestures } from './gestures/EditorGestures'
+import { ThemeContext, mergeTheme, useTheme, type PartialTheme } from './theme'
+import { ToolPanelHost } from './ToolPanelHost'
+import { TopBar, type TopBarProps } from './components/TopBar'
+import { ToolRail } from './components/ToolRail'
+
+/**
+ * Every region of the default editor is a slot: pass your own component to
+ * replace it, or null to remove it. All slots are built exclusively on the
+ * public headless hooks — replacing one can never break the others.
+ */
+export interface EditorSlots {
+  TopBar: ComponentType<TopBarProps> | null
+  CanvasStage: ComponentType<CanvasStageProps> | null
+  ToolRail: ComponentType | null
+  ToolPanelHost: ComponentType | null
+}
+
+export interface CanvasStageProps {
+  children?: ReactNode
+}
+
+export function CanvasStage({ children }: CanvasStageProps) {
+  return (
+    <EditorCanvas style={{ flex: 1 }}>
+      <EditorGestures />
+      {children}
+    </EditorCanvas>
+  )
+}
+
+export interface EditorProps {
+  profile: EditorProfile
+  plugins?: EditorPlugin[]
+  /** Image source for a fresh document (or pass initialDocument). */
+  source?: unknown
+  intrinsic?: Size
+  initialDocument?: EditorDocument
+  onExport?: (bytes: Uint8Array) => void | Promise<void>
+  onCancel?: () => void
+  onError?: (error: unknown) => void
+  exportSpec?: Partial<ExportSpec>
+  slots?: Partial<EditorSlots>
+  theme?: PartialTheme
+}
+
+/** Merge slot overrides over the defaults. Pure — unit tested. */
+export function mergeSlots(overrides?: Partial<EditorSlots>): EditorSlots {
+  return {
+    TopBar,
+    CanvasStage,
+    ToolRail,
+    ToolPanelHost,
+    ...overrides,
+  }
+}
+
+function EditorBody({
+  slots,
+  onExport,
+  onCancel,
+  onError,
+  exportSpec,
+}: Pick<EditorProps, 'onExport' | 'onCancel' | 'onError' | 'exportSpec'> & {
+  slots: EditorSlots
+}) {
+  const { export: exportDoc } = useEditor()
+  const theme = useTheme()
+  const [busy, setBusy] = useState(false)
+
+  const handleNext = onExport
+    ? async () => {
+        setBusy(true)
+        try {
+          const bytes = await exportDoc(exportSpec)
+          await onExport(bytes)
+        } catch (error) {
+          onError?.(error)
+        } finally {
+          setBusy(false)
+        }
+      }
+    : undefined
+
+  const { TopBar: Top, CanvasStage: Stage, ToolRail: Rail, ToolPanelHost: PanelHost } = slots
+  return (
+    <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
+      {Top ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
+      {Stage ? <Stage /> : null}
+      {PanelHost ? <PanelHost /> : null}
+      {Rail ? <Rail /> : null}
+    </View>
+  )
+}
+
+/**
+ * The batteries-included editor. `<Editor profile={POST_PROFILE} … />` gives
+ * the full IG-style flow; every part is replaceable via `slots`.
+ */
+export function Editor({
+  profile,
+  plugins,
+  source,
+  intrinsic,
+  initialDocument,
+  onExport,
+  onCancel,
+  onError,
+  exportSpec,
+  slots,
+  theme,
+}: EditorProps) {
+  return (
+    <EditorProvider
+      profile={profile}
+      plugins={plugins}
+      source={source}
+      intrinsic={intrinsic}
+      initialDocument={initialDocument}
+    >
+      <ThemeContext.Provider value={mergeTheme(theme)}>
+        <EditorBody
+          slots={mergeSlots(slots)}
+          onExport={onExport}
+          onCancel={onCancel}
+          onError={onError}
+          exportSpec={exportSpec}
+        />
+      </ThemeContext.Provider>
+    </EditorProvider>
+  )
+}
