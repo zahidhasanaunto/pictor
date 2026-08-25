@@ -18,9 +18,16 @@ import { type LayerRendererFn, type SkiaRenderContext } from './renderers/types'
 import { renderSelectionChrome } from './selection'
 
 export interface RenderOptions {
-  /** document → output pixel ratio. THE only thing that differs preview↔export. */
+  /** document → output pixel ratio. Differs preview↔export (with pixelRatio). */
   scale: number
   isExport: boolean
+  /**
+   * Physical pixels per output unit: 1 for export/offscreen (units ARE
+   * pixels), PixelRatio.get() for an on-screen <Canvas> (units are dp).
+   * Image filters evaluate in physical pixels, so device-space shader
+   * uniforms (vignette resolution, convolution radius) must include it.
+   */
+  pixelRatio?: number
   time?: number
   selection?: string[]
 }
@@ -91,6 +98,7 @@ export function renderDocumentNode(
       layer,
       document: doc,
       scale: opts.scale,
+      pixelRatio: opts.pixelRatio ?? 1,
       isExport: opts.isExport,
       time: opts.time,
       resolveAsset: (source) => assets.resolve(source),

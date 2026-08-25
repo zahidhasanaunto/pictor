@@ -12,6 +12,8 @@ export interface SkiaRenderContext extends Omit<LayerRenderContext<unknown, any>
   layer: Layer
   registry: EditorRegistry
   assets: AssetCache
+  /** Physical px per output unit (1 offscreen; screen density for previews). */
+  pixelRatio?: number
   /** Plugin fonts for the Paragraph API (absent in font-less contexts). */
   fonts?: FontStore
 }
