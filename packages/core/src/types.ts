@@ -373,8 +373,6 @@ export interface Renderer<TNode = unknown> {
     opts: {
       scale: number
       isExport: boolean
-      /** Physical px per output unit (screen density for previews; 1/absent offscreen). */
-      pixelRatio?: number
       time?: number
       selection?: string[]
     },

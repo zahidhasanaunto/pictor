@@ -74,8 +74,6 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   const filter = buildColorPipelineFilter(data.color, lutInput, {
     width: p.width,
     height: p.height,
-    // filters evaluate in physical pixels — fold in the screen density
-    renderScale: ctx.scale * (ctx.pixelRatio ?? 1),
   })
 
   const content = (

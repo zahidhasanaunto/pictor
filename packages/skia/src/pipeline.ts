@@ -28,11 +28,15 @@ export interface LutInput {
 }
 
 export interface PipelineOptions {
-  /** layer content size in document pixels */
+  /**
+   * Layer content size in document pixels. Runtime-shader image filters
+   * evaluate in the layer's LOCAL (document px) space — verified on device:
+   * shader `xy` spans exactly [0, layer size in doc px] at every preview
+   * scale and export scale — so spatial uniforms are plain document px and
+   * preview/export agree by construction.
+   */
   width: number
   height: number
-  /** document → output pixel ratio (image filters run in device space) */
-  renderScale: number
 }
 
 /**
@@ -87,10 +91,7 @@ export function buildColorPipelineFilter(
     builder.setUniform('shadows', [effectsUniforms.shadows])
     builder.setUniform('vignette', [effectsUniforms.vignette])
     builder.setUniform('grain', [effectsUniforms.grain])
-    builder.setUniform('resolution', [
-      opts.width * opts.renderScale,
-      opts.height * opts.renderScale,
-    ])
+    builder.setUniform('resolution', [opts.width, opts.height])
     filter = Skia.ImageFilter.MakeRuntimeShader(builder, 'image', filter)
   }
 
@@ -98,7 +99,8 @@ export function buildColorPipelineFilter(
   const sharpen = adjustments.sharpen ?? 0
   const structure = adjustments.structure ?? 0
   if (needsConvolutionPass(sharpen, structure)) {
-    const px = Math.max(1, opts.renderScale)
+    // 1 document px: constant kernel footprint relative to the image
+    const px = 1
     const effect = getEffect('convolution', CONVOLUTION_SHADER_SOURCE)
     const builder = Skia.RuntimeShaderBuilder(effect)
     builder.setUniform('sharpen', [sharpen])
