@@ -1,5 +1,6 @@
 import { Image as RNImage } from 'react-native'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
+import { isDataUri, parseDataUri } from './math/dataUri'
 
 /**
  * Async cache from opaque layer `source` values to decoded SkImages, keyed by
@@ -71,9 +72,15 @@ export function createAssetCache(): AssetCache {
     if (isSkImage(source)) return source
     const uri = sourceToUri(source)
     if (!uri) throw new Error(`unresolvable asset source: ${String(source)}`)
-    const data = await Skia.Data.fromURI(uri)
+    // Skia.Data.fromURI fetches, so it cannot read an inlined asset; decode
+    // base64 data URIs directly instead.
+    const inline = parseDataUri(uri)
+    if (!inline && isDataUri(uri)) {
+      throw new Error('unsupported data URI: only base64 payloads are supported')
+    }
+    const data = inline ? Skia.Data.fromBase64(inline.base64) : await Skia.Data.fromURI(uri)
     const image = Skia.Image.MakeImageFromEncoded(data)
-    if (!image) throw new Error(`failed to decode image: ${uri}`)
+    if (!image) throw new Error(`failed to decode image: ${uri.slice(0, 64)}`)
     return image
   }
 
