@@ -3,6 +3,7 @@ import { lutsClassic } from '@pictor/luts-classic'
 import { Editor, LayersPanel, type StickerAsset } from '@pictor/ui'
 import React, { useState } from 'react'
 import { Alert, Button, Image, StyleSheet, View } from 'react-native'
+import { DEMO_STICKERS } from '../demoStickers'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
@@ -19,12 +20,9 @@ function toBase64(bytes: Uint8Array): string {
   return out
 }
 
-// demo sticker catalog (remote placeholders — hosts ship their own)
-const STICKERS: StickerAsset[] = [
-  { id: 's1', source: { uri: 'https://picsum.photos/seed/pictor1/300' } },
-  { id: 's2', source: { uri: 'https://picsum.photos/seed/pictor2/300' } },
-  { id: 's3', source: { uri: 'https://picsum.photos/seed/pictor3/300' } },
-]
+// Hosts ship their own sticker catalog; these are original Pictor demo
+// badges, inlined so the example needs no network.
+const STICKERS: StickerAsset[] = DEMO_STICKERS
 
 // a plugin-registered tool: proves custom tools slot into the rail
 const layersTool: EditorPlugin = {
@@ -37,7 +35,22 @@ const STORY_WITH_LAYERS = {
   tools: [...STORY_PROFILE.tools, 'example.layers'],
 }
 
-/** Story canvas: text, drawing brushes, stickers, layouts, z-order. */
+/**
+ * Story canvas: text, drawing brushes, stickers, layouts, z-order.
+ *
+ * This screen is the worked example for the Story interaction layer. Nothing
+ * about the interaction lives here — `<Editor profile={STORY_PROFILE}>` brings
+ * the whole thing:
+ *
+ * - grab any layer directly and pan / focal-pinch / rotate it
+ * - centre guides and right-angle snapping, configured through
+ *   `STORY_PROFILE.interaction.layers`
+ * - a drag-to-delete target that only deletes on release over it
+ * - one undo entry per completed gesture (TopBar undo/redo)
+ *
+ * Consumers replace any part of it through `slots`, or build their own UI on
+ * the same public hooks — see the Headless screen.
+ */
 export function StoryEditor() {
   const [photo, setPhoto] = useState<PickedPhoto | null>(null)
   const [result, setResult] = useState<string | null>(null)
