@@ -23,7 +23,7 @@ exists, how it is built, and what was actually verified.
 | 2 | Android & photo hardening | ✅ Complete |
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
-| 5 | Story base-media interaction | 🔍 Implementation complete, verification pending |
+| 5 | Story base-media interaction | ✅ Complete |
 | 6 | Full-screen Story text composer | 🚧 Next |
 | 7 | Core editing-tool completeness | Planned |
 | 8 | Public customization & library-boundary audit | Planned |
@@ -121,7 +121,7 @@ source producing a reported `AssetLoadError`.
 the underlying `Skia.Data.fromURI` appears not to reject for a nonexistent file. Tracked as
 a non-blocking follow-up.
 
-### 5. Story base-media interaction — implementation complete, verification pending
+### 5. Story base-media interaction — complete
 
 **Capabilities.** The bottom Story photo is independently editable: it is placed
 fitted to the canvas width, and one-finger reposition, focal pinch, rotation and
@@ -154,34 +154,61 @@ already excludes the base photo. The session needed no new machinery: the media
 tool is an ordinary tool with a panel, so `ToolPanelHost`'s batch makes a whole
 session one undo entry and Cancel rolls it back.
 
-**Status.** Review raised three correctness findings after the first device
-pass — composed gestures ended when any one recognizer finalized, the settle and
-double-tap animations committed before they finished, and geometry trusted a
-declared intrinsic the renderer does not use. All three are fixed and covered by
-orchestration tests, but the device pass below predates the fixes, so it has to
-be repeated before this milestone is called complete.
+**Review fixes.** The first device pass exposed three correctness problems, all
+now fixed and covered by orchestration tests. A composed gesture used to end
+when *any* one recognizer finalized, so lifting one finger of a pinch cut the
+interaction short while the other finger was still down; the surface now counts
+live recognizers and settles only when the last one ends. The settle and
+double-tap animations committed the transform immediately, which re-seeded the
+live values and cancelled the animation still heading there; the commit now
+happens in the controlling animation's completion callback, coordinated by a
+`SettleCoordinator` whose ordering rules (one commit per settle, none on
+interruption, newer supersedes older, cancel on unmount) are unit-testable
+without Reanimated. And geometry trusted `ImageLayerData.intrinsic`, which is
+`0 × 0` for a remote URL and pre-rotation for a host that read raw EXIF; it now
+reads the decoded size from the asset cache the canvas already populated, via
+`useResolvedImageSize`. Nothing writes back to the document — backfilling
+`intrinsic` from the renderer would push an unexplained entry onto the undo
+stack.
 
-**Verified (pre-fix pass).** Pixel 7, ARM64 release APK, against generated fixtures rather than
-personal photos. Fit-to-width measured from colour landmarks: the image spans
-the canvas width exactly and aspect is preserved to 0.1% for landscape, square
-and a 5000×3000 source. Focal pinch holds the touched point to sub-pixel
-accuracy on the free axis and clamps correctly on the bounded one. Cancel
-restores the transform exactly; Done is one undo entry that undo/redo cross as a
-unit, with a second undo a no-op. Dragging a sticker never moves the photo.
-Double-tap zooms, and the second double-tap returns to the identical initial
-fit. Export matches preview to 0.4% including the background. Repeated
-gestures: **p50 5 ms, p90 8 ms, p95 9 ms, 0.97% janky, 1 missed vsync** over 411
-frames, and no fatal log lines.
+**Verified.** Pixel 7, ARM64 release APK, against generated fixtures rather than
+personal photos, measured from colour landmarks in screen recordings.
+
+Fit-to-width: the image spans the canvas width exactly, aspect preserved to
+0.3%. The composed-gesture regression — pan, second finger joins and pinches,
+*second finger lifts*, first finger keeps panning, first finger lifts — shows
+the photo translating 137 px at a frozen scale after the pointer-up, so the
+interaction survives the mid-gesture lift; one undo then restores the pristine
+fit pixel-for-pixel and a second undo is a no-op, so the whole session is
+exactly one history entry. Double-tap zoom animates across 11 consecutive frames
+at 60 fps spanning the configured 180 ms and lands on exactly 2×, holding the
+tapped point to within 0.6 px — before the fix it committed instantly and the
+animation never ran. A second double-tap returns to a pixel-identical fit.
+Cancel restores the transform exactly.
+
+With the intrinsic size withheld entirely (a build where the host passes no
+`intrinsic`, so the document stores `0 × 0`), the initial fit, the media-tool
+baseline and the double-tap all land on pixel-identical coordinates to the
+known-intrinsic run — gesture geometry and rendering agree on the aspect ratio
+without the host having to know it.
+
+Export parity, comparing landmark geometry normalized by canvas width: at the
+initial fit **0.014° / 0.065%**, and after a two-finger rotation **0.029° /
+0.016%**, background included. Repeated composed gestures: **p50 5 ms, p90 8 ms,
+p95 10 ms, 0.43% janky, 1 missed vsync** over 232 frames, no fatal log lines.
 
 **Research.** Audit, acceptance criteria and design note in
 [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
 
-**Limitations.** Two-finger rotation is covered by unit tests and the worklet
-parity grid, but — as in milestone 3 — synthetic pointers could not exercise it
-end-to-end on device, so it still wants a real-finger pass. Remote-URL and
-EXIF-rotated sources were not part of this device pass. The background is
-redrawn each frame rather than cached; the frame numbers above say that is
-affordable here, but it is the first thing to revisit if a slower device
+**Limitations.** Two-finger rotation now runs end-to-end on device — it is
+applied, settles, commits as one entry, and survives into the export — but
+synthetic pointers systematically *under-deliver* cumulative rotation and scale
+(56° injected reads as 21° applied, and the same shortfall shows in pinch), so
+absolute gesture gain still wants a real-finger pass. Remote-URL sources were
+covered only by withholding the declared size, not by an actual network fetch,
+and EXIF-rotated sources are covered by unit tests rather than on device. The
+background is redrawn each frame rather than cached; the frame numbers above say
+that is affordable here, but it is the first thing to revisit if a slower device
 struggles.
 
 ### 6–10. Planned
