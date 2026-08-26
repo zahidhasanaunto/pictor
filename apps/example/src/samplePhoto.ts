@@ -7,7 +7,12 @@ export interface PickedPhoto {
 }
 
 /**
- * Picker options that guarantee a Skia-decodable file.
+ * Picker options that avoid Expo's raw HEIF pass-through.
+ *
+ * This forces transcoding for the image inputs Expo can re-encode; it is not a
+ * guarantee that every provider asset can be fetched, decoded or transcoded.
+ * A source that still fails surfaces through `<Editor onError>` as an
+ * `AssetLoadError` rather than a blank canvas.
  *
  * DECISION: normalizing picked media is the **host app's** job, not Pictor's.
  * Pictor ships zero native code (CLAUDE.md invariant 4), so it cannot

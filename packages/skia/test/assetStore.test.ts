@@ -15,7 +15,8 @@ interface Harness {
   succeed: (uri: string) => void
 }
 
-function harness(): Harness {
+function harness(options: { listen?: boolean } = {}): Harness {
+  const listen = options.listen ?? true
   const failing = new Set<string>()
   const loads: string[] = []
   const errors: unknown[] = []
@@ -30,10 +31,12 @@ function harness(): Harness {
     wrapError: (error, source, key) =>
       new AssetLoadError(key, typeof source === 'string' ? source : null, error),
   })
-  store.subscribe(() => {
-    changes++
-  })
-  store.subscribeErrors((e) => errors.push(e))
+  if (listen) {
+    store.subscribe(() => {
+      changes++
+    })
+    store.subscribeErrors((e) => errors.push(e))
+  }
   return {
     store,
     loads,
@@ -181,41 +184,78 @@ describe('failed loads', () => {
   })
 })
 
-describe('late subscribers', () => {
-  it('receive a failure that happened before they subscribed', async () => {
-    const h = harness()
+describe('announcement is once per cache lifetime', () => {
+  it('a failure with nobody listening reaches the first subscriber', async () => {
+    const h = harness({ listen: false })
     h.fail('bad.png')
     h.store.resolve('bad.png')
     await settle()
 
-    // a component mounting after the load already failed still learns about it
-    const late: unknown[] = []
-    h.store.subscribeErrors((e) => late.push(e))
-    expect(late).toHaveLength(1)
-    expect(late[0]).toBeInstanceOf(AssetLoadError)
+    const seen: unknown[] = []
+    h.store.subscribeErrors((e) => seen.push(e))
+    expect(seen).toHaveLength(1)
+    expect(seen[0]).toBeInstanceOf(AssetLoadError)
   })
 
-  it('receive each recorded failure exactly once', async () => {
-    const h = harness()
-    h.fail('a.png')
-    h.fail('b.png')
-    h.store.resolve('a.png')
-    h.store.resolve('b.png')
+  it('is not replayed to a canvas that unmounts and remounts', async () => {
+    const h = harness({ listen: false })
+    h.fail('bad.png')
+    h.store.resolve('bad.png')
     await settle()
+
+    // first mount hears about it
+    const first: unknown[] = []
+    const off = h.store.subscribeErrors((e) => first.push(e))
+    expect(first).toHaveLength(1)
+
+    // unmount, then remount: the same failure must not be reported again
+    off()
+    const second: unknown[] = []
+    h.store.subscribeErrors((e) => second.push(e))
+    expect(second).toEqual([])
+  })
+
+  it('is not replayed when an effect re-runs and re-subscribes twice', async () => {
+    const h = harness({ listen: false })
+    h.fail('bad.png')
+    h.store.resolve('bad.png')
+    await settle()
+
+    // React Strict Mode: subscribe, cleanup, subscribe again
+    const seen: unknown[] = []
+    const listener = (e: unknown) => seen.push(e)
+    h.store.subscribeErrors(listener)()
+    h.store.subscribeErrors(listener)
+    expect(seen).toHaveLength(1)
+  })
+
+  it('a failure announced live is not replayed to a later subscriber', async () => {
+    const h = harness()
+    h.fail('bad.png')
+    h.store.resolve('bad.png')
+    await settle()
+    expect(h.errors).toHaveLength(1)
 
     const late: unknown[] = []
     h.store.subscribeErrors((e) => late.push(e))
-    await settle()
-    for (let i = 0; i < 5; i++) {
-      h.store.resolve('a.png')
-      h.store.resolve('b.png')
-    }
-    await settle()
-    expect(late).toHaveLength(2)
+    expect(late).toEqual([])
   })
 
-  it('get nothing when no asset has failed', async () => {
-    const h = harness()
+  it('reaches every subscriber attached when it happens', async () => {
+    const h = harness({ listen: false })
+    const a: unknown[] = []
+    const b: unknown[] = []
+    h.store.subscribeErrors((e) => a.push(e))
+    h.store.subscribeErrors((e) => b.push(e))
+    h.fail('bad.png')
+    h.store.resolve('bad.png')
+    await settle()
+    expect(a).toHaveLength(1)
+    expect(b).toHaveLength(1)
+  })
+
+  it('a new subscriber gets nothing when no asset has failed', async () => {
+    const h = harness({ listen: false })
     h.store.resolve('a.png')
     await settle()
     const late: unknown[] = []
@@ -223,16 +263,20 @@ describe('late subscribers', () => {
     expect(late).toEqual([])
   })
 
-  it('an invalidated failure is not replayed', async () => {
-    const h = harness()
-    h.fail('bad.png')
-    h.store.resolve('bad.png')
+  it('invalidating lets the next subscriber hear about it again', async () => {
+    const h = harness({ listen: false })
+    h.fail('flaky.png')
+    h.store.resolve('flaky.png')
     await settle()
-    h.store.invalidate('bad.png')
+    h.store.subscribeErrors(() => {})()
 
-    const late: unknown[] = []
-    h.store.subscribeErrors((e) => late.push(e))
-    expect(late).toEqual([])
+    h.store.invalidate('flaky.png')
+    h.store.resolve('flaky.png')
+    await settle()
+
+    const seen: unknown[] = []
+    h.store.subscribeErrors((e) => seen.push(e))
+    expect(seen).toHaveLength(1)
   })
 })
 
@@ -272,6 +316,111 @@ describe('invalidate', () => {
     h.store.invalidate('a.png')
     await h.store.ensure('a.png')
     expect(h.loads).toEqual(['uri:a.png', 'uri:a.png'])
+  })
+})
+
+describe('invalidate while a load is in flight', () => {
+  /** A store whose loads settle only when the test says so. */
+  function deferred() {
+    const settlers = new Map<string, { ok: (v: string) => void; fail: (e: unknown) => void }>()
+    const loads: string[] = []
+    const errors: unknown[] = []
+    let changes = 0
+    const store = createAssetStore<string>({
+      keyFor: (s) => `uri:${String(s)}`,
+      load: (source, key) => {
+        loads.push(key)
+        return new Promise<string>((resolve, reject) => {
+          settlers.set(`${key}#${loads.length}`, { ok: resolve, fail: reject })
+        })
+      },
+      wrapError: (error, source, key) =>
+        new AssetLoadError(key, typeof source === 'string' ? source : null, error),
+    })
+    store.subscribe(() => {
+      changes++
+    })
+    store.subscribeErrors((e) => errors.push(e))
+    const nth = (key: string, n: number) => settlers.get(`uri:${key}#${n}`)!
+    return { store, loads, errors, nth, changes: () => changes }
+  }
+
+  it('a superseded success does not repopulate the cache', async () => {
+    const d = deferred()
+    d.store.resolve('slow.png')
+    d.store.invalidate('slow.png')
+
+    // the original request finally arrives, after the invalidation
+    d.nth('slow.png', 1).ok('stale-image')
+    await settle()
+
+    expect(d.store.resolve('slow.png')).toBeNull()
+    expect(d.changes()).toBe(0)
+  })
+
+  it('a superseded failure is neither latched nor reported', async () => {
+    const d = deferred()
+    d.store.resolve('slow.png')
+    d.store.invalidate('slow.png')
+
+    d.nth('slow.png', 1).fail(new Error('too late'))
+    await settle()
+
+    expect(d.errors).toEqual([])
+    // not latched: the next use starts fresh work rather than short-circuiting
+    d.store.resolve('slow.png')
+    expect(d.loads).toHaveLength(2)
+  })
+
+  it('a retry starts new work instead of joining the stale request', async () => {
+    const d = deferred()
+    d.store.resolve('slow.png')
+    d.store.invalidate('slow.png')
+    d.store.resolve('slow.png')
+    expect(d.loads).toEqual(['uri:slow.png', 'uri:slow.png'])
+
+    // the stale one lands first and is ignored; the retry decides the outcome
+    d.nth('slow.png', 1).ok('stale-image')
+    await settle()
+    expect(d.store.resolve('slow.png')).toBeNull()
+
+    d.nth('slow.png', 2).ok('fresh-image')
+    await settle()
+    expect(d.store.resolve('slow.png')).toBe('fresh-image')
+  })
+
+  it('a retry can succeed after the superseded request failed', async () => {
+    const d = deferred()
+    d.store.resolve('slow.png')
+    d.store.invalidate('slow.png')
+    d.store.resolve('slow.png')
+
+    d.nth('slow.png', 1).fail(new Error('too late'))
+    await settle()
+    d.nth('slow.png', 2).ok('fresh-image')
+    await settle()
+
+    expect(d.store.resolve('slow.png')).toBe('fresh-image')
+    expect(d.errors).toEqual([])
+  })
+
+  it('ensure() callers of a superseded request still see their rejection', async () => {
+    const d = deferred()
+    const inFlight = d.store.ensure('slow.png')
+    d.store.invalidate('slow.png')
+    d.nth('slow.png', 1).fail(new Error('too late'))
+    await expect(inFlight).rejects.toBeInstanceOf(AssetLoadError)
+    // …but the store did not record it
+    expect(d.errors).toEqual([])
+  })
+
+  it('a load that settles normally still clears its pending slot', async () => {
+    const d = deferred()
+    d.store.resolve('a.png')
+    d.nth('a.png', 1).ok('image')
+    await settle()
+    expect(d.store.resolve('a.png')).toBe('image')
+    expect(d.loads).toHaveLength(1)
   })
 })
 

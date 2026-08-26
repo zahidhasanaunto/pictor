@@ -18,15 +18,19 @@ export interface AssetCache {
   /** Notified whenever any pending asset finishes loading. */
   subscribe(listener: () => void): () => void
   /**
-   * Notified once per asset that fails to load, with an {@link AssetLoadError}.
+   * Notified when an asset fails to load, with an {@link AssetLoadError}.
    *
-   * A failed source is remembered, so a broken URI is reported once instead of
-   * being retried on every render. `<EditorCanvas onError>` forwards these.
+   * A failed source is remembered, so a broken URI is neither retried nor
+   * re-reported on every render. Each failure is announced once per cache
+   * lifetime — a failure that happened before anyone subscribed reaches the
+   * first subscriber, and remounting does not replay it.
+   * `<EditorCanvas onError>` forwards these.
    */
   subscribeErrors(listener: (error: unknown) => void): () => void
   /**
    * Forget a cached image or a recorded failure so the next use loads again.
-   * A retry that fails is reported as a fresh error.
+   * A load still in flight is superseded rather than allowed to write back,
+   * and a retry that fails is reported as a fresh error.
    */
   invalidate(source: unknown): void
   /** Stable string identity for a source (also used as thumbnail cache key). */

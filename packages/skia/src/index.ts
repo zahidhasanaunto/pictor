@@ -7,14 +7,11 @@ export {
   type RenderOptions,
 } from './renderDocument'
 export { createAssetCache, sourceToUri, type AssetCache } from './assets'
-export {
-  AssetLoadError,
-  describeUri,
-  forwardAssetErrors,
-  type AssetErrorSource,
-} from './assetError'
-export { createAssetStore, type AssetStore, type AssetStoreOptions } from './assetStore'
-export { findUnresolvedLayers, type PreloadEntry } from './preload'
+// Only the error type is public: consumers need it to identify an asset
+// failure in `onError`. The store, the onError forwarder and the export
+// preloader are internal plumbing and test seams — keeping them unexported
+// leaves them free to change without a breaking release.
+export { AssetLoadError } from './assetError'
 export { buildColorPipelineFilter, pipelinePaint, type LutInput, type PipelineOptions } from './pipeline'
 export {
   IDENTITY_MATRIX,

@@ -260,7 +260,8 @@ permission request is needed.
 
 If an asset still fails, you will hear about it rather than seeing a blank
 canvas — `<EditorCanvas onError>` reports an `AssetLoadError` naming the failing
-URI, once per asset:
+URI. A broken source is remembered rather than retried on every render, and is
+announced once per editor session, so a remount does not repeat it:
 
 ```tsx
 <EditorCanvas onError={(error) => console.warn('asset failed', error)} />
