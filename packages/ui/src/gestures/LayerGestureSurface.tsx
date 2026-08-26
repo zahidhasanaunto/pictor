@@ -2,6 +2,7 @@ import {
   deleteTargetFromProfile,
   hitTestDocument,
   isDirectManipulationLayer,
+  isSameTransform,
   layerNaturalSize,
   layerGestureConfigFromProfile,
   NO_SNAP,
@@ -29,18 +30,6 @@ import { type GestureSnapEvent } from './controller'
 export interface LayerGestureSurfaceProps {
   /** Fired once per snap engagement — hook up haptics here if you want them. */
   onSnap?: (event: GestureSnapEvent) => void
-}
-
-/** A transform is "unchanged" if every component matches within this epsilon. */
-const EPSILON = 1e-6
-
-function sameTransform(a: Transform, b: Transform): boolean {
-  return (
-    Math.abs(a.x - b.x) < EPSILON &&
-    Math.abs(a.y - b.y) < EPSILON &&
-    Math.abs(a.scale - b.scale) < EPSILON &&
-    Math.abs(a.rotation - b.rotation) < EPSILON
-  )
 }
 
 /**
@@ -238,7 +227,7 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
         return
       }
       // a tap, or a drag that ended where it started, must not create an undo entry
-      if (from && sameTransform(from, t)) return
+      if (from && isSameTransform(from, t)) return
       d({ type: 'layer/transform', id, patch: t })
     },
     [setLayerDragActive, setOverDeleteTarget, setSnap, setPreview],

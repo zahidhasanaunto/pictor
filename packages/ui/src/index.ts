@@ -19,6 +19,13 @@ export { EditorGestures, type EditorGesturesProps } from './gestures/EditorGestu
 export { LayerGestureSurface, type LayerGestureSurfaceProps } from './gestures/LayerGestureSurface'
 export { InteractionGuides, type InteractionGuidesProps } from './gestures/InteractionGuides'
 export {
+  StoryMediaGestureSurface,
+  useBaseMediaLayer,
+  type StoryMediaGestureSurfaceProps,
+} from './gestures/StoryMediaGestureSurface'
+export { resolveGestureSurface, type GestureSurfaceKind } from './gestures/routing'
+export { MediaPanel } from './panels/MediaPanel'
+export {
   composeLayerGestureUI,
   type WorkletBase,
   type WorkletInput,

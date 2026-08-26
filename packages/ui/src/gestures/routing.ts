@@ -1,0 +1,32 @@
+/**
+ * Which gesture surface owns the canvas.
+ *
+ * Precedence is decided by the active tool and nothing else, so it is a pure
+ * function that can be tested without mounting anything — and so the rule is
+ * stated in one place rather than implied by JSX nesting.
+ */
+export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'overlay'
+
+/**
+ * Resolve the surface for the active tool.
+ *
+ * - `media` — the base photo tool owns the surface, so the photo moves and
+ *   overlays are inert.
+ * - `draw` — drawing owns the surface, so strokes are never interpreted as
+ *   layer drags.
+ * - `crop` — the Post crop surface.
+ * - anything else (including no active tool) — overlay hit-testing, which
+ *   excludes the base photo, so dragging text or a sticker cannot move it.
+ */
+export function resolveGestureSurface(activeTool: string | null | undefined): GestureSurfaceKind {
+  switch (activeTool) {
+    case 'media':
+      return 'media'
+    case 'draw':
+      return 'draw'
+    case 'crop':
+      return 'crop'
+    default:
+      return 'overlay'
+  }
+}

@@ -7,6 +7,7 @@ import { CropPanel } from './panels/CropPanel'
 import { DrawPanel } from './panels/DrawPanel'
 import { FilterStrip } from './panels/FilterStrip'
 import { LayoutPanel } from './panels/LayoutPanel'
+import { MediaPanel } from './panels/MediaPanel'
 import { LayersPanel } from './panels/LayersPanel'
 import { StickerPanel } from './panels/StickerPanel'
 import { TextPanel } from './panels/TextPanel'
@@ -23,6 +24,7 @@ export function resolvePanel(
 }
 
 export const BUILTIN_PANELS: Record<string, ComponentType> = {
+  media: MediaPanel,
   filter: FilterStrip,
   adjust: AdjustPanel,
   crop: CropPanel,

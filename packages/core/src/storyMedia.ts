@@ -119,6 +119,22 @@ export function mediaBackgroundFromProfile(
 }
 
 /**
+ * Are two transforms the same to within a pixel-invisible epsilon?
+ *
+ * Gesture surfaces use this to skip the document write when a gesture settles
+ * exactly where it started — a tap, or a drag that returns home — so a
+ * no-op interaction leaves no undo entry behind.
+ */
+export function isSameTransform(a: Transform, b: Transform, epsilon = 1e-6): boolean {
+  return (
+    Math.abs(a.x - b.x) < epsilon &&
+    Math.abs(a.y - b.y) < epsilon &&
+    Math.abs(a.scale - b.scale) < epsilon &&
+    Math.abs(a.rotation - b.rotation) < epsilon
+  )
+}
+
+/**
  * Is this the document's base media — the bottom-most layer, and an image?
  *
  * Shared by the renderer (which fills a background only behind base media) and

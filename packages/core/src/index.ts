@@ -84,6 +84,7 @@ export {
   IDLE_MEDIA_INPUT,
   initialMediaTransform,
   isBaseImageLayer,
+  isSameTransform,
   mediaBackgroundFromProfile,
   mediaConfigFromProfile,
   mediaFitScale,

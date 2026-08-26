@@ -16,6 +16,8 @@ import { CropGestureSurface } from './gestures/CropGestureSurface'
 import { CropGrid } from './gestures/CropGrid'
 import { InteractionProvider, useInteractionState } from './gestures/interactionState'
 import { LayerGestureSurface } from './gestures/LayerGestureSurface'
+import { StoryMediaGestureSurface } from './gestures/StoryMediaGestureSurface'
+import { resolveGestureSurface } from './gestures/routing'
 import { InteractionGuides } from './gestures/InteractionGuides'
 import { UiStateProvider, useUiState } from './uiState'
 import { type StickerAsset } from './panels/StickerPanel'
@@ -45,6 +47,7 @@ export interface CanvasStageProps {
 export function CanvasStage({ children, onError }: CanvasStageProps) {
   const { activeTool, profile } = useEditor()
   const { previews } = useInteractionState()
+  const surface = resolveGestureSurface(activeTool)
   return (
     <EditorCanvas
       style={{ flex: 1 }}
@@ -52,14 +55,16 @@ export function CanvasStage({ children, onError }: CanvasStageProps) {
       previewTransforms={previews}
       showSelectionChrome={profile.interaction?.layers?.selectionChrome !== false}
     >
-      {/* while drawing, strokes capture the surface; otherwise transform gestures */}
-      {activeTool === 'draw' ? (
+      {/* exactly one surface owns the canvas; precedence is resolveGestureSurface */}
+      {surface === 'draw' ? (
         <DrawingSurface />
-      ) : activeTool === 'crop' ? (
+      ) : surface === 'crop' ? (
         <>
           <CropGestureSurface />
           <CropGrid />
         </>
+      ) : surface === 'media' ? (
+        <StoryMediaGestureSurface />
       ) : (
         <>
           <LayerGestureSurface />
