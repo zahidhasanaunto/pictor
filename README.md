@@ -10,7 +10,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 
 ## Implementation status
 
-All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 224 tests
+All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 226 tests
 across the workspace and `build · test · typecheck · lint` green in CI.
 
 **Done and unit-tested**
@@ -135,6 +135,25 @@ export function EditScreen({ photoUri, onDone }) {
       profile={POST_PROFILE}
       plugins={[lutsClassic]}
       source={{ uri: photoUri }}
+      onExport={async (bytes) => onDone(bytes)}
+    />
+  )
+}
+```
+
+The Story profile includes text, drawing, stickers, layouts, direct-manipulation gestures,
+and the protected overlay Layers panel. Applications only provide their content catalogs
+and decide where exported bytes go:
+
+```tsx
+import { Editor, STORY_PROFILE } from '@pictor/ui'
+
+export function StoryScreen({ photoUri, stickers, onDone }) {
+  return (
+    <Editor
+      profile={STORY_PROFILE}
+      source={{ uri: photoUri }}
+      stickers={stickers}
       onExport={async (bytes) => onDone(bytes)}
     />
   )

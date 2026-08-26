@@ -1,4 +1,9 @@
-import { useEditor } from '@pictor/core'
+import {
+  isDirectManipulationLayer,
+  useEditor,
+  type EditorDocument,
+  type ProfileLayerInteraction,
+} from '@pictor/core'
 import React from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
@@ -8,14 +13,14 @@ import { useTheme } from '../theme'
  * (Drag-to-delete on canvas maps to the same layer/remove command.)
  */
 export function LayersPanel() {
-  const { document, selection, select, dispatch } = useEditor()
+  const { document, selection, select, dispatch, profile } = useEditor()
   const theme = useTheme()
-  const layers = [...document.layers].reverse()
+  const layers = layersForPanel(document, profile.interaction?.layers)
+  const minimumIndex = minimumLayerIndexForPanel(document, profile.interaction?.layers)
 
   return (
     <ScrollView style={{ maxHeight: 220, backgroundColor: theme.colors.background }}>
-      {layers.map((layer, revIndex) => {
-        const index = document.layers.length - 1 - revIndex
+      {layers.map(({ layer, index }) => {
         const selected = selection.includes(layer.id)
         return (
           <View
@@ -41,7 +46,7 @@ export function LayersPanel() {
               <Text style={{ color: theme.colors.textMuted }}>▲</Text>
             </Pressable>
             <Pressable
-              disabled={index === 0}
+              disabled={index === minimumIndex}
               onPress={() => dispatch({ type: 'layer/reorder', id: layer.id, to: index - 1 })}
               style={{ padding: theme.spacing.xs }}
             >
@@ -58,4 +63,23 @@ export function LayersPanel() {
       })}
     </ScrollView>
   )
+}
+
+/** Lowest z-index to which the panel may move an overlay. */
+export function minimumLayerIndexForPanel(
+  document: EditorDocument,
+  interaction?: ProfileLayerInteraction,
+): number {
+  return interaction?.excludeBaseImage && document.layers[0]?.type === 'image' ? 1 : 0
+}
+
+/** Overlay layers shown by the built-in manager, top-most first. */
+export function layersForPanel(
+  document: EditorDocument,
+  interaction?: ProfileLayerInteraction,
+): Array<{ layer: EditorDocument['layers'][number]; index: number }> {
+  return document.layers
+    .map((layer, index) => ({ layer, index }))
+    .filter(({ layer, index }) => isDirectManipulationLayer(layer, index, interaction))
+    .reverse()
 }

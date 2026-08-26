@@ -404,7 +404,7 @@ export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
   aspects: [9 / 16],
-  tools: ['sticker', 'text', 'draw', 'filter', 'adjust', 'layout'],
+  tools: ['sticker', 'text', 'draw', 'filter', 'adjust', 'layout', 'layers'],
   export: { format: 'jpeg', quality: 0.9 },
   interaction: {
     layers: {

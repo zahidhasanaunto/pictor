@@ -8,6 +8,7 @@ import {
 import { describe, expect, it } from 'vitest'
 import { createDrawController } from '../src/gestures/drawController'
 import { cellToTransformPatch, layoutCells } from '../src/panels/layoutMath'
+import { layersForPanel, minimumLayerIndexForPanel } from '../src/panels/LayersPanel'
 
 const METRICS = { width: 540, height: 960 }
 
@@ -22,6 +23,17 @@ function imageLayer(id: string): Layer {
   }
 }
 
+function overlay(id: string, type: 'sticker' | 'draw'): Layer {
+  return {
+    id,
+    type,
+    transform: { x: 0.5, y: 0.5, scale: 1, rotation: 0 },
+    opacity: 1,
+    blendMode: 'normal',
+    data: type === 'draw' ? { strokes: [] } : { source: 's', intrinsic: { width: 100, height: 100 } },
+  }
+}
+
 function setup(layers: Layer[] = []) {
   const store = createEditorStore({
     profile: STORY_PROFILE,
@@ -31,6 +43,28 @@ function setup(layers: Layer[] = []) {
   const controller = createDrawController(store, () => METRICS, () => brush)
   return { store, controller }
 }
+
+describe('built-in Story layers panel', () => {
+  it('shows eligible overlays top-most first and excludes base media and drawing', () => {
+    const document = createDocument({
+      size: STORY_PROFILE.canvas,
+      layers: [imageLayer('base'), overlay('sticker', 'sticker'), overlay('draw', 'draw'), imageLayer('photo-overlay')],
+    })
+    expect(
+      layersForPanel(document, STORY_PROFILE.interaction?.layers).map(({ layer }) => layer.id),
+    ).toEqual(['photo-overlay', 'sticker'])
+    expect(minimumLayerIndexForPanel(document, STORY_PROFILE.interaction?.layers)).toBe(1)
+  })
+
+  it('keeps all layers available for profiles without eligibility restrictions', () => {
+    const document = createDocument({
+      size: STORY_PROFILE.canvas,
+      layers: [imageLayer('base'), overlay('sticker', 'sticker')],
+    })
+    expect(layersForPanel(document).map(({ layer }) => layer.id)).toEqual(['sticker', 'base'])
+    expect(minimumLayerIndexForPanel(document)).toBe(0)
+  })
+})
 
 describe('draw controller', () => {
   it('creates a draw layer on first stroke and records ONE undo step', () => {

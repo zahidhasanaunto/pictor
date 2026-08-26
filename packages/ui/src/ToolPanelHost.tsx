@@ -7,6 +7,7 @@ import { CropPanel } from './panels/CropPanel'
 import { DrawPanel } from './panels/DrawPanel'
 import { FilterStrip } from './panels/FilterStrip'
 import { LayoutPanel } from './panels/LayoutPanel'
+import { LayersPanel } from './panels/LayersPanel'
 import { StickerPanel } from './panels/StickerPanel'
 import { TextPanel } from './panels/TextPanel'
 
@@ -29,6 +30,7 @@ export const BUILTIN_PANELS: Record<string, ComponentType> = {
   draw: DrawPanel,
   sticker: StickerPanel,
   layout: LayoutPanel,
+  layers: LayersPanel,
 }
 
 /** Renders the active tool's panel — plugin-provided Panel wins over built-ins. */

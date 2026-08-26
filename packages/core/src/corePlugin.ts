@@ -100,5 +100,6 @@ export const corePlugin: EditorPlugin = {
     { id: 'draw', label: 'Draw' },
     { id: 'sticker', label: 'Sticker' },
     { id: 'layout', label: 'Layout', surfaces: ['story'] },
+    { id: 'layers', label: 'Layers', surfaces: ['story'] },
   ],
 }

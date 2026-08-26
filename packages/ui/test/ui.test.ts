@@ -35,6 +35,7 @@ describe('panel routing', () => {
     expect(resolvePanel('filter', undefined)).toBe(BUILTIN_PANELS.filter)
     expect(resolvePanel('adjust', undefined)).toBe(BUILTIN_PANELS.adjust)
     expect(resolvePanel('crop', undefined)).toBe(BUILTIN_PANELS.crop)
+    expect(resolvePanel('layers', undefined)).toBe(BUILTIN_PANELS.layers)
   })
 
   it('a plugin Panel wins over the built-in', () => {

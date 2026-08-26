@@ -25,7 +25,9 @@ describe('registry', () => {
       'filter',
       'adjust',
       'layout',
+      'layers',
     ])
+    expect(createRegistry(POST_PROFILE).tools.some((tool) => tool.id === 'layers')).toBe(false)
   })
 
   it('duplicate layer type throws', () => {

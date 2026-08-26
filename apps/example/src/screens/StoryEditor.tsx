@@ -1,6 +1,6 @@
-import { STORY_PROFILE, type EditorPlugin } from '@pictor/core'
+import { STORY_PROFILE } from '@pictor/core'
 import { lutsClassic } from '@pictor/luts-classic'
-import { Editor, LayersPanel, type StickerAsset } from '@pictor/ui'
+import { Editor, type StickerAsset } from '@pictor/ui'
 import React, { useState } from 'react'
 import { Alert, Button, Image, StyleSheet, View } from 'react-native'
 import { DEMO_STICKERS } from '../demoStickers'
@@ -23,17 +23,6 @@ function toBase64(bytes: Uint8Array): string {
 // Hosts ship their own sticker catalog; these are original Pictor demo
 // badges, inlined so the example needs no network.
 const STICKERS: StickerAsset[] = DEMO_STICKERS
-
-// a plugin-registered tool: proves custom tools slot into the rail
-const layersTool: EditorPlugin = {
-  id: 'example.layers',
-  tools: [{ id: 'example.layers', label: 'Layers', Panel: LayersPanel }],
-}
-
-const STORY_WITH_LAYERS = {
-  ...STORY_PROFILE,
-  tools: [...STORY_PROFILE.tools, 'example.layers'],
-}
 
 /**
  * Story canvas: text, drawing brushes, stickers, layouts, z-order.
@@ -74,8 +63,8 @@ export function StoryEditor() {
 
   return (
     <Editor
-      profile={STORY_WITH_LAYERS}
-      plugins={[lutsClassic, layersTool]}
+      profile={STORY_PROFILE}
+      plugins={[lutsClassic]}
       source={{ uri: photo.uri }}
       intrinsic={{ width: photo.width, height: photo.height }}
       stickers={STICKERS}
