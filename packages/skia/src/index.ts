@@ -7,6 +7,14 @@ export {
   type RenderOptions,
 } from './renderDocument'
 export { createAssetCache, sourceToUri, type AssetCache } from './assets'
+export {
+  AssetLoadError,
+  describeUri,
+  forwardAssetErrors,
+  type AssetErrorSource,
+} from './assetError'
+export { createAssetStore, type AssetStore, type AssetStoreOptions } from './assetStore'
+export { findUnresolvedLayers, type PreloadEntry } from './preload'
 export { buildColorPipelineFilter, pipelinePaint, type LutInput, type PipelineOptions } from './pipeline'
 export {
   IDENTITY_MATRIX,

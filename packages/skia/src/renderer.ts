@@ -13,6 +13,7 @@ import { type ReactNode } from 'react'
 import { createAssetCache, type AssetCache } from './assets'
 import { createFontStore, type FontStore } from './fonts'
 import { resolveExportSize } from './math/exportSize'
+import { findUnresolvedLayers } from './preload'
 import { renderDocumentNode, type RenderOptions } from './renderDocument'
 
 export interface SkiaRenderer extends Renderer<ReactNode> {
@@ -64,19 +65,14 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
 
   /** Preload every asset a document needs; rejects listing offending layers. */
   async function preloadAssets(doc: EditorDocument): Promise<void> {
-    const failures: string[] = []
-    await Promise.all(
-      doc.layers.map(async (layer) => {
-        for (const source of layerAssetSources(layer, registry)) {
-          try {
-            await assets.ensure(source)
-          } catch {
-            failures.push(layer.id)
-          }
-        }
-      }),
+    const failures = await findUnresolvedLayers(
+      doc.layers.map((layer) => ({
+        id: layer.id,
+        sources: layerAssetSources(layer, registry),
+      })),
+      (source) => assets.ensure(source),
     )
-    if (failures.length > 0) throw new UnresolvedAssetsError([...new Set(failures)])
+    if (failures.length > 0) throw new UnresolvedAssetsError(failures)
   }
 
   async function exportDocument(doc: EditorDocument, spec: ExportSpec): Promise<Uint8Array> {

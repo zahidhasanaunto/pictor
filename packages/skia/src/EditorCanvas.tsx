@@ -2,13 +2,18 @@ import { useEditor, useEditorStore } from '@pictor/core'
 import { Canvas } from '@shopify/react-native-skia'
 import React, { useEffect, useMemo, useState } from 'react'
 import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
+import { forwardAssetErrors } from './assetError'
 import { createRenderer, type SkiaRenderer } from './renderer'
 import { rendererForStore } from './rendererStore'
 import { type PreviewLayerTransform } from './renderDocument'
 
 export interface EditorCanvasProps {
   style?: StyleProp<ViewStyle>
-  /** Called when an asset fails to load (layer renders a placeholder). */
+  /**
+   * Called when a layer's image source fails to load, with an
+   * `AssetLoadError` carrying the failing URI. The layer renders a
+   * placeholder; each failed asset is reported once, not once per render.
+   */
   onError?: (error: unknown) => void
   /** Overlay content in canvas coordinates (gesture layers etc.). */
   children?: React.ReactNode
@@ -50,7 +55,7 @@ export function useRenderer(): SkiaRenderer {
  */
 export function EditorCanvas({
   style,
-  onError: _onError,
+  onError,
   children,
   previewTransforms,
   showSelectionChrome = true,
@@ -64,6 +69,15 @@ export function EditorCanvas({
 
   useEffect(() => renderer.assets.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
   useEffect(() => renderer.fonts.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
+
+  // Read the handler through a ref so swapping `onError` never tears down the
+  // subscription — or, through the renderer dep, the renderer behind it.
+  const onErrorRef = React.useRef(onError)
+  onErrorRef.current = onError
+  useEffect(
+    () => forwardAssetErrors(renderer.assets, () => onErrorRef.current),
+    [renderer],
+  )
 
   useEffect(() => {
     store.setExporter((doc, spec) => renderer.exportDocument(doc, spec))

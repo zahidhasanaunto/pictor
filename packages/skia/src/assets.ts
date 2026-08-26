@@ -1,5 +1,7 @@
 import { Image as RNImage } from 'react-native'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
+import { AssetLoadError } from './assetError'
+import { createAssetStore } from './assetStore'
 import { isDataUri, parseDataUri } from './math/dataUri'
 
 /**
@@ -9,12 +11,24 @@ import { isDataUri, parseDataUri } from './math/dataUri'
  * budget: ARCHITECTURE.md).
  */
 export interface AssetCache {
-  /** Synchronous lookup — null while loading (or on failure). */
+  /** Synchronous lookup — null while loading, or after a failed load. */
   resolve(source: unknown): SkImage | null
-  /** Kick off (or join) loading; resolves with the decoded image. */
+  /** Kick off (or join) loading; rejects if the source cannot be decoded. */
   ensure(source: unknown): Promise<SkImage>
   /** Notified whenever any pending asset finishes loading. */
   subscribe(listener: () => void): () => void
+  /**
+   * Notified once per asset that fails to load, with an {@link AssetLoadError}.
+   *
+   * A failed source is remembered, so a broken URI is reported once instead of
+   * being retried on every render. `<EditorCanvas onError>` forwards these.
+   */
+  subscribeErrors(listener: (error: unknown) => void): () => void
+  /**
+   * Forget a cached image or a recorded failure so the next use loads again.
+   * A retry that fails is reported as a fresh error.
+   */
+  invalidate(source: unknown): void
   /** Stable string identity for a source (also used as thumbnail cache key). */
   keyFor(source: unknown): string
 }
@@ -42,9 +56,6 @@ export function sourceToUri(source: unknown): string | null {
 }
 
 export function createAssetCache(): AssetCache {
-  const images = new Map<string, SkImage>()
-  const pending = new Map<string, Promise<SkImage>>()
-  const listeners = new Set<() => void>()
   const objectKeys = new WeakMap<object, string>()
   let nextObjectKey = 0
 
@@ -64,12 +75,7 @@ export function createAssetCache(): AssetCache {
     return `value:${String(source)}`
   }
 
-  function emit() {
-    for (const l of [...listeners]) l()
-  }
-
   async function load(source: unknown): Promise<SkImage> {
-    if (isSkImage(source)) return source
     const uri = sourceToUri(source)
     if (!uri) throw new Error(`unresolvable asset source: ${String(source)}`)
     // Skia.Data.fromURI fetches, so it cannot read an inlined asset; decode
@@ -84,55 +90,11 @@ export function createAssetCache(): AssetCache {
     return image
   }
 
-  return {
+  return createAssetStore<SkImage>({
     keyFor,
-    resolve(source) {
-      if (isSkImage(source)) return source
-      const key = keyFor(source)
-      const hit = images.get(key)
-      if (hit) return hit
-      if (!pending.has(key)) {
-        const promise = load(source)
-          .then((image) => {
-            images.set(key, image)
-            pending.delete(key)
-            emit()
-            return image
-          })
-          .catch((err) => {
-            pending.delete(key)
-            throw err
-          })
-        pending.set(key, promise)
-        // avoid unhandled rejection warnings for fire-and-forget resolves
-        promise.catch(() => {})
-      }
-      return null
-    },
-    ensure(source) {
-      if (isSkImage(source)) return Promise.resolve(source)
-      const key = keyFor(source)
-      const hit = images.get(key)
-      if (hit) return Promise.resolve(hit)
-      const inFlight = pending.get(key)
-      if (inFlight) return inFlight
-      const promise = load(source)
-        .then((image) => {
-          images.set(key, image)
-          pending.delete(key)
-          emit()
-          return image
-        })
-        .catch((err) => {
-          pending.delete(key)
-          throw err
-        })
-      pending.set(key, promise)
-      return promise
-    },
-    subscribe(listener) {
-      listeners.add(listener)
-      return () => listeners.delete(listener)
-    },
-  }
+    load,
+    // an SkImage passed straight through is already decoded
+    passthrough: (source) => (isSkImage(source) ? source : null),
+    wrapError: (error, source, key) => new AssetLoadError(key, sourceToUri(source), error),
+  })
 }
