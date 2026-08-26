@@ -25,19 +25,29 @@ function toBase64(bytes: Uint8Array): string {
 const STICKERS: StickerAsset[] = DEMO_STICKERS
 
 /**
- * Story canvas: text, drawing brushes, stickers, layouts, z-order.
+ * Story canvas: base photo, text, drawing brushes, stickers, layouts, z-order.
  *
- * This screen is the worked example for the Story interaction layer. Nothing
- * about the interaction lives here — `<Editor profile={STORY_PROFILE}>` brings
- * the whole thing:
+ * This screen is the worked example. Note what is *not* here: no gesture maths,
+ * no geometry, no rendering and no history handling. All of it arrives with
+ * `<Editor profile={STORY_PROFILE}>`, which composes:
  *
- * - grab any layer directly and pan / focal-pinch / rotate it
- * - centre guides and right-angle snapping, configured through
- *   `STORY_PROFILE.interaction.layers`
- * - a drag-to-delete target that only deletes on release over it
- * - one undo entry per completed gesture (TopBar undo/redo)
+ * - **Media** — the base photo tool. It starts fitted to the canvas width, and
+ *   drag / focal-pinch / twist / double-tap reposition it inside rotation-aware
+ *   bounds. Where the photo does not cover the canvas, the renderer fills the
+ *   rest with a blurred copy of the same photo, so the export matches. Cancel
+ *   restores the photo exactly; Done records the whole session as one undo step.
+ *   Configured by `STORY_PROFILE.interaction.media`.
+ * - **Overlays** — grab any text or sticker directly and pan / focal-pinch /
+ *   rotate it, with centre guides, right-angle snapping and a drag-to-delete
+ *   target. Configured by `STORY_PROFILE.interaction.layers`.
+ * - Text, Draw, Sticker, Filter, Adjust, Layout and Layers tools, undo/redo in
+ *   the TopBar, and JPEG export.
  *
- * Consumers replace any part of it through `slots`, or build their own UI on
+ * Only two things are genuinely the host's job, and both live in this app:
+ * acquiring the photo (`../samplePhoto`, which also normalizes it for the
+ * decoder) and deciding what to do with the exported bytes.
+ *
+ * Consumers replace any part of the UI through `slots`, or build their own on
  * the same public hooks — see the Headless screen.
  */
 export function StoryEditor() {

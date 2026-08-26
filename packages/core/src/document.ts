@@ -5,9 +5,11 @@ import {
   type ImageLayerData,
   type Layer,
   type Size,
+  type Transform,
   IDENTITY,
 } from './types'
 import { cropFitScale } from './crop'
+import { initialMediaTransform, mediaConfigFromProfile } from './storyMedia'
 
 /** Bumps come with a migration + test, always (IMPLEMENTATION.md). */
 export const SCHEMA_VERSION = 1
@@ -38,15 +40,22 @@ export function createDocumentFromSource(
     intrinsic: intrinsic ?? { width: 0, height: 0 },
     color: { adjustments: {} },
   }
+  // A profile with a media block places its base photo by the media fit —
+  // Story wants fit-to-width. Profiles without one keep the crop-tool fit, so
+  // Post documents are created exactly as before.
+  const media = profile.interaction?.media
+  const transform: Transform = intrinsic
+    ? media
+      ? initialMediaTransform(intrinsic, profile.canvas, mediaConfigFromProfile(media))
+      : {
+          ...IDENTITY,
+          scale: cropFitScale(intrinsic, profile.canvas, profile.interaction?.crop?.fit ?? 'cover'),
+        }
+    : { ...IDENTITY }
   const layer: Layer = {
     id: createId(),
     type: 'image',
-    transform: {
-      ...IDENTITY,
-      scale: intrinsic
-        ? cropFitScale(intrinsic, profile.canvas, profile.interaction?.crop?.fit ?? 'cover')
-        : 1,
-    },
+    transform,
     opacity: 1,
     blendMode: 'normal',
     data,

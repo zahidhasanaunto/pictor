@@ -13,7 +13,9 @@ import {
   type MediaGestureInput,
   type ResolvedMediaConfig,
 } from '../src/storyMedia'
-import { IDENTITY, STORY_PROFILE, type Size, type Transform } from '../src/types'
+import { IDENTITY, POST_PROFILE, STORY_PROFILE, type Size, type Transform } from '../src/types'
+import { createDocumentFromSource } from '../src/document'
+import { cropFitScale } from '../src/crop'
 
 const CANVAS: Size = { width: 1080, height: 1920 }
 const ASPECT = CANVAS.height / CANVAS.width
@@ -410,6 +412,39 @@ describe('double tap', () => {
     expect(out.x).toBeLessThanOrEqual(bounds.maxX + 1e-9)
     expect(out.y).toBeGreaterThanOrEqual(bounds.minY - 1e-9)
     expect(out.y).toBeLessThanOrEqual(bounds.maxY + 1e-9)
+  })
+})
+
+describe('document creation places media by the profile fit', () => {
+  it('a Story document starts fitted to width', () => {
+    const doc = createDocumentFromSource(STORY_PROFILE, { uri: 'x' }, LANDSCAPE)
+    const layer = doc.layers[0]!
+    expect(layer.transform.scale).toBeCloseTo(
+      mediaFitScale(LANDSCAPE, STORY_PROFILE.canvas, 'width'),
+      10,
+    )
+    expect(layer.transform.x).toBeCloseTo(0.5, 10)
+    expect(layer.transform.y).toBeCloseTo(0.5, 10)
+  })
+
+  it('landscape Story media deliberately leaves canvas uncovered', () => {
+    const doc = createDocumentFromSource(STORY_PROFILE, { uri: 'x' }, LANDSCAPE)
+    const scale = doc.layers[0]!.transform.scale
+    const height = scale * STORY_PROFILE.canvas.width * (LANDSCAPE.height / LANDSCAPE.width)
+    expect(height).toBeLessThan(STORY_PROFILE.canvas.height)
+  })
+
+  it('a Post document is unchanged: still placed by the crop fit', () => {
+    const doc = createDocumentFromSource(POST_PROFILE, { uri: 'x' }, LANDSCAPE)
+    expect(doc.layers[0]!.transform.scale).toBeCloseTo(
+      cropFitScale(LANDSCAPE, POST_PROFILE.canvas, POST_PROFILE.interaction?.crop?.fit ?? 'cover'),
+      10,
+    )
+  })
+
+  it('an unknown intrinsic still yields a usable identity transform', () => {
+    const doc = createDocumentFromSource(STORY_PROFILE, { uri: 'x' })
+    expect(doc.layers[0]!.transform.scale).toBe(1)
   })
 })
 
