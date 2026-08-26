@@ -23,7 +23,7 @@ exists, how it is built, and what was actually verified.
 | 2 | Android & photo hardening | ✅ Complete |
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
-| 5 | Story base-media interaction | ✅ Complete |
+| 5 | Story base-media interaction | 🔍 Implementation complete, verification pending |
 | 6 | Full-screen Story text composer | 🚧 Next |
 | 7 | Core editing-tool completeness | Planned |
 | 8 | Public customization & library-boundary audit | Planned |
@@ -121,7 +121,7 @@ source producing a reported `AssetLoadError`.
 the underlying `Skia.Data.fromURI` appears not to reject for a nonexistent file. Tracked as
 a non-blocking follow-up.
 
-### 5. Story base-media interaction — complete
+### 5. Story base-media interaction — implementation complete, verification pending
 
 **Capabilities.** The bottom Story photo is independently editable: it is placed
 fitted to the canvas width, and one-finger reposition, focal pinch, rotation and
@@ -154,7 +154,14 @@ already excludes the base photo. The session needed no new machinery: the media
 tool is an ordinary tool with a panel, so `ToolPanelHost`'s batch makes a whole
 session one undo entry and Cancel rolls it back.
 
-**Verified.** Pixel 7, ARM64 release APK, against generated fixtures rather than
+**Status.** Review raised three correctness findings after the first device
+pass — composed gestures ended when any one recognizer finalized, the settle and
+double-tap animations committed before they finished, and geometry trusted a
+declared intrinsic the renderer does not use. All three are fixed and covered by
+orchestration tests, but the device pass below predates the fixes, so it has to
+be repeated before this milestone is called complete.
+
+**Verified (pre-fix pass).** Pixel 7, ARM64 release APK, against generated fixtures rather than
 personal photos. Fit-to-width measured from colour landmarks: the image spans
 the canvas width exactly and aspect is preserved to 0.1% for landscape, square
 and a 5000×3000 source. Focal pinch holds the touched point to sub-pixel
