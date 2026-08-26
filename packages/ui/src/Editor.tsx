@@ -16,6 +16,7 @@ import { CropGestureSurface } from './gestures/CropGestureSurface'
 import { CropGrid } from './gestures/CropGrid'
 import { InteractionProvider, useInteractionState } from './gestures/interactionState'
 import { LayerGestureSurface } from './gestures/LayerGestureSurface'
+import { InteractionGuides } from './gestures/InteractionGuides'
 import { UiStateProvider, useUiState } from './uiState'
 import { type StickerAsset } from './panels/StickerPanel'
 import { ThemeContext, mergeTheme, useTheme, type PartialTheme } from './theme'
@@ -53,7 +54,10 @@ export function CanvasStage({ children }: CanvasStageProps) {
           <CropGrid />
         </>
       ) : (
-        <LayerGestureSurface />
+        <>
+          <LayerGestureSurface />
+          <InteractionGuides />
+        </>
       )}
       {children}
     </EditorCanvas>
@@ -99,6 +103,7 @@ function EditorBody({
   slots: EditorSlots
 }) {
   const { export: exportDoc, activeTool } = useEditor()
+  const { layerDragActive } = useInteractionState()
   const [, setStickers] = useUiState<StickerAsset[]>('stickers', [])
   React.useEffect(() => {
     if (stickers) setStickers(stickers)
@@ -121,16 +126,19 @@ function EditorBody({
     : undefined
 
   const { TopBar: Top, CanvasStage: Stage, ToolRail: Rail, ToolPanelHost: PanelHost } = slots
+  // While a layer is being dragged the editing chrome gets out of the way, so
+  // the canvas and the delete target are all that is on screen.
+  const chrome = !layerDragActive
   return (
     // GestureDetector requires a GestureHandlerRootView ancestor; providing it
     // here means consumers never have to know (nesting under an app-level one
     // is harmless).
     <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        {Top ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
+        {Top && chrome ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
         {Stage ? <Stage /> : null}
-        {PanelHost ? <PanelHost /> : null}
-        {Rail && !activeTool ? <Rail /> : null}
+        {PanelHost && chrome ? <PanelHost /> : null}
+        {Rail && chrome && !activeTool ? <Rail /> : null}
       </View>
     </GestureHandlerRootView>
   )

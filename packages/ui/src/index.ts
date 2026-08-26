@@ -17,6 +17,14 @@ export { StraightenRuler, type StraightenRulerProps } from './components/Straigh
 export { defaultTheme, mergeTheme, useTheme, ThemeContext, type EditorTheme, type PartialTheme } from './theme'
 export { EditorGestures, type EditorGesturesProps } from './gestures/EditorGestures'
 export { LayerGestureSurface, type LayerGestureSurfaceProps } from './gestures/LayerGestureSurface'
+export { InteractionGuides, type InteractionGuidesProps } from './gestures/InteractionGuides'
+export {
+  composeLayerGestureUI,
+  type WorkletBase,
+  type WorkletInput,
+  type WorkletPrevSnap,
+  type WorkletTransform,
+} from './gestures/layerGestureWorklet'
 export { CropGestureSurface, type CropGestureSurfaceProps } from './gestures/CropGestureSurface'
 export { CropGrid } from './gestures/CropGrid'
 export { InteractionProvider, useInteractionState } from './gestures/interactionState'

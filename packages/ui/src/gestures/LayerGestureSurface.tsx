@@ -1,59 +1,109 @@
-import { hitTestDocument, snapCenter, snapRotation, useEditor, useEditorStore, type Transform } from '@pictor/core'
+import {
+  deleteTargetFromProfile,
+  hitTestDocument,
+  isOverDeleteTarget,
+  layerGestureConfigFromProfile,
+  NO_SNAP,
+  useEditor,
+  useEditorStore,
+  type DeleteTarget,
+  type LayerSnapState,
+  type Transform,
+} from '@pictor/core'
 import { useCanvasMetrics } from '@pictor/skia'
 import React, { useEffect, useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useDerivedValue, useSharedValue } from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
+import { composeLayerGestureUI } from './layerGestureWorklet'
 import { useInteractionState } from './interactionState'
 import { type GestureSnapEvent } from './controller'
 
 export interface LayerGestureSurfaceProps {
+  /** Fired once per snap engagement — hook up haptics here if you want them. */
   onSnap?: (event: GestureSnapEvent) => void
 }
 
-/** UI-thread pan, focal pinch and rotation for the selected non-crop layer. */
+/** A transform is "unchanged" if every component matches within this epsilon. */
+const EPSILON = 1e-6
+
+function sameTransform(a: Transform, b: Transform): boolean {
+  return (
+    Math.abs(a.x - b.x) < EPSILON &&
+    Math.abs(a.y - b.y) < EPSILON &&
+    Math.abs(a.scale - b.scale) < EPSILON &&
+    Math.abs(a.rotation - b.rotation) < EPSILON
+  )
+}
+
+/**
+ * Direct manipulation of overlay layers: grab the top-most layer under the
+ * finger and pan, focal-pinch and rotate it on the UI thread.
+ *
+ * Three things make this feel right, and each is covered by tests:
+ *
+ * - **Focal composition.** Scale and rotation happen about the gesture
+ *   centroid, so the document point under the fingers stays under them.
+ * - **Pointer-count re-basing.** Gesture Handler restarts its cumulative
+ *   translation/scale/rotation when a finger lands or lifts. Every recognizer
+ *   value is read relative to an origin captured at the last re-base, and the
+ *   frame re-bases from the live transform whenever the pointer count changes
+ *   — so two fingers going to one does not jump.
+ * - **One history entry.** The document is written exactly once, when the
+ *   gesture settles, and not at all if nothing actually moved.
+ */
 export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
-  const { document, selection, dispatch, profile } = useEditor()
+  const { document, dispatch, profile } = useEditor()
   const store = useEditorStore()
   const metrics = useCanvasMetrics()
-  const interaction = useInteractionState()
-  const layer = document.layers.find((item) => item.id === selection[0])
-  const config = profile.interaction?.layers
-  const minScale = config?.minScale ?? 0.05
-  const maxScale = config?.maxScale ?? 12
-  const rotationEnabled = config?.rotationEnabled ?? true
+  // Destructure the setters: the context value's identity changes on every
+  // interaction state change (including ones this component causes), so
+  // depending on the object would tear down effects mid-gesture. The setters
+  // themselves are stable.
+  const { setPreview, setLayerDragActive, setOverDeleteTarget, setSnap } = useInteractionState()
 
-  const liveX = useSharedValue(layer?.transform.x ?? 0.5)
-  const liveY = useSharedValue(layer?.transform.y ?? 0.5)
-  const liveScale = useSharedValue(layer?.transform.scale ?? 1)
-  const liveRotation = useSharedValue(layer?.transform.rotation ?? 0)
-  // Seed from React state directly; reading shared values during render trips
-  // Reanimated strict mode on real devices.
-  const baseX = useSharedValue(layer?.transform.x ?? 0.5)
-  const baseY = useSharedValue(layer?.transform.y ?? 0.5)
-  const baseScale = useSharedValue(layer?.transform.scale ?? 1)
-  const baseRotation = useSharedValue(layer?.transform.rotation ?? 0)
-  const panX = useSharedValue(0)
-  const panY = useSharedValue(0)
-  const pinchScale = useSharedValue(1)
-  const rotateDelta = useSharedValue(0)
+  const config = useMemo(
+    () => layerGestureConfigFromProfile(profile.interaction?.layers),
+    [profile],
+  )
+  const deleteTarget = useMemo(
+    () => deleteTargetFromProfile(profile.interaction?.layers),
+    [profile],
+  )
+  const aspect = document.size.height / document.size.width
+
+  // ── live transform (UI thread) ──
+  const liveX = useSharedValue(0.5)
+  const liveY = useSharedValue(0.5)
+  const liveScale = useSharedValue(1)
+  const liveRotation = useSharedValue(0)
+  // ── frame base, re-captured on every pointer-count change ──
+  const baseX = useSharedValue(0.5)
+  const baseY = useSharedValue(0.5)
+  const baseScale = useSharedValue(1)
+  const baseRotation = useSharedValue(0)
+  // ── recognizer origins, subtracted so each frame starts from zero ──
+  const originPanX = useSharedValue(0)
+  const originPanY = useSharedValue(0)
+  const originPinch = useSharedValue(1)
+  const originRotate = useSharedValue(0)
+  const rawPanX = useSharedValue(0)
+  const rawPanY = useSharedValue(0)
+  const rawPinch = useSharedValue(1)
+  const rawRotate = useSharedValue(0)
   const focalX = useSharedValue(0.5)
   const focalY = useSharedValue(0.5)
-  const active = useSharedValue(0)
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const pointers = useSharedValue(0)
+  const active = useSharedValue(false)
+  const snapCX = useSharedValue(false)
+  const snapCY = useSharedValue(false)
+  const snapR = useSharedValue(false)
+  const overDelete = useSharedValue(false)
 
-  useEffect(() => {
-    if (!layer) return
-    liveX.value = layer.transform.x
-    liveY.value = layer.transform.y
-    liveScale.value = layer.transform.scale
-    liveRotation.value = layer.transform.rotation
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layer?.transform.x, layer?.transform.y, layer?.transform.scale, layer?.transform.rotation])
-
+  // ── preview transform: a delta from the committed transform, UI-thread only ──
   const previewTransform = useDerivedValue(() => {
-    const ratio = liveScale.value / Math.max(baseScale.value, 0.000001)
+    const ratio = liveScale.value / Math.max(baseScale.value, 1e-9)
     return [
       { translateX: liveX.value * document.size.width },
       { translateY: liveY.value * document.size.height },
@@ -64,99 +114,264 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
     ]
   }, [document.size.width, document.size.height])
 
-  useEffect(() => {
-    if (!layer || layer.locked) {
-      interaction.setPreview(null)
+  /**
+   * Everything the worklets call on the JS thread goes through this ref, so
+   * the Gesture object never has to be rebuilt when the document changes and
+   * the worklets can never capture a stale closure.
+   */
+  const handlers = useRef({
+    grab: (_x: number, _y: number) => {},
+    select: (_x: number, _y: number) => {},
+    snap: (_cx: boolean, _cy: boolean, _r: boolean) => {},
+    hover: (_over: boolean) => {},
+    finish: (_t: Transform, _deleted: boolean) => {},
+  })
+
+  const grabbedId = useRef<string | null>(null)
+  const grabbedFrom = useRef<Transform | null>(null)
+  const snapState = useRef<LayerSnapState>(NO_SNAP)
+  const onSnapRef = useRef(onSnap)
+  onSnapRef.current = onSnap
+
+  handlers.current.grab = (xDp, yDp) => {
+    if (!metrics) return
+    const hit = hitTestDocument(
+      document,
+      { x: xDp / metrics.width, y: yDp / metrics.height },
+      store.registry,
+    )
+    if (!hit || hit.locked) {
+      // nothing grabbable here — leave the gesture inert
+      active.value = false
       return
     }
-    interaction.setPreview({ layerId: layer.id, transform: previewTransform })
-    return () => interaction.setPreview(null)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layer?.id, layer?.locked, previewTransform, interaction.setPreview])
+    const t = hit.transform
+    grabbedId.current = hit.id
+    grabbedFrom.current = { ...t }
+    liveX.value = t.x
+    liveY.value = t.y
+    liveScale.value = t.scale
+    liveRotation.value = t.rotation
+    baseX.value = t.x
+    baseY.value = t.y
+    baseScale.value = t.scale
+    baseRotation.value = t.rotation
+    focalX.value = t.x
+    focalY.value = t.y
+    active.value = true
+    store.select([hit.id])
+    setPreview({ layerId: hit.id, transform: previewTransform })
+    setLayerDragActive(true)
+  }
 
-  const selectAt = (x: number, y: number) => {
+  handlers.current.select = (xDp, yDp) => {
     if (!metrics) return
-    const hit = hitTestDocument(document, { x: x / metrics.width, y: y / metrics.height }, store.registry)
-    store.select(hit ? [hit.id] : [])
+    const hit = hitTestDocument(
+      document,
+      { x: xDp / metrics.width, y: yDp / metrics.height },
+      store.registry,
+    )
+    store.select(hit && !hit.locked ? [hit.id] : [])
   }
 
-  const commit = (transform: Transform) => {
-    if (!layer || layer.locked) return
-    if (timer.current) clearTimeout(timer.current)
-    timer.current = setTimeout(() => {
-      const sx = config?.centerSnap === false ? { value: transform.x, snapped: false } : snapCenter(transform.x)
-      const sy = config?.centerSnap === false ? { value: transform.y, snapped: false } : snapCenter(transform.y)
-      const sr = config?.rotationSnap === false ? { value: transform.rotation, snapped: false } : snapRotation(transform.rotation)
-      if (sx.snapped) onSnap?.({ kind: 'centerX' })
-      if (sy.snapped) onSnap?.({ kind: 'centerY' })
-      if (sr.snapped) onSnap?.({ kind: 'rotation' })
-      dispatch({ type: 'layer/transform', id: layer.id, patch: { x: sx.value, y: sy.value, scale: transform.scale, rotation: sr.value } })
-      baseX.value = sx.value
-      baseY.value = sy.value
-      baseScale.value = transform.scale
-      baseRotation.value = sr.value
-      liveX.value = sx.value
-      liveY.value = sy.value
-      liveScale.value = transform.scale
-      liveRotation.value = sr.value
-    }, 24)
+  handlers.current.snap = (centerX, centerY, rotation) => {
+    const previous = snapState.current
+    const next = { centerX, centerY, rotation }
+    snapState.current = next
+    if (centerX && !previous.centerX) onSnapRef.current?.({ kind: 'centerX' })
+    if (centerY && !previous.centerY) onSnapRef.current?.({ kind: 'centerY' })
+    if (rotation && !previous.rotation) onSnapRef.current?.({ kind: 'rotation' })
+    setSnap(next)
   }
+
+  handlers.current.hover = (over) => setOverDeleteTarget(over)
+
+  handlers.current.finish = (t, deleted) => {
+    const id = grabbedId.current
+    const from = grabbedFrom.current
+    grabbedId.current = null
+    grabbedFrom.current = null
+    snapState.current = NO_SNAP
+    setLayerDragActive(false)
+    setOverDeleteTarget(false)
+    setSnap(NO_SNAP)
+    setPreview(null)
+    if (!id) return
+    if (deleted) {
+      dispatch({ type: 'layer/remove', id })
+      store.select([])
+      return
+    }
+    // a tap, or a drag that ended where it started, must not create an undo entry
+    if (from && sameTransform(from, t)) return
+    dispatch({ type: 'layer/transform', id, patch: t })
+  }
+
+  useEffect(() => () => setPreview(null), [setPreview])
 
   const gesture = useMemo(() => {
-    const tap = Gesture.Tap().onEnd((event) => {
-      'worklet'
-      runOnJS(selectAt)(event.x, event.y)
-    })
-    if (!metrics || !layer || layer.locked) return tap
-    const begin = () => {
-      'worklet'
-      if (active.value === 0) {
-        baseX.value = liveX.value
-        baseY.value = liveY.value
-        baseScale.value = liveScale.value
-        baseRotation.value = liveRotation.value
-        panX.value = 0
-        panY.value = 0
-        pinchScale.value = 1
-        rotateDelta.value = 0
-      }
-      active.value += 1
-    }
-    const update = () => {
-      'worklet'
-      const scale = Math.min(maxScale, Math.max(minScale, baseScale.value * pinchScale.value))
-      const ratio = scale / Math.max(baseScale.value, 0.000001)
-      liveScale.value = scale
-      liveX.value = focalX.value - (focalX.value - baseX.value) * ratio + panX.value
-      liveY.value = focalY.value - (focalY.value - baseY.value) * ratio + panY.value
-      liveRotation.value = baseRotation.value + rotateDelta.value
-    }
-    const finish = () => {
-      'worklet'
-      active.value = Math.max(0, active.value - 1)
-      if (active.value === 0) runOnJS(commit)({ x: liveX.value, y: liveY.value, scale: liveScale.value, rotation: liveRotation.value })
-    }
-    const pan = Gesture.Pan().minPointers(1).onStart(begin).onUpdate((event) => {
-      'worklet'
-      panX.value = event.translationX / metrics.width
-      panY.value = event.translationY / metrics.height
-      update()
-    }).onFinalize(finish)
-    const pinch = Gesture.Pinch().onStart(begin).onUpdate((event) => {
-      'worklet'
-      pinchScale.value = event.scale
-      focalX.value = event.focalX / metrics.width
-      focalY.value = event.focalY / metrics.height
-      update()
-    }).onFinalize(finish)
-    const rotate = Gesture.Rotation().enabled(rotationEnabled).onStart(begin).onUpdate((event) => {
-      'worklet'
-      rotateDelta.value = event.rotation
-      update()
-    }).onFinalize(finish)
-    return Gesture.Race(Gesture.Simultaneous(pan, pinch, rotate), tap)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metrics, layer, minScale, maxScale, rotationEnabled, document.size.width, document.size.height])
+    const metricsWidth = metrics?.width ?? 0
+    const metricsHeight = metrics?.height ?? 0
+    const target: DeleteTarget | null = deleteTarget
+    const ref = handlers
 
-  return <GestureDetector gesture={gesture}><Animated.View style={StyleSheet.absoluteFill} /></GestureDetector>
+    /** Re-capture the frame base and zero every recognizer origin. */
+    const rebase = () => {
+      'worklet'
+      baseX.value = liveX.value
+      baseY.value = liveY.value
+      baseScale.value = liveScale.value
+      baseRotation.value = liveRotation.value
+      originPanX.value = rawPanX.value
+      originPanY.value = rawPanY.value
+      originPinch.value = rawPinch.value
+      originRotate.value = rawRotate.value
+    }
+
+    const recompute = (settle: boolean) => {
+      'worklet'
+      if (!active.value || metricsWidth === 0 || metricsHeight === 0) return
+      const out = composeLayerGestureUI(
+        {
+          x: baseX.value,
+          y: baseY.value,
+          scale: baseScale.value,
+          rotation: baseRotation.value,
+        },
+        {
+          panX: (rawPanX.value - originPanX.value) / metricsWidth,
+          panY: (rawPanY.value - originPanY.value) / metricsHeight,
+          pinch: rawPinch.value / Math.max(originPinch.value, 1e-9),
+          rotate: rawRotate.value - originRotate.value,
+          focalX: focalX.value,
+          focalY: focalY.value,
+        },
+        aspect,
+        config,
+        { centerX: snapCX.value, centerY: snapCY.value, rotation: snapR.value },
+        settle,
+      )
+      liveX.value = out.x
+      liveY.value = out.y
+      liveScale.value = out.scale
+      liveRotation.value = out.rotation
+
+      if (
+        out.snapCenterX !== snapCX.value ||
+        out.snapCenterY !== snapCY.value ||
+        out.snapRotation !== snapR.value
+      ) {
+        snapCX.value = out.snapCenterX
+        snapCY.value = out.snapCenterY
+        snapR.value = out.snapRotation
+        runOnJS(ref.current.snap)(out.snapCenterX, out.snapCenterY, out.snapRotation)
+      }
+
+      if (target) {
+        const over = isOverDeleteTarget({ x: out.x, y: out.y }, target, aspect)
+        if (over !== overDelete.value) {
+          overDelete.value = over
+          runOnJS(ref.current.hover)(over)
+        }
+      }
+    }
+
+    /** Track pointer count and re-base the frame whenever it changes. */
+    const syncPointers = (count: number) => {
+      'worklet'
+      if (active.value && count !== pointers.value) {
+        pointers.value = count
+        rebase()
+      }
+    }
+
+    const endIfIdle = () => {
+      'worklet'
+      if (!active.value) {
+        // an inert gesture (nothing was grabbed) still has to clear UI state
+        runOnJS(ref.current.finish)({ x: 0, y: 0, scale: 1, rotation: 0 }, false)
+        return
+      }
+      recompute(true)
+      active.value = false
+      pointers.value = 0
+      const deleted = overDelete.value
+      overDelete.value = false
+      snapCX.value = false
+      snapCY.value = false
+      snapR.value = false
+      runOnJS(ref.current.finish)(
+        {
+          x: liveX.value,
+          y: liveY.value,
+          scale: liveScale.value,
+          rotation: liveRotation.value,
+        },
+        deleted,
+      )
+    }
+
+    const pan = Gesture.Pan()
+      .minPointers(1)
+      .maxPointers(2)
+      .onBegin((e) => {
+        'worklet'
+        if (active.value) return
+        rawPanX.value = 0
+        rawPanY.value = 0
+        rawPinch.value = 1
+        rawRotate.value = 0
+        originPanX.value = 0
+        originPanY.value = 0
+        originPinch.value = 1
+        originRotate.value = 0
+        pointers.value = e.numberOfPointers
+        runOnJS(ref.current.grab)(e.x, e.y)
+      })
+      .onUpdate((e) => {
+        'worklet'
+        rawPanX.value = e.translationX
+        rawPanY.value = e.translationY
+        syncPointers(e.numberOfPointers)
+        recompute(false)
+      })
+      .onFinalize(() => {
+        'worklet'
+        endIfIdle()
+      })
+
+    const pinch = Gesture.Pinch().onUpdate((e) => {
+      'worklet'
+      rawPinch.value = e.scale
+      focalX.value = e.focalX / metricsWidth
+      focalY.value = e.focalY / metricsHeight
+      syncPointers(e.numberOfPointers)
+      recompute(false)
+    })
+
+    const rotate = Gesture.Rotation()
+      .enabled(config.rotationEnabled)
+      .onUpdate((e) => {
+        'worklet'
+        rawRotate.value = e.rotation
+        focalX.value = e.anchorX / metricsWidth
+        focalY.value = e.anchorY / metricsHeight
+        syncPointers(e.numberOfPointers)
+        recompute(false)
+      })
+
+    const tap = Gesture.Tap().onEnd((e) => {
+      'worklet'
+      runOnJS(ref.current.select)(e.x, e.y)
+    })
+
+    return Gesture.Simultaneous(Gesture.Race(pan, tap), pinch, rotate)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [metrics, config, deleteTarget, aspect])
+
+  return (
+    <GestureDetector gesture={gesture}>
+      <Animated.View style={StyleSheet.absoluteFill} />
+    </GestureDetector>
+  )
 }
