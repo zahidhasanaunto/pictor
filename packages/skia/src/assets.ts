@@ -1,6 +1,6 @@
 import { Image as RNImage } from 'react-native'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
-import { AssetLoadError } from './assetError'
+import { AssetLoadError, describeUri } from './assetError'
 import { createAssetStore } from './assetStore'
 import { isDataUri, parseDataUri } from './math/dataUri'
 
@@ -86,7 +86,7 @@ export function createAssetCache(): AssetCache {
     }
     const data = inline ? Skia.Data.fromBase64(inline.base64) : await Skia.Data.fromURI(uri)
     const image = Skia.Image.MakeImageFromEncoded(data)
-    if (!image) throw new Error(`failed to decode image: ${uri.slice(0, 64)}`)
+    if (!image) throw new Error(`failed to decode image: ${describeUri(uri)}`)
     return image
   }
 

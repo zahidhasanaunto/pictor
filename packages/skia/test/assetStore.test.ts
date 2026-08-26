@@ -181,6 +181,61 @@ describe('failed loads', () => {
   })
 })
 
+describe('late subscribers', () => {
+  it('receive a failure that happened before they subscribed', async () => {
+    const h = harness()
+    h.fail('bad.png')
+    h.store.resolve('bad.png')
+    await settle()
+
+    // a component mounting after the load already failed still learns about it
+    const late: unknown[] = []
+    h.store.subscribeErrors((e) => late.push(e))
+    expect(late).toHaveLength(1)
+    expect(late[0]).toBeInstanceOf(AssetLoadError)
+  })
+
+  it('receive each recorded failure exactly once', async () => {
+    const h = harness()
+    h.fail('a.png')
+    h.fail('b.png')
+    h.store.resolve('a.png')
+    h.store.resolve('b.png')
+    await settle()
+
+    const late: unknown[] = []
+    h.store.subscribeErrors((e) => late.push(e))
+    await settle()
+    for (let i = 0; i < 5; i++) {
+      h.store.resolve('a.png')
+      h.store.resolve('b.png')
+    }
+    await settle()
+    expect(late).toHaveLength(2)
+  })
+
+  it('get nothing when no asset has failed', async () => {
+    const h = harness()
+    h.store.resolve('a.png')
+    await settle()
+    const late: unknown[] = []
+    h.store.subscribeErrors((e) => late.push(e))
+    expect(late).toEqual([])
+  })
+
+  it('an invalidated failure is not replayed', async () => {
+    const h = harness()
+    h.fail('bad.png')
+    h.store.resolve('bad.png')
+    await settle()
+    h.store.invalidate('bad.png')
+
+    const late: unknown[] = []
+    h.store.subscribeErrors((e) => late.push(e))
+    expect(late).toEqual([])
+  })
+})
+
 describe('invalidate', () => {
   it('lets a previously failed source be retried and report again', async () => {
     const h = harness()

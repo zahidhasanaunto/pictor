@@ -119,6 +119,17 @@ export function createAssetStore<T>(options: AssetStoreOptions<T>): AssetStore<T
 
     subscribeErrors(listener) {
       errorListeners.add(listener)
+      // Loads are started by a synchronous `resolve` during render, so an
+      // asset can already have failed by the time a component's effect
+      // subscribes. Replay what is already known to the new listener — it
+      // still sees each failure exactly once.
+      for (const error of [...failures.values()]) {
+        try {
+          listener(error)
+        } catch {
+          /* ignore */
+        }
+      }
       return () => errorListeners.delete(listener)
     },
 

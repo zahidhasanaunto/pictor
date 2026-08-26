@@ -51,7 +51,8 @@ export function PostEditor() {
       source={{ uri: photo.uri }}
       intrinsic={{ width: photo.width, height: photo.height }}
       onCancel={() => setPhoto(null)}
-      onError={(e) => Alert.alert('Export failed', String(e))}
+      // asset-load failures and export failures both arrive here
+      onError={(e) => Alert.alert('Editor error', String(e))}
       onExport={(bytes) => setResult(`data:image/jpeg;base64,${toBase64(bytes)}`)}
     />
   )
