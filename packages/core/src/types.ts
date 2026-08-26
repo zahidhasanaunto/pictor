@@ -357,6 +357,21 @@ export interface EditorProfile {
       rotationEnabled?: boolean
       centerSnap?: boolean
       rotationSnap?: boolean
+      /** @experimental Snap engage distance to the centre guide, normalized. */
+      centerSnapThreshold?: number
+      /** @experimental Distance that breaks an engaged centre snap. */
+      centerSnapRelease?: number
+      /** @experimental Snap engage angle to the nearest right angle, radians. */
+      rotationSnapThreshold?: number
+      /** @experimental Angle that breaks an engaged rotation snap. */
+      rotationSnapRelease?: number
+      /** @experimental 0 clamps hard at the scale limits, 1 removes resistance. */
+      scaleResistance?: number
+      /**
+       * @experimental Circular drag-to-delete target in normalized document
+       * coordinates (radius in document-WIDTH units). `false` disables it.
+       */
+      deleteTarget?: { x: number; y: number; radius: number } | false
     }
   }
 }
@@ -385,6 +400,17 @@ export const STORY_PROFILE: EditorProfile = {
   aspects: [9 / 16],
   tools: ['sticker', 'text', 'draw', 'filter', 'adjust', 'layout'],
   export: { format: 'jpeg', quality: 0.9 },
+  interaction: {
+    layers: {
+      minScale: 0.05,
+      maxScale: 12,
+      rotationEnabled: true,
+      centerSnap: true,
+      rotationSnap: true,
+      scaleResistance: 0.35,
+      deleteTarget: { x: 0.5, y: 0.88, radius: 0.11 },
+    },
+  },
 }
 
 // ─────────────────────────────────────────────────────────────
