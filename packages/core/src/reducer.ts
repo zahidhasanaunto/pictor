@@ -128,6 +128,7 @@ export function reduce(doc: EditorDocument, cmd: Command): EditorDocument {
     case 'history/redo':
     case 'history/beginBatch':
     case 'history/endBatch':
+    case 'history/cancelBatch':
       return doc
 
     default: {

@@ -72,6 +72,14 @@ export function createHistory(initial: EditorDocument, cap = HISTORY_CAP): Histo
           }
           return false
         }
+        case 'history/cancelBatch': {
+          if (batchDepth === 0 || !batchBase) return false
+          const changed = present !== batchBase
+          present = batchBase
+          batchBase = null
+          batchDepth = 0
+          return changed
+        }
         default: {
           const next = reduce(present, cmd)
           if (next === present) return false

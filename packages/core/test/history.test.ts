@@ -62,6 +62,29 @@ describe('history', () => {
     expect(h.canUndo).toBe(false)
   })
 
+  it('cancelBatch restores the opening state without creating history', () => {
+    const h = createHistory(doc(imageLayer('a')))
+    h.apply({ type: 'history/beginBatch', label: 'tool session' })
+    h.apply({ type: 'layer/transform', id: 'a', patch: { x: 0.9, scale: 3 } })
+    expect(h.apply({ type: 'history/cancelBatch' })).toBe(true)
+    expect(h.present.layers[0]!.transform.x).toBe(0.5)
+    expect(h.present.layers[0]!.transform.scale).toBe(1)
+    expect(h.canUndo).toBe(false)
+    expect(h.canRedo).toBe(false)
+  })
+
+  it('cancelBatch closes nested batches and is safe without a batch', () => {
+    const h = createHistory(doc(imageLayer('a')))
+    expect(h.apply({ type: 'history/cancelBatch' })).toBe(false)
+    h.apply({ type: 'history/beginBatch' })
+    h.apply({ type: 'history/beginBatch' })
+    h.apply({ type: 'layer/transform', id: 'a', patch: { x: 0.2 } })
+    h.apply({ type: 'history/cancelBatch' })
+    h.apply({ type: 'history/endBatch' })
+    expect(h.present.layers[0]!.transform.x).toBe(0.5)
+    expect(h.canUndo).toBe(false)
+  })
+
   it('redo stack clears on a new command', () => {
     const h = createHistory(doc())
     h.apply({ type: 'layer/add', layer: imageLayer('a') })

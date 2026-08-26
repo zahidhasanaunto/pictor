@@ -241,6 +241,8 @@ export type Command =
   /** Wrap a gesture so drag → one undo step, not four hundred. */
   | { type: 'history/beginBatch'; label?: string }
   | { type: 'history/endBatch' }
+  /** Discard every change made since the outermost beginBatch. */
+  | { type: 'history/cancelBatch' }
 
 export type Dispatch = (cmd: Command) => void
 
@@ -339,6 +341,24 @@ export interface EditorProfile {
   adjustments?: AdjustmentKey[]
   export: ExportSpec
   timeline?: { enabled: boolean; maxDuration: number }
+  /** @experimental Default interaction behavior for the bundled UI. */
+  interaction?: {
+    crop?: {
+      fit?: 'contain' | 'cover'
+      maxScale?: number
+      rotationEnabled?: boolean
+      grid?: 'never' | 'active' | 'always'
+      doubleTapScale?: number
+      resistance?: number
+    }
+    layers?: {
+      minScale?: number
+      maxScale?: number
+      rotationEnabled?: boolean
+      centerSnap?: boolean
+      rotationSnap?: boolean
+    }
+  }
 }
 
 export const POST_PROFILE: EditorProfile = {
@@ -347,6 +367,16 @@ export const POST_PROFILE: EditorProfile = {
   aspects: [4 / 5, 1, 16 / 9, 'free'],
   tools: ['filter', 'adjust', 'crop'],
   export: { format: 'jpeg', quality: 0.92 },
+  interaction: {
+    crop: {
+      fit: 'contain',
+      maxScale: 8,
+      rotationEnabled: false,
+      grid: 'active',
+      doubleTapScale: 2,
+      resistance: 0.35,
+    },
+  },
 }
 
 export const STORY_PROFILE: EditorProfile = {
@@ -375,6 +405,8 @@ export interface Renderer<TNode = unknown> {
       isExport: boolean
       time?: number
       selection?: string[]
+      /** Renderer-owned, preview-only interaction data. Never serialized/exported. */
+      previewTransforms?: readonly unknown[]
     },
   ): TNode
 

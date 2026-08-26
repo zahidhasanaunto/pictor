@@ -7,6 +7,7 @@ import {
   type Size,
   IDENTITY,
 } from './types'
+import { cropFitScale } from './crop'
 
 /** Bumps come with a migration + test, always (IMPLEMENTATION.md). */
 export const SCHEMA_VERSION = 1
@@ -40,7 +41,12 @@ export function createDocumentFromSource(
   const layer: Layer = {
     id: createId(),
     type: 'image',
-    transform: { ...IDENTITY },
+    transform: {
+      ...IDENTITY,
+      scale: intrinsic
+        ? cropFitScale(intrinsic, profile.canvas, profile.interaction?.crop?.fit ?? 'cover')
+        : 1,
+    },
     opacity: 1,
     blendMode: 'normal',
     data,

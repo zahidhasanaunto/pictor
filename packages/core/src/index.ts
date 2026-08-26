@@ -43,3 +43,12 @@ export {
 export { smoothStroke, distanceToStroke, type CubicSegment, type StrokePoint } from './strokes'
 export { estimateTextSize, AVG_GLYPH_WIDTH, type TextEstimate } from './textMeasure'
 export { createDraftStore, type DraftStorage, type DraftStore } from './drafts'
+export {
+  clampCropTransform,
+  cropFitScale,
+  cropPanBounds,
+  focalZoomTransform,
+  resistCropTransform,
+  type CropFit,
+  type CropTransformBounds,
+} from './crop'
