@@ -5,6 +5,7 @@
  */
 import { EditorProvider, useEditor, useLuts, type EditorPlugin, type EditorProfile, type LutDefinition } from '@pictor/core'
 import { lutsClassic } from '@pictor/luts-classic'
+import * as ImagePicker from 'expo-image-picker'
 import { EditorCanvas } from '@pictor/skia'
 import { Editor, POST_PROFILE } from '@pictor/ui'
 import React from 'react'
@@ -89,4 +90,22 @@ export const STORY: EditorProfile = {
   aspects: [9 / 16],
   tools: ['sticker', 'text', 'draw', 'filter', 'adjust'],
   export: { format: 'jpeg', quality: 0.9 },
+}
+
+// ── Image inputs and normalization ──────────────────────────────────
+export async function pickNormalizedPhoto() {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    mediaTypes: 'images',
+    // Must be < 1. At exactly 1 the picker returns the original bytes untouched,
+    // so a HEIC stays HEIC — on Android it even lands in a file named `.jpeg`,
+    // which Skia then fails to decode and the canvas comes up blank. Any value
+    // below 1 re-encodes to a genuine JPEG on both platforms.
+    quality: 0.99,
+  })
+  const asset = result.assets?.[0]
+  return result.canceled || !asset ? null : asset.uri
+}
+
+export function CanvasWithAssetErrors() {
+  return <EditorCanvas onError={(error) => console.warn('asset failed', error)} />
 }

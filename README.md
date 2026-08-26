@@ -49,7 +49,10 @@ across the workspace and `build · test · typecheck · lint` green in CI.
 The four manual surfaces in `IMPLEMENTATION.md` have been exercised end-to-end on a Pixel
 7: Post Editor, Story Editor, Render Lab, and Headless. The pass covered photo picking,
 live LUT thumbnails and intensity, all adjustment controls, crop/straighten, layer gestures,
-text, drawing, remote stickers, layouts, undo, and JPEG export. Preview/export spatial
+text, drawing, stickers, layouts, undo, and JPEG export. Selecting a cloud HEIF image from
+Google Photos was verified after host-level normalization (see
+[Image inputs and normalization](#image-inputs-and-normalization)); asset failures now
+surface through `<EditorCanvas onError>` instead of rendering a blank canvas. Preview/export spatial
 effects now agree in document space, straighten keeps the crop covered, and rendered layer
 sizes agree with hit-testing and selection chrome.
 
@@ -217,6 +220,54 @@ const STORY: EditorProfile = {
   export: { format: 'jpeg', quality: 0.9 },
 }
 ```
+
+## Image inputs and normalization
+
+Pictor decodes whatever the **platform Skia build** can decode. In practice that
+means:
+
+| Input | Support |
+| --- | --- |
+| JPEG, PNG, WebP file/remote URIs | Expected everywhere, and what the library is tested against |
+| `data:` URIs (base64) | Supported — decoded inline, no fetch |
+| HEIF/HEIC | **Decoder-dependent. Do not assume it works.** |
+| Anything else | Whatever the platform decoder happens to accept |
+
+Pictor ships zero native code, so it has no transcoder: **acquisition and
+normalization are the host app's job**. That matters because photo pickers and
+cloud providers (Google Photos in particular) hand back HEIF — sometimes in a
+cache file whose extension claims otherwise. Normalize anything questionable to
+a real JPEG or PNG *file* before building the document, and prefer a file URI
+over base64 so a full-resolution photo does not sit in memory twice.
+
+With Expo Image Picker, one option does it:
+
+```ts
+import * as ImagePicker from 'expo-image-picker'
+
+const result = await ImagePicker.launchImageLibraryAsync({
+  mediaTypes: 'images',
+  // Must be < 1. At exactly 1 the picker returns the original bytes untouched,
+  // so a HEIC stays HEIC — on Android it even lands in a file named `.jpeg`,
+  // which Skia then fails to decode and the canvas comes up blank. Any value
+  // below 1 re-encodes to a genuine JPEG on both platforms.
+  quality: 0.99,
+})
+```
+
+`launchImageLibraryAsync` uses the system photo picker, so no media-library
+permission request is needed.
+
+If an asset still fails, you will hear about it rather than seeing a blank
+canvas — `<EditorCanvas onError>` reports an `AssetLoadError` naming the failing
+URI, once per asset:
+
+```tsx
+<EditorCanvas onError={(error) => console.warn('asset failed', error)} />
+```
+
+Export is stricter: `editor.export()` rejects with `UnresolvedAssetsError`
+listing the layer ids whose assets could not be loaded.
 
 ## Roadmap
 
