@@ -100,6 +100,9 @@ importers:
       '@types/react':
         specifier: ^19.0.0
         version: 19.2.18
+      babel-preset-expo:
+        specifier: ~54.0.12
+        version: 54.0.12(@babel/core@7.29.7)(@babel/runtime@7.29.7)(expo@54.0.37(@babel/core@7.29.7)(react-native@0.81.6(@babel/core@7.29.7)(@types/react@19.2.18)(react@19.1.4))(react@19.1.4)(typescript@5.9.3))(react-refresh@0.14.2)
       typescript:
         specifier: ^5.8.3
         version: 5.9.3

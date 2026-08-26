@@ -10,7 +10,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 
 ## Implementation status
 
-All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 141 tests
+All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 208 tests
 across the workspace and `build · test · typecheck · lint` green in CI.
 
 **Done and unit-tested**
@@ -65,6 +65,30 @@ photo editors:
   **Done** records the session as one undo step;
 - the same transient-transform mechanism is available for movable story layers, including
   focal pinch, rotation, scale limits, and snap callbacks.
+
+**Story interaction layer (Milestone 1)**
+
+Overlay layers — text and stickers — use a direct-manipulation model calibrated against a
+recorded study of a shipping social Story composer
+([`docs/research/story-editor-ux.md`](./docs/research/story-editor-ux.md), with the gap
+matrix in [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md)):
+
+- grab the top-most layer under the finger — no select-then-drag step, and locked layers
+  are skipped;
+- pan, focal pinch and rotation compose in one gesture about the touch centroid, so the
+  document point under the fingers stays under them;
+- the gesture frame re-bases whenever the pointer count changes, so lifting one finger of
+  a two-finger gesture does not jump;
+- centre guides and right-angle snapping with release hysteresis, so an engaged guide does
+  not flicker; thresholds, scale limits and resistance are profile config;
+- a drag-to-delete target with a hover state that only deletes on release over it, and the
+  editing chrome hides for the duration of a drag;
+- exactly one undo entry per completed gesture, and none at all when nothing moved.
+
+The gesture geometry is pure normalized maths in `@pictor/core`, unit-tested in Node; the
+UI-thread worklet that mirrors it is held to it by a parity test across an input grid.
+Guides and the delete target are React Native overlays rather than Skia nodes, so transient
+interaction chrome has no path into an export.
 
 The final Android pass used an ARM64 release APK with its JS bundle embedded—no Metro,
 Fast Refresh, LogBox, or debug validation. A synthetic crop-gesture sample on the Pixel 7
