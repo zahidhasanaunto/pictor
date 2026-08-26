@@ -76,3 +76,23 @@ export {
   type ResolvedLayerGestureConfig,
   type SnapOutcome,
 } from './layerGesture'
+export {
+  composeMediaGesture,
+  DEFAULT_MEDIA_BACKGROUND,
+  DEFAULT_MEDIA_CONFIG,
+  doubleTapMediaTransform,
+  IDLE_MEDIA_INPUT,
+  initialMediaTransform,
+  mediaBackgroundFromProfile,
+  mediaConfigFromProfile,
+  mediaFitScale,
+  mediaPanBounds,
+  mediaScaleLimits,
+  rebaseMediaGesture,
+  resolveMediaConfig,
+  type MediaGestureConfig,
+  type MediaGestureInput,
+  type MediaPanBounds,
+  type MediaScaleLimits,
+  type ResolvedMediaConfig,
+} from './storyMedia'

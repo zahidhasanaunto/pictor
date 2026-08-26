@@ -330,6 +330,43 @@ export interface ExportSpec {
   maxDimension?: number
 }
 
+/** How base media is sized against the canvas when first placed. */
+export type MediaFit = 'width' | 'cover' | 'contain'
+
+/**
+ * Fill derived from the base media itself, drawn behind it wherever it does not
+ * cover the canvas.
+ */
+export interface MediaBackground {
+  /** Blur radius as a fraction of document width, so it is scale-invariant. */
+  blur: number
+  /** 0..1 — how far the fill is darkened toward black. */
+  darken: number
+  /** 0..1 — 0 keeps the source colour, 1 is fully greyscale. */
+  desaturate: number
+}
+
+/**
+ * @experimental Base-media (bottom photo) editing, for Story-like profiles.
+ * Absent means the base photo is not directly editable — which is what Post
+ * profiles want, since they position the photo with the crop tool instead.
+ */
+export interface ProfileMediaInteraction {
+  fit?: MediaFit
+  /** Multiplier on the fit scale giving the minimum. 1 pins the fit as floor. */
+  minScaleFactor?: number
+  maxScale?: number
+  rotationEnabled?: boolean
+  /** 0 clamps hard at the bounds, 1 applies no resistance. */
+  resistance?: number
+  /** Multiplier applied to the fit scale by a double tap. */
+  doubleTapScale?: number
+  /** Settle animation duration in ms. */
+  settleMs?: number
+  /** Derived background, or false to disable it. */
+  background?: MediaBackground | false
+}
+
 /** @experimental Default direct-manipulation behavior for the bundled UI. */
 export interface ProfileLayerInteraction {
   minScale?: number
@@ -378,6 +415,7 @@ export interface EditorProfile {
       doubleTapScale?: number
       resistance?: number
     }
+    media?: ProfileMediaInteraction
     layers?: ProfileLayerInteraction
   }
 }
@@ -404,9 +442,17 @@ export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
   aspects: [9 / 16],
-  tools: ['sticker', 'text', 'draw', 'filter', 'adjust', 'layout', 'layers'],
+  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'adjust', 'layout', 'layers'],
   export: { format: 'jpeg', quality: 0.9 },
   interaction: {
+    media: {
+      fit: 'width',
+      maxScale: 8,
+      rotationEnabled: true,
+      resistance: 0.35,
+      doubleTapScale: 2,
+      background: { blur: 0.05, darken: 0.25, desaturate: 0.35 },
+    },
     layers: {
       minScale: 0.05,
       maxScale: 12,

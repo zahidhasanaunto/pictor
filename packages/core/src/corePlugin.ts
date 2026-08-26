@@ -93,6 +93,7 @@ export const corePlugin: EditorPlugin = {
     },
   ],
   tools: [
+    { id: 'media', label: 'Media', surfaces: ['story'] },
     { id: 'filter', label: 'Filter' },
     { id: 'adjust', label: 'Adjust' },
     { id: 'crop', label: 'Crop', surfaces: ['post'] },

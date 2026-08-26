@@ -308,13 +308,13 @@ describe('resistance and settling', () => {
     const bounds = mediaPanBounds(PORTRAIT, CANVAS, 2, 0)
     const out = composeMediaGesture(
       base,
-      input({ pan: { x: 0, y: 0.4 } }),
+      input({ pan: { x: 0, y: 1 } }),
       CANVAS,
       PORTRAIT,
       config,
     )
     expect(out.y).toBeGreaterThan(bounds.maxY)
-    expect(out.y).toBeLessThan(base.y + 0.4)
+    expect(out.y).toBeLessThan(base.y + 1)
   })
 
   it('resistance is monotonic', () => {
@@ -338,7 +338,7 @@ describe('resistance and settling', () => {
     const bounds = mediaPanBounds(PORTRAIT, CANVAS, 2, 0)
     const settled = composeMediaGesture(
       base,
-      input({ pan: { x: 0, y: 0.4 } }),
+      input({ pan: { x: 0, y: 1 } }),
       CANVAS,
       PORTRAIT,
       config,
