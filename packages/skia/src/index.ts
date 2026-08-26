@@ -12,6 +12,8 @@ export { createAssetCache, sourceToUri, type AssetCache } from './assets'
 // preloader are internal plumbing and test seams — keeping them unexported
 // leaves them free to change without a breaking release.
 export { AssetLoadError } from './assetError'
+export { useResolvedImageSize } from './useResolvedImageSize'
+export { preferResolvedSize } from './math/imageSize'
 export { buildColorPipelineFilter, pipelinePaint, type LutInput, type PipelineOptions } from './pipeline'
 export {
   IDENTITY_MATRIX,

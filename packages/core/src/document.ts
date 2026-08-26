@@ -27,8 +27,16 @@ export function createDocument(init: Partial<EditorDocument> & { size: Size }): 
 
 /**
  * Convenience: a document sized to the profile canvas containing a single
- * image layer. `intrinsic` may be omitted when unknown at creation time —
- * the renderer patches it via `layer/patchData` once the asset resolves.
+ * image layer.
+ *
+ * `intrinsic` may be omitted when the size is unknown at creation time, which
+ * is normal for a remote URL; it is then stored as `0 x 0`. Nothing backfills
+ * it — the document is never mutated as a side effect of decoding, because
+ * that would push an unexplained entry onto the undo stack. `intrinsic` is
+ * therefore a hint only. The renderer draws with the decoded image's real
+ * size, and anything computing geometry from it should do the same via
+ * `preferResolvedSize`/`useResolvedImageSize` in `@pictor/skia`. Pass a real
+ * size when the host knows it, so the first frame is laid out correctly.
  */
 export function createDocumentFromSource(
   profile: EditorProfile,

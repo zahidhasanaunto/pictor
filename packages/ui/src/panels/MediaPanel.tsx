@@ -4,6 +4,7 @@ import {
   useEditor,
   type ImageLayerData,
 } from '@pictor/core'
+import { preferResolvedSize, useResolvedImageSize } from '@pictor/skia'
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useBaseMediaLayer } from '../gestures/StoryMediaGestureSurface'
@@ -21,6 +22,9 @@ export function MediaPanel() {
   const { document, dispatch, profile } = useEditor()
   const layer = useBaseMediaLayer()
   const theme = useTheme()
+  // same size the renderer and the gesture surface use, so Reset agrees with them
+  const data = layer?.data as ImageLayerData | undefined
+  const resolved = useResolvedImageSize(data?.source)
 
   if (!layer) {
     return (
@@ -33,12 +37,15 @@ export function MediaPanel() {
   }
 
   const reset = () => {
-    const data = layer.data as ImageLayerData
     const config = mediaConfigFromProfile(profile.interaction?.media)
     dispatch({
       type: 'layer/transform',
       id: layer.id,
-      patch: initialMediaTransform(data.intrinsic, document.size, config),
+      patch: initialMediaTransform(
+        preferResolvedSize(resolved, data?.intrinsic),
+        document.size,
+        config,
+      ),
     })
   }
 

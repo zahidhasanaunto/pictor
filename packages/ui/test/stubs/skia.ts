@@ -11,3 +11,13 @@ export const useRenderer = () => {
   throw new Error('useRenderer stub: not available in node tests')
 }
 export const samplePixelColor = async () => null
+export const useResolvedImageSize = () => null
+export const preferResolvedSize = (
+  resolved: { width: number; height: number } | null,
+  declared: { width: number; height: number } | undefined,
+  fallback = { width: 1, height: 1 },
+) => {
+  if (resolved && resolved.width > 0 && resolved.height > 0) return resolved
+  if (declared && declared.width > 0 && declared.height > 0) return declared
+  return fallback
+}
