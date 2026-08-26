@@ -8,13 +8,23 @@ import {
   type Layer,
   type Transform,
 } from '@pictor/core'
-import { useCanvasMetrics } from '@pictor/skia'
+import { preferResolvedSize, useCanvasMetrics, useResolvedImageSize } from '@pictor/skia'
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
-import Animated, { useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated'
+import Animated, {
+  cancelAnimation,
+  useDerivedValue,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
-import { composeMediaGestureUI } from './mediaGestureWorklet'
+import {
+  composeMediaGestureUI,
+  onRecognizerBegin,
+  onRecognizerEnd,
+} from './mediaGestureWorklet'
+import { createSettleCoordinator } from './settleCoordinator'
 import { useInteractionState } from './interactionState'
 
 export interface StoryMediaGestureSurfaceProps {
@@ -52,11 +62,14 @@ export function StoryMediaGestureSurface({
     () => mediaConfigFromProfile(profile.interaction?.media),
     [profile],
   )
-  const intrinsic = useMemo(() => {
-    const data = layer?.data as ImageLayerData | undefined
-    const size = data?.intrinsic
-    return size && size.width > 0 && size.height > 0 ? size : { width: 1, height: 1 }
-  }, [layer])
+  // The renderer sizes the layer from the DECODED image, so geometry must use
+  // the same number. A declared intrinsic of 0x0 is normal for a remote URL.
+  const declared = (layer?.data as ImageLayerData | undefined)?.intrinsic
+  const resolved = useResolvedImageSize((layer?.data as ImageLayerData | undefined)?.source)
+  const intrinsic = useMemo(
+    () => preferResolvedSize(resolved, declared),
+    [resolved, declared],
+  )
   const canvas = document.size
 
   // ── live transform (UI thread) ──
@@ -87,6 +100,12 @@ export function StoryMediaGestureSurface({
   const focalY = useSharedValue(0.5)
   const pointers = useSharedValue(0)
   const active = useSharedValue(false)
+  /** How many of pan/pinch/rotation are still live. */
+  const recognizers = useSharedValue(0)
+  /** True while the settle animation owns the live values. */
+  const settling = useSharedValue(false)
+  /** Monotonic settle token; only the newest settle may clear `settling`. */
+  const settleToken = useSharedValue(0)
 
   const committed = layer?.transform
 
@@ -94,6 +113,10 @@ export function StoryMediaGestureSurface({
   // outside the gesture (undo, Cancel, a fresh photo).
   useEffect(() => {
     if (!committed) return
+    // Never fight the settle animation: the commit that ends a gesture changes
+    // `committed`, and re-seeding here would cancel the animation still running
+    // toward exactly that value.
+    if (settling.value || active.value) return
     liveX.value = committed.x
     liveY.value = committed.y
     liveScale.value = committed.scale
@@ -138,20 +161,69 @@ export function StoryMediaGestureSurface({
    * all when the gesture settled exactly where it started, so a tap or a
    * there-and-back drag leaves the session clean.
    */
-  const commit = useCallback((next: Transform) => {
+  const commitNow = useCallback((next: Transform) => {
     const current = latest.current.layer
+    latest.current.onInteractionChange?.(false)
     if (!current) return
-    if (isSameTransform(current.transform, next)) {
-      latest.current.onInteractionChange?.(false)
-      return
-    }
+    if (isSameTransform(current.transform, next)) return
     latest.current.dispatch({
       type: 'layer/transform',
       id: current.id,
       patch: { x: next.x, y: next.y, scale: next.scale, rotation: next.rotation },
     })
-    latest.current.onInteractionChange?.(false)
   }, [])
+
+  const settleCoordinator = useMemo(
+    () => createSettleCoordinator<Transform>((target) => commitNow(target)),
+    // commitNow reads through `latest`, so it is stable
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  )
+
+  /**
+   * Animate to `target`, then write it. The write happens in the animation's
+   * completion callback — writing first would change `committed` and cancel the
+   * very animation heading there.
+   */
+  const settleTo = useCallback(
+    (target: Transform, duration: number) => {
+      settling.value = true
+      settleToken.value += 1
+      // Starting a settle while another is running makes the old animation
+      // report `finished: false`, and that late callback must not clear the
+      // flag the new settle just raised.
+      const mine = settleToken.value
+      settleCoordinator.settle(target, (done) => {
+        liveX.value = withTiming(target.x, { duration })
+        liveY.value = withTiming(target.y, { duration })
+        liveRotation.value = withTiming(target.rotation, { duration })
+        // one controlling animation reports for all four
+        liveScale.value = withTiming(target.scale, { duration }, (finished) => {
+          'worklet'
+          if (settleToken.value === mine) settling.value = false
+          runOnJS(done)(finished === true)
+        })
+      })
+    },
+    // shared values are stable refs, so they are deliberately not dependencies
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settleCoordinator],
+  )
+
+  // Abandon a settle in flight if the tool closes or the surface unmounts, so
+  // no stale transform is written after the session has gone.
+  useEffect(
+    () => () => {
+      settleCoordinator.cancel()
+      cancelAnimation(liveX)
+      cancelAnimation(liveY)
+      cancelAnimation(liveScale)
+      cancelAnimation(liveRotation)
+      settling.value = false
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [settleCoordinator],
+  )
 
   const runDoubleTap = useCallback(
     (xDp: number, yDp: number) => {
@@ -161,15 +233,9 @@ export function StoryMediaGestureSurface({
         x: xDp / metrics.width,
         y: yDp / metrics.height,
       })
-      liveX.value = withTiming(target.x, { duration: config.settleMs })
-      liveY.value = withTiming(target.y, { duration: config.settleMs })
-      liveScale.value = withTiming(target.scale, { duration: config.settleMs })
-      liveRotation.value = withTiming(target.rotation, { duration: config.settleMs })
-      commit(target)
+      settleTo(target, config.settleMs)
     },
-    // shared values are stable refs, so they are deliberately not dependencies
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [metrics, canvas, intrinsic, config, commit],
+    [metrics, canvas, intrinsic, config, settleTo],
   )
 
   const gesture = useMemo(() => {
@@ -229,7 +295,10 @@ export function StoryMediaGestureSurface({
 
     const begin = (count: number) => {
       'worklet'
-      if (active.value) {
+      const started = onRecognizerBegin(recognizers.value)
+      recognizers.value = started.count
+      if (!started.isFirst) {
+        // a second or third recognizer joining an interaction already in flight
         syncPointers(count)
         return
       }
@@ -254,7 +323,12 @@ export function StoryMediaGestureSurface({
 
     const finish = () => {
       'worklet'
-      if (!active.value) return
+      const ended = onRecognizerEnd(recognizers.value)
+      recognizers.value = ended.count
+      // Pinch and rotation finalise as soon as a finger lifts while the pan
+      // recognizer keeps running with the remaining one. Ending here would cut
+      // the interaction short, so wait for the last recognizer.
+      if (!ended.isLast || !active.value) return
       active.value = false
       pointers.value = 0
       // settle: hard-clamp back inside the bounds, then animate there
@@ -278,11 +352,7 @@ export function StoryMediaGestureSurface({
         config,
         true,
       )
-      liveX.value = withTiming(settled.x, { duration: settleMs })
-      liveY.value = withTiming(settled.y, { duration: settleMs })
-      liveScale.value = withTiming(settled.scale, { duration: settleMs })
-      liveRotation.value = withTiming(settled.rotation, { duration: settleMs })
-      runOnJS(commit)(settled)
+      runOnJS(settleTo)(settled, settleMs)
     }
 
     const pan = Gesture.Pan()
@@ -350,7 +420,7 @@ export function StoryMediaGestureSurface({
 
     return Gesture.Exclusive(doubleTap, Gesture.Simultaneous(pan, pinch, rotate))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metrics, canvas, intrinsic, config, commit, notify, runDoubleTap])
+  }, [metrics, canvas, intrinsic, config, settleTo, notify, runDoubleTap])
 
   if (!layer) return null
   return (
