@@ -26,6 +26,7 @@ The image layer carries the color pipeline: `{ lut?: {id,intensity}, adjustments
 - History is a wrapper around the reducer keeping past/future stacks of documents (structural sharing makes this cheap). `history/beginBatch`/`endBatch` collapse a gesture into one undo step. Cap stack at 100 entries.
 - Store: a small vanilla store in core (`createEditorStore(profile, initialDoc)`) + React bindings via `useSyncExternalStore`. No redux, no zustand dependency.
 - Selection and `activeTool` are **ephemeral UI state** in the store, outside the document, excluded from history and serialization.
+- Tool sheets use `beginBatch → edits → endBatch`; `cancelBatch` restores the opening document without creating an undo entry.
 
 ## Rendering pipeline (@pictor/skia)
 
@@ -52,6 +53,11 @@ The image layer carries the color pipeline: `{ lut?: {id,intensity}, adjustments
 ## Gestures (@pictor/ui, reusable from @pictor/skia helpers)
 
 Pan/pinch/rotate composed on the UI thread (Gesture Handler + Reanimated shared values). During gesture: write to shared values only; on end: `beginBatch → layer/transform → endBatch`. Snapping: rotation ±0/90/180 within 4°, center guides at x/y = 0.5; haptic on snap (via optional callback prop — no haptics dependency in the library). Hit-testing: inverse-transform the touch into layer space, default bbox, per-type override (`draw` tests stroke distance).
+
+The base photo uses a separate crop surface: fixed viewport, one-finger bounded pan,
+focal-point pinch, contain/cover minimum scale, resistance and settle, active thirds grid,
+and double-tap zoom. Its live shared transform is preview-only UI state passed through the
+same `renderDocument`; it is committed to normalized document geometry before export.
 
 ## Plugins & profiles
 

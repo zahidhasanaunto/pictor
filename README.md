@@ -8,7 +8,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 
 ## Implementation status
 
-All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 124 tests
+All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 141 tests
 across the workspace and `build · test · typecheck · lint` green in CI.
 
 **Done and unit-tested**
@@ -33,7 +33,9 @@ across the workspace and `build · test · typecheck · lint` green in CI.
   ToolPanelHost, all replaceable), theme tokens, filter strip with cached live thumbnails
   and second-tap intensity, 13-adjustment slider with centre detent, crop tool (profile
   aspects, 90° rotate, ±45° straighten), tap/pan/pinch/rotate gestures with snap callbacks,
-  text/draw/sticker/layout panels, layers panel, story drawing surface.
+  text/draw/sticker/layout panels, layers panel, story drawing surface. The Post crop surface
+  uses UI-thread focal pinch, bounded pan, resistance/settling, double-tap zoom, an active
+  thirds grid, and transactional Cancel/Done tool sheets.
 - **`@pictor/luts-classic`** — 12 original looks as generated 512×512 strips
   (`scripts/generate-luts.mjs`, zero dependencies).
 - **`apps/example`** — Post Editor (default UI), Story Editor, Render Lab (1× vs 4×
