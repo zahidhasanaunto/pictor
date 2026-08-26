@@ -10,7 +10,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 
 ## Implementation status
 
-All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 226 tests
+All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 260 tests
 across the workspace and `build · test · typecheck · lint` green in CI.
 
 **Done and unit-tested**

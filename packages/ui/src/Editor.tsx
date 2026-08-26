@@ -38,14 +38,17 @@ export interface EditorSlots {
 
 export interface CanvasStageProps {
   children?: ReactNode
+  /** Reported when a layer's image source fails to load. */
+  onError?: (error: unknown) => void
 }
 
-export function CanvasStage({ children }: CanvasStageProps) {
+export function CanvasStage({ children, onError }: CanvasStageProps) {
   const { activeTool, profile } = useEditor()
   const { previews } = useInteractionState()
   return (
     <EditorCanvas
       style={{ flex: 1 }}
+      onError={onError}
       previewTransforms={previews}
       showSelectionChrome={profile.interaction?.layers?.selectionChrome !== false}
     >
@@ -151,7 +154,7 @@ function EditorBody({
             <Top onCancel={onCancel} onNext={handleNext} busy={busy} />
           </View>
         ) : null}
-        {Stage ? <Stage /> : null}
+        {Stage ? <Stage onError={onError} /> : null}
         {PanelHost ? (
           <View style={hidden} pointerEvents={hits}>
             <PanelHost />
