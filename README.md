@@ -4,7 +4,9 @@
 
 Pictor is a library, not an app. Drop in the default editor and get a polished post/story-style editing experience, or throw the UI away and build your own on the same headless core — filters, adjustments, crop, text, stickers, and drawing all keep working.
 
-> Status: pre-release. API is `@experimental` until 1.0. All planned 0.1 + 0.2 features are implemented and unit-tested; on-device hardening is the current focus (see [Implementation status](#implementation-status)).
+> Status: pre-release. API is `@experimental` until 1.0. All planned 0.1 + 0.2
+> features are implemented, unit-tested, and hardened on a Pixel 7; API stabilization
+> and packaging are the current focus (see [Implementation status](#implementation-status)).
 
 ## Implementation status
 
@@ -42,13 +44,32 @@ across the workspace and `build · test · typecheck · lint` green in CI.
   render-path comparison), and a Headless screen built only on core hooks +
   `<EditorCanvas/>`, proving `@pictor/ui` is optional.
 
-**In progress: on-device hardening**
+**On-device hardening complete**
 
-The example app boots on device (Expo SDK 54 dev client, versions pinned to the SDK's
-native-module set). Still to verify on hardware: shader output correctness, filter-strip
-and slider performance budgets, export fidelity (preview vs 4× export comparison in Render
-Lab), gesture feel, and the manual checklists in `IMPLEMENTATION.md`. Expect fixes here —
-this is normal first-hardware territory, not missing features.
+The four manual surfaces in `IMPLEMENTATION.md` have been exercised end-to-end on a Pixel
+7: Post Editor, Story Editor, Render Lab, and Headless. The pass covered photo picking,
+live LUT thumbnails and intensity, all adjustment controls, crop/straighten, layer gestures,
+text, drawing, remote stickers, layouts, undo, and JPEG export. Preview/export spatial
+effects now agree in document space, straighten keeps the crop covered, and rendered layer
+sizes agree with hit-testing and selection chrome.
+
+The Post crop experience now follows the interaction model users expect from modern social
+photo editors:
+
+- focal two-finger pinch and single-finger pan run through Reanimated shared values on the
+  UI thread; React state and history update once when the gesture settles;
+- configurable contain/cover minimum scale, maximum scale, boundary resistance, focal
+  double-tap zoom, optional rotation, and rotation-aware pan bounds;
+- a rule-of-thirds grid while interacting and a short bounded settle animation on release;
+- transactional tool sessions: **Cancel** restores the complete pre-tool document and
+  **Done** records the session as one undo step;
+- the same transient-transform mechanism is available for movable story layers, including
+  focal pinch, rotation, scale limits, and snap callbacks.
+
+The final Android pass used an ARM64 release APK with its JS bundle embedded—no Metro,
+Fast Refresh, LogBox, or debug validation. A synthetic crop-gesture sample on the Pixel 7
+reported a 5 ms median UI frame, 14 ms at p90, zero missed vsync events, and a 7 ms p95 GPU
+frame. Treat these numbers as a smoke test rather than a cross-device benchmark.
 
 **Not started (by design)** — see Roadmap: plugin API stabilization for 0.3, docs site,
 and the "later" packages (web renderer, video, cutout).
@@ -155,8 +176,8 @@ The goal: the default choice for photo editing in React Native — an embeddable
 Instagram-grade editor with zero native code, where preview and export are the same
 pixels and any part of the UI can be replaced without forking.
 
-- **0.1** Post profile: LUT filters, 13 adjustments, crop/rotate/straighten, full-res export, headless hooks, default UI — *implemented, hardening on device*
-- **0.2** Story canvas: text (fonts, fill, stroke, shadow), drawing brushes, stickers, layouts, drafts — *implemented, hardening on device*
+- **0.1** Post profile: LUT filters, 13 adjustments, crop/rotate/straighten, full-res export, headless hooks, default UI — *implemented and hardened on Android*
+- **0.2** Story canvas: text (fonts, fill, stroke, shadow), drawing brushes, stickers, layouts, drafts — *implemented and hardened on Android*
 - **0.3** Plugin API stabilization, theming polish, docs site, publish to npm
 - **Later / separate packages:** cutout stickers (native), video overlays, web renderer (CanvasKit) — `@pictor/core` already runs in any React app today; the full editor can run on web via react-native-web + CanvasKit
 
@@ -180,6 +201,21 @@ work): `cd apps/example && npx expo run:android` (or `run:ios`). React and the n
 modules are pinned to Expo SDK 54's bundled set via `pnpm.overrides` in the root
 `package.json` — RN's bundled renderer requires the *exact* same react version, and the
 dev client's native side must match the JS side, so don't loosen those pins casually.
+
+Use the dev client for iteration, but do not use it as the final gesture-performance
+measurement: Metro, Fast Refresh, LogBox, and runtime validation add overhead. For an
+Android device performance pass, build and install the bundled release variant:
+
+```sh
+cd apps/example/android
+NODE_ENV=production ./gradlew app:installRelease \
+  -PreactNativeArchitectures=arm64-v8a
+```
+
+The APK is written to
+`apps/example/android/app/build/outputs/apk/release/app-release.apk`. Change the ABI when
+testing a non-ARM64 target. The generated `android/` directory remains example-app build
+output and is not part of the library packages.
 
 See `CLAUDE.md` for the non-negotiable invariants, `ARCHITECTURE.md` for the design, and
 `IMPLEMENTATION.md` for the phase plan and per-phase test gates.
