@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react'
 import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
 import { createRenderer, type SkiaRenderer } from './renderer'
 import { rendererForStore } from './rendererStore'
+import { type PreviewLayerTransform } from './renderDocument'
 
 export interface EditorCanvasProps {
   style?: StyleProp<ViewStyle>
@@ -11,6 +12,8 @@ export interface EditorCanvasProps {
   onError?: (error: unknown) => void
   /** Overlay content in canvas coordinates (gesture layers etc.). */
   children?: React.ReactNode
+  /** @experimental UI-thread transforms shown only in the interactive preview. */
+  previewTransforms?: readonly PreviewLayerTransform[]
 }
 
 export interface CanvasMetrics {
@@ -43,7 +46,7 @@ export function useRenderer(): SkiaRenderer {
  * differs only by `scale` and `isExport`. Registers itself as the store's
  * exporter so the headless `editor.export()` works.
  */
-export function EditorCanvas({ style, onError: _onError, children }: EditorCanvasProps) {
+export function EditorCanvas({ style, onError: _onError, children, previewTransforms }: EditorCanvasProps) {
   const store = useEditorStore()
   const { document, selection } = useEditor()
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null)
@@ -87,6 +90,7 @@ export function EditorCanvas({ style, onError: _onError, children }: EditorCanva
                 scale: metrics.scale,
                 isExport: false,
                 selection,
+                previewTransforms,
               })}
             </Canvas>
             {children}

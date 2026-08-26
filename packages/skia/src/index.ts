@@ -1,6 +1,11 @@
 export { EditorCanvas, useCanvasMetrics, useRenderer, type CanvasMetrics, type EditorCanvasProps } from './EditorCanvas'
 export { createRenderer, UnresolvedAssetsError, type SkiaRenderer } from './renderer'
-export { renderDocumentNode, registerBuiltinRenderer, type RenderOptions } from './renderDocument'
+export {
+  renderDocumentNode,
+  registerBuiltinRenderer,
+  type PreviewLayerTransform,
+  type RenderOptions,
+} from './renderDocument'
 export { createAssetCache, sourceToUri, type AssetCache } from './assets'
 export { buildColorPipelineFilter, pipelinePaint, type LutInput, type PipelineOptions } from './pipeline'
 export {

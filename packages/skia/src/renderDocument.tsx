@@ -17,12 +17,20 @@ import { toSkiaBlendMode } from './renderers/blend'
 import { type LayerRendererFn, type SkiaRenderContext } from './renderers/types'
 import { renderSelectionChrome } from './selection'
 
+export interface PreviewLayerTransform {
+  layerId: string
+  /** Skia accepts Reanimated shared values structurally without a dependency. */
+  transform: React.ComponentProps<typeof Group>['transform']
+}
+
 export interface RenderOptions {
   /** document → output pixel ratio. THE only thing that differs preview↔export. */
   scale: number
   isExport: boolean
   time?: number
   selection?: string[]
+  /** Preview-only transient transforms; ignored for export. */
+  previewTransforms?: readonly PreviewLayerTransform[]
 }
 
 /**
@@ -110,10 +118,16 @@ export function renderDocumentNode(
     } else {
       node = renderPlaceholderLayer(ctx)
     }
-    children.push(
-      <Group key={layer.id} opacity={layer.opacity} blendMode={toSkiaBlendMode(layer.blendMode)}>
+    const preview = !opts.isExport
+      ? opts.previewTransforms?.find((item) => item.layerId === layer.id)
+      : undefined
+    const rendered = (
+      <Group opacity={layer.opacity} blendMode={toSkiaBlendMode(layer.blendMode)}>
         {node}
-      </Group>,
+      </Group>
+    )
+    children.push(
+      preview ? <Group key={layer.id} transform={preview.transform}>{rendered}</Group> : <Group key={layer.id}>{rendered}</Group>,
     )
   }
 
