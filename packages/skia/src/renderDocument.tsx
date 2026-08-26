@@ -6,6 +6,7 @@ import {
 import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'
+import { previewTransformFor } from './math/preview'
 import { type FontStore } from './fonts'
 import { renderDrawLayer } from './renderers/DrawLayer'
 import { renderImageLayer } from './renderers/ImageLayer'
@@ -118,9 +119,7 @@ export function renderDocumentNode(
     } else {
       node = renderPlaceholderLayer(ctx)
     }
-    const preview = !opts.isExport
-      ? opts.previewTransforms?.find((item) => item.layerId === layer.id)
-      : undefined
+    const preview = previewTransformFor(opts.previewTransforms, layer.id, opts.isExport)
     const rendered = (
       <Group opacity={layer.opacity} blendMode={toSkiaBlendMode(layer.blendMode)}>
         {node}
