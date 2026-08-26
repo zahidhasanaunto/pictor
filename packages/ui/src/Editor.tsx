@@ -12,7 +12,10 @@ import React, { useState, type ComponentType, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { DrawingSurface } from './gestures/DrawingSurface'
-import { EditorGestures } from './gestures/EditorGestures'
+import { CropGestureSurface } from './gestures/CropGestureSurface'
+import { CropGrid } from './gestures/CropGrid'
+import { InteractionProvider, useInteractionState } from './gestures/interactionState'
+import { LayerGestureSurface } from './gestures/LayerGestureSurface'
 import { UiStateProvider, useUiState } from './uiState'
 import { type StickerAsset } from './panels/StickerPanel'
 import { ThemeContext, mergeTheme, useTheme, type PartialTheme } from './theme'
@@ -38,10 +41,20 @@ export interface CanvasStageProps {
 
 export function CanvasStage({ children }: CanvasStageProps) {
   const { activeTool } = useEditor()
+  const { previews } = useInteractionState()
   return (
-    <EditorCanvas style={{ flex: 1 }}>
+    <EditorCanvas style={{ flex: 1 }} previewTransforms={previews}>
       {/* while drawing, strokes capture the surface; otherwise transform gestures */}
-      {activeTool === 'draw' ? <DrawingSurface /> : <EditorGestures />}
+      {activeTool === 'draw' ? (
+        <DrawingSurface />
+      ) : activeTool === 'crop' ? (
+        <>
+          <CropGestureSurface />
+          <CropGrid />
+        </>
+      ) : (
+        <LayerGestureSurface />
+      )}
       {children}
     </EditorCanvas>
   )
@@ -85,7 +98,7 @@ function EditorBody({
 }: Pick<EditorProps, 'onExport' | 'onCancel' | 'onError' | 'exportSpec' | 'stickers'> & {
   slots: EditorSlots
 }) {
-  const { export: exportDoc } = useEditor()
+  const { export: exportDoc, activeTool } = useEditor()
   const [, setStickers] = useUiState<StickerAsset[]>('stickers', [])
   React.useEffect(() => {
     if (stickers) setStickers(stickers)
@@ -117,7 +130,7 @@ function EditorBody({
         {Top ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
         {Stage ? <Stage /> : null}
         {PanelHost ? <PanelHost /> : null}
-        {Rail ? <Rail /> : null}
+        {Rail && !activeTool ? <Rail /> : null}
       </View>
     </GestureHandlerRootView>
   )
@@ -151,14 +164,16 @@ export function Editor({
     >
       <ThemeContext.Provider value={mergeTheme(theme)}>
         <UiStateProvider>
-          <EditorBody
-            slots={mergeSlots(slots)}
-            onExport={onExport}
-            onCancel={onCancel}
-            onError={onError}
-            exportSpec={exportSpec}
-            stickers={stickers}
-          />
+          <InteractionProvider>
+            <EditorBody
+              slots={mergeSlots(slots)}
+              onExport={onExport}
+              onCancel={onCancel}
+              onError={onError}
+              exportSpec={exportSpec}
+              stickers={stickers}
+            />
+          </InteractionProvider>
         </UiStateProvider>
       </ThemeContext.Provider>
     </EditorProvider>

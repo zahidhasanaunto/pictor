@@ -13,8 +13,13 @@ export {
   STRAIGHTEN_LIMIT,
 } from './panels/cropMath'
 export { Slider, applyDetent, type SliderProps } from './components/Slider'
+export { StraightenRuler, type StraightenRulerProps } from './components/StraightenRuler'
 export { defaultTheme, mergeTheme, useTheme, ThemeContext, type EditorTheme, type PartialTheme } from './theme'
 export { EditorGestures, type EditorGesturesProps } from './gestures/EditorGestures'
+export { LayerGestureSurface, type LayerGestureSurfaceProps } from './gestures/LayerGestureSurface'
+export { CropGestureSurface, type CropGestureSurfaceProps } from './gestures/CropGestureSurface'
+export { CropGrid } from './gestures/CropGrid'
+export { InteractionProvider, useInteractionState } from './gestures/interactionState'
 export {
   createGestureController,
   type GestureController,

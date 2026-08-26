@@ -1,7 +1,7 @@
 import React from 'react'
 const chain = () => {
   const g: any = {}
-  for (const k of ['onStart', 'onUpdate', 'onEnd', 'onFinalize', 'minPointers', 'minDistance']) {
+  for (const k of ['onStart', 'onUpdate', 'onEnd', 'onFinalize', 'minPointers', 'minDistance', 'numberOfTaps', 'enabled']) {
     g[k] = () => g
   }
   return g
