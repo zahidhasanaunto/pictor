@@ -28,10 +28,12 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
   const liveY = useSharedValue(layer?.transform.y ?? 0.5)
   const liveScale = useSharedValue(layer?.transform.scale ?? 1)
   const liveRotation = useSharedValue(layer?.transform.rotation ?? 0)
-  const baseX = useSharedValue(liveX.value)
-  const baseY = useSharedValue(liveY.value)
-  const baseScale = useSharedValue(liveScale.value)
-  const baseRotation = useSharedValue(liveRotation.value)
+  // Seed from React state directly; reading shared values during render trips
+  // Reanimated strict mode on real devices.
+  const baseX = useSharedValue(layer?.transform.x ?? 0.5)
+  const baseY = useSharedValue(layer?.transform.y ?? 0.5)
+  const baseScale = useSharedValue(layer?.transform.scale ?? 1)
+  const baseRotation = useSharedValue(layer?.transform.rotation ?? 0)
   const panX = useSharedValue(0)
   const panY = useSharedValue(0)
   const pinchScale = useSharedValue(1)

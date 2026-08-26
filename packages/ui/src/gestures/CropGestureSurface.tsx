@@ -44,11 +44,13 @@ export function CropGestureSurface({ fit, maxScale, rotationEnabled, onInteracti
   const liveX = useSharedValue(layer?.transform.x ?? 0.5)
   const liveY = useSharedValue(layer?.transform.y ?? 0.5)
   const liveScale = useSharedValue(layer?.transform.scale ?? 1)
-  const baseX = useSharedValue(liveX.value)
-  const baseY = useSharedValue(liveY.value)
-  const baseScale = useSharedValue(liveScale.value)
+  // Seed from React state directly; reading shared values during render trips
+  // Reanimated strict mode on real devices.
+  const baseX = useSharedValue(layer?.transform.x ?? 0.5)
+  const baseY = useSharedValue(layer?.transform.y ?? 0.5)
+  const baseScale = useSharedValue(layer?.transform.scale ?? 1)
   const liveRotation = useSharedValue(layer?.transform.rotation ?? 0)
-  const baseRotation = useSharedValue(liveRotation.value)
+  const baseRotation = useSharedValue(layer?.transform.rotation ?? 0)
   const panX = useSharedValue(0)
   const panY = useSharedValue(0)
   const pinchScale = useSharedValue(1)
@@ -70,7 +72,7 @@ export function CropGestureSurface({ fit, maxScale, rotationEnabled, onInteracti
     liveRotation.value = layer.transform.rotation
   // Shared-value identities are stable; only committed scalar values resync them.
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [layer?.transform.x, layer?.transform.y, layer?.transform.scale])
+  }, [layer?.transform.x, layer?.transform.y, layer?.transform.scale, layer?.transform.rotation])
 
   const previewTransform = useDerivedValue(() => {
     const ratio = liveScale.value / Math.max(baseScale.value, 0.000001)
@@ -111,7 +113,12 @@ export function CropGestureSurface({ fit, maxScale, rotationEnabled, onInteracti
       dispatch({
         type: 'layer/transform',
         id: layer.id,
-        patch: { x: settled.x, y: settled.y, scale: settled.scale },
+        patch: {
+          x: settled.x,
+          y: settled.y,
+          scale: settled.scale,
+          ...(resolvedRotation ? { rotation: settled.rotation } : {}),
+        },
       })
       baseX.value = settled.x
       baseY.value = settled.y
