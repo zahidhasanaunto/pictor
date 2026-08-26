@@ -54,6 +54,7 @@ export function AdjustPanel() {
           min={-1}
           max={1}
           centered
+          valueLabel={`${value > 0 ? '+' : ''}${Math.round(value * 100)}`}
           onStart={() => dispatch({ type: 'history/beginBatch', label: activeKey })}
           onChange={(v) =>
             dispatch({
@@ -78,13 +79,13 @@ export function AdjustPanel() {
             <Pressable
               key={key}
               onPress={() => setActiveKey(key)}
-              style={{
-                paddingHorizontal: theme.spacing.md,
-                paddingVertical: theme.spacing.sm,
-                borderRadius: theme.radii.md,
-                backgroundColor: active ? theme.colors.surface : 'transparent',
-              }}
+              style={{ alignItems: 'center', gap: 6, width: 76 }}
             >
+              <View style={{ width: 48, height: 48, borderRadius: 24, borderWidth: 1, borderColor: active ? theme.colors.accent : theme.colors.textMuted, backgroundColor: active ? theme.colors.surface : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+                <Text style={{ color: active ? theme.colors.accent : theme.colors.text, fontSize: 18 }}>
+                  {(LABELS[key] ?? key).slice(0, 1)}
+                </Text>
+              </View>
               <Text
                 style={{
                   color: active ? theme.colors.accent : touched ? theme.colors.text : theme.colors.textMuted,

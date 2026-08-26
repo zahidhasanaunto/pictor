@@ -19,18 +19,21 @@ function Thumb({ lut, label, active }: { lut: LutRef | undefined; label: string;
   const renderer = useRenderer()
   const theme = useTheme()
   const [image, setImage] = useState<SkImage | null>(null)
+  const lutId = lut?.id
+  const lutIntensity = lut?.intensity
 
   // cached by (source, crop, lut) inside the renderer — free after first render
   useEffect(() => {
     let alive = true
+    const requestedLut = lutId === undefined ? undefined : { id: lutId, intensity: lutIntensity ?? 1 }
     renderer
-      .renderThumbnailImage(document, lut, THUMB)
+      .renderThumbnailImage(document, requestedLut, THUMB)
       .then((img) => alive && setImage(img))
       .catch(() => {})
     return () => {
       alive = false
     }
-  }, [renderer, document, lut?.id, lut?.intensity])
+  }, [renderer, document, lutId, lutIntensity])
 
   return (
     <View style={{ alignItems: 'center', gap: 4 }}>
@@ -105,6 +108,7 @@ export function FilterStrip() {
             min={0}
             max={1}
             centered={false}
+            valueLabel={`${Math.round(activeLut.intensity * 100)}`}
             onStart={() => dispatch({ type: 'history/beginBatch', label: 'intensity' })}
             onChange={(intensity) =>
               dispatch({

@@ -1,6 +1,6 @@
 import { useEditor, useTools } from '@pictor/core'
 import React from 'react'
-import { Pressable, ScrollView, Text } from 'react-native'
+import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 
 /** The toolbar IS profile.tools — rendered from the registry, never hardcoded. */
@@ -13,9 +13,9 @@ export function ToolRail() {
       horizontal
       showsHorizontalScrollIndicator={false}
       contentContainerStyle={{
-        gap: theme.spacing.sm,
+        gap: theme.spacing.md,
         paddingHorizontal: theme.spacing.md,
-        paddingVertical: theme.spacing.sm,
+        paddingVertical: theme.spacing.md,
       }}
       style={{ flexGrow: 0, backgroundColor: theme.colors.background }}
     >
@@ -33,20 +33,20 @@ export function ToolRail() {
                 setActiveTool(active ? null : tool.id)
               }
             }}
-            style={{
-              paddingHorizontal: theme.spacing.md,
-              paddingVertical: theme.spacing.sm,
-              borderRadius: theme.radii.md,
-              backgroundColor: active ? theme.colors.surface : 'transparent',
-              opacity: enabled ? 1 : 0.4,
-            }}
+            style={{ width: 72, alignItems: 'center', gap: 6, opacity: enabled ? 1 : 0.4 }}
           >
+            <View style={{ width: 46, height: 46, borderRadius: 23, borderWidth: 1, borderColor: active ? theme.colors.accent : theme.colors.textMuted, backgroundColor: active ? theme.colors.surface : 'transparent', alignItems: 'center', justifyContent: 'center' }}>
+              <Text style={{ color: active ? theme.colors.accent : theme.colors.text, fontSize: 18 }}>
+                {tool.label.slice(0, 1)}
+              </Text>
+            </View>
             <Text
               style={{
                 color: active ? theme.colors.accent : theme.colors.text,
-                fontSize: theme.font.size,
+                fontSize: theme.font.sizeSm,
                 fontWeight: theme.font.weight,
               }}
+              numberOfLines={1}
             >
               {tool.label}
             </Text>

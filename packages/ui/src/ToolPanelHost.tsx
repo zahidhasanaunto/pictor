@@ -1,5 +1,7 @@
 import { useEditor, useTools, type ToolPanelProps } from '@pictor/core'
-import React, { type ComponentType } from 'react'
+import React, { useEffect, useRef, type ComponentType } from 'react'
+import { Pressable, Text, View } from 'react-native'
+import { useTheme } from './theme'
 import { AdjustPanel } from './panels/AdjustPanel'
 import { CropPanel } from './panels/CropPanel'
 import { DrawPanel } from './panels/DrawPanel'
@@ -35,13 +37,43 @@ export function ToolPanelHost() {
   const tools = useTools()
   const tool = tools.find((t) => t.id === activeTool)
   const Panel = resolvePanel(activeTool, tool?.Panel)
+  const theme = useTheme()
+  const finalized = useRef(false)
+
+  useEffect(() => {
+    if (!activeTool || !Panel) return
+    finalized.current = false
+    dispatch({ type: 'history/beginBatch', label: activeTool })
+    return () => {
+      if (!finalized.current) dispatch({ type: 'history/cancelBatch' })
+    }
+  }, [activeTool, Panel, dispatch])
+
   if (!Panel) return null
+  const done = () => {
+    finalized.current = true
+    dispatch({ type: 'history/endBatch' })
+    setActiveTool(null)
+  }
+  const cancel = () => {
+    finalized.current = true
+    dispatch({ type: 'history/cancelBatch' })
+    setActiveTool(null)
+  }
   return (
-    <Panel
-      document={document}
-      selection={selection}
-      dispatch={dispatch}
-      close={() => setActiveTool(null)}
-    />
+    <View style={{ backgroundColor: theme.colors.background, borderTopLeftRadius: theme.radii.lg, borderTopRightRadius: theme.radii.lg, overflow: 'hidden' }}>
+      <Panel document={document} selection={selection} dispatch={dispatch} close={done} />
+      <View style={{ height: 52, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderTopWidth: 1, borderTopColor: theme.colors.track, paddingHorizontal: theme.spacing.lg }}>
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancel edits" onPress={cancel}>
+          <Text style={{ color: theme.colors.text, fontSize: theme.font.size }}>Cancel</Text>
+        </Pressable>
+        <Text style={{ color: theme.colors.text, fontSize: theme.font.size, fontWeight: theme.font.weight }}>
+          {tool?.label ?? activeTool}
+        </Text>
+        <Pressable accessibilityRole="button" accessibilityLabel="Apply edits" onPress={done}>
+          <Text style={{ color: theme.colors.accent, fontSize: theme.font.size, fontWeight: theme.font.weight }}>Done</Text>
+        </Pressable>
+      </View>
+    </View>
   )
 }

@@ -1,5 +1,5 @@
 import React, { useMemo, useRef, useState } from 'react'
-import { View, type LayoutChangeEvent } from 'react-native'
+import { Text, View, type LayoutChangeEvent } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
@@ -16,6 +16,8 @@ export interface SliderProps {
   onChange: (value: number) => void
   onEnd?: () => void
   testID?: string
+  /** Floating value label shown above the thumb. */
+  valueLabel?: string
 }
 
 /** Snap a centered slider value into its detent. Pure — unit tested. */
@@ -34,6 +36,7 @@ export function Slider({
   onChange,
   onEnd,
   testID,
+  valueLabel,
 }: SliderProps) {
   const theme = useTheme()
   const [width, setWidth] = useState(0)
@@ -90,9 +93,37 @@ export function Slider({
       <Animated.View
         testID={testID}
         onLayout={onLayout}
-        style={{ height: 36, justifyContent: 'center' }}
+        style={{ height: valueLabel ? 58 : 36, justifyContent: 'flex-end', paddingBottom: 9 }}
       >
+        {valueLabel ? (
+          <View
+            pointerEvents="none"
+            style={{
+              position: 'absolute',
+              top: 0,
+              left: Math.max(0, Math.min(width - 44, thumbX - 22)),
+              width: 44,
+              alignItems: 'center',
+              paddingVertical: 3,
+              borderRadius: 10,
+              backgroundColor: theme.colors.surface,
+            }}
+          >
+            <Text style={{ color: theme.colors.text, fontSize: theme.font.sizeSm }}>{valueLabel}</Text>
+          </View>
+        ) : null}
         <View style={{ height: 2, borderRadius: 1, backgroundColor: theme.colors.track }} />
+        <View
+          style={{
+            position: 'absolute',
+            bottom: 9,
+            left: centered && min < 0 ? Math.min(width / 2, thumbX) : 0,
+            width: centered && min < 0 ? Math.abs(thumbX - width / 2) : thumbX,
+            height: 2,
+            borderRadius: 1,
+            backgroundColor: theme.colors.accent,
+          }}
+        />
         {centered && min < 0 ? (
           <View
             style={{
@@ -107,6 +138,7 @@ export function Slider({
         <View
           style={{
             position: 'absolute',
+            bottom: 1,
             left: Math.max(0, Math.min(width - 18, thumbX - 9)),
             width: 18,
             height: 18,

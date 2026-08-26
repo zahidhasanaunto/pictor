@@ -1,14 +1,11 @@
-import { useEditor, useEditorStore, type ImageLayerData } from '@pictor/core'
+import { cropFitScale, useEditor, useEditorStore, type ImageLayerData } from '@pictor/core'
 import React from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
-import { Slider } from '../components/Slider'
+import { StraightenRuler } from '../components/StraightenRuler'
 import { useBaseImageLayer } from './FilterStrip'
 import {
   canvasSizeForAspect,
-  centeredCropForAspect,
-  radiansToStraighten,
-  straightenToRadians,
 } from './cropMath'
 
 function aspectLabel(aspect: number | 'free'): string {
@@ -38,44 +35,50 @@ export function CropPanel() {
   const straighten = data.straighten ?? 0
 
   const applyAspect = (aspect: number | 'free') => {
+    const nextSize = canvasSizeForAspect(document.size, aspect)
     dispatch({ type: 'history/beginBatch', label: 'aspect' })
-    dispatch({ type: 'doc/patch', patch: { size: canvasSizeForAspect(document.size, aspect) } })
-    if (aspect !== 'free' && data.intrinsic.width > 0) {
-      dispatch({
-        type: 'layer/patchData',
-        id: layer.id,
-        patch: { crop: centeredCropForAspect(data.intrinsic, aspect) },
-      })
-    }
+    dispatch({ type: 'doc/patch', patch: { size: nextSize } })
+    dispatch({ type: 'layer/patchData', id: layer.id, patch: { crop: undefined } })
+    dispatch({
+      type: 'layer/transform',
+      id: layer.id,
+      patch: {
+        x: 0.5,
+        y: 0.5,
+        scale: cropFitScale(data.intrinsic, nextSize, profile.interaction?.crop?.fit ?? 'contain'),
+      },
+    })
     dispatch({ type: 'history/endBatch' })
   }
 
   const rotate90 = () => {
     const current = layer.transform.rotation
+    const rotation = current + Math.PI / 2
     dispatch({
       type: 'layer/transform',
       id: layer.id,
-      patch: { rotation: current + Math.PI / 2 },
+      patch: {
+        rotation,
+        x: 0.5,
+        y: 0.5,
+        scale: cropFitScale(data.intrinsic, document.size, profile.interaction?.crop?.fit ?? 'contain', rotation),
+      },
     })
   }
 
   return (
     <View style={{ backgroundColor: theme.colors.background }}>
       <View style={{ paddingHorizontal: theme.spacing.lg }}>
-        <Text style={{ color: theme.colors.textMuted, textAlign: 'center', fontSize: theme.font.sizeSm }}>
-          Straighten {Math.round((straighten * 180) / Math.PI)}°
-        </Text>
-        <Slider
-          value={radiansToStraighten(straighten)}
-          min={-1}
-          max={1}
-          centered
+        <StraightenRuler
+          value={(straighten * 180) / Math.PI}
+          min={-45}
+          max={45}
           onStart={() => dispatch({ type: 'history/beginBatch', label: 'straighten' })}
           onChange={(v) =>
             dispatch({
               type: 'layer/patchData',
               id: layer.id,
-              patch: { straighten: straightenToRadians(v) },
+              patch: { straighten: (v * Math.PI) / 180 },
             })
           }
           onEnd={() => dispatch({ type: 'history/endBatch' })}
@@ -105,10 +108,14 @@ export function CropPanel() {
             key={i}
             onPress={() => applyAspect(aspect)}
             style={{
-              paddingHorizontal: theme.spacing.md,
-              paddingVertical: theme.spacing.sm,
+              width: 58,
+              height: 48,
               borderRadius: theme.radii.md,
+              borderWidth: 1,
+              borderColor: theme.colors.textMuted,
               backgroundColor: 'transparent',
+              alignItems: 'center',
+              justifyContent: 'center',
             }}
           >
             <Text style={{ color: theme.colors.text, fontSize: theme.font.sizeSm, fontWeight: theme.font.weight }}>
