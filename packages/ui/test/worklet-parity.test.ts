@@ -2,12 +2,18 @@ import {
   composeLayerGesture,
   DEFAULT_LAYER_GESTURE_CONFIG,
   IDENTITY,
+  isOverDeleteTarget,
   type LayerGestureInput,
   type ResolvedLayerGestureConfig,
   type Transform,
 } from '@pictor/core'
 import { describe, expect, it } from 'vitest'
-import { composeLayerGestureUI } from '../src/gestures/layerGestureWorklet'
+import {
+  composeLayerGestureUI,
+  hitTestLayerCandidatesUI,
+  isOverDeleteTargetUI,
+  layerPreviewDeltaUI,
+} from '../src/gestures/layerGestureWorklet'
 
 /**
  * The UI-thread worklet duplicates core's gesture math (see the DECISION note
@@ -48,6 +54,43 @@ const PREVIOUS = [
 ]
 
 describe('worklet parity with core', () => {
+  it('hit-tests the top-most transformed overlay on the UI thread', () => {
+    const candidates = [
+      {
+        id: 'top', x: 0.5, y: 0.5, scale: 1, rotation: Math.PI / 4,
+        width: 0.2, height: 0.2, anchorX: 0.5, anchorY: 0.5,
+        flipX: false, flipY: false,
+      },
+      {
+        id: 'under', x: 0.5, y: 0.5, scale: 1, rotation: 0,
+        width: 0.5, height: 0.5, anchorX: 0.5, anchorY: 0.5,
+        flipX: false, flipY: false,
+      },
+    ]
+    expect(hitTestLayerCandidatesUI(0.5, 0.5, candidates, 1080, 1920)?.id).toBe('top')
+    expect(hitTestLayerCandidatesUI(0.7, 0.5, candidates, 1080, 1920)?.id).toBe('under')
+    expect(hitTestLayerCandidatesUI(0.9, 0.1, candidates, 1080, 1920)).toBeNull()
+  })
+
+  it('keeps the renderer delta anchored to the committed transform across frame rebases', () => {
+    const committed = { x: 0.2, y: 0.3, scale: 0.8, rotation: 0.1 }
+    const live = { x: 0.62, y: 0.55, scale: 1.6, rotation: 0.7 }
+    const beforeRebase = layerPreviewDeltaUI(committed, live, 1080, 1920)
+
+    // Pointer transitions rebase recognizer inputs, not the document-relative
+    // renderer delta. The committed reference must therefore remain stable.
+    const afterRebase = layerPreviewDeltaUI(committed, live, 1080, 1920)
+    expect(afterRebase).toEqual(beforeRebase)
+    expect(afterRebase).toEqual([
+      { translateX: 669.6 },
+      { translateY: 1056 },
+      { rotate: 0.6 },
+      { scale: 2 },
+      { translateX: -216 },
+      { translateY: -576 },
+    ])
+  })
+
   it('matches composeLayerGesture across the input grid', () => {
     let checked = 0
     for (const config of CONFIGS) {
@@ -88,6 +131,19 @@ describe('worklet parity with core', () => {
     expect(checked).toBe(
       CONFIGS.length * BASES.length * INPUTS.length * PREVIOUS.length * 2,
     )
+  })
+
+  it('delete-target hit testing matches core', () => {
+    const target = { x: 0.5, y: 0.88, radius: 0.11 }
+    for (const aspect of [1, 16 / 9, 1920 / 1080, 0.8]) {
+      for (let x = 0; x <= 1; x += 0.1) {
+        for (let y = 0; y <= 1; y += 0.1) {
+          expect(isOverDeleteTargetUI(x, y, target, aspect)).toBe(
+            isOverDeleteTarget({ x, y }, target, aspect),
+          )
+        }
+      }
+    }
   })
 
   it('agrees on a non-square aspect too', () => {

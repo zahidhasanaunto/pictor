@@ -60,6 +60,7 @@ export {
   deleteTargetFromProfile,
   IDLE_GESTURE_INPUT,
   isOverDeleteTarget,
+  isDirectManipulationLayer,
   layerGestureConfigFromProfile,
   nearestRightAngle,
   NO_SNAP,
@@ -72,7 +73,6 @@ export {
   type LayerGestureConfig,
   type LayerGestureInput,
   type LayerSnapState,
-  type ProfileLayerInteraction,
   type ResolvedLayerGestureConfig,
   type SnapOutcome,
 } from './layerGesture'

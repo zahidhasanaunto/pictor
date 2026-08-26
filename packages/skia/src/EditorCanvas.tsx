@@ -14,6 +14,8 @@ export interface EditorCanvasProps {
   children?: React.ReactNode
   /** @experimental UI-thread transforms shown only in the interactive preview. */
   previewTransforms?: readonly PreviewLayerTransform[]
+  /** @experimental Whether interactive selection chrome is rendered. */
+  showSelectionChrome?: boolean
 }
 
 export interface CanvasMetrics {
@@ -46,7 +48,13 @@ export function useRenderer(): SkiaRenderer {
  * differs only by `scale` and `isExport`. Registers itself as the store's
  * exporter so the headless `editor.export()` works.
  */
-export function EditorCanvas({ style, onError: _onError, children, previewTransforms }: EditorCanvasProps) {
+export function EditorCanvas({
+  style,
+  onError: _onError,
+  children,
+  previewTransforms,
+  showSelectionChrome = true,
+}: EditorCanvasProps) {
   const store = useEditorStore()
   const { document, selection } = useEditor()
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null)
@@ -89,7 +97,7 @@ export function EditorCanvas({ style, onError: _onError, children, previewTransf
               {renderer.renderDocument(document, {
                 scale: metrics.scale,
                 isExport: false,
-                selection,
+                selection: showSelectionChrome ? selection : undefined,
                 previewTransforms,
               })}
             </Canvas>

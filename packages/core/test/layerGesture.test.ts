@@ -6,6 +6,7 @@ import {
   DEFAULT_LAYER_GESTURE_CONFIG,
   deleteTargetFromProfile,
   IDLE_GESTURE_INPUT,
+  isDirectManipulationLayer,
   isOverDeleteTarget,
   layerGestureConfigFromProfile,
   nearestRightAngle,
@@ -21,6 +22,21 @@ import { IDENTITY, STORY_PROFILE, type Transform } from '../src/types'
 
 const ASPECT = 1920 / 1080 // story canvas
 const DEG = Math.PI / 180
+
+describe('direct-manipulation eligibility', () => {
+  const interaction = STORY_PROFILE.interaction?.layers
+
+  it('excludes the bottom Story image but permits overlay images', () => {
+    expect(isDirectManipulationLayer({ id: 'base', type: 'image' }, 0, interaction)).toBe(false)
+    expect(isDirectManipulationLayer({ id: 'overlay', type: 'image' }, 1, interaction)).toBe(true)
+  })
+
+  it('permits Story text and stickers but excludes drawing strokes', () => {
+    expect(isDirectManipulationLayer({ id: 'text', type: 'text' }, 1, interaction)).toBe(true)
+    expect(isDirectManipulationLayer({ id: 'sticker', type: 'sticker' }, 1, interaction)).toBe(true)
+    expect(isDirectManipulationLayer({ id: 'draw', type: 'draw' }, 1, interaction)).toBe(false)
+  })
+})
 
 /** Config with snapping off, so composition can be tested in isolation. */
 const RAW: ResolvedLayerGestureConfig = {

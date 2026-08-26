@@ -41,10 +41,14 @@ export interface CanvasStageProps {
 }
 
 export function CanvasStage({ children }: CanvasStageProps) {
-  const { activeTool } = useEditor()
+  const { activeTool, profile } = useEditor()
   const { previews } = useInteractionState()
   return (
-    <EditorCanvas style={{ flex: 1 }} previewTransforms={previews}>
+    <EditorCanvas
+      style={{ flex: 1 }}
+      previewTransforms={previews}
+      showSelectionChrome={profile.interaction?.layers?.selectionChrome !== false}
+    >
       {/* while drawing, strokes capture the surface; otherwise transform gestures */}
       {activeTool === 'draw' ? (
         <DrawingSurface />
@@ -128,17 +132,36 @@ function EditorBody({
   const { TopBar: Top, CanvasStage: Stage, ToolRail: Rail, ToolPanelHost: PanelHost } = slots
   // While a layer is being dragged the editing chrome gets out of the way, so
   // the canvas and the delete target are all that is on screen.
+  //
+  // It is hidden with opacity rather than unmounted on purpose: unmounting
+  // would hand the freed space to the canvas, which resizes it mid-gesture and
+  // moves the ground under the interaction. Keeping the boxes in the layout
+  // holds the canvas metrics still for the whole drag.
   const chrome = !layerDragActive
+  const hidden = { opacity: chrome ? 1 : 0 }
+  const hits = chrome ? 'auto' : ('none' as const)
   return (
     // GestureDetector requires a GestureHandlerRootView ancestor; providing it
     // here means consumers never have to know (nesting under an app-level one
     // is harmless).
     <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        {Top && chrome ? <Top onCancel={onCancel} onNext={handleNext} busy={busy} /> : null}
+        {Top ? (
+          <View style={hidden} pointerEvents={hits}>
+            <Top onCancel={onCancel} onNext={handleNext} busy={busy} />
+          </View>
+        ) : null}
         {Stage ? <Stage /> : null}
-        {PanelHost && chrome ? <PanelHost /> : null}
-        {Rail && chrome && !activeTool ? <Rail /> : null}
+        {PanelHost ? (
+          <View style={hidden} pointerEvents={hits}>
+            <PanelHost />
+          </View>
+        ) : null}
+        {Rail && !activeTool ? (
+          <View style={hidden} pointerEvents={hits}>
+            <Rail />
+          </View>
+        ) : null}
       </View>
     </GestureHandlerRootView>
   )

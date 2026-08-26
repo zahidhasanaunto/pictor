@@ -81,10 +81,11 @@ export function hitTestDocument(
   doc: EditorDocument,
   point: DocPoint,
   registry?: EditorRegistry,
+  predicate?: (layer: Layer, index: number) => boolean,
 ): Layer | undefined {
   for (let i = doc.layers.length - 1; i >= 0; i--) {
     const layer = doc.layers[i]!
-    if (layer.hidden || layer.locked) continue
+    if (layer.hidden || layer.locked || (predicate && !predicate(layer, i))) continue
     const natural = layerNaturalSize(layer, registry, doc)
     const local = docPointToLayerLocal(point, layer, natural, doc)
     const override = registry?.layerTypes.get(layer.type)?.hitTest

@@ -330,6 +330,33 @@ export interface ExportSpec {
   maxDimension?: number
 }
 
+/** @experimental Default direct-manipulation behavior for the bundled UI. */
+export interface ProfileLayerInteraction {
+  minScale?: number
+  maxScale?: number
+  rotationEnabled?: boolean
+  centerSnap?: boolean
+  rotationSnap?: boolean
+  /** Snap engage distance to the centre guide, normalized. */
+  centerSnapThreshold?: number
+  /** Distance that breaks an engaged centre snap. */
+  centerSnapRelease?: number
+  /** Snap engage angle to the nearest right angle, radians. */
+  rotationSnapThreshold?: number
+  /** Angle that breaks an engaged rotation snap. */
+  rotationSnapRelease?: number
+  /** 0 clamps hard at the scale limits, 1 removes resistance. */
+  scaleResistance?: number
+  /** Circular drag-to-delete target, or false to disable it. */
+  deleteTarget?: { x: number; y: number; radius: number } | false
+  /** Layer types eligible for direct manipulation. Omit for all types. */
+  movableTypes?: string[]
+  /** Keep the bottom image layer out of overlay gestures. */
+  excludeBaseImage?: boolean
+  /** Show renderer selection chrome around manipulated layers. */
+  selectionChrome?: boolean
+}
+
 export interface EditorProfile {
   id: string
   canvas: Size
@@ -351,28 +378,7 @@ export interface EditorProfile {
       doubleTapScale?: number
       resistance?: number
     }
-    layers?: {
-      minScale?: number
-      maxScale?: number
-      rotationEnabled?: boolean
-      centerSnap?: boolean
-      rotationSnap?: boolean
-      /** @experimental Snap engage distance to the centre guide, normalized. */
-      centerSnapThreshold?: number
-      /** @experimental Distance that breaks an engaged centre snap. */
-      centerSnapRelease?: number
-      /** @experimental Snap engage angle to the nearest right angle, radians. */
-      rotationSnapThreshold?: number
-      /** @experimental Angle that breaks an engaged rotation snap. */
-      rotationSnapRelease?: number
-      /** @experimental 0 clamps hard at the scale limits, 1 removes resistance. */
-      scaleResistance?: number
-      /**
-       * @experimental Circular drag-to-delete target in normalized document
-       * coordinates (radius in document-WIDTH units). `false` disables it.
-       */
-      deleteTarget?: { x: number; y: number; radius: number } | false
-    }
+    layers?: ProfileLayerInteraction
   }
 }
 
@@ -409,6 +415,9 @@ export const STORY_PROFILE: EditorProfile = {
       rotationSnap: true,
       scaleResistance: 0.35,
       deleteTarget: { x: 0.5, y: 0.88, radius: 0.11 },
+      movableTypes: ['image', 'text', 'sticker', 'shape'],
+      excludeBaseImage: true,
+      selectionChrome: false,
     },
   },
 }

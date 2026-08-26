@@ -7,6 +7,7 @@ import {
   hitTestDocument,
   IDLE_GESTURE_INPUT,
   isOverDeleteTarget,
+  isDirectManipulationLayer,
   layerGestureConfigFromProfile,
   STORY_PROFILE,
   type EditorStore,
@@ -279,5 +280,37 @@ describe('locked layers', () => {
       store.registry,
     )
     expect(hit?.id).toBe('over')
+  })
+})
+
+describe('Story overlay eligibility', () => {
+  it('hit testing skips the base media and reaches an eligible overlay', () => {
+    const base = sticker('base')
+    base.type = 'image'
+    const overlay = sticker('overlay')
+    const store = setup([base, overlay])
+    const layers = STORY_PROFILE.interaction?.layers
+    const hit = hitTestDocument(
+      store.getState().document,
+      { x: 0.5, y: 0.5 },
+      store.registry,
+      (layer, index) => isDirectManipulationLayer(layer, index, layers),
+    )
+    expect(hit?.id).toBe('overlay')
+  })
+
+  it('does not return the base media when no overlay is hit', () => {
+    const base = sticker('base')
+    base.type = 'image'
+    const store = setup([base])
+    const layers = STORY_PROFILE.interaction?.layers
+    expect(
+      hitTestDocument(
+        store.getState().document,
+        { x: 0.5, y: 0.5 },
+        store.registry,
+        (layer, index) => isDirectManipulationLayer(layer, index, layers),
+      ),
+    ).toBeUndefined()
   })
 })

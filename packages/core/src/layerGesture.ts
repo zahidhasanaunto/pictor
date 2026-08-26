@@ -12,7 +12,7 @@
  * document-width units internally.
  */
 import { type DocPoint } from './geometry'
-import { type Transform } from './types'
+import { type ProfileLayerInteraction, type Transform } from './types'
 
 /** Live recognizer state for one gesture frame. */
 export interface LayerGestureInput {
@@ -96,19 +96,14 @@ export function resolveLayerGestureConfig(
   return { ...DEFAULT_LAYER_GESTURE_CONFIG, ...config }
 }
 
-/** The `interaction.layers` block of an EditorProfile. */
-export interface ProfileLayerInteraction {
-  minScale?: number
-  maxScale?: number
-  rotationEnabled?: boolean
-  centerSnap?: boolean
-  rotationSnap?: boolean
-  centerSnapThreshold?: number
-  centerSnapRelease?: number
-  rotationSnapThreshold?: number
-  rotationSnapRelease?: number
-  scaleResistance?: number
-  deleteTarget?: DeleteTarget | false
+/** Whether a layer belongs to the profile's direct-manipulation surface. */
+export function isDirectManipulationLayer(
+  layer: { id: string; type: string },
+  layerIndex: number,
+  layers?: ProfileLayerInteraction,
+): boolean {
+  if (layers?.excludeBaseImage && layerIndex === 0 && layer.type === 'image') return false
+  return !layers?.movableTypes || layers.movableTypes.includes(layer.type)
 }
 
 /**

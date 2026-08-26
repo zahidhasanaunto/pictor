@@ -62,6 +62,30 @@ export function InteractionGuides({ deleteLabel = 'Drag to delete' }: Interactio
         />
       ) : null}
 
+      {snap.rotation ? (
+        <View
+          style={{
+            position: 'absolute',
+            top: theme.spacing.md,
+            alignSelf: 'center',
+            backgroundColor: 'rgba(0,0,0,0.6)',
+            borderRadius: theme.radii.lg,
+            paddingHorizontal: theme.spacing.md,
+            paddingVertical: theme.spacing.xs,
+          }}
+        >
+          <Text
+            style={{
+              color: theme.colors.text,
+              fontSize: theme.font.sizeSm,
+              fontWeight: theme.font.weight,
+            }}
+          >
+            Right-angle snap
+          </Text>
+        </View>
+      ) : null}
+
       {target && layerDragActive ? (
         <View
           style={{
@@ -80,9 +104,10 @@ export function InteractionGuides({ deleteLabel = 'Drag to delete' }: Interactio
               height: size,
               borderRadius: radius,
               borderWidth: 2,
-              borderColor: active ? theme.colors.danger : theme.colors.text,
-              backgroundColor: active ? theme.colors.danger : 'transparent',
-              opacity: active ? 1 : 0.85,
+              borderColor: theme.colors.text,
+              // a scrim keeps the target legible over light photos, which a
+              // plain white ring is not
+              backgroundColor: active ? theme.colors.danger : 'rgba(0,0,0,0.45)',
               alignItems: 'center',
               justifyContent: 'center',
               transform: [{ scale: active ? 1.15 : 1 }],
@@ -98,13 +123,31 @@ export function InteractionGuides({ deleteLabel = 'Drag to delete' }: Interactio
               ×
             </Text>
           </View>
+        </View>
+      ) : null}
+
+      {/* the label sits in the full-canvas box, not the target-sized one, so a
+          longer or translated string is never clipped by the target diameter */}
+      {target && layerDragActive ? (
+        <View
+          style={{
+            position: 'absolute',
+            left: 0,
+            right: 0,
+            top: target.y * metrics.height - radius - theme.spacing.lg * 2,
+            alignItems: 'center',
+          }}
+        >
           <Text
             style={{
-              position: 'absolute',
-              top: -theme.spacing.lg,
               color: theme.colors.text,
               fontSize: theme.font.sizeSm,
               fontWeight: theme.font.weight,
+              backgroundColor: 'rgba(0,0,0,0.45)',
+              paddingHorizontal: theme.spacing.sm,
+              paddingVertical: theme.spacing.xs,
+              borderRadius: theme.radii.sm,
+              overflow: 'hidden',
             }}
             numberOfLines={1}
           >

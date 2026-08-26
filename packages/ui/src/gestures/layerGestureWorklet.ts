@@ -114,3 +114,85 @@ export function composeLayerGestureUI(
 
   return { x, y, scale, rotation, snapCenterX, snapCenterY, snapRotation }
 }
+
+/**
+ * UI-thread twin of `isOverDeleteTarget`.
+ *
+ * Same reason as above: a worklet may only call other worklets, and
+ * @pictor/core cannot carry the directive. Held to core by the parity test.
+ */
+export function isOverDeleteTargetUI(
+  x: number,
+  y: number,
+  target: { x: number; y: number; radius: number },
+  aspect: number,
+): boolean {
+  'worklet'
+  const dx = x - target.x
+  const dy = (y - target.y) * aspect
+  return Math.sqrt(dx * dx + dy * dy) <= target.radius
+}
+
+/**
+ * Renderer delta from the immutable committed transform to the live transform.
+ * Pointer-frame rebasing must never change these reference values.
+ */
+export function layerPreviewDeltaUI(
+  committed: { x: number; y: number; scale: number; rotation: number },
+  live: { x: number; y: number; scale: number; rotation: number },
+  width: number,
+  height: number,
+) {
+  'worklet'
+  return [
+    { translateX: live.x * width },
+    { translateY: live.y * height },
+    { rotate: live.rotation - committed.rotation },
+    { scale: live.scale / Math.max(committed.scale, 1e-9) },
+    { translateX: -committed.x * width },
+    { translateY: -committed.y * height },
+  ]
+}
+
+export interface LayerHitCandidateUI {
+  id: string
+  x: number
+  y: number
+  scale: number
+  rotation: number
+  width: number
+  height: number
+  anchorX: number
+  anchorY: number
+  flipX: boolean
+  flipY: boolean
+}
+
+/** Top-most bounding-box hit test used to activate built-in overlays instantly. */
+export function hitTestLayerCandidatesUI(
+  x: number,
+  y: number,
+  candidates: readonly LayerHitCandidateUI[],
+  documentWidth: number,
+  documentHeight: number,
+): LayerHitCandidateUI | null {
+  'worklet'
+  for (let i = 0; i < candidates.length; i++) {
+    const candidate = candidates[i]!
+    let dx = x * documentWidth - candidate.x * documentWidth
+    let dy = y * documentHeight - candidate.y * documentHeight
+    const cos = Math.cos(-candidate.rotation)
+    const sin = Math.sin(-candidate.rotation)
+    const rx = dx * cos - dy * sin
+    const ry = dx * sin + dy * cos
+    dx = candidate.flipX ? -rx : rx
+    dy = candidate.flipY ? -ry : ry
+    const width = candidate.scale * candidate.width * documentWidth
+    const height = candidate.scale * candidate.height * documentWidth
+    if (width <= 0 || height <= 0) continue
+    const localX = dx / width + candidate.anchorX
+    const localY = dy / height + candidate.anchorY
+    if (localX >= 0 && localX <= 1 && localY >= 0 && localY <= 1) return candidate
+  }
+  return null
+}
