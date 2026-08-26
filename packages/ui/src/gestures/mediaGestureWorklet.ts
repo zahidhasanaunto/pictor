@@ -137,3 +137,30 @@ export function composeMediaGestureUI(
 
   return { x, y, scale, rotation }
 }
+
+// ─────────────────────────────────────────────────────────────
+// Recognizer lifecycle
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * Pan, pinch and rotation run simultaneously, and each finalises on its own.
+ * Lifting one finger of a two-finger gesture finalises pinch and rotation while
+ * the pan recognizer keeps running with the remaining finger — so an
+ * interaction must only be considered over once *every* recognizer has
+ * finalised. Counting them is what makes two-fingers-to-one continuous instead
+ * of ending the gesture early.
+ *
+ * Pure and worklet-safe so the surface and its tests share one definition.
+ */
+export function onRecognizerBegin(count: number): { count: number; isFirst: boolean } {
+  'worklet'
+  const next = Math.max(0, count) + 1
+  return { count: next, isFirst: next === 1 }
+}
+
+/** Returns `isLast` only when this was the final live recognizer. */
+export function onRecognizerEnd(count: number): { count: number; isLast: boolean } {
+  'worklet'
+  const next = Math.max(0, count - 1)
+  return { count: next, isLast: next === 0 && count > 0 }
+}
