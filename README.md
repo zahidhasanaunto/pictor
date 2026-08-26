@@ -10,7 +10,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 
 ## Implementation status
 
-All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 208 tests
+All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 224 tests
 across the workspace and `build · test · typecheck · lint` green in CI.
 
 **Done and unit-tested**
@@ -66,7 +66,7 @@ photo editors:
 - the same transient-transform mechanism is available for movable story layers, including
   focal pinch, rotation, scale limits, and snap callbacks.
 
-**Story interaction layer (Milestone 1)**
+**Story direct-manipulation layer (Milestone 1)**
 
 Overlay layers — text and stickers — use a direct-manipulation model calibrated against a
 recorded study of a shipping social Story composer
@@ -84,6 +84,11 @@ matrix in [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md)):
 - a drag-to-delete target with a hover state that only deletes on release over it, and the
   editing chrome hides for the duration of a drag;
 - exactly one undo entry per completed gesture, and none at all when nothing moved.
+
+This milestone covers direct manipulation only. Full-screen Story text composition,
+keyboard choreography, layer-to-layer alignment guides, and host-provided haptics remain
+separate UX milestones; the example must not be treated as a pixel-for-pixel clone of any
+third-party editor.
 
 The gesture geometry is pure normalized maths in `@pictor/core`, unit-tested in Node; the
 UI-thread worklet that mirrors it is held to it by a parity test across an input grid.
@@ -231,12 +236,14 @@ measurement: Metro, Fast Refresh, LogBox, and runtime validation add overhead. F
 Android device performance pass, build and install the bundled release variant:
 
 ```sh
-cd apps/example/android
+cd apps/example
+npx expo prebuild --platform android
+cd android
 NODE_ENV=production ./gradlew app:installRelease \
   -PreactNativeArchitectures=arm64-v8a
 ```
 
-The APK is written to
+The generated native project is ignored by Git. The APK is written to
 `apps/example/android/app/build/outputs/apk/release/app-release.apk`. Change the ABI when
 testing a non-ARM64 target. The generated `android/` directory remains example-app build
 output and is not part of the library packages.

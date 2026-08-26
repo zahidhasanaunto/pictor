@@ -5,3 +5,6 @@ coverage/
 .expo/
 *.log
 .DS_Store
+
+# Expo prebuild output; regenerate with `npx expo prebuild --platform android`.
+/apps/example/android/
