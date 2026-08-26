@@ -118,6 +118,22 @@ export function mediaBackgroundFromProfile(
   return { ...DEFAULT_MEDIA_BACKGROUND, ...media.background }
 }
 
+/**
+ * Is this the document's base media — the bottom-most layer, and an image?
+ *
+ * Shared by the renderer (which fills a background only behind base media) and
+ * by gesture routing (which must keep the base photo out of overlay
+ * hit-testing). Overlay *image* layers are ordinary overlays: eligibility turns
+ * on being at the bottom, not on being an image.
+ */
+export function isBaseImageLayer(
+  layers: ReadonlyArray<{ id: string; type: string }>,
+  layerId: string,
+): boolean {
+  const base = layers[0]
+  return base !== undefined && base.type === 'image' && base.id === layerId
+}
+
 // ─────────────────────────────────────────────────────────────
 // Geometry
 // ─────────────────────────────────────────────────────────────

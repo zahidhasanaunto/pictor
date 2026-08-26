@@ -83,6 +83,7 @@ export {
   doubleTapMediaTransform,
   IDLE_MEDIA_INPUT,
   initialMediaTransform,
+  isBaseImageLayer,
   mediaBackgroundFromProfile,
   mediaConfigFromProfile,
   mediaFitScale,
