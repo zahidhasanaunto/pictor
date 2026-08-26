@@ -4,107 +4,140 @@
 
 Pictor is a library, not an app. Drop in the default editor and get a polished post/story-style editing experience, or throw the UI away and build your own on the same headless core — filters, adjustments, crop, text, stickers, and drawing all keep working.
 
-> Status: pre-release. API is `@experimental` until 1.0. All planned 0.1 + 0.2
-> features are implemented, unit-tested, and hardened on a Pixel 7; API stabilization
-> and packaging are the current focus (see [Implementation status](#implementation-status)).
+> Status: pre-release. API is `@experimental` until 1.0. The 0.1 and 0.2 feature set is
+> implemented, unit-tested, and hardened on a Pixel 7. Current work and what is verified
+> are tracked in the [Milestone tracker](#milestone-tracker).
 
 ## Implementation status
 
-All phases of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) are code-complete, with 260 tests
-across the workspace and `build · test · typecheck · lint` green in CI.
+Pre-release. Every phase of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) is code-complete,
+with **273 tests** across the workspace and `build · test · typecheck · lint` green. Work
+now proceeds as numbered milestones; the tracker below is the durable record of what
+exists, how it is built, and what was actually verified.
 
-**Done and unit-tested**
+## Milestone tracker
 
-- **`@pictor/core`** — document model seeded from the types contract, pure reducer for the
-  full `Command` union, history with gesture batching (a drag = one undo step) and a
-  100-entry cap, serialize/deserialize with `schemaVersion` migrations (unknown layer types
-  round-trip), plugin registry (duplicate ids and unknown profile references throw at init),
-  vanilla store + `useSyncExternalStore` hooks (`EditorProvider`, `useEditor`, `useLayer`,
-  `useTools`, `useLuts`), hit-testing/snapping geometry, stroke math, drafts with pluggable
-  storage. ~95% line coverage; runs in plain Node.
-- **`@pictor/skia`** — the single render path (`<EditorCanvas/>` preview and offscreen
-  export both call the same `renderDocument`), image layer with crop/straighten, LUT
-  `RuntimeShader` (64³ strips, in-shader intensity mix), composed adjustment chain
-  (color-matrix product → SkSL highlights/shadows/vignette/grain → structure/sharpen
-  convolution; fixed documented order; each stage at 0 is skipped), async asset cache,
-  export with dimension clamping and unresolved-asset errors, cached thumbnails, text layer
-  (Paragraph, stroke/shadow, solid + `@experimental` per-line fill), draw layer
-  (pen/marker/neon/highlighter/eraser), stickers with tint, plugin fonts, eyedropper,
-  selection chrome.
-- **`@pictor/ui`** — slot-based `<Editor>` (TopBar / CanvasStage / ToolRail /
-  ToolPanelHost, all replaceable), theme tokens, filter strip with cached live thumbnails
-  and second-tap intensity, 13-adjustment slider with centre detent, crop tool (profile
-  aspects, 90° rotate, ±45° straighten), tap/pan/pinch/rotate gestures with snap callbacks,
-  text/draw/sticker/layout panels, layers panel, story drawing surface. The Post crop surface
-  uses UI-thread focal pinch, bounded pan, resistance/settling, double-tap zoom, an active
-  thirds grid, and transactional Cancel/Done tool sheets.
-- **`@pictor/luts-classic`** — 12 original looks as generated 512×512 strips
-  (`scripts/generate-luts.mjs`, zero dependencies).
-- **`apps/example`** — Post Editor (default UI), Story Editor, Render Lab (1× vs 4×
-  render-path comparison), and a Headless screen built only on core hooks +
-  `<EditorCanvas/>`, proving `@pictor/ui` is optional.
+| # | Milestone | Status |
+| --- | --- | --- |
+| 1 | Foundation & Post editor | ✅ Complete |
+| 2 | Android & photo hardening | ✅ Complete |
+| 3 | Story overlay direct manipulation | ✅ Complete |
+| 4 | Robust image ingestion & asset errors | ✅ Complete |
+| 5 | Story base-media interaction | 🚧 In progress |
+| 6 | Full-screen Story text composer | Planned |
+| 7 | Core editing-tool completeness | Planned |
+| 8 | Public customization & library-boundary audit | Planned |
+| 9 | Production hardening & package release | Planned |
+| 10 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
-**On-device hardening complete**
+### 1. Foundation & Post editor — complete
 
-The four manual surfaces in `IMPLEMENTATION.md` have been exercised end-to-end on a Pixel
-7: Post Editor, Story Editor, Render Lab, and Headless. The pass covered photo picking,
-live LUT thumbnails and intensity, all adjustment controls, crop/straighten, layer gestures,
-text, drawing, stickers, layouts, undo, and JPEG export. Selecting a cloud HEIF image from
-Google Photos was verified after host-level normalization (see
-[Image inputs and normalization](#image-inputs-and-normalization)); asset failures now
-surface through `<EditorCanvas onError>` instead of rendering a blank canvas. Preview/export spatial
-effects now agree in document space, straighten keeps the crop covered, and rendered layer
-sizes agree with hit-testing and selection chrome.
+**Capabilities.** Document model, filters, 13 adjustments, crop/rotate/straighten,
+full-resolution export, headless hooks, and a slot-based default UI.
 
-The Post crop experience now follows the interaction model users expect from modern social
-photo editors:
+**Implementation.** `@pictor/core` owns the document model, the pure reducer for the closed
+`Command` union, history with gesture batching and a 100-entry cap, serialization with
+`schemaVersion` migrations, the plugin registry, and the `useSyncExternalStore` bindings —
+all in plain TypeScript that runs in Node. `@pictor/skia` owns the single render path:
+`<EditorCanvas/>` and offscreen export both call the same `renderDocument`, differing only
+by `scale` and `isExport`. `@pictor/ui` composes the default editor from public hooks only,
+and `@pictor/luts-classic` ships 12 original looks as generated strips.
 
-- focal two-finger pinch and single-finger pan run through Reanimated shared values on the
-  UI thread; React state and history update once when the gesture settles;
-- configurable contain/cover minimum scale, maximum scale, boundary resistance, focal
-  double-tap zoom, optional rotation, and rotation-aware pan bounds;
-- a rule-of-thirds grid while interacting and a short bounded settle animation on release;
-- transactional tool sessions: **Cancel** restores the complete pre-tool document and
-  **Done** records the session as one undo step;
-- the same transient-transform mechanism is available for movable story layers, including
-  focal pinch, rotation, scale limits, and snap callbacks.
+**Key decisions.** One render path so preview is export; all geometry normalized 0..1 so no
+pixel value reaches the document; plugins own an opaque layer `data` payload and never add
+reducer branches.
 
-**Story direct-manipulation layer (Milestone 1)**
+**Verified.** ~95% line coverage on core; the example's Render Lab screen compares the same
+document at 1× and 4× on device.
 
-Overlay layers — text and stickers — use a direct-manipulation model calibrated against a
-recorded study of a shipping social Story composer
-([`docs/research/story-editor-ux.md`](./docs/research/story-editor-ux.md), with the gap
-matrix in [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md)):
+### 2. Android & photo hardening — complete
 
-- grab the top-most layer under the finger — no select-then-drag step, and locked layers
-  are skipped;
-- pan, focal pinch and rotation compose in one gesture about the touch centroid, so the
-  document point under the fingers stays under them;
-- the gesture frame re-bases whenever the pointer count changes, so lifting one finger of
-  a two-finger gesture does not jump;
-- centre guides and right-angle snapping with release hysteresis, so an engaged guide does
-  not flicker; thresholds, scale limits and resistance are profile config;
-- a drag-to-delete target with a hover state that only deletes on release over it, and the
-  editing chrome hides for the duration of a drag;
-- exactly one undo entry per completed gesture, and none at all when nothing moved.
+**Capabilities.** Preview and export agree pixel-for-pixel; the Post crop tool behaves like
+a modern social photo editor.
 
-This milestone covers direct manipulation only. Full-screen Story text composition,
-keyboard choreography, layer-to-layer alignment guides, and host-provided haptics remain
-separate UX milestones; the example must not be treated as a pixel-for-pixel clone of any
-third-party editor.
+**Implementation.** Spatial shader uniforms are expressed in **document pixels**: runtime
+image filters evaluate in the layer's local space, which was established on-device with a
+UV-visualising shader rather than assumed. Straighten zooms to cover so rotation cannot
+expose background wedges, and the renderer's layer size is the same formula core uses for
+hit-testing and selection chrome. The crop surface in `@pictor/ui` runs focal pinch and
+bounded pan through Reanimated shared values on the UI thread, with contain/cover minimum
+scale, rubber-band resistance, a bounded settle, focal double-tap zoom, rotation-aware pan
+bounds, an active thirds grid, and transactional Cancel/Done.
 
-The gesture geometry is pure normalized maths in `@pictor/core`, unit-tested in Node; the
-UI-thread worklet that mirrors it is held to it by a parity test across an input grid.
-Guides and the delete target are React Native overlays rather than Skia nodes, so transient
-interaction chrome has no path into an export.
+**Verified.** Pixel 7, ARM64 release APK with an embedded bundle: 5 ms median UI frame,
+14 ms p90, zero missed vsync, 7 ms p95 GPU. Treat as a smoke test, not a benchmark.
 
-The final Android pass used an ARM64 release APK with its JS bundle embedded—no Metro,
-Fast Refresh, LogBox, or debug validation. A synthetic crop-gesture sample on the Pixel 7
-reported a 5 ms median UI frame, 14 ms at p90, zero missed vsync events, and a 7 ms p95 GPU
-frame. Treat these numbers as a smoke test rather than a cross-device benchmark.
+### 3. Story overlay direct manipulation — complete
 
-**Not started (by design)** — see Roadmap: plugin API stabilization for 0.3, docs site,
-and the "later" packages (web renderer, video, cutout).
+**Capabilities.** Text and sticker layers are grabbed and transformed directly, with
+alignment guides, right-angle snapping, and drag-to-delete.
+
+**Implementation.** The gesture geometry is pure normalized maths in `@pictor/core`
+(`composeLayerGesture`, snapping with hysteresis, delete-target hit testing). `@pictor/ui`
+owns only the Gesture Handler wiring: grab the top-most layer under the finger with no
+select-then-drag step, re-base the gesture frame whenever the pointer count changes so
+lifting a finger cannot jump, and write the document exactly once per gesture — not at all
+if nothing moved. Guides and the delete target are React Native overlays rather than Skia
+nodes, so transient chrome has no path into an export.
+
+**Verified.** Pure geometry tests in Node, plus a parity test holding the UI-thread worklet
+to core across a grid of inputs. Pixel 7 release APK for drag, snapping, delete, and undo.
+
+**Research.** [`story-editor-ux.md`](./docs/research/story-editor-ux.md) and
+[`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
+
+**Limitations.** Focal pinch and rotation on overlays could not be driven by synthetic
+pointers, so those specific behaviours rest on unit tests plus a real-finger pass. This
+milestone is direct manipulation only — full-screen text composition and host haptics are
+separate milestones, and the example is not a clone of any third-party editor.
+
+### 4. Robust image ingestion & asset errors — complete
+
+**Capabilities.** Photos picked from cloud providers load reliably, and an asset that
+cannot be decoded reports an error instead of rendering a blank canvas.
+
+**Implementation.** Normalization is **host-level** and lives in `apps/example`, because the
+library ships zero native code and therefore has no transcoder. The Expo picker is asked for
+`quality: 0.99`: at exactly `1` both Expo platforms take a raw pass-through, and on Android
+the cache file is still named from the source MIME, so a HEIC arrives as HEIF bytes in a
+file called `.jpeg` that Skia cannot decode. HEIF/HEIC support therefore remains
+**decoder-dependent and must not be assumed** — see
+[Image inputs and normalization](#image-inputs-and-normalization).
+
+Failure *visibility* is library-level, in `@pictor/skia`. A failed source is recorded rather
+than retried on every render, and is surfaced as an `AssetLoadError` — carrying the failing
+URI, with data URIs summarised rather than inlined — through `<EditorCanvas onError>` and
+`<Editor onError>`. Reporting is **once per cache lifetime**, so a remount or a re-run
+effect cannot repeat it, while a failure raised before anything subscribed still reaches the
+first subscriber. `invalidate()` is **generation-safe**: a load already in flight is
+superseded rather than allowed to write its result back, and a retry starts fresh work.
+
+**Verified.** 101 tests in `@pictor/skia`, including once-per-lifetime announcement,
+remount, and invalidate-while-pending cases. Pixel 7 release APK: clean launch, picker with
+no permission prompt, cloud photo renders, JPEG export, and a deliberately undecodable
+source producing a reported `AssetLoadError`.
+
+**Limitations.** A missing `file://` URI still yields a placeholder with no error, because
+the underlying `Skia.Data.fromURI` appears not to reject for a nonexistent file. Tracked as
+a non-blocking follow-up.
+
+### 5. Story base-media interaction — in progress
+
+**Goal.** Make the bottom Story photo independently editable — fit-to-width placement,
+one-finger reposition, focal pinch, rotation, bounds with resistance and settling, a derived
+background where the photo does not cover the canvas, and a transactional media session that
+is exactly one undo entry.
+
+Acceptance criteria and the design note live in
+[`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
+
+### 6–10. Planned
+
+Full-screen Story text composition and keyboard choreography; completeness of the core
+editing tools; an audit of the public customization surface and the library boundary;
+production hardening and package release; and finally video architecture as optional
+packages. Nothing in 6–10 is started, by design.
+
 
 ## Why
 
