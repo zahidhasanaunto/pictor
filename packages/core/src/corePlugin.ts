@@ -87,6 +87,9 @@ export const corePlugin: EditorPlugin = {
       type: 'shape',
       defaultData: (): ShapeLayerData => ({ kind: 'rect', fill: '#ffffff' }),
       render: () => null,
+      // shapes have no intrinsic aspect: a document-width square at scale 1
+      // (must match the Skia shape renderer's natural size)
+      measure: () => ({ width: 1, height: 1 }),
     },
   ],
   tools: [

@@ -25,10 +25,12 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
       : data.intrinsic.width > 0
         ? data.intrinsic
         : { width: 1, height: 1 }
-  const natural = {
+  const cropped = {
     width: Math.max(1e-6, intrinsic.width * crop.width),
     height: Math.max(1e-6, intrinsic.height * crop.height),
   }
+  // document-width units, matching corePlugin's image measure()
+  const natural = { width: 1, height: cropped.height / cropped.width }
   const p = placeLayer(layer, natural, document)
 
   const outerTransform = [

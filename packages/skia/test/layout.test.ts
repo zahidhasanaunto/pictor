@@ -1,4 +1,4 @@
-import { createDocument, IDENTITY, type Layer } from '@pictor/core'
+import { createDocument, IDENTITY, layerBoxPx, type Layer } from '@pictor/core'
 import { describe, expect, it } from 'vitest'
 import { layerPixelSize, placeLayer } from '../src/math/layout'
 
@@ -16,15 +16,36 @@ function layer(transform: Partial<Layer['transform']> = {}): Layer {
 }
 
 describe('layer layout math', () => {
-  it('scale 1 spans the document width, height follows natural aspect', () => {
-    expect(layerPixelSize({ width: 400, height: 300 }, IDENTITY, doc)).toEqual({
+  it('natural is in document-width units: width 1 at scale 1 spans the doc', () => {
+    expect(layerPixelSize({ width: 1, height: 0.75 }, IDENTITY, doc)).toEqual({
       width: 1000,
       height: 750,
     })
   })
 
+  it('sub-doc-width naturals (stickers) render smaller than the document', () => {
+    expect(layerPixelSize({ width: 0.3, height: 0.3 }, IDENTITY, doc)).toEqual({
+      width: 300,
+      height: 300,
+    })
+  })
+
+  it('renders at EXACTLY the size core hit-testing/selection computes', () => {
+    // regression: stickers rendered 3.3x larger than their selection box
+    for (const natural of [
+      { width: 0.3, height: 0.3 },
+      { width: 1, height: 1.25 },
+      { width: 0.9, height: 0.2 },
+    ]) {
+      for (const scale of [0.5, 1, 2]) {
+        const l = layer({ scale })
+        expect(layerPixelSize(natural, l.transform, doc)).toEqual(layerBoxPx(l, natural, doc))
+      }
+    }
+  })
+
   it('transform.scale multiplies against document width', () => {
-    expect(layerPixelSize({ width: 100, height: 100 }, { ...IDENTITY, scale: 0.5 }, doc)).toEqual({
+    expect(layerPixelSize({ width: 1, height: 1 }, { ...IDENTITY, scale: 0.5 }, doc)).toEqual({
       width: 500,
       height: 500,
     })

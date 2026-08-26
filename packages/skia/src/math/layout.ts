@@ -5,12 +5,18 @@
  */
 import { type EditorDocument, type Layer, type Size, type Transform } from '@pictor/core'
 
-/** Displayed size of a layer in document pixels, before rotation. */
+/**
+ * Displayed size of a layer in document pixels, before rotation.
+ * `natural` is in DOCUMENT-WIDTH units (what the layer type's measure()
+ * returns) — MUST agree with core's layerBoxPx, which drives hit-testing,
+ * selection chrome and gestures, or layers render at a different size than
+ * they respond to touches at.
+ */
 export function layerPixelSize(natural: Size, transform: Transform, doc: EditorDocument): Size {
-  // scale 1 = layer's natural width spans the document width
-  const aspect = natural.width === 0 ? 1 : natural.height / natural.width
-  const width = transform.scale * doc.size.width
-  return { width, height: width * aspect }
+  return {
+    width: transform.scale * natural.width * doc.size.width,
+    height: transform.scale * natural.height * doc.size.width,
+  }
 }
 
 export interface LayerPlacement {
