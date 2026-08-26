@@ -11,7 +11,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 ## Implementation status
 
 Pre-release. Every phase of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) is code-complete,
-with **273 tests** across the workspace and `build · test · typecheck · lint` green. Work
+with **358 tests** across the workspace and `build · test · typecheck · lint` green. Work
 now proceeds as numbered milestones; the tracker below is the durable record of what
 exists, how it is built, and what was actually verified.
 
@@ -23,8 +23,8 @@ exists, how it is built, and what was actually verified.
 | 2 | Android & photo hardening | ✅ Complete |
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
-| 5 | Story base-media interaction | 🚧 In progress |
-| 6 | Full-screen Story text composer | Planned |
+| 5 | Story base-media interaction | ✅ Complete |
+| 6 | Full-screen Story text composer | 🚧 Next |
 | 7 | Core editing-tool completeness | Planned |
 | 8 | Public customization & library-boundary audit | Planned |
 | 9 | Production hardening & package release | Planned |
@@ -121,15 +121,61 @@ source producing a reported `AssetLoadError`.
 the underlying `Skia.Data.fromURI` appears not to reject for a nonexistent file. Tracked as
 a non-blocking follow-up.
 
-### 5. Story base-media interaction — in progress
+### 5. Story base-media interaction — complete
 
-**Goal.** Make the bottom Story photo independently editable — fit-to-width placement,
-one-finger reposition, focal pinch, rotation, bounds with resistance and settling, a derived
-background where the photo does not cover the canvas, and a transactional media session that
-is exactly one undo entry.
+**Capabilities.** The bottom Story photo is independently editable: it is placed
+fitted to the canvas width, and one-finger reposition, focal pinch, rotation and
+double-tap zoom move it inside rotation-aware bounds with rubber-band resistance
+and a bounded settle. Where it does not cover the canvas, a background derived
+from the photo itself fills the rest. The whole adjustment is one tool session.
 
-Acceptance criteria and the design note live in
+**Implementation.** The geometry is pure normalized maths in `@pictor/core`
+(`storyMedia.ts`), kept separate from the overlay gesture model because the two
+want different behaviour — overlays snap to guides and roam freely, base media
+has a composition baseline and bounds. Fit-to-width needed no new document
+state: an image layer's natural width is one document width, so the fit is
+simply `scale = 1` and everything is expressed in the transform the layer
+already has. Intrinsic pixels stay inputs, so a 5000 px source never puts a
+pixel value into the document.
+
+`@pictor/skia` draws the background inside `renderImageLayer` — a blurred,
+darkened, desaturated cover copy of the *same* decoded image, with no second
+layer and no second asset. Because it is inside `renderDocument` it is in the
+export by construction rather than being a preview-only effect, and its blur
+sigma and geometry are document-space, which is what keeps preview and export
+identical.
+
+`@pictor/ui` owns only the wiring: a surface that re-bases the gesture frame on
+every pointer-count change (so lifting a finger cannot jump), a UI-thread
+worklet twin of core held to it by a parity grid, and a pure
+`resolveGestureSurface` that states the precedence — media, draw and crop each
+take the canvas, everything else falls through to overlay hit-testing, which
+already excludes the base photo. The session needed no new machinery: the media
+tool is an ordinary tool with a panel, so `ToolPanelHost`'s batch makes a whole
+session one undo entry and Cancel rolls it back.
+
+**Verified.** Pixel 7, ARM64 release APK, against generated fixtures rather than
+personal photos. Fit-to-width measured from colour landmarks: the image spans
+the canvas width exactly and aspect is preserved to 0.1% for landscape, square
+and a 5000×3000 source. Focal pinch holds the touched point to sub-pixel
+accuracy on the free axis and clamps correctly on the bounded one. Cancel
+restores the transform exactly; Done is one undo entry that undo/redo cross as a
+unit, with a second undo a no-op. Dragging a sticker never moves the photo.
+Double-tap zooms, and the second double-tap returns to the identical initial
+fit. Export matches preview to 0.4% including the background. Repeated
+gestures: **p50 5 ms, p90 8 ms, p95 9 ms, 0.97% janky, 1 missed vsync** over 411
+frames, and no fatal log lines.
+
+**Research.** Audit, acceptance criteria and design note in
 [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
+
+**Limitations.** Two-finger rotation is covered by unit tests and the worklet
+parity grid, but — as in milestone 3 — synthetic pointers could not exercise it
+end-to-end on device, so it still wants a real-finger pass. Remote-URL and
+EXIF-rotated sources were not part of this device pass. The background is
+redrawn each frame rather than cached; the frame numbers above say that is
+affordable here, but it is the first thing to revisit if a slower device
+struggles.
 
 ### 6–10. Planned
 

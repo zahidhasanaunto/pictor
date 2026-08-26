@@ -81,7 +81,11 @@ research doc.
 
 ## 4. Milestone 2 — Story base-media interaction
 
-### What exists today
+> **Delivered.** All eight acceptance criteria below are met and verified on a
+> Pixel 7 release build; see the milestone tracker in the README for the
+> measurements and the remaining limitations.
+
+### What the audit found
 
 | Question | Finding |
 | --- | --- |
