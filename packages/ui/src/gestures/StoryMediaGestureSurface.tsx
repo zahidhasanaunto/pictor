@@ -493,7 +493,17 @@ export function StoryMediaGestureSurface({
         runOnJS(runDoubleTap)(e.x, e.y)
       })
 
-    return Gesture.Exclusive(doubleTap, Gesture.Simultaneous(pan, pinch, rotate))
+    // `Exclusive(doubleTap, ...)` would make the pan wait for the double-tap to
+    // *fail* before it may activate — and a two-tap gesture only fails once the
+    // finger has moved past its delta threshold or its timing windows expire,
+    // up to half a second. That gated the start of every drag, which is felt as
+    // lag however fast the rest of the pipeline is.
+    //
+    // Racing them instead lets the pan activate the moment it passes touch
+    // slop, while a stationary double-tap still wins because a tap never moves
+    // far enough to activate the pan. This is the composition the overlay
+    // surface uses, which is the one that feels immediate.
+    return Gesture.Simultaneous(Gesture.Race(pan, doubleTap), pinch, rotate)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [metrics, canvas, intrinsic, config, settleTo, beginInteraction, runDoubleTap])
 
