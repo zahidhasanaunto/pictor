@@ -1,6 +1,8 @@
 import {
   clampTextSize,
+  collapseTextSpans,
   createTextDraft,
+  needsSpanCollapse,
   isBlankText,
   patchTextSpan,
   resolveTextSession,
@@ -85,6 +87,20 @@ export function useTextSession(options: UseTextSessionOptions = {}): TextSession
   )
   const [draftId, setDraftId] = useState<string | null>(null)
   const finished = useRef(false)
+  /**
+   * The selection as it was before the session opened.
+   *
+   * Rolling the *document* back is not enough: a draft replaces the selection
+   * with its own id, so a rollback that clears the selection leaves the editor
+   * in a state the user never chose. Captured once, restored on every rollback
+   * path — Cancel, blank-draft Done, and unmount.
+   */
+  const priorSelection = useRef<string[]>([])
+  const capturedPrior = useRef(false)
+  if (!capturedPrior.current) {
+    capturedPrior.current = true
+    priorSelection.current = [...selection]
+  }
 
   const latest = useRef({ document, dispatch, select, selection, profile })
   latest.current = { document, dispatch, select, selection, profile }
@@ -98,6 +114,19 @@ export function useTextSession(options: UseTextSessionOptions = {}): TextSession
       setDraftId(draft.id)
       latest.current.dispatch({ type: 'layer/add', layer: draft })
       latest.current.select([draft.id])
+    } else if (session.layerId) {
+      // Whole-layer editing cannot address more than one span, so a multi-span
+      // layer is collapsed up front — inside the batch, so Cancel reverses it
+      // exactly. See `collapseTextSpans` for why.
+      const layer = latest.current.document.layers.find((l) => l.id === session.layerId)
+      const layerData = layer?.data as TextLayerData | undefined
+      if (layerData && needsSpanCollapse(layerData)) {
+        latest.current.dispatch({
+          type: 'layer/patchData',
+          id: session.layerId,
+          patch: { spans: collapseTextSpans(layerData).spans },
+        })
+      }
     }
     return () => {
       // Unmounting without Done or Cancel — a tool switch, a navigation, an
@@ -105,6 +134,7 @@ export function useTextSession(options: UseTextSessionOptions = {}): TextSession
       if (finished.current) return
       finished.current = true
       latest.current.dispatch({ type: 'history/cancelBatch' })
+      latest.current.select(priorSelection.current)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -161,7 +191,7 @@ export function useTextSession(options: UseTextSessionOptions = {}): TextSession
     // add-then-remove still pushes an undo entry that appears to do nothing.
     if (session.kind === 'draft' && blank) {
       latest.current.dispatch({ type: 'history/cancelBatch' })
-      latest.current.select([])
+      latest.current.select(priorSelection.current)
       onFinished?.(null)
       return null
     }
@@ -174,9 +204,11 @@ export function useTextSession(options: UseTextSessionOptions = {}): TextSession
     if (finished.current) return
     finished.current = true
     latest.current.dispatch({ type: 'history/cancelBatch' })
-    if (session.kind === 'draft') latest.current.select([])
+    // Restore the whole editor state, not just the document: the session may
+    // have moved the selection to its draft.
+    latest.current.select(priorSelection.current)
     onFinished?.(null)
-  }, [session.kind, onFinished])
+  }, [onFinished])
 
   return useMemo(
     () => ({

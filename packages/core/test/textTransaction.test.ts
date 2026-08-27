@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { createEditorStore } from '../src/store'
 import { createDocument } from '../src/document'
 import {
+  collapseTextSpans,
   createTextDraft,
   isBlankText,
+  needsSpanCollapse,
   patchTextSpan,
   resolveTextSession,
   textValueOf,
@@ -35,17 +37,35 @@ function editor() {
 
   /** Everything the composer needs, matching the real session flow. */
   function session(selection: string[] = []) {
+    const prior = [...selection]
+    let currentSelection = [...selection]
+    const select = (next: string[]) => {
+      currentSelection = [...next]
+    }
     const resolved = resolveTextSession(doc().layers, selection)
     let id = resolved.layerId
     if (resolved.kind === 'draft') {
       const draft = createTextDraft(STORY_PROFILE)
       id = draft.id
       d({ type: 'layer/add', layer: draft })
+      select([draft.id])
+    } else if (resolved.layerId) {
+      const layerData = doc().layers.find((l) => l.id === resolved.layerId)!.data as TextLayerData
+      if (needsSpanCollapse(layerData)) {
+        d({
+          type: 'layer/patchData',
+          id: resolved.layerId,
+          patch: { spans: collapseTextSpans(layerData).spans },
+        })
+      }
     }
     const layerId = id!
     return {
       layerId,
       kind: resolved.kind,
+      get selection() {
+        return currentSelection
+      },
       type(value: string) {
         const layer = doc().layers.find((l) => l.id === layerId)!
         const patched = patchTextSpan(layer.data as TextLayerData, { text: value })
@@ -66,12 +86,14 @@ function editor() {
       done() {
         if (resolved.kind === 'draft' && isBlankText(valueOf(layerId) ?? '')) {
           d({ type: 'history/cancelBatch' })
+          select(prior)
           return
         }
         d({ type: 'history/endBatch' })
       },
       cancel() {
         d({ type: 'history/cancelBatch' })
+        select(prior)
       },
     }
   }
@@ -336,5 +358,118 @@ describe('lifecycle', () => {
     second.done()
     expect(e.textLayers()).toHaveLength(1)
     expect(e.valueOf(second.layerId)).toBe('two')
+  })
+})
+
+describe('multi-span layers', () => {
+  function seededMultiSpan() {
+    const e = editor()
+    const layer: Layer = createTextDraft(STORY_PROFILE, 'multi')
+    ;(layer.data as TextLayerData).spans = [
+      { text: 'Hello ', fontFamily: 'System', fontSize: 0.07, color: '#ffffff' },
+      { text: 'world', fontFamily: 'Serif', fontSize: 0.05, color: '#ff0000' },
+    ]
+    e.d({ type: 'layer/add', layer })
+    return { e, id: layer.id }
+  }
+
+  it('collapses to one span on open, so editing cannot duplicate content', () => {
+    const { e, id } = seededMultiSpan()
+    e.open()
+    const s = e.session([id])
+    expect(e.valueOf(id)).toBe('Hello world')
+    s.type('Hello world!')
+    s.done()
+    // without the collapse this would be 'Hello world!world'
+    expect(e.valueOf(id)).toBe('Hello world!')
+    const data = e.doc().layers.find((l) => l.id === id)!.data as TextLayerData
+    expect(data.spans).toHaveLength(1)
+  })
+
+  it('Cancel reverses the collapse exactly', () => {
+    const { e, id } = seededMultiSpan()
+    const before = JSON.parse(JSON.stringify(e.doc().layers.find((l) => l.id === id)))
+    e.open()
+    const s = e.session([id])
+    s.type('changed')
+    s.cancel()
+    expect(e.doc().layers.find((l) => l.id === id)).toEqual(before)
+  })
+
+  it('the collapse is part of the one undo entry, not a separate one', () => {
+    const { e, id } = seededMultiSpan()
+    e.open()
+    const s = e.session([id])
+    s.type('Hello world!')
+    s.done()
+    e.d({ type: 'history/undo' })
+    const data = e.doc().layers.find((l) => l.id === id)!.data as TextLayerData
+    expect(data.spans).toHaveLength(2)
+    expect(textValueOf(data)).toBe('Hello world')
+  })
+
+  it('keeps the first span style and the layer styling', () => {
+    const { e, id } = seededMultiSpan()
+    e.open()
+    const s = e.session([id])
+    s.type('x')
+    s.done()
+    const data = e.doc().layers.find((l) => l.id === id)!.data as TextLayerData
+    expect(data.spans[0]!.fontFamily).toBe('System')
+    expect(data.spans[0]!.fontSize).toBe(0.07)
+    expect(data.align).toBe('center')
+  })
+})
+
+describe('selection is restored on every rollback path', () => {
+  function withOtherSelected() {
+    const e = editor()
+    const other: Layer = createTextDraft(STORY_PROFILE, 'other')
+    ;(other.data as TextLayerData).spans[0]!.text = 'other'
+    e.d({ type: 'layer/add', layer: other })
+    return { e, other: other.id }
+  }
+
+  it('Cancel of a draft restores the previously selected layer', () => {
+    const { e, other } = withOtherSelected()
+    e.open()
+    const s = e.session([]) // nothing editable selected -> draft
+    expect(s.kind).toBe('draft')
+    expect(s.selection).toEqual([s.layerId]) // the draft took the selection
+    s.type('scratch')
+    s.cancel()
+    expect(s.selection).toEqual([])
+    expect(e.textLayers().map((l) => l.id)).toEqual([other])
+  })
+
+  it('blank Done restores the prior selection too', () => {
+    const { e, other } = withOtherSelected()
+    e.open()
+    // a session opened while an image (not text) was selected
+    const s = e.session(['not-text'])
+    expect(s.kind).toBe('draft')
+    s.done()
+    expect(s.selection).toEqual(['not-text'])
+    expect(e.textLayers().map((l) => l.id)).toEqual([other])
+  })
+
+  it('Cancel of an existing edit leaves that layer selected', () => {
+    const { e, other } = withOtherSelected()
+    e.open()
+    const s = e.session([other])
+    s.type('edited')
+    s.cancel()
+    expect(s.selection).toEqual([other])
+    expect(e.valueOf(other)).toBe('other')
+  })
+
+  it('a committed draft keeps its own selection', () => {
+    const { e } = withOtherSelected()
+    e.open()
+    const s = e.session([])
+    s.type('kept')
+    s.done()
+    // Done is not a rollback: the new layer stays selected so it can be dragged
+    expect(s.selection).toEqual([s.layerId])
   })
 })
