@@ -215,9 +215,10 @@ because the implementation is not considered fully verified until each is done:
 | Fixture with a real EXIF orientation tag | **Closed.** A generated orientation-6 JPEG (landscape 2000×1200 tagged rotate-90-CW) decodes orientation-corrected: the four corner landmarks land exactly one quarter-turn around and the drawn aspect is 1.66666 against a predicted 1.66667. Gestures agree — the double-tap holds the tapped point to 0.6 px on the free axis and clamps on the bounded one, and a second double-tap returns to a pixel-identical fit. Export matches preview to 0.035° and 0.010%. |
 | Real-finger gain calibration for pinch and rotation | **Open.** Requires a human. Synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied, and pinch shows the same shortfall — so injection can confirm that a gesture is applied, settles, commits and survives into the export, but not its gain. A first real-finger session found two defects injection had missed (see below), so this gate is worth closing properly. |
 
-**Real-finger findings.** A hands-on session reported the interaction was not
-smooth, and tracing the recording found two causes that synthetic pointers had
-hidden. A recognizer only activates once the finger passes the touch slop, and
+**Real-finger findings.** Two hands-on sessions reported the interaction was not
+smooth. Tracing the recordings found four causes, none of which synthetic
+pointers reproduced — a caution about how far injected input can be trusted, since
+the frame statistics looked healthy throughout. A recognizer only activates once the finger passes the touch slop, and
 its cumulative value already includes that travel; zeroing the origins at
 touch-down applied all of it on the first update, so the photo **leapt 89 px in
 one frame** whenever a drag began. Taking each origin at activation drops that
@@ -226,10 +227,27 @@ which put it under the live preview transform — it was dragged around during a
 gesture, exposing bare canvas at the edges, and its full-canvas blur was
 re-composited under a changing transform every frame. It is a cover fill of the
 canvas computed from the photo's pixels alone, so it is now drawn as a document
-background beside `renderBackground`, with a cached paint. Measured after both
-fixes: the backdrop holds still to within compression noise across a 40-frame
-drag, and high input latency fell from **13.8% of frames to 2.5%** (p90 12 ms →
-8 ms, missed vsync 4 → 0), with export parity unchanged at 0.063° / 0.060%.
+background beside `renderBackground`, with a cached paint. The second session reported the photo blinking on double-tap while the Post
+editor stayed smooth, which pointed at the preview. The preview is a *delta* from
+the committed transform, so it is only valid while an interaction owns that
+transform; it was registered for as long as the tool was open, so across a commit
+the canvas drew the layer at its new document transform with the old delta still
+on top — a one-frame flash to 4× during a 2× double-tap. Underneath that, the
+resync that reseeds the committed baseline was guarded on shared values read from
+the JS thread, which lag the UI thread, so the guard could still read `true` after
+an interaction ended and skip the resync entirely, leaving the baseline stale.
+Ownership is now a plain ref written only from the JS thread, and the preview is
+registered on activation and cleared in the same function that dispatches. Finally,
+ownership keyed off `onBegin`, which fires on touch-down for *every* recognizer
+including the taps of a double-tap that `Gesture.Exclusive` goes on to win — so a
+plain tap opened and closed a whole interaction underneath the animation it was
+racing. Each recognizer now takes ownership in `onStart`.
+
+Measured after all four fixes: the backdrop holds still to within compression
+noise across a 40-frame drag; three consecutive double-taps animate monotonically
+over ~10 frames at 60 fps with no spike; a drag starts within 4 px of the finger
+and runs at **0% janky, 0 missed vsync, 0 high-input-latency frames** (from 13.8%
+before); export parity unchanged at 0.063° / 0.060%.
 
 **Later review fixes.** A second review found two more defects, both fixed. A
 settle kept its animations and coordinator entry alive to completion, so a touch
