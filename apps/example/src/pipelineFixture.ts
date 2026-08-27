@@ -1,0 +1,265 @@
+import { type Adjustments, type LutRef } from '@pictor/core'
+
+/**
+ * Fixture and case matrix for the composed-pipeline device check.
+ *
+ * Why this exists: `buildColorPipelineFilter` composes up to four Skia image
+ * filters (LUT → colour matrix → effects → convolution). Composing
+ * `SkImageFilter`s needs a GPU, so the vitest suites — which are pure maths in
+ * plain Node — cannot reach it. A real bug lived there undetected: the effects
+ * stage chained through Skia's single-child `MakeRuntimeShader`, and *any*
+ * combination of a matrix adjustment with an effects one rendered the image
+ * completely unfiltered. Every stage worked alone, so nothing looked wrong.
+ *
+ * This file is fixture data and expectations only — no rendering, no library
+ * logic. `screens/PipelineCheck.tsx` drives it.
+ */
+
+// ── The fixture image ────────────────────────────────────────────────────────
+
+/**
+ * 256 × 320 (4:5, so it fills `POST_PROFILE`'s canvas exactly with no
+ * letterboxing — normalized document coordinates then map straight onto the
+ * image), in two bands.
+ *
+ * **Edge band**, the top 20%: pure black left of x = 1/4, pure white right of
+ * it. A maximal-contrast vertical edge, and the only thing in the fixture the
+ * convolution stage can act on measurably. The wedge's own step boundaries are
+ * far too soft for it: the fixture is upscaled ~4× onto the 1080 px document,
+ * which turns a 17-level step into a gentle ramp that sharpening moves by only
+ * one level — measured, and below any honest threshold. A 255-level step
+ * survives the same upscale with plenty of amplitude to spare.
+ *
+ * **Wedge band**, the remaining 80%: 16 vertical stripes 16 px wide, stripe `i`
+ * the grey `round(i × 255 / 15)`. The flat interior of each stripe reads a tone
+ * curve directly.
+ */
+export const FIXTURE_WIDTH = 256
+export const FIXTURE_HEIGHT = 320
+export const FIXTURE_STEPS = 16
+/** Fraction of the height given to the high-contrast edge band. */
+export const EDGE_BAND = 0.2
+
+/** The grey level of stripe `i`, 0..255 — what an unfiltered render must show. */
+export function fixtureLevel(step: number): number {
+  return Math.round((step * 255) / (FIXTURE_STEPS - 1))
+}
+
+function crc32(bytes: Uint8Array): number {
+  let c = ~0
+  for (let i = 0; i < bytes.length; i++) {
+    c ^= bytes[i]!
+    for (let k = 0; k < 8; k++) c = (c >>> 1) ^ (0xedb88320 & -(c & 1))
+  }
+  return ~c >>> 0
+}
+
+function adler32(bytes: Uint8Array): number {
+  let a = 1
+  let b = 0
+  for (let i = 0; i < bytes.length; i++) {
+    a = (a + bytes[i]!) % 65521
+    b = (b + a) % 65521
+  }
+  return ((b << 16) | a) >>> 0
+}
+
+function u32(v: number): number[] {
+  return [(v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255]
+}
+
+function chunk(tag: string, body: number[]): number[] {
+  const tagged = [...tag].map((ch) => ch.charCodeAt(0)).concat(body)
+  return [...u32(body.length), ...tagged, ...u32(crc32(Uint8Array.from(tagged)))]
+}
+
+const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+function toBase64(bytes: number[]): string {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 3) {
+    const a = bytes[i]!
+    const b = bytes[i + 1]
+    const c = bytes[i + 2]
+    out += B64[a >> 2]! + B64[((a & 3) << 4) | ((b ?? 0) >> 4)]!
+    out += b === undefined ? '=' : B64[((b & 15) << 2) | ((c ?? 0) >> 6)]!
+    out += c === undefined ? '=' : B64[c & 63]!
+  }
+  return out
+}
+
+/**
+ * The fixture as a `data:` PNG URI, built here rather than shipped as an asset
+ * so the check needs no gallery, no permissions and no network — and so the
+ * bytes are provably the ones documented above.
+ *
+ * Deflate is emitted as *stored* (uncompressed) blocks: the format allows it,
+ * it needs no compressor, and the fixture is small enough that size is
+ * irrelevant. Deterministic — same bytes on every run and every device.
+ */
+export function fixtureDataUri(): string {
+  const raw: number[] = []
+  for (let y = 0; y < FIXTURE_HEIGHT; y++) {
+    raw.push(0) // filter type 0 (None)
+    for (let x = 0; x < FIXTURE_WIDTH; x++) {
+      const v =
+        y < FIXTURE_HEIGHT * EDGE_BAND
+          ? x < FIXTURE_WIDTH / 4
+            ? 0
+            : 255
+          : fixtureLevel(Math.min(FIXTURE_STEPS - 1, Math.floor((x * FIXTURE_STEPS) / FIXTURE_WIDTH)))
+      raw.push(v, v, v)
+    }
+  }
+
+  const z: number[] = [0x78, 0x01] // zlib header, no preset dictionary
+  const MAX = 65535
+  for (let i = 0; i < raw.length; i += MAX) {
+    const block = raw.slice(i, i + MAX)
+    const last = i + MAX >= raw.length ? 1 : 0
+    z.push(last, block.length & 255, block.length >> 8, ~block.length & 255, (~block.length >> 8) & 255)
+    z.push(...block)
+  }
+  z.push(...u32(adler32(Uint8Array.from(raw))))
+
+  const png = [
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
+    ...chunk('IHDR', [...u32(FIXTURE_WIDTH), ...u32(FIXTURE_HEIGHT), 8, 2, 0, 0, 0]),
+    ...chunk('IDAT', z),
+    ...chunk('IEND', []),
+  ]
+  return `data:image/png;base64,${toBase64(png)}`
+}
+
+// ── Sample points ────────────────────────────────────────────────────────────
+
+/**
+ * Where each case is sampled, in normalized document coordinates.
+ *
+ * The flat points sit at stripe centres — `(step + 0.5) / 16` — chosen across
+ * the range so a tone change is visible wherever a stage acts: 2 and 5 in the
+ * shadows (where the effects pass's mask reaches), 10 and 13 in the highlights.
+ * `y = 0.6` puts them well inside the wedge band, far from either band edge.
+ */
+export const FLAT_SAMPLES = [2, 5, 10, 13].map((step) => ({
+  step,
+  label: `step ${step}`,
+  x: (step + 0.5) / FIXTURE_STEPS,
+  y: 0.6,
+  source: fixtureLevel(step),
+}))
+
+/**
+ * A span of single document pixels straddling the edge band's black|white
+ * boundary at x = 1/4, sampled at y = 0.1.
+ *
+ * A convolution kernel sums to 1, so it leaves flat regions *exactly* alone —
+ * which is why the flat samples above cannot see it at all. Sharpening shows up
+ * only beside an edge, as overshoot on the light side and undershoot on the
+ * dark one.
+ *
+ * A span rather than one point because the extremum's exact position is not
+ * worth predicting: the 256 px fixture is upscaled to the 1080 px document, so
+ * even a hard edge arrives as a ~4 px ramp, and the convolution works at 1
+ * *document* pixel. The check takes the largest change anywhere in the span,
+ * which is robust to that without weakening the claim.
+ *
+ * Offsets are document pixels at `POST_PROFILE`'s 1080 px width, so the
+ * boundary at x = 1/4 sits on document pixel 270.
+ */
+export const EDGE_DOC_WIDTH = 1080
+export const EDGE_SAMPLES = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d) => ({
+  label: `edge${d >= 0 ? `+${d}` : d}`,
+  x: 0.25 + d / EDGE_DOC_WIDTH,
+  y: 0.1,
+}))
+
+/**
+ * The bottom-right corner, where the vignette term is strongest.
+ *
+ * Worth its own sample for two reasons. Vignette is invisible at the flat
+ * points, which sit near the centre — so without this, a case that switched it
+ * on would be indistinguishable from one that did not. And it is the *only*
+ * part of the chain whose output depends on position: the effects shader reads
+ * a `resolution` uniform, so if spatial uniforms were ever expressed in
+ * anything but document pixels, preview and export would disagree here and
+ * nowhere else.
+ */
+export const CORNER_SAMPLE = { label: 'corner', x: 0.97, y: 0.97 }
+
+// ── Cases ────────────────────────────────────────────────────────────────────
+
+/**
+ * What a case's flat samples must look like.
+ *
+ * `unchanged` is not "we did not check" — it is the assertion that a stage
+ * which cannot affect a flat region leaves it *exactly* alone, which is how a
+ * convolution-only case is told apart from a broken chain.
+ */
+export type FlatExpectation = 'unchanged' | 'brighter' | 'different'
+
+export interface PipelineCase {
+  id: string
+  label: string
+  /** Which pipeline stages this case switches on. */
+  stages: ReadonlyArray<'lut' | 'matrix' | 'effects' | 'convolution'>
+  adjustments: Adjustments
+  lut?: LutRef
+  flat: FlatExpectation
+  /**
+   * Which sampled steps `flat` applies to. Defaults to all of them.
+   *
+   * Needed because a stage can be legitimately confined to part of the range:
+   * the effects pass masks its shadow lift with `1 - smoothstep(0, 0.55, luma)`,
+   * so it must leave steps 10 and 13 alone. Listing the steps keeps the
+   * expectation exact instead of weakening it to "something changed".
+   */
+  flatSteps?: readonly number[]
+  /** Ids whose flat samples this case must NOT match, or it dropped a stage. */
+  differsFrom: readonly string[]
+  /**
+   * The case to compare against when checking that a stage did something where
+   * flat samples cannot see it — the same case minus this one's edge/corner
+   * stage. Named explicitly rather than inferred, so each claim is exact.
+   */
+  convolutionBaseline?: string
+  vignetteBaseline?: string
+}
+
+/** Steps below the effects pass's shadow mask (`luma < 0.55`). */
+const SHADOW_STEPS = [2, 5] as const
+
+/**
+ * Every stage alone as a control, then the combinations.
+ *
+ * The values are deliberately large. This is a composition check, not a taste
+ * check: each stage must move the image far enough that a dropped one is
+ * unmistakable rather than lost in rounding.
+ */
+export const PIPELINE_CASES: readonly PipelineCase[] = [
+  { id: 'source', label: 'source (control)', stages: [], adjustments: {}, flat: 'unchanged', differsFrom: [] },
+
+  { id: 'matrix', label: 'matrix only', stages: ['matrix'], adjustments: { brightness: 0.4 }, flat: 'brighter', differsFrom: ['source'] },
+  { id: 'effects', label: 'effects only', stages: ['effects'], adjustments: { shadows: 0.8 }, flat: 'brighter', flatSteps: SHADOW_STEPS, differsFrom: ['source'] },
+  // Flat-invariant by construction — see EDGE_SAMPLE.
+  { id: 'convolution', label: 'convolution only', stages: ['convolution'], adjustments: { sharpen: 1 }, flat: 'unchanged', differsFrom: [], convolutionBaseline: 'source' },
+  // Scoped: the classic LUT used here is near-identity at the extreme highlight
+  // (step 13 moves by only ~3/255), which is a property of that LUT rather than
+  // of the chain, so asserting it there would be testing someone's colour taste.
+  { id: 'lut', label: 'LUT only', stages: ['lut'], adjustments: {}, flat: 'different', flatSteps: [2, 5, 10], differsFrom: ['source'] },
+
+  // The combination that was broken: every flat sample read the raw source.
+  { id: 'matrix+effects', label: 'matrix + effects', stages: ['matrix', 'effects'], adjustments: { brightness: 0.4, shadows: 0.8 }, flat: 'brighter', differsFrom: ['source', 'matrix', 'effects'] },
+  { id: 'lut+matrix+effects', label: 'LUT + matrix + effects', stages: ['lut', 'matrix', 'effects'], adjustments: { brightness: 0.4, shadows: 0.8 }, flat: 'different', flatSteps: [2, 5, 10], differsFrom: ['source', 'lut', 'matrix+effects'] },
+  // Convolution cannot move a flat sample, so this must equal `effects` there
+  // and differ from it only at the edge — asserted separately.
+  { id: 'effects+convolution', label: 'effects + convolution', stages: ['effects', 'convolution'], adjustments: { shadows: 0.8, sharpen: 1 }, flat: 'brighter', flatSteps: SHADOW_STEPS, differsFrom: ['source'], convolutionBaseline: 'effects' },
+  { id: 'full', label: 'full chain', stages: ['lut', 'matrix', 'effects', 'convolution'], adjustments: { brightness: 0.4, shadows: 0.8, sharpen: 1, vignette: 0.5 }, // Not compared against `lut+matrix+effects` at the flat samples: the only
+  // things this case adds are convolution and vignette, and neither can move a
+  // flat point near the centre. Both are asserted where they do act.
+  flat: 'different', flatSteps: [2, 5, 10], differsFrom: ['source', 'lut', 'matrix', 'effects'], convolutionBaseline: 'lut+matrix+effects', vignetteBaseline: 'lut+matrix+effects' },
+] as const
+
+/** A sample has moved if it differs by more than this. Well above resampling noise. */
+export const CHANGE_THRESHOLD = 4
+/** Preview and export must agree within this at a flat sample. */
+export const SCALE_TOLERANCE = 3
