@@ -252,10 +252,16 @@ alone. Core owns this as a pure decision so it can be tested without React.
 **Cancel and Done.** Both are `ToolPanelHost`'s existing controls.
 `history/cancelBatch` restores the opening document exactly — including a draft
 that was added, which disappears with it, and including an existing layer's
-prior content, transform and styling. Done is `history/endBatch`, which already
-pushes nothing when the document is identical, so a no-op session creates no
-undo entry for free. The only extra step is removing an empty draft *before*
-`endBatch`.
+prior content, transform and styling. Done is `history/endBatch`, which pushes
+nothing when the closing document *is* the opening one, so a session that
+changed nothing records nothing for free.
+
+A blank draft is discarded by **cancelling** the batch, not by removing the
+layer and then committing. `endBatch` compares opening and closing documents by
+identity rather than by value, so add-then-remove leaves a different object and
+still pushes an entry — an undo step that appears to do nothing. Cancelling
+restores the opening document exactly and records nothing. (Found by the
+transaction tests, which is what they are for.)
 
 **Keyboard.** RN's `Keyboard` module only; no dependency. A small pure
 controller converts keyboard frame events into a bottom inset for the composer
