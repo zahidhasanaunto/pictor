@@ -3,6 +3,7 @@ import { lutsClassic } from '@pictor/luts-classic'
 import { Editor, type StickerAsset } from '@pictor/ui'
 import React, { useState } from 'react'
 import { Alert, Button, Image, StyleSheet, Text, TextInput, View } from 'react-native'
+import { demoFonts } from '../demoFonts'
 import { DEMO_STICKERS } from '../demoStickers'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'
 
@@ -40,12 +41,21 @@ const STICKERS: StickerAsset[] = DEMO_STICKERS
  * - **Overlays** — grab any text or sticker directly and pan / focal-pinch /
  *   rotate it, with centre guides, right-angle snapping and a drag-to-delete
  *   target. Configured by `STORY_PROFILE.interaction.layers`.
+ * - **Text** — tapping Text opens a full-screen composer over the canvas:
+ *   multiline entry with the native caret and selection handles, live font,
+ *   size, colour, alignment and background controls, and Cancel / Done as one
+ *   undo entry. Selecting an existing text layer and tapping Text edits that
+ *   same layer. Replace the whole thing with `slots={{ TextComposer: Mine }}`
+ *   — it is built on `useTextSession()`, which your version can use too.
  * - Text, Draw, Sticker, Filter, Adjust, Layout and Layers tools, undo/redo in
  *   the TopBar, and JPEG export.
  *
- * Only two things are genuinely the host's job, and both live in this app:
- * acquiring the photo (`../samplePhoto`, which also normalizes it for the
- * decoder) and deciding what to do with the exported bytes.
+ * Only three things are genuinely the host's job, and all of them live in this
+ * app: acquiring the photo (`../samplePhoto`, which also normalizes it for the
+ * decoder), supplying the font catalog (`../demoFonts`) and deciding what to do
+ * with the exported bytes. Note what is *not* here: no keyboard listeners, no
+ * text-session controller, no history batching, no layer creation rules, no
+ * gesture routing and no normalized size maths — all of that is library code.
  *
  * The URL field demonstrates the other supported acquisition route: a remote
  * source whose dimensions the host does not know. It passes `0 x 0`, and the
@@ -100,7 +110,7 @@ export function StoryEditor() {
   return (
     <Editor
       profile={STORY_PROFILE}
-      plugins={[lutsClassic]}
+      plugins={[lutsClassic, demoFonts]}
       source={{ uri: photo.uri }}
       intrinsic={{ width: photo.width, height: photo.height }}
       stickers={STICKERS}
