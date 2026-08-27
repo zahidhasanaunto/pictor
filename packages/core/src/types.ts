@@ -64,6 +64,39 @@ export type AdjustmentKey =
 /** All adjustments are -1..1 with 0 = untouched. Uniform range keeps UI generic. */
 export type Adjustments = Partial<Record<AdjustmentKey, number>>
 
+/**
+ * A correction proposed by a Lux analyzer, normalized and serializable.
+ *
+ * Stored in the document rather than recomputed, so a later analyzer version,
+ * a different decode or a resized preview cannot change an existing look.
+ *
+ * @experimental
+ */
+export interface LuxAnalysis {
+  /** Offset applied through `brightness`, -1..1. Moves the contrast pivot onto the image's black point. */
+  brightnessLift: number
+  /** How much to lift the shadows, 0..1. */
+  shadowLift: number
+  /** How much to pull the highlights back, 0..1. */
+  highlightRecovery: number
+  /** Contrast correction, -1..1. Negative for an already-contrasty image. */
+  contrastGain: number
+  /** Saturation lift, 0..1. */
+  saturationGain: number
+}
+
+/**
+ * What the document stores for Lux: the proposal, and how far toward it to go.
+ *
+ * @experimental
+ */
+export interface LuxState {
+  /** 0..1. Zero is an exact no-op. */
+  intensity: number
+  /** The analysis this intensity blends toward. */
+  analysis: LuxAnalysis
+}
+
 export interface LutRef {
   id: string
   intensity: number // 0..1
@@ -72,6 +105,16 @@ export interface LutRef {
 export interface ColorPipeline {
   lut?: LutRef
   adjustments: Adjustments
+  /**
+   * Lux: an analysis of the image plus a 0..1 scalar blending toward it.
+   *
+   * Additive and optional — a document without it renders exactly as before,
+   * so no schema bump is implied. The analysis is stored rather than recomputed
+   * so that reopening or exporting cannot change the look. See `./lux`.
+   *
+   * @experimental
+   */
+  lux?: LuxState
   /** Escape hatch: raw SkSL appended after the built-in chain. */
   customShader?: { source: string; uniforms: Record<string, number | number[]> }
 }
@@ -443,7 +486,7 @@ export const POST_PROFILE: EditorProfile = {
   id: 'post',
   canvas: { width: 1080, height: 1350 },
   aspects: [4 / 5, 1, 16 / 9, 'free'],
-  tools: ['filter', 'adjust', 'crop'],
+  tools: ['filter', 'lux', 'adjust', 'crop'],
   export: { format: 'jpeg', quality: 0.92 },
   interaction: {
     crop: {
@@ -461,7 +504,7 @@ export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
   aspects: [9 / 16],
-  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'adjust', 'layout', 'layers'],
+  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'layout', 'layers'],
   export: { format: 'jpeg', quality: 0.9 },
   interaction: {
     media: {

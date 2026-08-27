@@ -125,3 +125,13 @@ export {
   isFlipped,
   type FlipAxis,
 } from './editingControls'
+export {
+  defaultLuxAnalyzer,
+  effectiveAdjustments,
+  luminancePercentile,
+  luxAdjustments,
+  mergeAdjustments,
+  NEUTRAL_LUX,
+  type ImageStatistics,
+  type LuxAnalyzer,
+} from './lux'

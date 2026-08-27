@@ -12,7 +12,7 @@ describe('registry', () => {
   it('registers built-ins through corePlugin and resolves profile tools in order', () => {
     const registry = createRegistry(POST_PROFILE)
     expect([...registry.layerTypes.keys()]).toEqual(['image', 'text', 'draw', 'sticker', 'shape'])
-    expect(registry.tools.map((t) => t.id)).toEqual(['filter', 'adjust', 'crop'])
+    expect(registry.tools.map((t) => t.id)).toEqual(['filter', 'lux', 'adjust', 'crop'])
     expect(registry.adjustments).toEqual(ALL_ADJUSTMENTS)
   })
 
@@ -24,6 +24,7 @@ describe('registry', () => {
       'text',
       'draw',
       'filter',
+      'lux',
       'adjust',
       'layout',
       'layers',
