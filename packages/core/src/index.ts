@@ -99,3 +99,17 @@ export {
   type MediaScaleLimits,
   type ResolvedMediaConfig,
 } from './storyMedia'
+export {
+  clampTextSize,
+  createTextDraft,
+  editableTextLayer,
+  isBlankText,
+  patchTextSpan,
+  resolveTextSession,
+  textSpanOf,
+  textValueOf,
+  DEFAULT_TEXT_SIZE,
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
+  type TextSession,
+} from './textSession'
