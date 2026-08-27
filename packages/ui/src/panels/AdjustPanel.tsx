@@ -1,4 +1,11 @@
-import { useEditor, useEditorStore, type Adjustments, type ImageLayerData } from '@pictor/core'
+import {
+  adjustmentResetPatch,
+  hasAdjustment,
+  useEditor,
+  useEditorStore,
+  type Adjustments,
+  type ImageLayerData,
+} from '@pictor/core'
 import React, { useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
@@ -36,19 +43,65 @@ export function AdjustPanel() {
   if (!layer) return null
   const adjustments: Adjustments = (layer.data as ImageLayerData).color.adjustments ?? {}
   const value = adjustments[activeKey] ?? 0
+  const touchedActive = hasAdjustment(adjustments, activeKey)
+
+  /**
+   * Clear the active adjustment, and only it.
+   *
+   * No batch of its own: the adjust tool session already opened one, so this
+   * belongs to that session's single undo entry — Cancel rolls it back with
+   * everything else, and Done commits it as part of the whole.
+   */
+  const resetActive = () =>
+    dispatch({
+      type: 'layer/patchData',
+      id: layer.id,
+      patch: adjustmentResetPatch(activeKey) as Record<string, unknown>,
+    })
 
   return (
     <View style={{ backgroundColor: theme.colors.background }}>
       <View style={{ paddingHorizontal: theme.spacing.lg }}>
-        <Text
+        {/* Value readout, with an inline reset once the adjustment is set —
+            the affordance Instagram uses, and the one the milestone asks for:
+            it clears this adjustment only. */}
+        <View
           style={{
-            color: theme.colors.textMuted,
-            textAlign: 'center',
-            fontSize: theme.font.sizeSm,
+            flexDirection: 'row',
+            alignItems: 'center',
+            justifyContent: 'center',
+            gap: theme.spacing.sm,
+            minHeight: 28,
           }}
         >
-          {LABELS[activeKey] ?? activeKey} {value === 0 ? '' : (value > 0 ? '+' : '') + Math.round(value * 100)}
-        </Text>
+          <Text
+            style={{
+              color: theme.colors.textMuted,
+              textAlign: 'center',
+              fontSize: theme.font.sizeSm,
+            }}
+          >
+            {LABELS[activeKey] ?? activeKey}{' '}
+            {value === 0 ? '' : (value > 0 ? '+' : '') + Math.round(value * 100)}
+          </Text>
+          {touchedActive ? (
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Reset ${LABELS[activeKey] ?? activeKey}`}
+              onPress={resetActive}
+              hitSlop={8}
+              style={{
+                paddingHorizontal: theme.spacing.sm,
+                paddingVertical: 2,
+                borderRadius: theme.radii.sm,
+                borderWidth: 1,
+                borderColor: theme.colors.track,
+              }}
+            >
+              <Text style={{ color: theme.colors.text, fontSize: theme.font.sizeSm }}>Reset</Text>
+            </Pressable>
+          ) : null}
+        </View>
         <Slider
           value={value}
           min={-1}

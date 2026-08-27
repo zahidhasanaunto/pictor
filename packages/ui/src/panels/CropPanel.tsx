@@ -1,4 +1,12 @@
-import { cropFitScale, useEditor, useEditorStore, type ImageLayerData } from '@pictor/core'
+import {
+  cropFitScale,
+  flipPatch,
+  isFlipped,
+  useEditor,
+  useEditorStore,
+  type FlipAxis,
+  type ImageLayerData,
+} from '@pictor/core'
 import React from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
@@ -66,6 +74,22 @@ export function CropPanel() {
     })
   }
 
+  /**
+   * Mirror the photo on one axis.
+   *
+   * No batch of its own: the crop tool session already opened one, so a flip
+   * joins that session's single undo entry and Cancel rolls it back with the
+   * rest. Only the flip flag changes — the crop window, straighten, position
+   * and scale are all left alone, and hit-testing follows because it reads the
+   * same flag the renderer does.
+   */
+  const flip = (axis: FlipAxis) =>
+    dispatch({
+      type: 'layer/transform',
+      id: layer.id,
+      patch: flipPatch(layer.transform, axis),
+    })
+
   return (
     <View style={{ backgroundColor: theme.colors.background }}>
       <View style={{ paddingHorizontal: theme.spacing.lg }}>
@@ -91,6 +115,8 @@ export function CropPanel() {
         style={{ flexGrow: 0 }}
       >
         <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Rotate 90 degrees"
           onPress={rotate90}
           style={{
             paddingHorizontal: theme.spacing.md,
@@ -103,6 +129,36 @@ export function CropPanel() {
             ⟳ 90°
           </Text>
         </Pressable>
+        {(['horizontal', 'vertical'] as const).map((axis) => {
+          const on = isFlipped(layer.transform, axis)
+          return (
+            <Pressable
+              key={axis}
+              accessibilityRole="button"
+              accessibilityLabel={`Flip ${axis}`}
+              accessibilityState={{ selected: on }}
+              onPress={() => flip(axis)}
+              style={{
+                paddingHorizontal: theme.spacing.md,
+                paddingVertical: theme.spacing.sm,
+                borderRadius: theme.radii.md,
+                backgroundColor: theme.colors.surface,
+                borderWidth: 1,
+                borderColor: on ? theme.colors.accent : 'transparent',
+              }}
+            >
+              <Text
+                style={{
+                  color: on ? theme.colors.accent : theme.colors.text,
+                  fontSize: theme.font.sizeSm,
+                  fontWeight: theme.font.weight,
+                }}
+              >
+                {axis === 'horizontal' ? '⇋' : '⇅'}
+              </Text>
+            </Pressable>
+          )
+        })}
         {profile.aspects.map((aspect, i) => (
           <Pressable
             key={i}
