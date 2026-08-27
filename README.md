@@ -207,7 +207,7 @@ because the implementation is not considered fully verified until each is done:
 | Gate | Status |
 | --- | --- |
 | Deterministic remote image over the network | **Open.** Unknown-size geometry is covered by withholding the declared intrinsic, which is the same code path, but no actual fetch has been exercised on device. |
-| Fixture with a real EXIF orientation tag | **Open.** A generated orientation-6 JPEG exists; the open question is whether the Skia decode path applies the tag at all, which decides whether the editor is orientation-aware or merely self-consistent. Unit tests cover the size-precedence logic either way. |
+| Fixture with a real EXIF orientation tag | **Closed.** A generated orientation-6 JPEG (landscape 2000×1200 tagged rotate-90-CW) decodes orientation-corrected: the four corner landmarks land exactly one quarter-turn around and the drawn aspect is 1.66666 against a predicted 1.66667. Gestures agree — the double-tap holds the tapped point to 0.6 px on the free axis and clamps on the bounded one, and a second double-tap returns to a pixel-identical fit. Export matches preview to 0.035° and 0.010%. |
 | Real-finger gain calibration for pinch and rotation | **Open.** Requires a human. Synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied, and pinch shows the same shortfall — so injection can confirm that a gesture is applied, settles, commits and survives into the export, but not its gain. |
 
 **Later review fixes.** A second review found two more defects, both fixed. A
