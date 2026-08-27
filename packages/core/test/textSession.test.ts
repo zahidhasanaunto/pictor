@@ -4,12 +4,14 @@ import {
   MAX_TEXT_SIZE,
   MIN_TEXT_SIZE,
   clampTextSize,
+  collapseTextSpans,
   createTextDraft,
   editableTextLayer,
   fontChoices,
   fontLabel,
   SYSTEM_FONT_FAMILY,
   isBlankText,
+  needsSpanCollapse,
   patchTextSpan,
   resolveTextSession,
   textSpanOf,
@@ -224,5 +226,81 @@ describe('font choices', () => {
     const choices = fontChoices([{ family: SYSTEM_FONT_FAMILY, label: 'Ignored' }])
     expect(choices).toHaveLength(1)
     expect(choices[0]!.label).toBe('System')
+  })
+})
+
+describe('span collapse policy', () => {
+  const multi = (): TextLayerData => ({
+    spans: [
+      { text: 'Hello ', fontFamily: 'System', fontSize: 0.07, color: '#ffffff' },
+      { text: 'world', fontFamily: 'Serif', fontSize: 0.05, color: '#ff0000' },
+    ],
+    align: 'center',
+    maxWidth: 0.9,
+  })
+
+  it('joins every span into the first, keeping the first span style', () => {
+    const collapsed = collapseTextSpans(multi())
+    expect(collapsed.spans).toHaveLength(1)
+    expect(collapsed.spans[0]!.text).toBe('Hello world')
+    expect(collapsed.spans[0]!.fontFamily).toBe('System')
+    expect(collapsed.spans[0]!.fontSize).toBe(0.07)
+  })
+
+  it('prevents the duplication that whole-layer editing would cause', () => {
+    // reading joins all spans but writing targets only the first, so editing
+    // "Hello world" -> "Hello world!" without collapsing renders
+    // "Hello world!world"
+    const uncollapsed = patchTextSpan(multi(), { text: 'Hello world!' })
+    expect(textValueOf(uncollapsed)).toBe('Hello world!world')
+
+    const collapsed = patchTextSpan(collapseTextSpans(multi()), { text: 'Hello world!' })
+    expect(textValueOf(collapsed)).toBe('Hello world!')
+  })
+
+  it('leaves single-span and empty data untouched', () => {
+    const single = text('t', 'hi').data as TextLayerData
+    expect(collapseTextSpans(single)).toBe(single)
+    const none: TextLayerData = { ...single, spans: [] }
+    expect(collapseTextSpans(none)).toBe(none)
+  })
+
+  it('does not mutate its input', () => {
+    const data = multi()
+    const before = JSON.parse(JSON.stringify(data))
+    collapseTextSpans(data)
+    expect(data).toEqual(before)
+  })
+
+  it('keeps layer-level styling', () => {
+    const data: TextLayerData = {
+      ...multi(),
+      align: 'left',
+      fill: { color: '#000', radius: 0.01, padding: 0.01, mode: 'solid' },
+      stroke: { color: '#fff', width: 0.002 },
+      shadow: { color: '#000', blur: 0.01, dx: 0.002, dy: 0.002 },
+    }
+    const collapsed = collapseTextSpans(data)
+    expect(collapsed.align).toBe('left')
+    expect(collapsed.fill).toEqual(data.fill)
+    expect(collapsed.stroke).toEqual(data.stroke)
+    expect(collapsed.shadow).toEqual(data.shadow)
+  })
+
+  it('needsSpanCollapse identifies exactly the multi-span case', () => {
+    expect(needsSpanCollapse(multi())).toBe(true)
+    expect(needsSpanCollapse(text('t', 'hi').data as TextLayerData)).toBe(false)
+    expect(needsSpanCollapse({ ...multi(), spans: [] })).toBe(false)
+  })
+
+  it('preserves newlines and non-Latin text across the join', () => {
+    const data: TextLayerData = {
+      ...multi(),
+      spans: [
+        { text: 'এক\n', fontFamily: 'System', fontSize: 0.07, color: '#fff' },
+        { text: 'দুই 🙂', fontFamily: 'System', fontSize: 0.07, color: '#fff' },
+      ],
+    }
+    expect(textValueOf(collapseTextSpans(data))).toBe('এক\nদুই 🙂')
   })
 })

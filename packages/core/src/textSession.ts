@@ -47,6 +47,34 @@ export function isBlankText(value: string): boolean {
   return value.trim().length === 0
 }
 
+/**
+ * Collapse a layer's spans into one, keeping the first span's styling.
+ *
+ * **Normalization policy for whole-layer editing.** The default composer edits
+ * a layer as a single value with a single style. That is incompatible with
+ * multiple spans: reading concatenates them, but writing can only target one,
+ * so `["Hello ", "world"]` edited to `"Hello world!"` would become
+ * `["Hello world!", "world"]` and render `Hello world!world`.
+ *
+ * Rather than silently corrupting the layer, a session that opens on
+ * multi-span data collapses it up front, as an ordinary command inside the
+ * session's batch — so it is visible in the preview immediately and reversed
+ * exactly by Cancel.
+ *
+ * A composer that wants to preserve spans should implement range-aware editing
+ * and not call this; nothing else depends on it.
+ */
+export function collapseTextSpans(data: TextLayerData): TextLayerData {
+  if (data.spans.length <= 1) return data
+  const first = data.spans[0]!
+  return { ...data, spans: [{ ...first, text: textValueOf(data) }] }
+}
+
+/** Whether whole-layer editing would need to collapse this data first. */
+export function needsSpanCollapse(data: TextLayerData): boolean {
+  return data.spans.length > 1
+}
+
 /** Immutably patch the first span, leaving any others untouched. */
 export function patchTextSpan(data: TextLayerData, patch: Partial<TextSpan>): TextLayerData {
   const first = data.spans[0]

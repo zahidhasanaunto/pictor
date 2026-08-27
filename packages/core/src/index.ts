@@ -101,9 +101,11 @@ export {
 } from './storyMedia'
 export {
   clampTextSize,
+  collapseTextSpans,
   createTextDraft,
   editableTextLayer,
   isBlankText,
+  needsSpanCollapse,
   patchTextSpan,
   resolveTextSession,
   textSpanOf,
