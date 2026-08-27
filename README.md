@@ -443,7 +443,7 @@ Instagram measurements in
 | --- | --- | --- |
 | 1 | Instagram photo-tool research and specification | ✅ Complete |
 | 2 | Reset and flip UI | ✅ Complete |
-| 3 | Lux | Planned |
+| 3 | Lux | ✅ Complete |
 | 4 | Shadow/highlight tinting | Planned |
 | 5 | Tilt shift | Planned |
 | 6 | Perspective | Planned |
@@ -501,6 +501,68 @@ lines.
 layers (text, stickers) have the same `flipX/flipY` capability and honour it in
 both rendering and hit-testing, but no control reaches it yet; that belongs with
 the overlay chrome rather than this slice.
+
+**Slice 3 — Lux.** An analyzer that proposes a correction from the image, plus a
+`0..1` scalar that blends toward it. Slice 1 measured that Instagram's Lux is
+**image-dependent** — the same slider position moves a flat photograph's
+highlights *up* and a well-exposed one's *down* — so a fixed curve cannot be
+right, and Pictor reproduces that behaviour.
+
+*Ownership.* `@pictor/core` owns the contract and the arithmetic:
+`LuxAnalysis`, `LuxState`, `ImageStatistics`, `LuxAnalyzer`,
+`defaultLuxAnalyzer`, `luxAdjustments`, `effectiveAdjustments`. It cannot
+*gather* the statistics — that needs decoded pixels — so `@pictor/skia` supplies
+them (`imageStatistics`, `analyzeLux`, `useLuxAnalysis`), and a host may inject
+its own analyzer. Core stays free of React Native and Skia.
+
+*No new render pass.* Lux emits ordinary adjustment deltas that the existing
+matrix and effects stages consume, so preview and export agree by construction
+and every existing at-rest no-op still holds. Intensity 0 emits nothing at all.
+
+*The analysis is stored, never recomputed.* `ColorPipeline.lux` holds
+`{ intensity, analysis }`. Rendering reads the stored analysis, so a different
+decode, a resized preview or a future analyzer version cannot restyle an
+existing document. **No `SCHEMA_VERSION` bump**: `lux` is additive and optional,
+an existing document loads and renders exactly as before, and no migration is
+needed.
+
+*Control.* A one-directional `0..1` slider resting at zero — not the centred
+adjustment slider — with an inline Reset that deletes the key rather than storing
+a zero.
+
+*Tests.* 33 new (601 total). The analyzer's purity and determinism; that it is
+image-dependent; that both measured probe shapes come out of it — symmetric
+compression for a full-range image, expansion with **zero** highlight recovery
+for a dark flat one; that the stretch is anchored on the image's own black point
+rather than mid-grey, checked against the renderer's own matrix constants; that
+intensity 0 emits nothing at all; that Lux adds to the user's adjustments rather
+than replacing them; that a document renders identically from its stored analysis
+when a rival analyzer is injected; and that an existing document without `lux`
+still loads and renders exactly as before.
+
+*Verified on device* (Pixel 7, release build, generated probes; numbers in
+[`photo-editor-ux.md`](./docs/research/photo-editor-ux.md)): Lux 0 is bit-exact
+on both probes; the flat probe's top patch goes **up** (120 → 127) while the
+full-range probe's is **anchored** (255 → 255) with its shadows lifting hard —
+opposite behaviour from the same slider position; the response is monotonic and
+deterministic; Cancel, Reset, undo and redo each return the exact baseline; and
+the **export matches the preview patch for patch**.
+
+*Magnitude is chosen, not fitted.* `LEVELS_STRENGTH` performs 15% of a full
+levels stretch at intensity 1. Instagram's own magnitude on these synthetic
+probes is ~4/255, too subtle to be a useful control; calibrating against real
+photographs still needs a licensed or generated photographic fixture, and stays
+on the open-questions list.
+
+**Renderer fix found while verifying slice 3.** Combining a colour-matrix
+adjustment with a highlights/shadows/vignette/grain one rendered the image
+**completely unfiltered** — a pre-existing bug, reproducible with the Adjust
+panel alone and nothing to do with Lux (brightness +10 rendered; adding a shadow
+lift made both vanish). The effects pass was the only stage chaining through
+Skia's single-child `MakeRuntimeShader`; it now uses
+`MakeRuntimeShaderWithChildren` like the LUT and convolution stages. The pure
+tests could not have caught it — composing image filters needs a GPU — so it is
+covered by the device measurement above.
 
 ### 8–10. Planned
 

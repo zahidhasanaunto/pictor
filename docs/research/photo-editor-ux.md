@@ -116,6 +116,40 @@ synthetic and already well-formed in their own range. A photograph with clipped
 shadows or a colour cast would likely see a much larger correction. Magnitude is
 therefore *not* calibrated by this pass.
 
+### Pictor's Lux, measured the same way
+
+Milestone 7 slice 3, same device, same probes, same method — so the two are
+directly comparable. Pictor's Lux is `defaultLuxAnalyzer` plus a `0..1`
+intensity; see [`packages/core/src/lux.ts`](../../packages/core/src/lux.ts).
+
+| Probe | Lux | 16 patch values |
+| --- | --- | --- |
+| flat | 0 | 10 17 25 32 39 47 54 61 69 76 83 91 98 105 113 120 |
+| flat | ~45 | 11 19 27 35 42 51 58 65 73 80 87 95 102 109 116 123 |
+| flat | 100 | 12 21 30 38 46 55 62 69 78 84 91 99 105 112 120 **127** |
+| linear | 0 | 0 17 34 51 68 85 102 119 136 153 170 187 204 221 238 255 |
+| linear | 100 | 2 22 42 60 77 92 107 122 137 154 171 189 206 223 240 **255** |
+
+The properties that matter all hold. [OBS]
+
+- **Lux 0 is bit-exact.** Both probes reproduce their input ramp exactly.
+- **The response is image-dependent, in the same direction as Instagram's.**
+  The flat probe's top patch goes **up** (120 → 127) — expansion. The full-range
+  probe's top is **anchored** (255 → 255) while its shadows lift hard
+  (17 → 22, 34 → 42) — compression. Opposite highlight behaviour from the same
+  slider position, which is the property the analyzer-plus-scalar design exists
+  to produce.
+- **Monotonic** through 0 → 45 → 100.
+- **Deterministic.** Reset, then dragging to the same position again, reproduces
+  the identical 16 values — the stored analysis does not drift.
+- **Export equals preview.** The exported image reads the same 16 values as the
+  preview, patch for patch.
+
+Pictor's correction is larger than Instagram's (+7/255 against +4/255 at the
+flat probe's top end). That is a deliberate choice, not a fitted one — see
+`LEVELS_STRENGTH` in `lux.ts`. Magnitude on real photographs remains
+uncalibrated, as recorded in the open questions below.
+
 ## Tilt Shift
 
 **Modes.** Three, chosen from a row of circular buttons: **Off · Radial ·

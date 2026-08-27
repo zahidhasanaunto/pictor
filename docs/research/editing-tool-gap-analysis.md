@@ -191,7 +191,7 @@ device verification where applicable, and all five checks green.
 | --- | --- | --- |
 | 1 | Instagram photo-tool research and finalized specification | — *(this slice)* |
 | 2 | Reset and flip UI | No |
-| 3 | Lux | Yes — `ColorPipeline.lux` |
+| 3 | Lux | Additive `ColorPipeline.lux` — **no version bump**, see below |
 | 4 | Shadow/highlight tinting | Yes — `ColorPipeline.tinting` |
 | 5 | Tilt shift | Yes — `ImageLayerData.tiltShift` |
 | 6 | Perspective — spike, then implementation | Yes — `ImageLayerData.perspective` |
