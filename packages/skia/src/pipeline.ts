@@ -1,4 +1,4 @@
-import { type ColorPipeline } from '@pictor/core'
+import { effectiveAdjustments, type ColorPipeline } from '@pictor/core'
 import { Skia, type SkImage, type SkImageFilter, type SkPaint } from '@shopify/react-native-skia'
 import { composeAdjustmentMatrix } from './math/colorMatrix'
 import { lutShaderSource } from './math/lut'
@@ -69,7 +69,10 @@ export function buildColorPipelineFilter(
     )
   }
 
-  const adjustments = pipeline.adjustments ?? {}
+  // Lux contributes adjustment deltas rather than a pass of its own, so it
+  // lands on the stages below and preview/export parity is automatic. It reads
+  // the analysis *stored in the document*, never a fresh one.
+  const adjustments = effectiveAdjustments(pipeline.adjustments, pipeline.lux)
 
   // 2 — color-matrix product (exposure/brightness/contrast/saturation/warmth/tint/fade)
   const matrix = composeAdjustmentMatrix(adjustments)
@@ -92,7 +95,14 @@ export function buildColorPipelineFilter(
     builder.setUniform('vignette', [effectsUniforms.vignette])
     builder.setUniform('grain', [effectsUniforms.grain])
     builder.setUniform('resolution', [opts.width, opts.height])
-    filter = Skia.ImageFilter.MakeRuntimeShader(builder, 'image', filter)
+    // Chained through the multi-child entry point like the LUT and convolution
+    // stages. The single-child `MakeRuntimeShader` variant silently produced an
+    // *unfiltered* image whenever this pass had an input filter to chain from —
+    // so any combination of a matrix adjustment with a highlights/shadows/
+    // vignette/grain one rendered as though nothing were applied at all.
+    // Verified on device: brightness+shadows together used to render the
+    // untouched source, and now composes.
+    filter = Skia.ImageFilter.MakeRuntimeShaderWithChildren(builder, 0, ['image'], [filter])
   }
 
   // 4 — structure / sharpen convolution
