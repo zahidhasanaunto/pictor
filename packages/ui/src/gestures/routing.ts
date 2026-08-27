@@ -5,11 +5,15 @@
  * function that can be tested without mounting anything — and so the rule is
  * stated in one place rather than implied by JSX nesting.
  */
-export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'overlay'
+export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'text' | 'overlay'
 
 /**
  * Resolve the surface for the active tool.
  *
+ * - `text` — the full-screen composer owns the screen, so **no** canvas surface
+ *   is mounted at all. Not mounting is the strongest form of "disabled": there
+ *   is no recogniser to arbitrate with, so a tap meant for the caret cannot
+ *   start a canvas gesture, and a drag begins immediately once composing ends.
  * - `media` — the base photo tool owns the surface, so the photo moves and
  *   overlays are inert.
  * - `draw` — drawing owns the surface, so strokes are never interpreted as
@@ -20,6 +24,8 @@ export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'overlay'
  */
 export function resolveGestureSurface(activeTool: string | null | undefined): GestureSurfaceKind {
   switch (activeTool) {
+    case 'text':
+      return 'text'
     case 'media':
       return 'media'
     case 'draw':

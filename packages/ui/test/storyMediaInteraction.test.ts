@@ -100,8 +100,20 @@ describe('gesture routing by active tool', () => {
     expect(resolveGestureSurface('crop')).toBe('crop')
   })
 
+  it('the text composer owns the screen, so no canvas surface is mounted', () => {
+    // not mounting is the strongest form of "disabled": no recogniser exists to
+    // arbitrate with, so a tap meant for the caret cannot start a canvas
+    // gesture and a drag begins immediately once composing ends
+    expect(resolveGestureSurface('text')).toBe('text')
+  })
+
+  it('every canvas surface is disabled while composing', () => {
+    const surface = resolveGestureSurface('text')
+    for (const other of ['overlay', 'media', 'draw', 'crop']) expect(surface).not.toBe(other)
+  })
+
   it('everything else falls through to overlay hit-testing', () => {
-    for (const tool of ['text', 'sticker', 'filter', 'adjust', 'layout', 'layers', 'acme.custom']) {
+    for (const tool of ['sticker', 'filter', 'adjust', 'layout', 'layers', 'acme.custom']) {
       expect(resolveGestureSurface(tool)).toBe('overlay')
     }
   })
@@ -112,8 +124,9 @@ describe('gesture routing by active tool', () => {
   })
 
   it('exactly one surface is selected for any tool', () => {
+    // media, draw, crop and text each own the canvas; null falls to overlay
     const kinds = ['media', 'draw', 'crop', 'text', null].map(resolveGestureSurface)
-    expect(new Set(kinds).size).toBe(4)
+    expect(new Set(kinds).size).toBe(5)
   })
 })
 

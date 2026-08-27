@@ -1,0 +1,185 @@
+import {
+  clampTextSize,
+  createTextDraft,
+  isBlankText,
+  patchTextSpan,
+  resolveTextSession,
+  textSpanOf,
+  textValueOf,
+  useEditor,
+  type Layer,
+  type TextLayerData,
+  type TextSpan,
+} from '@pictor/core'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+/**
+ * The state and commands behind a text-editing session.
+ *
+ * This is the whole contract a composer needs, so the default composer and any
+ * replacement are built on exactly the same surface — which is what makes the
+ * default one genuinely replaceable rather than merely swappable-in-principle.
+ *
+ * The session does **not** own its history batch. `ToolPanelHost` opens one
+ * when a tool with a panel activates and rolls it back on Cancel or unmount;
+ * opening another here would nest batches and leak depth.
+ *
+ * @experimental
+ */
+export interface TextSessionController {
+  /** The layer being edited — a fresh draft, or the one that was selected. */
+  layer: Layer | undefined
+  /** Whether this session created the layer, which decides blank-Done. */
+  kind: 'draft' | 'existing'
+  /** Current text. Mirrors the document; drives the input's value. */
+  value: string
+  /** Replace the text. */
+  setValue(next: string): void
+  /** The span the composer styles as a whole. */
+  span: TextSpan | undefined
+  /** Full layer data, for alignment/fill/stroke/shadow controls. */
+  data: TextLayerData | undefined
+  /** Patch the styled span — font, size, colour, weight, spacing. */
+  styleSpan(patch: Partial<TextSpan>): void
+  /** Patch layer-level text data — alignment, fill, stroke, shadow, maxWidth. */
+  styleText(patch: Partial<TextLayerData>): void
+  /** Set a normalized font size, held inside the supported range. */
+  setSize(size: number): void
+  /**
+   * Finish. A draft that ended blank is discarded and records nothing.
+   *
+   * Returns the committed layer id, or `null` when nothing was kept.
+   */
+  commit(): string | null
+  /** Abandon. Restores the document to exactly its state when the tool opened. */
+  cancel(): void
+}
+
+export interface UseTextSessionOptions {
+  /**
+   * Edit this layer instead of resolving from the selection. Lets a custom UI
+   * request editing for a specific layer — the re-entry API.
+   */
+  layerId?: string
+  /** Called once the session has committed or been discarded. */
+  onFinished?: (layerId: string | null) => void
+}
+
+/**
+ * Open a text-editing session for the current selection (or `layerId`).
+ *
+ * Creates its draft on mount so the canvas shows the layer immediately and the
+ * caret has something to sit on.
+ */
+export function useTextSession(options: UseTextSessionOptions = {}): TextSessionController {
+  const { document, dispatch, profile, selection, select } = useEditor()
+  const { layerId: requestedId, onFinished } = options
+
+  // Resolved once: what the session is editing must not change under the user
+  // because the selection moved.
+  const [session] = useState(() =>
+    resolveTextSession(document.layers, requestedId ? [requestedId] : selection),
+  )
+  const [draftId, setDraftId] = useState<string | null>(null)
+  const finished = useRef(false)
+
+  const latest = useRef({ document, dispatch, select, selection, profile })
+  latest.current = { document, dispatch, select, selection, profile }
+
+  // Create the draft once, on mount, inside the tool's batch.
+  useEffect(() => {
+    if (session.kind !== 'draft') return
+    const draft = createTextDraft(latest.current.profile)
+    setDraftId(draft.id)
+    latest.current.dispatch({ type: 'layer/add', layer: draft })
+    latest.current.select([draft.id])
+    // deliberately once: a second draft would be a second layer
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  const layerId = session.kind === 'existing' ? session.layerId! : draftId
+  const layer = layerId ? document.layers.find((l) => l.id === layerId) : undefined
+  const data = layer ? (layer.data as TextLayerData) : undefined
+  const span = data ? textSpanOf(data) : undefined
+  const value = data ? textValueOf(data) : ''
+
+  // Read through refs so the commands keep a stable identity: a composer that
+  // re-created its callbacks each keystroke would remount its controls.
+  const idRef = useRef<string | null>(null)
+  idRef.current = layerId ?? null
+  const dataRef = useRef<TextLayerData | undefined>(undefined)
+  dataRef.current = data
+
+  const patchData = useCallback((patch: Partial<TextLayerData>) => {
+    const id = idRef.current
+    if (!id) return
+    latest.current.dispatch({ type: 'layer/patchData', id, patch: patch as Record<string, unknown> })
+  }, [])
+
+  const setValue = useCallback(
+    (next: string) => {
+      const current = dataRef.current
+      if (!current) return
+      patchData({ spans: patchTextSpan(current, { text: next }).spans })
+    },
+    [patchData],
+  )
+
+  const styleSpan = useCallback(
+    (patch: Partial<TextSpan>) => {
+      const current = dataRef.current
+      if (!current) return
+      patchData({ spans: patchTextSpan(current, patch).spans })
+    },
+    [patchData],
+  )
+
+  const setSize = useCallback(
+    (size: number) => styleSpan({ fontSize: clampTextSize(size) }),
+    [styleSpan],
+  )
+
+  const commit = useCallback((): string | null => {
+    if (finished.current) return null
+    finished.current = true
+    const id = idRef.current
+    const blank = isBlankText(dataRef.current ? textValueOf(dataRef.current) : '')
+    // A blank draft is discarded by cancelling, not by removing and committing:
+    // `endBatch` compares opening and closing documents by identity, so
+    // add-then-remove still pushes an undo entry that appears to do nothing.
+    if (session.kind === 'draft' && blank) {
+      latest.current.dispatch({ type: 'history/cancelBatch' })
+      latest.current.select([])
+      onFinished?.(null)
+      return null
+    }
+    latest.current.dispatch({ type: 'history/endBatch' })
+    onFinished?.(id ?? null)
+    return id ?? null
+  }, [session.kind, onFinished])
+
+  const cancel = useCallback(() => {
+    if (finished.current) return
+    finished.current = true
+    latest.current.dispatch({ type: 'history/cancelBatch' })
+    if (session.kind === 'draft') latest.current.select([])
+    onFinished?.(null)
+  }, [session.kind, onFinished])
+
+  return useMemo(
+    () => ({
+      layer,
+      kind: session.kind,
+      value,
+      setValue,
+      span,
+      data,
+      styleSpan,
+      styleText: patchData,
+      setSize,
+      commit,
+      cancel,
+    }),
+    [layer, session.kind, value, setValue, span, data, styleSpan, patchData, setSize, commit, cancel],
+  )
+}
