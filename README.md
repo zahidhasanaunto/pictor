@@ -24,7 +24,7 @@ exists, how it is built, and what was actually verified.
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
 | 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
-| 6 | Full-screen Story text composer | ✅ Implementation complete · [gates open](#6-full-screen-story-text-composer) |
+| 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | 🚧 Next |
 | 8 | Public customization & library-boundary audit | Planned |
 | 9 | Production hardening & package release | Planned |
@@ -307,7 +307,7 @@ now keyed to its source and selected against the current one.
 frame numbers above say that is affordable here, but it is the first thing to
 revisit if a slower device struggles.
 
-### 6. Full-screen Story text composer
+### 6. Full-screen Story text composer — complete
 
 **Capabilities.** Tapping Text opens a full-screen composer over the Story
 canvas with the keyboard already up. Typing updates the real text layer live —
@@ -376,8 +376,29 @@ lines.
 | Hardware back behaviour | **Closed.** On device: the first press dismisses the keyboard and leaves the composer open; the second cancels the session and leaves nothing behind. |
 | Repeated-session soak | **Closed.** 50 sessions alternating Cancel and Done, plus 25 Cancel-only: every transaction correct, nothing left by a cancelled session, no fatal log lines and no listener errors. Memory is discussed below. |
 | Stroke and shadow controls | **Closed.** Outline (off / hairline / bold) and shadow (off / soft / hard), both driven through the public session API so a replacement composer can offer the same. |
-| Emoji and Bengali entry | **Open.** `adb shell input text` cannot send non-ASCII, so this needs a human at the keyboard. The renderer and estimate paths are covered by unit tests for emoji and non-Latin scripts. |
-| Real-finger gain calibration (Milestone 5) | Still open. |
+| Unicode entry — Bengali and emoji | **Closed.** See below. |
+
+Nothing is outstanding for this milestone. Real-finger pinch/rotation gain
+calibration remains open against **Milestone 5**, not this one.
+
+**Unicode verification.** Pixel 7 (`35041FDH200554`), Android 16, bundled ARM64
+release APK — not Metro — installed from
+`apps/example/android/app/build/outputs/apk/release/app-release.apk`.
+
+Typed with the system keyboard into the full-screen composer:
+
+| Input | Method | Result |
+| --- | --- | --- |
+| `বাংলা` | Bengali IME | Renders with correct conjunct and vowel-sign shaping |
+| `Hi😎` | Gboard emoji picker | Colour emoji renders inline with Latin text |
+
+Both were entered in one layer across two lines, committed with Done, and then
+exported. The exported image contains `বাংলা` and `Hi😎` laid out identically to
+the preview, with **no editing chrome** — no dim overlay, no controls, no caret.
+No app-scoped fatal log lines during the run.
+
+This gate could not be automated: `adb shell input text` throws on non-ASCII, so
+Bengali was entered by hand and the emoji through the keyboard's own picker.
 
 **Memory during the soak.** GPU surface memory (`EGL mtrack`) grows toward roughly
 82 MB over repeated tool sessions and stays there while the app is foregrounded,
