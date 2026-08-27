@@ -139,8 +139,9 @@ media spans the canvas width. Minimum scale is that fit (you cannot shrink below
 the composition baseline); maximum is profile config. Pan bounds are computed
 from the *rotated* media box: along an axis where the media is larger than the
 canvas the anchor may travel by the overflow, and along an axis where it is
-smaller the anchor is pinned to centre — which is what lets landscape media
-deliberately leave canvas uncovered instead of being forced to cover. Beyond
+smaller the anchor was pinned to centre. **Superseded:** that pinning made the
+Story default immovable, so the media is now freely positionable and the anchor
+is held only to the canvas — see the Milestone 2 notes in the README. Beyond
 bounds, movement is rubber-banded; on release the transform settles to the
 clamped value over a bounded animation.
 
@@ -165,3 +166,142 @@ active tool: `media` → base-media surface only; `draw` → drawing owns the
 surface; otherwise → overlay hit-testing, which already excludes the base image
 via `excludeBaseImage`. Overlay *image* layers stay eligible overlays because
 eligibility is decided by index-0-ness, not by type alone.
+
+---
+
+# Milestone 3 — full-screen Story text composer
+
+## Audit: what exists today
+
+**`TextLayerData`** (`core/types.ts`) is `{ spans, align, maxWidth, fill?, stroke?, shadow? }`.
+A `TextSpan` is `{ text, fontFamily, fontSize, color, fontWeight?, letterSpacing?, lineHeight? }`,
+with `fontSize`, `letterSpacing` and `maxWidth` all normalized to document width.
+The span model is already rich enough for this milestone; **no document field
+needs adding**, which satisfies "do not add document fields merely for UI
+convenience".
+
+**`TextPanel`** creates a layer seeded with the literal string `'Tap to edit'`
+and then edits `spans[0]` through `layer/patchData`. Its own TSDoc records the
+deferral: *"Editing happens in the panel for v0.2; DECISION: on-canvas
+edit-in-place needs a native text-input overlay pass, deferred."* This milestone
+is that pass. Two behaviours must go: persisted placeholder content, and a
+"+ Add text" affordance that creates a layer before the user has typed anything.
+
+**Renderer** (`skia/renderers/TextLayer.tsx`) already covers everything Phase F
+asks for: per-span font family/size/weight/colour/letter-spacing/line-height,
+alignment, block fill and `@experimental` per-line rounded fill, stroke (a
+second stroked paragraph under the fill paragraph) and shadow (Paragraph text
+shadows). It measures the real paragraph and derives the layer's natural size
+from it. **No renderer feature work is required** — Phase H is verification plus
+one real gap below.
+
+**Fonts.** `registry.fonts` is `Array<{ family, source }>`; `createFontStore`
+loads each into a Skia `TypefaceFontProvider` and notifies on resolve, so text
+renders in a system fallback until a face arrives and redraws when it does.
+Loading already cannot block typing. The registry entry has **no display label**,
+so font pills would show the raw family string — the one additive field this
+milestone needs.
+
+**Tool sessions.** `ToolPanelHost` opens a history batch when a tool with a
+panel activates, commits on Done, and rolls back on Cancel *and on unmount*.
+This is exactly the transaction the text session needs, and it is already
+proven by the media tool. The composer must reuse it rather than open batches of
+its own, or nesting will leak batch depth.
+
+**Gesture routing.** `resolveGestureSurface(activeTool)` is a pure function
+returning `'media' | 'draw' | 'crop' | 'overlay'`. Text currently falls through
+to `'overlay'`, meaning layer drag/pinch/rotate stay live while the Text panel
+is open. For a full-screen composer that is wrong: canvas gestures must be off.
+
+**Slots.** `<Editor slots>` overrides `TopBar / CanvasStage / ToolRail /
+ToolPanelHost`. There is no slot for an overlay surface, so a replaceable
+composer needs an additive fifth slot.
+
+### Known gap: hit-test geometry disagrees with rendered text
+
+Core cannot measure text (invariant 5), so `corePlugin` supplies
+`estimateTextSize`, a character-count approximation, while the renderer lays out
+a real paragraph. Selection and hit-testing therefore use a *different* box from
+the one drawn. This is pre-existing, and Phase H asks that they agree. It is
+recorded here as a **known limitation with a designed route out** rather than
+silently fixed inside this milestone: the fix is for the renderer to publish its
+measured natural size back through the registry, which changes the measure
+contract and deserves its own milestone. Text is centred and hit-tested on the
+same anchor, so the practical error is confined to the edges of the box.
+
+## Design
+
+**Persistent state stays in the document.** The draft layer is a real `text`
+layer added through `layer/add` inside the active tool batch, and every
+keystroke and style change is a `layer/patchData` on it. There is no shadow copy
+of the text, which is what makes the live preview free: the canvas renders the
+document, so it is already showing what the user is typing.
+
+**Local state is only what IME needs.** The `TextInput`'s value is the source of
+truth for the *keyboard*, and its selection range is local React state. Neither
+belongs in the document. Style changes must not touch the input's value, or the
+cursor collapses — so styling dispatches to the document and never rewrites
+`value`.
+
+**New vs existing sessions.** One rule, decided in core: if an editable text
+layer is selected when the tool opens, edit it; otherwise create a draft. The
+distinction matters at Done: a *draft* that is still empty must be removed, and
+an *existing* layer must never be removed for being emptied by this session
+alone. Core owns this as a pure decision so it can be tested without React.
+
+**Cancel and Done.** Both are `ToolPanelHost`'s existing controls.
+`history/cancelBatch` restores the opening document exactly — including a draft
+that was added, which disappears with it, and including an existing layer's
+prior content, transform and styling. Done is `history/endBatch`, which already
+pushes nothing when the document is identical, so a no-op session creates no
+undo entry for free. The only extra step is removing an empty draft *before*
+`endBatch`.
+
+**Keyboard.** RN's `Keyboard` module only; no dependency. A small pure
+controller converts keyboard frame events into a bottom inset for the composer
+controls. The Skia canvas must **not** resize: Milestone 2 established that
+changing canvas metrics mid-interaction moves the ground under the gesture, and
+the same applies to a caret. Controls reposition; the canvas holds still.
+
+**Gesture ownership.** `resolveGestureSurface` gains a `'text'` kind so that
+while composing, no canvas surface is mounted at all — the strongest form of
+"disabled", and it keeps the precedence rule in one pure, tested function.
+Because the composer is a plain RN overlay, taps for cursor positioning reach
+the `TextInput` directly and cannot start a canvas gesture.
+
+**Replaceable UI.** A `TextComposer` slot, plus a session hook exposing the
+draft layer, value, selection, styling commands and Done/Cancel. The default
+composer must be written against that same public surface, so replacing it
+cannot reach anything the default had privileged access to.
+
+**Accessibility.** Done/Cancel keep explicit roles and labels; font pills expose
+selected state via `accessibilityState`; the size control is a slider with a
+value label.
+
+**Re-entry.** Selecting a text layer and tapping Text edits it. A public
+callback lets a custom UI request editing for a given layer id. Double-tap-to-edit
+is deliberately **not** in this milestone: the media surface has just been
+through a bug where `Exclusive(doubleTap, pan)` gated every drag, and adding a
+canvas-level double-tap here would reopen exactly that risk for overlay layers.
+Recorded as a follow-up with the required tests named.
+
+## Acceptance criteria
+
+Unit: session decisions (new vs existing, empty-draft removal, no-op) are pure
+and tested in core; keyboard inset maths tested without a keyboard; routing
+returns `'text'` while composing; renderer parity for multiline, alignment,
+size, fill, per-line fill, stroke, shadow, fallback, empty text, emoji and
+non-Latin text; editing chrome absent from export.
+
+History: activation creates one draft; typing collapses to one entry; Cancel
+removes it; Done keeps it; empty Done removes it; no-op creates no entry; undo
+after Done removes the text and redo restores it; an existing edit keeps its id
+and transform and collapses to one entry.
+
+Device (release APK, Pixel 7): keyboard opens with no canvas jump; typing
+responsive; multiline, emoji and Bengali render; font/size/colour/alignment/fill
+change live; cursor survives styling; Cancel and Done for both session kinds;
+empty Done leaves no layer; hardware back dismisses the keyboard first;
+drag/pinch/rotate work immediately after Done; undo/redo; export matches preview
+and contains no editing chrome; no fatal log lines; no listener leak across
+repeated sessions.
