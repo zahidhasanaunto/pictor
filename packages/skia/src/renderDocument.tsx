@@ -6,7 +6,7 @@ import {
 import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'
-import { previewTransformFor } from './math/preview'
+import { previewTransformFor, selectionForChrome } from './math/preview'
 import { renderMediaBackdrop } from './renderers/mediaBackdrop'
 import { type FontStore } from './fonts'
 import { renderDrawLayer } from './renderers/DrawLayer'
@@ -31,6 +31,11 @@ export interface RenderOptions {
   isExport: boolean
   time?: number
   selection?: string[]
+  /**
+   * Whether selection chrome may be drawn at all. Defaults to true; a profile
+   * with `interaction.layers.selectionChrome: false` passes false.
+   */
+  showSelectionChrome?: boolean
   /** Preview-only transient transforms; ignored for export. */
   previewTransforms?: readonly PreviewLayerTransform[]
 }
@@ -131,6 +136,12 @@ export function renderDocumentNode(
     )
   }
 
+  const chromeSelection = selectionForChrome(
+    opts.selection,
+    opts.showSelectionChrome !== false,
+    opts.isExport,
+  )
+
   return (
     <Group transform={[{ scale: opts.scale }]}>
       <Group
@@ -140,9 +151,9 @@ export function renderDocumentNode(
         {renderMediaBackdrop(doc, registry, assets)}
         {children}
       </Group>
-      {/* selection chrome only when !isExport (invariant 1: export never sees it) */}
-      {!opts.isExport && opts.selection && opts.selection.length > 0
-        ? renderSelectionChrome(doc, opts.selection, registry, assets, opts.scale)
+      {/* never on export (invariant 1), and never when the profile opts out */}
+      {chromeSelection
+        ? renderSelectionChrome(doc, [...chromeSelection], registry, assets, opts.scale)
         : null}
     </Group>
   )

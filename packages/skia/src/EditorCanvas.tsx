@@ -111,7 +111,8 @@ export function EditorCanvas({
               {renderer.renderDocument(document, {
                 scale: metrics.scale,
                 isExport: false,
-                selection: showSelectionChrome ? selection : undefined,
+                selection,
+                showSelectionChrome,
                 previewTransforms,
               })}
             </Canvas>

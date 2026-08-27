@@ -486,6 +486,12 @@ export interface Renderer<TNode = unknown> {
       isExport: boolean
       time?: number
       selection?: string[]
+      /**
+       * Whether selection chrome may be drawn. Defaults to true; a profile with
+       * `interaction.layers.selectionChrome: false` passes false. Export never
+       * draws chrome regardless.
+       */
+      showSelectionChrome?: boolean
       /** Renderer-owned, preview-only interaction data. Never serialized/exported. */
       previewTransforms?: readonly unknown[]
     },
