@@ -33,6 +33,14 @@ const SWATCHES = ['#ffffff', '#000000', '#ed4956', '#ffe25c', '#78de85', '#4dc4f
 const ALIGNS = ['left', 'center', 'right'] as const
 const ALIGN_GLYPH = { left: '⇤', center: '☰', right: '⇥' } as const
 const FILL_MODES = [undefined, 'solid', 'perLine'] as const
+/** Normalized stroke widths: off, hairline, bold. All fractions of doc width. */
+const STROKE_WIDTHS = [undefined, 0.002, 0.005] as const
+/** Normalized shadow presets: off, soft, hard. */
+const SHADOWS = [
+  undefined,
+  { color: '#000000', blur: 0.012, dx: 0.002, dy: 0.004 },
+  { color: '#000000', blur: 0.002, dx: 0.006, dy: 0.008 },
+] as const
 
 /**
  * Props a text composer receives.
@@ -164,6 +172,35 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
           : undefined,
       }),
     )
+  }
+
+  /**
+   * Cycle the outline. Widths are normalized fractions of document width, like
+   * every other length in the document, so they scale with the export.
+   */
+  const cycleStroke = () => {
+    if (!data || !span) return
+    const current = data.stroke?.width
+    const index = STROKE_WIDTHS.findIndex((w) => w === current)
+    const next = STROKE_WIDTHS[(index + 1) % STROKE_WIDTHS.length]
+    keepFocus(() =>
+      session.styleText({
+        stroke: next
+          ? { color: span.color === '#000000' ? '#ffffff' : '#000000', width: next }
+          : undefined,
+      }),
+    )
+  }
+
+  /** Cycle the drop shadow: off, soft, hard. */
+  const cycleShadow = () => {
+    if (!data) return
+    const current = data.shadow
+    const index = current
+      ? SHADOWS.findIndex((s) => s && current && s.blur === current.blur && s.dx === current.dx)
+      : 0
+    const next = SHADOWS[(index + 1) % SHADOWS.length]
+    keepFocus(() => session.styleText({ shadow: next ? { ...next } : undefined }))
   }
 
   // Hardware back dismisses the keyboard first, and only closes the session on
@@ -336,6 +373,38 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
               }}
             >
               {data?.fill?.mode === 'perLine' ? 'A⃞⃞' : 'A⃞'}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Text outline"
+            accessibilityState={{ selected: Boolean(data?.stroke) }}
+            onPress={cycleStroke}
+            style={{ padding: theme.spacing.sm }}
+          >
+            <Text
+              style={{
+                color: data?.stroke ? theme.colors.accent : theme.colors.text,
+                fontWeight: theme.font.weight,
+              }}
+            >
+              Ⓐ
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Text shadow"
+            accessibilityState={{ selected: Boolean(data?.shadow) }}
+            onPress={cycleShadow}
+            style={{ padding: theme.spacing.sm }}
+          >
+            <Text
+              style={{
+                color: data?.shadow ? theme.colors.accent : theme.colors.text,
+                fontWeight: theme.font.weight,
+              }}
+            >
+              A˙
             </Text>
           </Pressable>
         </View>

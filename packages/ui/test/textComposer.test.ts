@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { mergeSlots } from '../src/Editor'
 import { BUILTIN_PANELS, resolvePanel } from '../src/ToolPanelHost'
@@ -56,5 +57,56 @@ describe('composing disables canvas gestures', () => {
     // finishing clears the active tool, which routes straight back to overlay —
     // there is no intermediate state in which dragging is dead
     expect(resolveGestureSurface(null)).toBe('overlay')
+  })
+})
+
+describe('style controls cover what the renderer supports', () => {
+  // The renderer supports stroke and shadow, so the default composer exposes
+  // them rather than leaving capability the UI cannot reach.
+  const source = readFileSync(
+    new URL('../src/composer/TextComposer.tsx', import.meta.url),
+    'utf8',
+  )
+
+  it('offers every style the milestone requires', () => {
+    for (const label of [
+      'Text size',
+      'Alignment',
+      'Text background',
+      'Text outline',
+      'Text shadow',
+      'Font ',
+      'Text colour ',
+    ]) {
+      expect(source).toContain(label)
+    }
+  })
+
+  it('drives them through the public session API, not through dispatch', () => {
+    // a replacement composer must be able to do everything the default does
+    expect(source).toContain('session.styleText')
+    expect(source).toContain('session.styleSpan')
+    expect(source).toContain('session.setSize')
+    expect(source).not.toContain("dispatch({ type: 'layer/")
+  })
+
+  it('keeps stroke and shadow lengths normalized', () => {
+    // fractions of document width, so they scale into the export
+    expect(source).toMatch(/STROKE_WIDTHS = \[undefined, 0\.\d+, 0\.\d+\]/)
+    expect(source).toMatch(/blur: 0\.\d+, dx: 0\.\d+, dy: 0\.\d+/)
+  })
+
+  it('marks toggled styles as selected for assistive technology', () => {
+    expect(source).toContain('accessibilityState={{ selected: Boolean(data?.stroke) }}')
+    expect(source).toContain('accessibilityState={{ selected: Boolean(data?.shadow) }}')
+    expect(source).toContain('accessibilityState={{ selected: Boolean(data?.fill) }}')
+  })
+
+  it('restores focus after a style change so the caret survives', () => {
+    expect(source).toContain('keepFocus')
+    for (const control of ['cycleAlign', 'cycleFill', 'cycleStroke', 'cycleShadow']) {
+      const body = source.slice(source.indexOf(`const ${control} =`))
+      expect(body.slice(0, 500)).toContain('keepFocus')
+    }
   })
 })
