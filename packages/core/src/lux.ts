@@ -31,6 +31,86 @@ export interface ImageStatistics {
 /** A pure, deterministic proposal from image statistics. Injectable. */
 export type LuxAnalyzer = (stats: ImageStatistics) => LuxAnalysis
 
+/**
+ * Every field of a {@link LuxAnalysis}, as a value.
+ *
+ * Declared as an exhaustive `Record` rather than a hand-written array so that
+ * adding a field to `LuxAnalysis` fails to compile until it is listed here —
+ * which is what stops equality checks and diffs from silently ignoring it.
+ * `brightnessLift` was omitted from an equality check exactly this way.
+ */
+const LUX_ANALYSIS_FIELDS: Record<keyof LuxAnalysis, true> = {
+  brightnessLift: true,
+  shadowLift: true,
+  highlightRecovery: true,
+  contrastGain: true,
+  saturationGain: true,
+}
+
+/** The keys of {@link LuxAnalysis}. Complete by construction. */
+export const LUX_ANALYSIS_KEYS = Object.keys(LUX_ANALYSIS_FIELDS) as ReadonlyArray<
+  keyof LuxAnalysis
+>
+
+/**
+ * Whether two proposals are the same, across **every** field.
+ *
+ * Renderers use this to decide whether a re-analysis changed anything; missing
+ * a field there means a stale proposal is kept forever.
+ */
+export function luxAnalysisEquals(a: LuxAnalysis, b: LuxAnalysis): boolean {
+  return LUX_ANALYSIS_KEYS.every((key) => a[key] === b[key])
+}
+
+/** What a Lux control may do, given what is stored and what has been analyzed. */
+export interface LuxControlState {
+  /** False while there is nothing real to blend toward. The control must not act. */
+  interactive: boolean
+  /** True while an analysis is still being computed for a document without Lux. */
+  pending: boolean
+  /**
+   * The analysis any edit must be written against, or `null` when there is
+   * none yet.
+   *
+   * Never a neutral placeholder. An intensity stored against a neutral analysis
+   * renders as nothing *and* suppresses the real proposal forever, because the
+   * stored analysis deliberately wins from then on — so a slow decode (a remote
+   * or large image) would silently produce a permanently dead Lux.
+   */
+  analysis: LuxAnalysis | null
+}
+
+/**
+ * What the Lux control should do right now.
+ *
+ * A document that already has Lux is editable immediately and never waits on a
+ * fresh analysis: the stored one is the one that must be used. Only a document
+ * with no Lux yet has to wait, and only until its first proposal arrives.
+ */
+export function luxControlState(
+  stored: LuxState | undefined,
+  proposal: LuxAnalysis | null | undefined,
+): LuxControlState {
+  if (stored) return { interactive: true, pending: false, analysis: stored.analysis }
+  if (proposal) return { interactive: true, pending: false, analysis: proposal }
+  return { interactive: false, pending: true, analysis: null }
+}
+
+/**
+ * The patch that sets Lux intensity, or `null` when the edit must be dropped.
+ *
+ * Returning `null` rather than falling back to a neutral analysis is the whole
+ * point: an edit that arrives before the image has been analyzed has nothing
+ * truthful to record, so it is discarded instead of poisoning the document.
+ */
+export function luxIntensityPatch(
+  state: LuxControlState,
+  intensity: number,
+): { intensity: number; analysis: LuxAnalysis } | null {
+  if (!state.interactive || !state.analysis) return null
+  return { intensity: clamp01(intensity), analysis: state.analysis }
+}
+
 /** A proposal that changes nothing. */
 export const NEUTRAL_LUX: LuxAnalysis = {
   brightnessLift: 0,

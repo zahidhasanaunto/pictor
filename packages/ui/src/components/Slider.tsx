@@ -18,6 +18,11 @@ export interface SliderProps {
   testID?: string
   /** Floating value label shown above the thumb. */
   valueLabel?: string
+  /**
+   * Inert and dimmed. For a control whose value has nothing meaningful to
+   * write yet — dragging it would record something untrue.
+   */
+  disabled?: boolean
 }
 
 /** Snap a centered slider value into its detent. Pure — unit tested. */
@@ -37,6 +42,7 @@ export function Slider({
   onEnd,
   testID,
   valueLabel,
+  disabled = false,
 }: SliderProps) {
   const theme = useTheme()
   const [width, setWidth] = useState(0)
@@ -70,6 +76,7 @@ export function Slider({
   const gesture = useMemo(
     () =>
       Gesture.Pan()
+        .enabled(!disabled)
         .onStart(() => {
           'worklet'
           runOnJS(handlers.begin)()
@@ -82,7 +89,7 @@ export function Slider({
           'worklet'
           runOnJS(handlers.finish)()
         }),
-    [handlers],
+    [handlers, disabled],
   )
 
   const t = (value - min) / (max - min)
@@ -93,7 +100,12 @@ export function Slider({
       <Animated.View
         testID={testID}
         onLayout={onLayout}
-        style={{ height: valueLabel ? 58 : 36, justifyContent: 'flex-end', paddingBottom: 9 }}
+        style={{
+          height: valueLabel ? 58 : 36,
+          justifyContent: 'flex-end',
+          paddingBottom: 9,
+          opacity: disabled ? 0.4 : 1,
+        }}
       >
         {valueLabel ? (
           <View

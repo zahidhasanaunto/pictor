@@ -1,4 +1,4 @@
-import { useEditorStore, type LuxAnalysis, type LuxAnalyzer } from '@pictor/core'
+import { luxAnalysisEquals, useEditorStore, type LuxAnalysis, type LuxAnalyzer } from '@pictor/core'
 import { useEffect, useState } from 'react'
 import { analyzeLux } from './luxAnalysis'
 import { createRenderer } from './renderer'
@@ -40,7 +40,7 @@ export function useLuxAnalysis(source: unknown, analyzer?: LuxAnalyzer): LuxAnal
       // The analyzer is deterministic, so re-running on an unrelated cache
       // notification must not produce a new object and re-render forever.
       setState((current) =>
-        current && current.source === source && sameAnalysis(current.analysis, analysis)
+        current && current.source === source && luxAnalysisEquals(current.analysis, analysis)
           ? current
           : { source, analysis },
       )
@@ -54,13 +54,4 @@ export function useLuxAnalysis(source: unknown, analyzer?: LuxAnalyzer): LuxAnal
   }, [renderer, source, analyzer])
 
   return state && state.source === source ? state.analysis : null
-}
-
-function sameAnalysis(a: LuxAnalysis, b: LuxAnalysis): boolean {
-  return (
-    a.shadowLift === b.shadowLift &&
-    a.highlightRecovery === b.highlightRecovery &&
-    a.contrastGain === b.contrastGain &&
-    a.saturationGain === b.saturationGain
-  )
 }

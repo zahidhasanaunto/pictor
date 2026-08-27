@@ -1,8 +1,8 @@
 import {
-  NEUTRAL_LUX,
+  luxControlState,
+  luxIntensityPatch,
   useEditor,
   type ImageLayerData,
-  type LuxAnalysis,
   type LuxState,
 } from '@pictor/core'
 import { useLuxAnalysis } from '@pictor/skia'
@@ -38,16 +38,17 @@ export function LuxPanel() {
   if (!layer || !data) return null
   const stored: LuxState | undefined = data.color.lux
   const intensity = stored?.intensity ?? 0
-  // Once stored, the document's analysis wins — that is the whole point.
-  const analysis: LuxAnalysis = stored?.analysis ?? proposal ?? NEUTRAL_LUX
-  const pending = !stored && !proposal
+  // Once stored, the document's analysis wins — that is the whole point. Until
+  // one exists, the control is inert rather than falling back to a neutral
+  // proposal: a neutral analysis stored during a slow decode would render as
+  // nothing *and* suppress the real proposal permanently.
+  const state = luxControlState(stored, proposal)
 
-  const setIntensity = (value: number) =>
-    dispatch({
-      type: 'layer/patchData',
-      id: layer.id,
-      patch: { color: { lux: { intensity: value, analysis } } },
-    })
+  const setIntensity = (value: number) => {
+    const lux = luxIntensityPatch(state, value)
+    if (!lux) return
+    dispatch({ type: 'layer/patchData', id: layer.id, patch: { color: { lux } } })
+  }
 
   /**
    * Clear Lux entirely — `undefined` deletes the key, so the document returns
@@ -83,7 +84,7 @@ export function LuxPanel() {
               fontSize: theme.font.sizeSm,
             }}
           >
-            {pending ? 'Analyzing…' : `Lux ${intensity === 0 ? '' : Math.round(intensity * 100)}`}
+            {state.pending ? 'Analyzing…' : `Lux ${intensity === 0 ? '' : Math.round(intensity * 100)}`}
           </Text>
           {intensity > 0 ? (
             <Pressable
@@ -108,6 +109,7 @@ export function LuxPanel() {
           min={0}
           max={1}
           centered={false}
+          disabled={!state.interactive}
           testID="lux-slider"
           valueLabel={`${Math.round(intensity * 100)}`}
           onStart={() => dispatch({ type: 'history/beginBatch', label: 'lux' })}

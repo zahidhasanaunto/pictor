@@ -130,8 +130,13 @@ export {
   effectiveAdjustments,
   luminancePercentile,
   luxAdjustments,
+  luxAnalysisEquals,
+  luxControlState,
+  luxIntensityPatch,
+  LUX_ANALYSIS_KEYS,
   mergeAdjustments,
   NEUTRAL_LUX,
   type ImageStatistics,
   type LuxAnalyzer,
+  type LuxControlState,
 } from './lux'

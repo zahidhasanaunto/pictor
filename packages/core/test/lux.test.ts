@@ -4,6 +4,10 @@ import {
   effectiveAdjustments,
   luminancePercentile,
   luxAdjustments,
+  luxAnalysisEquals,
+  luxControlState,
+  luxIntensityPatch,
+  LUX_ANALYSIS_KEYS,
   mergeAdjustments,
   NEUTRAL_LUX,
   type ImageStatistics,
@@ -288,5 +292,95 @@ describe('document integration', () => {
       patch: { color: { lux: undefined } } as never,
     })
     expect((cleared.layers[0]!.data as ImageLayerData).color.lux).toBeUndefined()
+  })
+})
+
+describe('luxAnalysisEquals', () => {
+  it('notices a change in every field, including brightnessLift', () => {
+    // brightnessLift was left out of a renderer-side equality check, so a
+    // proposal that differed only in brightness was discarded as unchanged.
+    // Assert per key rather than by example, so a new field cannot slip past.
+    for (const key of LUX_ANALYSIS_KEYS) {
+      const changed = { ...ANALYSIS, [key]: ANALYSIS[key] + 0.25 }
+      expect(luxAnalysisEquals(ANALYSIS, changed)).toBe(false)
+    }
+    expect(luxAnalysisEquals(ANALYSIS, { ...ANALYSIS })).toBe(true)
+  })
+
+  it('covers every field the type declares', () => {
+    // The key list is derived from an exhaustive Record, so this holds by
+    // construction — but assert it too, in case NEUTRAL_LUX and the type drift.
+    expect([...LUX_ANALYSIS_KEYS].sort()).toEqual(Object.keys(NEUTRAL_LUX).sort())
+  })
+})
+
+describe('luxControlState — a slow analysis must not be recorded as neutral', () => {
+  it('is not interactive before any analysis exists', () => {
+    const state = luxControlState(undefined, null)
+    expect(state.interactive).toBe(false)
+    expect(state.pending).toBe(true)
+    // Crucially not NEUTRAL_LUX: a neutral analysis would render as nothing and
+    // then suppress the real proposal forever, because a stored analysis wins.
+    expect(state.analysis).toBeNull()
+  })
+
+  it('drops an edit that arrives before the analysis does', () => {
+    expect(luxIntensityPatch(luxControlState(undefined, null), 0.8)).toBeNull()
+  })
+
+  it('becomes interactive as soon as the proposal arrives', () => {
+    const state = luxControlState(undefined, ANALYSIS)
+    expect(state.interactive).toBe(true)
+    expect(state.pending).toBe(false)
+    expect(luxIntensityPatch(state, 0.8)).toEqual({ intensity: 0.8, analysis: ANALYSIS })
+  })
+
+  it('the whole delayed sequence never persists a neutral analysis', () => {
+    // A remote or large image: the user drags while the decode is still in
+    // flight, then the analysis lands and they drag again.
+    let document = doc(imageLayer('a'))
+    const luxOf = () => (document.layers[0]!.data as ImageLayerData).color.lux
+    const drag = (proposal: LuxAnalysis | null, intensity: number) => {
+      const lux = luxIntensityPatch(luxControlState(luxOf(), proposal), intensity)
+      if (!lux) return false
+      document = reduce(document, {
+        type: 'layer/patchData',
+        id: 'a',
+        patch: { color: { lux } },
+      })
+      return true
+    }
+
+    expect(drag(null, 0.8)).toBe(false) // dropped — nothing to blend toward yet
+    expect(luxOf()).toBeUndefined() // …and nothing was written
+
+    expect(drag(ANALYSIS, 0.8)).toBe(true) // the analysis lands; now it records
+    expect(luxOf()!.analysis).toEqual(ANALYSIS)
+    expect(luxOf()!.analysis).not.toEqual(NEUTRAL_LUX)
+
+    // and from here the stored analysis is the one that keeps being used
+    expect(drag(null, 0.3)).toBe(true)
+    expect(luxOf()).toEqual({ intensity: 0.3, analysis: ANALYSIS })
+  })
+
+  it('an existing Lux stays editable immediately, without waiting to re-analyze', () => {
+    // Reopening a saved document must not disable its own control, and must
+    // keep using the analysis the look was approved with.
+    const state = luxControlState({ intensity: 0.4, analysis: ANALYSIS }, null)
+    expect(state.interactive).toBe(true)
+    expect(state.pending).toBe(false)
+    expect(luxIntensityPatch(state, 0.9)).toEqual({ intensity: 0.9, analysis: ANALYSIS })
+  })
+
+  it('keeps the stored analysis even once a different proposal arrives', () => {
+    const rival: LuxAnalysis = { ...ANALYSIS, brightnessLift: 0.9 }
+    const state = luxControlState({ intensity: 0.4, analysis: ANALYSIS }, rival)
+    expect(state.analysis).toEqual(ANALYSIS)
+  })
+
+  it('clamps the intensity it records', () => {
+    const state = luxControlState(undefined, ANALYSIS)
+    expect(luxIntensityPatch(state, 4)!.intensity).toBe(1)
+    expect(luxIntensityPatch(state, -1)!.intensity).toBe(0)
   })
 })
