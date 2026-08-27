@@ -180,9 +180,10 @@ The span model is already rich enough for this milestone; **no document field
 needs adding**, which satisfies "do not add document fields merely for UI
 convenience".
 
-**`TextPanel`** creates a layer seeded with the literal string `'Tap to edit'`
-and then edits `spans[0]` through `layer/patchData`. Its own TSDoc records the
-deferral: *"Editing happens in the panel for v0.2; DECISION: on-canvas
+**`TextPanel`** — *superseded by the composer; described here as it was at the
+time of the audit.* It created a layer seeded with the literal string
+`'Tap to edit'` and then edited `spans[0]` through `layer/patchData`. Its own
+TSDoc recorded the deferral: *"Editing happens in the panel for v0.2; DECISION: on-canvas
 edit-in-place needs a native text-input overlay pass, deferred."* This milestone
 is that pass. Two behaviours must go: persisted placeholder content, and a
 "+ Add text" affordance that creates a layer before the user has typed anything.
@@ -195,7 +196,8 @@ shadows). It measures the real paragraph and derives the layer's natural size
 from it. **No renderer feature work is required** — Phase H is verification plus
 one real gap below.
 
-**Fonts.** `registry.fonts` is `Array<{ family, source }>`; `createFontStore`
+**Fonts.** `registry.fonts` was `Array<{ family, source }>` (it now carries an
+optional `label`); `createFontStore`
 loads each into a Skia `TypefaceFontProvider` and notifies on resolve, so text
 renders in a system fallback until a face arrives and redraws when it does.
 Loading already cannot block typing. The registry entry has **no display label**,
@@ -209,13 +211,13 @@ proven by the media tool. The composer must reuse it rather than open batches of
 its own, or nesting will leak batch depth.
 
 **Gesture routing.** `resolveGestureSurface(activeTool)` is a pure function
-returning `'media' | 'draw' | 'crop' | 'overlay'`. Text currently falls through
-to `'overlay'`, meaning layer drag/pinch/rotate stay live while the Text panel
-is open. For a full-screen composer that is wrong: canvas gestures must be off.
+returning `'media' | 'draw' | 'crop' | 'overlay'`. At the time of the audit text
+fell through to `'overlay'`, meaning layer drag/pinch/rotate stayed live while
+the Text panel was open — it now returns `'text'` and mounts no canvas surface. For a full-screen composer that is wrong: canvas gestures must be off.
 
-**Slots.** `<Editor slots>` overrides `TopBar / CanvasStage / ToolRail /
-ToolPanelHost`. There is no slot for an overlay surface, so a replaceable
-composer needs an additive fifth slot.
+**Slots.** `<Editor slots>` overrode `TopBar / CanvasStage / ToolRail /
+ToolPanelHost`. There was no slot for an overlay surface, so a replaceable
+composer needed an additive fifth — now shipped as `TextComposer`.
 
 ### Known gap: hit-test geometry disagrees with rendered text
 

@@ -24,8 +24,8 @@ exists, how it is built, and what was actually verified.
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
 | 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
-| 6 | Full-screen Story text composer | 🚧 In progress |
-| 7 | Core editing-tool completeness | Planned |
+| 6 | Full-screen Story text composer | ✅ Implementation complete · [gates open](#6-full-screen-story-text-composer) |
+| 7 | Core editing-tool completeness | 🚧 Next |
 | 8 | Public customization & library-boundary audit | Planned |
 | 9 | Production hardening & package release | Planned |
 | 10 | Video architecture & optional packages | Planned, after the image/Story milestones |
@@ -307,7 +307,95 @@ now keyed to its source and selected against the current one.
 frame numbers above say that is affordable here, but it is the first thing to
 revisit if a slower device struggles.
 
-### 6–10. Planned
+### 6. Full-screen Story text composer
+
+**Capabilities.** Tapping Text opens a full-screen composer over the Story
+canvas with the keyboard already up. Typing updates the real text layer live —
+multiline, with the native caret and platform selection handles — and font,
+size, colour, alignment and background all apply while typing without losing the
+cursor. Done keeps the text as an ordinary movable overlay; Cancel restores the
+document exactly; a draft left blank leaves nothing behind. Selecting an existing
+text layer and tapping Text edits *that* layer, preserving its id and transform.
+The whole session is one undo entry.
+
+**Package ownership.** `@pictor/core` owns the decisions that can stay pure:
+whether opening the tool edits or creates, what a draft looks like, whether a
+value counts as blank, immutable span patching, the normalized size range and
+the font-choice list. It gained no React Native or Skia import. `@pictor/skia`
+owns rendering only — the composer uses the *normal* text renderer, so there is
+no editing renderer. `@pictor/ui` owns the composer, the keyboard choreography,
+the session controller and gesture routing. `apps/example` owns only the font
+catalog; it has no keyboard listener, session controller, batching, layer rules,
+routing or size maths.
+
+**Transaction model.** The text tool has no bottom-sheet panel — the composer is
+its UI — so `ToolPanelHost` opens no batch for it and the session opens its own.
+That also fixes ordering: the batch is open before the draft is created, which a
+parent's mount effect could not guarantee because effects run child-first. Done
+is `endBatch`; Cancel and unmount are `cancelBatch`.
+
+A blank draft is discarded by **cancelling** the batch, not by removing the layer
+and committing. `endBatch` compares opening and closing documents by identity
+rather than value, so add-then-remove still pushes an undo entry that appears to
+do nothing. The transaction tests found this before any UI existed.
+
+**Keyboard strategy.** React Native's `Keyboard` module only; no dependency. The
+keyboard's height becomes an inset for the composer's *controls*, and nothing
+else — **the canvas never resizes**, for the reason Milestone 2 established:
+changing canvas metrics mid-interaction moves the ground under the interaction,
+and a caret is no different. Sessions carry a monotonic token so a keyboard event
+arriving after one closes cannot resize the next. The maths is a pure module
+tested without a keyboard, covering hardware keyboards reporting height 0,
+Android reporting duration 0, absurd durations and safe-area insets that must not
+stack on top of the keyboard.
+
+**Customization.** `TextComposer` is a slot on `<Editor>`, and `useTextSession()`
+is the whole contract it consumes — so a replacement has everything the default
+had, with no privileged access to reach for. `slots={{ TextComposer: null }}`
+removes it entirely. Fonts come from the host through the plugin registry, with
+an additive `label` for pills.
+
+**Tests.** 500 across the workspace (207 core / 154 skia / 139 ui), including 43
+transaction tests run against the real store and reducer, keyboard-layout maths,
+canvas-fit maths, gesture-routing precedence, slot replacement, and text-metric
+scaling from 1× preview to 4× export.
+
+**Verified.** Pixel 7, ARM64 release APK, against a generated fixture. Text opens
+with the keyboard and no canvas jump; typing is responsive; multiline works;
+font, colour and background apply live and commit; Done keeps the text and Cancel
+and blank-Done leave nothing; re-editing an existing layer edits the same layer
+rather than duplicating it; undo removes and redo restores; dragging the
+committed text works immediately; and the export contains the styled text with
+**no editing chrome** — no dim overlay, no controls. No app-scoped fatal log
+lines.
+
+**Open gates.** Not yet verified, and honestly so:
+
+| Gate | Status |
+| --- | --- |
+| Emoji and Bengali entry | **Open.** `adb shell input text` cannot send non-ASCII, so this needs a human with the keyboard. The renderer path is covered by unit tests for non-Latin and emoji estimates. |
+| Hardware back behaviour | **Open.** Implemented as dismiss-keyboard-then-cancel, not yet exercised on device. |
+| Keyboard listener leak across many sessions | **Open.** Listeners are token-guarded and removed on unmount, and repeated open/close is unit-tested for batch depth, but a long device soak has not been run. |
+| Stroke and shadow controls | **Not exposed.** The renderer supports both and the parity tests cover their scaling; the default composer does not yet offer controls for them. |
+| Real-finger gain calibration (Milestone 5) | Still open. |
+
+**Limitations.** Android draws IME composing text itself and ignores the input's
+transparent colour, so the word currently being composed can show a faint
+underline over the rendered text. `keyboardType="visible-password"` removes it
+completely but strips the emoji key and language switching, which this milestone
+needs — so the underline is the deliberate trade.
+
+The composer's invisible input is laid out to match the layer's font size,
+alignment and position, but Skia and the platform measure text differently, so
+the caret tracks the rendered glyphs closely rather than exactly. Text positioned
+low on the canvas can sit behind the control bar while composing.
+
+Selection and hit-testing still use core's character-count estimate rather than
+the renderer's measured paragraph, so a text layer's touch box does not exactly
+match its drawn box. Pre-existing; fixing it changes the `measure` contract and
+belongs in its own milestone.
+
+### 7–10. Planned
 
 Full-screen Story text composition and keyboard choreography; completeness of the core
 editing tools; an audit of the public customization surface and the library boundary;
