@@ -1,19 +1,7 @@
-import {
-  isBaseImageLayer,
-  mediaBackgroundFromProfile,
-  type ImageLayerData,
-  type LutDefinition,
-  type MediaBackground,
-  type Size,
-} from '@pictor/core'
-import { Group, Image as SkiaImage, Rect, Skia, TileMode } from '@shopify/react-native-skia'
+import { type ImageLayerData, type LutDefinition } from '@pictor/core'
+import { Group, Image as SkiaImage, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'
-import {
-  backgroundBlurSigma,
-  backgroundColorMatrix,
-  backgroundFillGeometry,
-} from '../math/mediaBackground'
 import { straightenCoverScale } from '../math/straighten'
 import { buildColorPipelineFilter, pipelinePaint } from '../pipeline'
 import { type SkiaRenderContext } from './types'
@@ -115,47 +103,9 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
     </Group>
   )
 
-  // Derived background: a blurred cover copy of the SAME image, drawn beneath
-  // the sharp foreground wherever the media does not cover the canvas. It lives
-  // inside renderDocument, so it is in the export by construction, and it reuses
-  // the one decoded SkImage rather than adding a second layer or asset.
-  const background =
-    isBaseImageLayer(document.layers, layer.id)
-      ? mediaBackgroundFromProfile(ctx.registry.profile.interaction?.media)
-      : null
-
-  const backgroundNode =
-    background && image !== null ? (
-      <Group layer={backgroundPaint(background, document.size)}>
-        <SkiaImage image={image} {...backgroundFillGeometry(intrinsic, document.size)} fit="fill" />
-      </Group>
-    ) : null
-
-  const foreground = (
-    <Group transform={outerTransform}>
+  return (
+    <Group key={layer.id} transform={outerTransform}>
       {filter ? <Group layer={pipelinePaint(filter)}>{content}</Group> : content}
     </Group>
   )
-
-  if (!backgroundNode) return <Group key={layer.id}>{foreground}</Group>
-  return (
-    <Group key={layer.id}>
-      {backgroundNode}
-      {foreground}
-    </Group>
-  )
-}
-
-/** Blur + darken/desaturate, composed into one saveLayer paint. */
-function backgroundPaint(background: MediaBackground, canvas: Size) {
-  const sigma = backgroundBlurSigma(background, canvas)
-  const colorFilter = Skia.ColorFilter.MakeMatrix(
-    backgroundColorMatrix(background.darken, background.desaturate),
-  )
-  const graded = Skia.ImageFilter.MakeColorFilter(colorFilter, null)
-  const blurred =
-    sigma > 0 ? Skia.ImageFilter.MakeBlur(sigma, sigma, TileMode.Clamp, graded) : graded
-  const paint = Skia.Paint()
-  paint.setImageFilter(blurred)
-  return paint
 }

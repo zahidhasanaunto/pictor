@@ -7,6 +7,7 @@ import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'
 import { previewTransformFor } from './math/preview'
+import { renderMediaBackdrop } from './renderers/mediaBackdrop'
 import { type FontStore } from './fonts'
 import { renderDrawLayer } from './renderers/DrawLayer'
 import { renderImageLayer } from './renderers/ImageLayer'
@@ -136,6 +137,7 @@ export function renderDocumentNode(
         clip={{ x: 0, y: 0, width: doc.size.width, height: doc.size.height }}
       >
         {renderBackground(doc)}
+        {renderMediaBackdrop(doc, registry, assets)}
         {children}
       </Group>
       {/* selection chrome only when !isExport (invariant 1: export never sees it) */}
