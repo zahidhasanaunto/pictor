@@ -3,6 +3,7 @@ import {
   type AdjustmentKey,
   type EditorPlugin,
   type EditorProfile,
+  type FontDefinition,
   type LayerTypeDefinition,
   type LutDefinition,
   type Migration,
@@ -34,7 +35,7 @@ export interface EditorRegistry {
   luts: LutDefinition[]
   /** Ordered per profile.adjustments, defaulting to all 13. */
   adjustments: AdjustmentKey[]
-  fonts: Array<{ family: string; source: unknown }>
+  fonts: FontDefinition[]
   /** All layer-type migrations, for deserializing plugin layers. */
   migrations: Migration[]
 }
@@ -54,7 +55,7 @@ export function createRegistry(
   const layerTypes = new Map<string, LayerTypeDefinition<any, any>>()
   const toolMap = new Map<string, ToolDefinition>()
   const lutMap = new Map<string, LutDefinition>()
-  const fonts: Array<{ family: string; source: unknown }> = []
+  const fonts: FontDefinition[] = []
   const migrations: Migration[] = []
   const pluginIds = new Set<string>()
 

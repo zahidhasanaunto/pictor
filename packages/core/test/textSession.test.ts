@@ -6,6 +6,9 @@ import {
   clampTextSize,
   createTextDraft,
   editableTextLayer,
+  fontChoices,
+  fontLabel,
+  SYSTEM_FONT_FAMILY,
   isBlankText,
   patchTextSpan,
   resolveTextSession,
@@ -193,5 +196,33 @@ describe('textValueOf / textSpanOf', () => {
 
   it('preserves newlines and non-Latin text', () => {
     expect(textValueOf(text('t', 'line1\nদুই').data as TextLayerData)).toBe('line1\nদুই')
+  })
+})
+
+describe('font choices', () => {
+  it('always offers the system face first', () => {
+    const choices = fontChoices([])
+    expect(choices).toHaveLength(1)
+    expect(choices[0]!.family).toBe(SYSTEM_FONT_FAMILY)
+  })
+
+  it('keeps the system face available alongside plugin fonts', () => {
+    // text must never be left without a usable font while a custom face loads
+    const choices = fontChoices([{ family: 'AcmeSans', label: 'Acme Sans' }])
+    expect(choices.map((c) => c.family)).toEqual([SYSTEM_FONT_FAMILY, 'AcmeSans'])
+    expect(choices[1]!.label).toBe('Acme Sans')
+  })
+
+  it('falls back to the family name when a plugin supplies no label', () => {
+    expect(fontChoices([{ family: 'AcmeSans' }])[1]!.label).toBe('AcmeSans')
+    expect(fontLabel({ family: 'X' })).toBe('X')
+    expect(fontLabel({ family: 'X', label: '  ' })).toBe('X')
+    expect(fontLabel({ family: 'X', label: 'Nice Name' })).toBe('Nice Name')
+  })
+
+  it('does not list the system face twice', () => {
+    const choices = fontChoices([{ family: SYSTEM_FONT_FAMILY, label: 'Ignored' }])
+    expect(choices).toHaveLength(1)
+    expect(choices[0]!.label).toBe('System')
   })
 })

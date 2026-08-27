@@ -315,7 +315,26 @@ export interface EditorPlugin {
   layerTypes?: LayerTypeDefinition<any, any>[]
   tools?: ToolDefinition[]
   luts?: LutDefinition[]
-  fonts?: Array<{ family: string; source: unknown }>
+  fonts?: FontDefinition[]
+}
+
+/**
+ * A font a plugin contributes to the editor.
+ *
+ * @experimental
+ */
+export interface FontDefinition {
+  /** The family name text spans reference, and the name registered with Skia. */
+  family: string
+  /** Where the face is loaded from — a `require()` asset or a `{ uri }`. */
+  source: unknown
+  /**
+   * What a font picker shows. Defaults to `family`, which is often a
+   * file-derived name that reads badly in a pill.
+   *
+   * @experimental
+   */
+  label?: string
 }
 
 // ─────────────────────────────────────────────────────────────

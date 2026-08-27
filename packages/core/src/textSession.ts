@@ -121,3 +121,34 @@ export function createTextDraft(profile: EditorProfile, id = createId('text')): 
     } satisfies TextLayerData,
   }
 }
+
+/**
+ * What a font picker should show for a registry entry.
+ *
+ * Falls back to the family name, which is what a plugin that supplies no label
+ * effectively asked for.
+ */
+export function fontLabel(font: { family: string; label?: string }): string {
+  const label = font.label?.trim()
+  return label && label.length > 0 ? label : font.family
+}
+
+/** The family name that means "whatever the platform provides". */
+export const SYSTEM_FONT_FAMILY = 'System'
+
+/**
+ * The font list a picker offers: the system face first, then registry fonts.
+ *
+ * The system face is always present and always works, so text is never left
+ * without a usable font while a custom face loads or fails.
+ */
+export function fontChoices(
+  fonts: readonly { family: string; label?: string }[],
+): Array<{ family: string; label: string }> {
+  const choices = [{ family: SYSTEM_FONT_FAMILY, label: 'System' }]
+  for (const font of fonts) {
+    if (font.family === SYSTEM_FONT_FAMILY) continue
+    choices.push({ family: font.family, label: fontLabel(font) })
+  }
+  return choices
+}
