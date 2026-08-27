@@ -255,6 +255,25 @@ be added alongside slice 1 and kept green throughout.
    Instagram's behaviour by corner sampling.
 4. **Scope** — six individually reviewed slices, as tabulated above.
 
+## Renderer-chain coverage
+
+The vitest suites are pure maths in plain Node and stop at the boundary where
+Skia image filters are composed. A real bug lived on the other side of it
+undetected through slices 1–3: the effects pass chained through Skia's
+single-child `MakeRuntimeShader`, so **any** matrix + effects combination
+rendered the image completely unfiltered, while every stage alone was correct.
+
+Slices 4–6 each add a stage to that same chain, so the gap is closed first. The
+example app carries a **Pipeline Check** screen — a generated fixture, nine
+cases (each stage alone, matrix + effects, LUT + matrix + effects, effects +
+convolution, the full chain), rendered at preview and export scale through the
+same `renderDocument` and sampled at documented points, with the screen checking
+its own expectations and reporting PASS/FAIL.
+
+Run it on a release device build after any change to the filter chain, and add a
+case whenever a stage is added. It is validated in both directions: PASS 9/9 on
+the fixed code, FAIL 3/9 with the bug reintroduced.
+
 ## Remaining uncertainty, carried into the slices
 
 - Lux correction **magnitude** on real photographs is uncalibrated: both probes

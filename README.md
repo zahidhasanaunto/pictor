@@ -530,7 +530,7 @@ needed.
 adjustment slider — with an inline Reset that deletes the key rather than storing
 a zero.
 
-*Tests.* 33 new (601 total). The analyzer's purity and determinism; that it is
+*Tests.* 42 new (610 total). The analyzer's purity and determinism; that it is
 image-dependent; that both measured probe shapes come out of it — symmetric
 compression for a full-range image, expansion with **zero** highlight recovery
 for a dark flat one; that the stretch is anchored on the image's own black point
@@ -538,7 +538,11 @@ rather than mid-grey, checked against the renderer's own matrix constants; that
 intensity 0 emits nothing at all; that Lux adds to the user's adjustments rather
 than replacing them; that a document renders identically from its stored analysis
 when a rival analyzer is injected; and that an existing document without `lux`
-still loads and renders exactly as before.
+still loads and renders exactly as before. Plus the review follow-ups: the full
+delayed-analysis sequence, proving a first interaction before the image is
+analyzed writes nothing at all and the later one records the real proposal; that
+a stored Lux is editable immediately and keeps its own analysis even once a
+different proposal arrives; and per-key detection for every `LuxAnalysis` field.
 
 *Verified on device* (Pixel 7, release build, generated probes; numbers in
 [`photo-editor-ux.md`](./docs/research/photo-editor-ux.md)): Lux 0 is bit-exact
@@ -554,15 +558,67 @@ probes is ~4/255, too subtle to be a useful control; calibrating against real
 photographs still needs a licensed or generated photographic fixture, and stays
 on the open-questions list.
 
+*Review follow-ups.* Two gaps in the asynchronous and equality paths, both now
+closed and both regression-tested.
+
+- **A slow analysis could be stored as neutral, permanently.** The panel
+  substituted a neutral proposal while the image was still being analyzed, and
+  the slider stayed live — so a drag during a remote or large decode wrote that
+  neutral analysis into the document, where it rendered as nothing *and*
+  suppressed the real proposal forever, because a stored analysis deliberately
+  wins. `luxControlState` now reports `analysis: null` until something real
+  exists, `luxIntensityPatch` drops an edit rather than inventing one, and the
+  slider is inert and dimmed meanwhile. A document that already has Lux stays
+  editable immediately and never waits to re-analyze.
+- **Proposal equality omitted `brightnessLift`,** so a re-analysis differing only
+  in brightness was discarded as unchanged. Equality is now
+  `luxAnalysisEquals`, driven by `LUX_ANALYSIS_KEYS` — derived from an
+  exhaustive `Record<keyof LuxAnalysis, true>`, so **adding a field to
+  `LuxAnalysis` fails to compile until it is listed**, and a test asserts every
+  key is detected individually.
+
 **Renderer fix found while verifying slice 3.** Combining a colour-matrix
 adjustment with a highlights/shadows/vignette/grain one rendered the image
 **completely unfiltered** — a pre-existing bug, reproducible with the Adjust
 panel alone and nothing to do with Lux (brightness +10 rendered; adding a shadow
 lift made both vanish). The effects pass was the only stage chaining through
 Skia's single-child `MakeRuntimeShader`; it now uses
-`MakeRuntimeShaderWithChildren` like the LUT and convolution stages. The pure
-tests could not have caught it — composing image filters needs a GPU — so it is
-covered by the device measurement above.
+`MakeRuntimeShaderWithChildren` like the LUT and convolution stages.
+
+**Pipeline Check — a permanent device fixture.** The vitest suites are pure
+maths in plain Node, so they cannot reach the one place where Skia image filters
+are actually composed; every stage worked alone, which is why nothing looked
+wrong. The example app now carries a self-verifying screen that closes that gap
+before tinting and tilt shift add more stages.
+
+It generates its fixture rather than shipping one — a 256×320 PNG built byte by
+byte with stored-deflate blocks, so it needs no gallery, no permissions and no
+network, and the bytes are provably the documented ones. The top 20% is a
+black|white edge at x = 1/4 (the wedge's own boundaries are far too soft after
+the ~4× upscale for a 1-document-pixel kernel to move measurably — measured at
+one level); the rest is a 16-step wedge.
+
+Nine cases run: every stage alone as a control, then matrix + effects, LUT +
+matrix + effects, effects + convolution, and the entire chain. Each is rendered
+at preview scale (0.25×, `isExport: false`) and export scale (1×,
+`isExport: true`) through the same `renderDocument`, then sampled at documented
+points — stripe centres 2, 5, 10 and 13 at y 0.6; a ±6 document-pixel span
+across the edge at x 0.25, y 0.1; and the vignette corner at (0.97, 0.97). The
+screen checks the expectations itself and reports PASS/FAIL with the numbers, so
+a screenshot is the whole record.
+
+The expectations are relational rather than golden values, which keeps them
+meaningful across Skia versions: a stage that is dropped reads *identically to
+the case without it*, which is exactly how the bug presented. Stages are
+asserted where they can actually act — convolution only at the edge span (a
+kernel summing to 1 leaves flat regions exactly alone), vignette only at the
+corner, the effects shadow lift only below its `smoothstep(0, 0.55, luma)` mask.
+
+*Verified both ways.* On the shipped code: **PASS 9/9**. With the
+`MakeRuntimeShader` bug deliberately reintroduced: **FAIL 3/9**, reporting
+`flat samples identical to "source" — a stage was dropped` with every sample
+reading the raw source value. A check that cannot fail is worthless, so this
+was measured, not assumed.
 
 ### 8–10. Planned
 
