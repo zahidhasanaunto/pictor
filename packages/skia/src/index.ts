@@ -52,3 +52,6 @@ export {
   type TextMeasureStore,
 } from './textMeasureStore'
 export { samplePixelColor } from './eyedropper'
+export { analyzeLux, imageStatistics, LUX_SAMPLE_SIZE } from './luxAnalysis'
+export { luminanceHistogram, LUX_HISTOGRAM_BUCKETS } from './math/histogram'
+export { useLuxAnalysis } from './useLuxAnalysis'
