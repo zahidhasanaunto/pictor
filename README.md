@@ -23,7 +23,7 @@ exists, how it is built, and what was actually verified.
 | 2 | Android & photo hardening | ✅ Complete |
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
-| 5 | Story base-media interaction | ✅ Complete |
+| 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
 | 6 | Full-screen Story text composer | 🚧 Next |
 | 7 | Core editing-tool completeness | Planned |
 | 8 | Public customization & library-boundary audit | Planned |
@@ -121,7 +121,7 @@ source producing a reported `AssetLoadError`.
 the underlying `Skia.Data.fromURI` appears not to reject for a nonexistent file. Tracked as
 a non-blocking follow-up.
 
-### 5. Story base-media interaction — complete
+### 5. Story base-media interaction — implementation complete, verification gates open
 
 **Capabilities.** The bottom Story photo is independently editable: it is placed
 fitted to the canvas width, and one-finger reposition, focal pinch, rotation and
@@ -200,16 +200,28 @@ p95 10 ms, 0.43% janky, 1 missed vsync** over 232 frames, no fatal log lines.
 **Research.** Audit, acceptance criteria and design note in
 [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
 
-**Limitations.** Two-finger rotation now runs end-to-end on device — it is
-applied, settles, commits as one entry, and survives into the export — but
-synthetic pointers systematically *under-deliver* cumulative rotation and scale
-(56° injected reads as 21° applied, and the same shortfall shows in pinch), so
-absolute gesture gain still wants a real-finger pass. Remote-URL sources were
-covered only by withholding the declared size, not by an actual network fetch,
-and EXIF-rotated sources are covered by unit tests rather than on device. The
-background is redrawn each frame rather than cached; the frame numbers above say
-that is affordable here, but it is the first thing to revisit if a slower device
-struggles.
+**Outstanding verification gates.** These were Milestone 2 acceptance cases and
+are *not* closed. They are tracked here as gates rather than as limitations,
+because the implementation is not considered fully verified until each is done:
+
+| Gate | Status |
+| --- | --- |
+| Deterministic remote image over the network | **Open.** Unknown-size geometry is covered by withholding the declared intrinsic, which is the same code path, but no actual fetch has been exercised on device. |
+| Fixture with a real EXIF orientation tag | **Open.** A generated orientation-6 JPEG exists; the open question is whether the Skia decode path applies the tag at all, which decides whether the editor is orientation-aware or merely self-consistent. Unit tests cover the size-precedence logic either way. |
+| Real-finger gain calibration for pinch and rotation | **Open.** Requires a human. Synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied, and pinch shows the same shortfall — so injection can confirm that a gesture is applied, settles, commits and survives into the export, but not its gain. |
+
+**Later review fixes.** A second review found two more defects, both fixed. A
+settle kept its animations and coordinator entry alive to completion, so a touch
+landing during the 180 ms could start a second writer on the same values while
+the abandoned settle still committed its stale target; the first recognizer to
+begin now cancels the animations and the coordinator and rebases on the live
+values. And `useResolvedImageSize` stored a bare `Size`, so switching sources
+reported the previous image's dimensions until the new one decoded; the size is
+now keyed to its source and selected against the current one.
+
+**Limitations.** The background is redrawn each frame rather than cached; the
+frame numbers above say that is affordable here, but it is the first thing to
+revisit if a slower device struggles.
 
 ### 6–10. Planned
 
