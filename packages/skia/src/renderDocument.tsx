@@ -7,6 +7,7 @@ import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'
 import { previewTransformFor, selectionForChrome } from './math/preview'
+import { type TextMeasureStore } from './textMeasureStore'
 import { renderMediaBackdrop } from './renderers/mediaBackdrop'
 import { type FontStore } from './fonts'
 import { renderDrawLayer } from './renderers/DrawLayer'
@@ -98,6 +99,7 @@ export function renderDocumentNode(
   registry: EditorRegistry,
   assets: AssetCache,
   fonts?: FontStore,
+  textMeasures?: TextMeasureStore,
 ): React.ReactNode {
   const children: React.ReactNode[] = []
   for (const layer of doc.layers) {
@@ -112,6 +114,8 @@ export function renderDocumentNode(
       registry,
       assets,
       fonts,
+      // export has no interaction to hit-test, so it publishes nothing
+      textMeasures: opts.isExport ? undefined : textMeasures,
     }
     const builtin = builtinRenderers[layer.type]
     const def = registry.layerTypes.get(layer.type)
@@ -153,7 +157,7 @@ export function renderDocumentNode(
       </Group>
       {/* never on export (invariant 1), and never when the profile opts out */}
       {chromeSelection
-        ? renderSelectionChrome(doc, [...chromeSelection], registry, assets, opts.scale)
+        ? renderSelectionChrome(doc, [...chromeSelection], registry, assets, opts.scale, textMeasures)
         : null}
     </Group>
   )

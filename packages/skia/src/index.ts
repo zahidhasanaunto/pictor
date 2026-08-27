@@ -46,4 +46,9 @@ export { renderDrawLayer } from './renderers/DrawLayer'
 export { renderStickerLayer } from './renderers/StickerLayer'
 export { perLineBoxes, clampFillRadius, type FillLine } from './renderers/textFill'
 export { createFontStore, type FontStore } from './fonts'
+export {
+  createTextMeasureStore,
+  preferMeasuredSize,
+  type TextMeasureStore,
+} from './textMeasureStore'
 export { samplePixelColor } from './eyedropper'

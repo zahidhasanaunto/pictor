@@ -81,6 +81,9 @@ export function renderTextLayer(ctx: SkiaRenderContext): React.ReactNode {
 
   // natural size in doc-width units — exact, from the real layout
   const natural = { width: data.maxWidth, height: heightPx / docWidth }
+  // Publish it so hit-testing and selection use the drawn box rather than
+  // core's character-count estimate. Not document state: see textMeasureStore.
+  ctx.textMeasures?.set(layer.id, natural)
   const p = placeLayer(layer, natural, document)
   const transform = [
     { translateX: p.cx },

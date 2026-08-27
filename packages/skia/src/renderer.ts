@@ -12,6 +12,7 @@ import { drawAsImage, ImageFormat, type SkImage } from '@shopify/react-native-sk
 import { type ReactNode } from 'react'
 import { createAssetCache, type AssetCache } from './assets'
 import { createFontStore, type FontStore } from './fonts'
+import { createTextMeasureStore, type TextMeasureStore } from './textMeasureStore'
 import { resolveExportSize } from './math/exportSize'
 import { findUnresolvedLayers } from './preload'
 import { renderDocumentNode, type RenderOptions } from './renderDocument'
@@ -20,6 +21,8 @@ export interface SkiaRenderer extends Renderer<ReactNode> {
   readonly registry: EditorRegistry
   readonly assets: AssetCache
   readonly fonts: FontStore
+  /** Natural sizes measured while drawing text, for hit-testing. */
+  readonly textMeasures: TextMeasureStore
   /** SkImage variant of renderThumbnail, for feeding <Image> directly. */
   renderThumbnailImage(
     doc: EditorDocument,
@@ -56,11 +59,12 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
   const assets = createAssetCache()
   const fonts = createFontStore()
   fonts.ensure(registry)
+  const textMeasures = createTextMeasureStore()
   const thumbnailBytes = new Map<string, Promise<Uint8Array>>()
   const thumbnailImages = new Map<string, Promise<SkImage>>()
 
   function renderDocument(doc: EditorDocument, opts: RenderOptions): ReactNode {
-    return renderDocumentNode(doc, opts, registry, assets, fonts)
+    return renderDocumentNode(doc, opts, registry, assets, fonts, textMeasures)
   }
 
   /** Preload every asset a document needs; rejects listing offending layers. */
@@ -176,6 +180,7 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
     registry,
     assets,
     fonts,
+    textMeasures,
     renderDocument,
     exportDocument,
     renderThumbnail,

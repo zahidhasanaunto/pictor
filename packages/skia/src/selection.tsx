@@ -4,6 +4,7 @@ import {
   type EditorDocument,
   type EditorRegistry,
 } from '@pictor/core'
+import { preferMeasuredSize, type TextMeasureStore } from './textMeasureStore'
 import { Circle, DashPathEffect, Group, Rect } from '@shopify/react-native-skia'
 import React, { type ReactNode } from 'react'
 import { type AssetCache } from './assets'
@@ -19,12 +20,18 @@ export function renderSelectionChrome(
   registry: EditorRegistry,
   _assets: AssetCache,
   scale = 1,
+  textMeasures?: TextMeasureStore,
 ): ReactNode {
   const nodes: ReactNode[] = []
   for (const id of selection) {
     const layer = doc.layers.find((l) => l.id === id)
     if (!layer || layer.hidden) continue
-    const natural = layerNaturalSize(layer, registry, doc)
+    // The renderer's own measurement when there is one, so the chrome traces
+    // the drawn text rather than core's character-count estimate.
+    const natural = preferMeasuredSize(
+      textMeasures?.get(layer.id),
+      layerNaturalSize(layer, registry, doc),
+    )
     const { width, height } = layerBoxPx(layer, natural, doc)
     const anchor = layer.transform.anchor ?? { x: 0.5, y: 0.5 }
     const strokeWidth = 1.5 / scale

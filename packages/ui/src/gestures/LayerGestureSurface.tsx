@@ -12,8 +12,8 @@ import {
   type LayerSnapState,
   type Transform,
 } from '@pictor/core'
-import { useCanvasMetrics } from '@pictor/skia'
-import React, { useCallback, useEffect, useMemo, useRef } from 'react'
+import { preferMeasuredSize, useCanvasMetrics, useRenderer } from '@pictor/skia'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useDerivedValue, useSharedValue } from 'react-native-reanimated'
@@ -58,6 +58,8 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
   // themselves are stable.
   const { setPreview, setLayerDragActive, setOverDeleteTarget, setSnap } = useInteractionState()
 
+  const renderer = useRenderer()
+
   const config = useMemo(
     () => layerGestureConfigFromProfile(profile.interaction?.layers),
     [profile],
@@ -67,6 +69,14 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
     [profile],
   )
   const aspect = document.size.height / document.size.width
+  // Rebuild hit geometry when the renderer publishes a new text measurement,
+  // so a layer's touch box tracks the box it actually draws.
+  const [measureVersion, setMeasureVersion] = useState(0)
+  useEffect(
+    () => renderer.textMeasures.subscribe(() => setMeasureVersion((v) => v + 1)),
+    [renderer],
+  )
+
   const hitCandidates = useMemo(
     () =>
       document.layers
@@ -79,7 +89,13 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
         )
         .reverse()
         .map(({ layer }) => {
-          const natural = layerNaturalSize(layer, store.registry, document)
+          // The renderer's measurement when it has one, core's estimate
+          // otherwise — core cannot lay out text, so its estimate is a
+          // character-count approximation that does not match the drawn box.
+          const natural = preferMeasuredSize(
+            renderer.textMeasures.get(layer.id),
+            layerNaturalSize(layer, store.registry, document),
+          )
           const anchor = layer.transform.anchor ?? { x: 0.5, y: 0.5 }
           return {
             id: layer.id,
@@ -95,7 +111,10 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
             flipY: layer.transform.flipY ?? false,
           }
         }),
-    [document, profile, store.registry],
+    // `measureVersion` is deliberate: the measurements live outside React, so
+    // this is how a new one re-derives the hit geometry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [document, profile, store.registry, renderer, measureVersion],
   )
 
   // ── live transform (UI thread) ──
