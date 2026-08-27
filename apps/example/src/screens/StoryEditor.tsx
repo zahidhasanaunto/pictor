@@ -2,7 +2,7 @@ import { STORY_PROFILE } from '@pictor/core'
 import { lutsClassic } from '@pictor/luts-classic'
 import { Editor, type StickerAsset } from '@pictor/ui'
 import React, { useState } from 'react'
-import { Alert, Button, Image, StyleSheet, View } from 'react-native'
+import { Alert, Button, Image, StyleSheet, Text, TextInput, View } from 'react-native'
 import { DEMO_STICKERS } from '../demoStickers'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'
 
@@ -47,12 +47,18 @@ const STICKERS: StickerAsset[] = DEMO_STICKERS
  * acquiring the photo (`../samplePhoto`, which also normalizes it for the
  * decoder) and deciding what to do with the exported bytes.
  *
+ * The URL field demonstrates the other supported acquisition route: a remote
+ * source whose dimensions the host does not know. It passes `0 x 0`, and the
+ * editor takes the real size from the decoded image, so the fit, the bounds and
+ * the gestures are correct without the host measuring anything.
+ *
  * Consumers replace any part of the UI through `slots`, or build their own on
  * the same public hooks — see the Headless screen.
  */
 export function StoryEditor() {
   const [photo, setPhoto] = useState<PickedPhoto | null>(null)
   const [result, setResult] = useState<string | null>(null)
+  const [url, setUrl] = useState('')
 
   if (result) {
     return (
@@ -67,6 +73,26 @@ export function StoryEditor() {
     return (
       <View style={styles.center}>
         <Button title="Pick a photo" onPress={async () => setPhoto(await pickPhoto())} />
+        <Text style={styles.hint}>or load a remote image, size unknown</Text>
+        <View style={styles.urlRow}>
+          <TextInput
+            style={styles.url}
+            value={url}
+            onChangeText={setUrl}
+            placeholder="https://example.com/photo.jpg"
+            placeholderTextColor="#666"
+            autoCapitalize="none"
+            autoCorrect={false}
+            inputMode="url"
+            accessibilityLabel="Image URL"
+          />
+          <Button
+            title="Load"
+            // A remote source has no dimensions until it decodes, so the host
+            // has nothing to declare. 0 x 0 is the honest answer.
+            onPress={() => url.trim() && setPhoto({ uri: url.trim(), width: 0, height: 0 })}
+          />
+        </View>
       </View>
     )
   }
@@ -88,5 +114,16 @@ export function StoryEditor() {
 
 const styles = StyleSheet.create({
   center: { flex: 1, alignItems: 'center', justifyContent: 'center', backgroundColor: '#000' },
+  hint: { color: '#777', fontSize: 13, marginTop: 24, marginBottom: 8 },
+  urlRow: { flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 24 },
+  url: {
+    flex: 1,
+    color: '#fff',
+    backgroundColor: '#1c1c1e',
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 15,
+  },
   result: { width: '80%', aspectRatio: 9 / 16, resizeMode: 'contain', marginBottom: 16 },
 })
