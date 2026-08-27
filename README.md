@@ -25,7 +25,7 @@ exists, how it is built, and what was actually verified.
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
 | 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
 | 6 | Full-screen Story text composer | ✅ Complete |
-| 7 | Core editing-tool completeness | 🚧 In progress — slice 1 of 6 (research) complete |
+| 7 | Core editing-tool completeness | 🚧 In progress — [slices 1–2 of 6](#7-core-editing-tool-completeness) complete |
 | 8 | Public customization & library-boundary audit | Planned |
 | 9 | Production hardening & package release | Planned |
 | 10 | Video architecture & optional packages | Planned, after the image/Story milestones |
@@ -432,7 +432,77 @@ round-tripping for hosts with no renderer. The store is keyed by layer id, prune
 render, skipped for export, and does not notify when a re-measure produces the same
 numbers.
 
-### 7–10. Planned
+### 7. Core editing-tool completeness
+
+Shipping as six individually reviewed slices. Plan and capability matrix in
+[`editing-tool-gap-analysis.md`](./docs/research/editing-tool-gap-analysis.md);
+Instagram measurements in
+[`photo-editor-ux.md`](./docs/research/photo-editor-ux.md).
+
+| # | Slice | Status |
+| --- | --- | --- |
+| 1 | Instagram photo-tool research and specification | ✅ Complete |
+| 2 | Reset and flip UI | ✅ Complete |
+| 3 | Lux | Planned |
+| 4 | Shadow/highlight tinting | Planned |
+| 5 | Tilt shift | Planned |
+| 6 | Perspective | Planned |
+
+**Slice 1 — research.** Measured Instagram's post editor on a Pixel 7 with two
+generated probes, one a full-range step wedge and one deliberately dark and
+low-contrast. Three design decisions are now backed by measurement rather than
+assumption: **Lux is image-dependent** (the same slider pulls highlights *down*
+on a well-exposed image and *up* on a flat one, so a fixed curve is ruled out and
+analyzer-plus-scalar is right); **reset is per-adjustment**, shown inline with a
+value readout; and **perspective auto-covers**, with no background exposed at
+maximum correction. One finding was stronger than the plan assumed — straighten
+and both perspective axes share a single control, so they are one geometric
+family and want one cover calculation.
+
+**Slice 2 — reset and flip.** Both closed gaps where the library already had the
+capability but no default UI reached it.
+
+*Ownership.* `@pictor/core` owns the semantics as pure helpers —
+`adjustmentResetPatch`, `hasAdjustment`, `flipPatch`, `isFlipped`. `@pictor/ui`
+owns the controls. No schema change: reset clears a key that was always optional,
+and flip uses `Transform.flipX/flipY`, which have been in the contract since the
+first release. Per the agreed policy, **no `SCHEMA_VERSION` bump** — the
+serialized shape and its interpretation are unchanged.
+
+*Behaviour.* Reset clears the active adjustment **only**, by setting its key to
+`undefined` so the reducer's deep merge deletes it — a reset adjustment leaves
+nothing in the serialized document rather than a `0`. Flip toggles one transform
+flag and nothing else, so position, scale, rotation, the crop window and
+straighten are all untouched. Neither opens a history batch: both join the open
+tool session, so Cancel rolls them back and Done commits them as part of one
+entry.
+
+*Public API.* `adjustmentResetPatch(key)`, `hasAdjustment(adjustments, key)`,
+`flipPatch(transform, axis)`, `isFlipped(transform, axis)`, `FlipAxis` — all
+additive and `@experimental`.
+
+*Tests.* 26 new (554 total). Reset scoping, deletion rather than zeroing,
+rollback by Cancel, and that a whole session containing a reset is one undo entry.
+Flip as its own inverse, leaving position/scale/rotation and crop/straighten
+alone, and **hit-test parity** — `docPointToLayerLocal` mirrors with the render on
+both axes, including on a rotated and scaled layer. Plus a boundary test asserting
+the example screens contain none of this logic.
+
+*Device verification.* Pixel 7, ARM64 release APK, generated fixture. Horizontal
+flip mirrors the step wedge exactly, value-for-value
+(`10,17,25…120` → `120,113,105…10`); vertical flip inverts the checkerboard phase;
+Cancel rolls both back. Reset appears only once an adjustment is set, and clears
+that adjustment alone — with brightness and contrast both applied, resetting
+brightness left contrast in place. One undo after Done returned the wedge to its
+exact baseline, confirming the session is a single entry. No app-scoped fatal log
+lines.
+
+*Limitation.* Flip is exposed on the base photo through the crop tool. Overlay
+layers (text, stickers) have the same `flipX/flipY` capability and honour it in
+both rendering and hit-testing, but no control reaches it yet; that belongs with
+the overlay chrome rather than this slice.
+
+### 8–10. Planned
 
 Completeness of the core editing tools; an audit of the public customization surface
 and the library boundary; production hardening and package release; and finally video
