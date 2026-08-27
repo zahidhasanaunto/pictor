@@ -25,7 +25,7 @@ exists, how it is built, and what was actually verified.
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
 | 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
 | 6 | Full-screen Story text composer | ✅ Complete |
-| 7 | Core editing-tool completeness | 🚧 Next |
+| 7 | Core editing-tool completeness | 🚧 In progress — slice 1 of 6 (research) complete |
 | 8 | Public customization & library-boundary audit | Planned |
 | 9 | Production hardening & package release | Planned |
 | 10 | Video architecture & optional packages | Planned, after the image/Story milestones |

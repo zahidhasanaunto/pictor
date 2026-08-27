@@ -4,25 +4,32 @@ Audit of what Pictor's Post and Story editors can do today, what is missing, and
 how the missing pieces would be built. **No code has been written for this
 milestone**; this document exists for review before any is.
 
-## A research gap to settle first
+## Research status — resolved
 
-The brief says to compare against "the current Instagram editors already
-researched". That research covers the **Story composer only**
-([`story-editor-ux.md`](./story-editor-ux.md), Milestone 1): canvas, overlay
-gestures, snapping, drag-to-delete, session lifecycle.
+The gap flagged in the first draft of this document has been closed. Instagram's
+**post** editor has now been studied empirically and the results are in
+[`photo-editor-ux.md`](./photo-editor-ux.md): tool inventory, Lux tone curves on
+two probes, tilt-shift falloff, and the Adjust tool's geometry model, value
+readout, reset affordance and cover behaviour.
 
-There is **no empirical study of Instagram's photo-editing tools** — no
-measurements of Lux behaviour, tilt-shift interaction, perspective ranges or
-adjustment response curves. Three of the four required gaps below are photo
-tools. "Match interaction quality and behavior" cannot be verified against
-research that does not exist.
+Three of the reviewer's decisions are **confirmed by measurement** rather than
+assumed:
 
-**Recommendation.** Run a photo-editor research pass before implementing tilt
-shift and perspective, using the method already established: Pixel 7, generated
-probe fixtures, screen recording, landmark measurement. Roughly the same shape as
-the Story pass. Alternatively, specify these tools from first principles and drop
-the Instagram comparison for them — cheaper, and defensible, but then "matches
-Instagram" is not a claim we can make.
+- **Lux is image-dependent.** The same slider position produces opposite
+  highlight behaviour on a well-exposed probe (highlights pulled *down*) and a
+  dark flat probe (highlights pushed *up*). The analyzer-plus-scalar model is
+  correct.
+- **Reset is per-adjustment**, shown inline as a value pill with a ✕ that clears
+  only that adjustment.
+- **Perspective auto-covers.** At maximum vertical correction every canvas
+  corner still reads image content; no background is exposed.
+
+One finding is **stronger than the plan assumed**: Instagram treats straighten
+and both perspective axes as a single geometric family sharing one ruler dial —
+which supports the unified cover calculation directly rather than by analogy.
+
+What remains unmeasured is recorded as open questions at the end of the research
+document, and is reflected in the acceptance criteria below.
 
 ## Capability matrix
 
@@ -65,7 +72,7 @@ it rather than proposing work.
 
 | Capability | Document model needed | Render stage |
 | --- | --- | --- |
-| Lux / auto-enhance | new adjustment key | colour matrix + effects |
+| Lux / auto-enhance | `ColorPipeline.lux` — intensity **plus stored analysis** | colour, driven by the stored analysis |
 | Shadow / highlight colour tint | new field — a number cannot carry a colour | colour, after the matrix |
 | Tilt shift (radial + linear) | new field on `ImageLayerData` | new blur pass, after colour |
 | Perspective (vertical + horizontal) | new field on `ImageLayerData` | geometric, **before** crop |
@@ -78,20 +85,39 @@ scope for v1 in CLAUDE.md and unchanged by this milestone.
 
 ## Design of the missing tools
 
-### Lux
+### Lux — analyzer plus editable scalar
 
-**Not** a hidden auto-contrast. The brief requires *deterministic and adjustable*
-output, so Lux is a single normalized `-1..1` adjustment that drives a fixed
-combination of existing operations — a shadow lift, a highlight recovery, a mild
-structure gain and a small saturation gain, all in fixed proportion. Deterministic
-because the proportions are constants, not image statistics; adjustable because it
-is an ordinary slider; and reversible because it is one value in the document.
+Measurement showed Lux is **image-dependent**, so a fixed-proportion slider is
+ruled out. Two layers, per the reviewer's decision:
 
-If image-dependent auto-enhance is wanted later, it belongs in a separate
-`analyze()` API that *proposes* adjustment values the user can then edit — the
-document would still store plain adjustments, never a "magic" flag.
+**Analyzer.** A pure, deterministic function from image statistics to a proposed
+correction. It cannot live in core — core decodes no pixels and depends on no
+Skia (invariant 5) — so core defines the *contract* and an adapter provides the
+implementation:
 
-**Model.** `AdjustmentKey` gains `'lux'` (additive to a union). No new field.
+```
+LuxAnalysis  = { shadowLift, highlightRecovery, ... }   // normalized, serializable
+LuxAnalyzer  = (stats: ImageStatistics) => LuxAnalysis  // pure, injectable
+```
+
+`@pictor/skia` supplies the histogram/statistics gathering and an analyzer built
+on it; a host may inject its own. Core stays renderer-free.
+
+**Stored result.** The document holds **both** the scalar intensity and the
+analysis it was computed against:
+
+```
+ColorPipeline.lux?: { intensity: number /* 0..1 */, analysis: LuxAnalysis }
+```
+
+Storing the analysis is what makes reopening and exporting stable: the look
+cannot drift because a later analyzer version, a different decode or a resized
+preview produced different statistics. Export uses the stored analysis, never a
+fresh one. Intensity blends from the unmodified image toward the analysed target,
+so `0` is an exact no-op.
+
+**Slider shape.** One-directional `0..1`, resting at zero — measured as
+Instagram's shape, and *not* the centred adjustment slider.
 
 ### Shadow and highlight tinting
 
@@ -131,12 +157,18 @@ each `-1..1`.
 still selects from the corrected image — the order the crop tool's maths already
 assumes. Implemented as a 4-point homography on the image quad.
 
-**Consequence to decide.** Correcting perspective necessarily exposes empty
-corners. Instagram scales the image up to cover them. That means perspective
-changes the effective cover scale, which interacts with the existing
-`straightenCoverScale`. This is the single riskiest part of the milestone and I
-would want to prototype it before committing to the model — the same way the
-per-line text fill was spiked in Phase 2.
+**Cover.** Confirmed by measurement that Instagram auto-covers: at maximum
+vertical correction no background is exposed. Pictor will do the same, and — per
+the reviewer's direction and supported by the observation that Instagram drives
+straighten and both perspective axes from one control — with a **single unified
+cover calculation** over the composed transform, not `straightenCoverScale`
+multiplied by a separate perspective zoom.
+
+**Spike first.** Before the document types are fixed, prototype and record:
+extreme values at both ends of both axes; numerical stability of the homography
+near degeneracy; the inverse mapping used by hit-testing; preview↔export parity
+at 1× and 4×; and interaction with an existing crop. This is the riskiest part of
+the milestone, and the per-line text fill spike is the precedent.
 
 ## Schema and compatibility
 
@@ -150,23 +182,54 @@ shapes. Nothing here does that — but `AdjustmentKey` gaining `'lux'` and
 `ColorPipeline` gaining `tinting` are contract changes worth calling out
 explicitly rather than slipping in.
 
-## Proposed order of work
+## Order of work — individually reviewed slices
 
-Each slice is independently shippable, with tests and all five checks green.
+Each slice ships with its own conventional commits, tests, README tracker update,
+device verification where applicable, and all five checks green.
 
-1. **Reset control + flip UI.** Closes the two "reachable" gaps. Small, no schema
-   change, no new rendering. Good first slice because it exercises the tool
-   session and gesture routing without new maths.
-2. **Lux.** One adjustment key, fixed proportions, matrix + effects. Pure maths,
-   fully unit-testable, no new pass.
-3. **Shadow/highlight tinting.** Extends the existing effects shader with the
-   luminance mask it already computes.
-4. **Tilt shift.** New pass, new gesture surface. The largest UI slice.
-5. **Perspective.** Spike first, then implement. The riskiest, so last.
+| # | Slice | Schema change? |
+| --- | --- | --- |
+| 1 | Instagram photo-tool research and finalized specification | — *(this slice)* |
+| 2 | Reset and flip UI | No |
+| 3 | Lux | Yes — `ColorPipeline.lux` |
+| 4 | Shadow/highlight tinting | Yes — `ColorPipeline.tinting` |
+| 5 | Tilt shift | Yes — `ImageLayerData.tiltShift` |
+| 6 | Perspective — spike, then implementation | Yes — `ImageLayerData.perspective` |
 
-Steps 4 and 5 are where the missing Instagram research bites; I would rather
-settle that question before starting step 4 than discover mid-implementation that
-"matches Instagram" is unverifiable.
+**Schema-version policy** (per the reviewer's direction): a `SCHEMA_VERSION` bump
+lands only where the serialized shape or its *interpretation* actually changes —
+not merely because new UI exists. Every field above is optional and additive, so
+old documents load and round-trip unchanged; a bump is warranted only if a
+default has to be reinterpreted, and each slice must state which case it is
+rather than bumping reflexively.
+
+## Acceptance criteria
+
+Per slice, in addition to the standing test list:
+
+**Reset and flip.** Reset affects only the active adjustment and stays inside the
+current session transaction — it is not its own undo entry. Flip is a public
+library control, works on transformed and cropped media, and leaves gesture and
+hit-test geometry in agreement with the rendered result.
+
+**Lux.** Intensity `0` is a bit-exact no-op. The analyzer is pure and
+deterministic: the same statistics give the same analysis. The stored analysis is
+what renders, so reopening a document or exporting it cannot change the look —
+tested by rendering with a deliberately different analyzer injected and asserting
+the output is unchanged. Preview and export agree at 1× and 4×.
+
+**Tinting.** Zero strength is an exact no-op. Shadow and highlight tints are
+independently addressable and do not contaminate each other's tonal range.
+
+**Tilt shift.** `blur: 0` skips the pass entirely. The focus centre is
+bit-identical to the unblurred image. Falloff is monotonic outward. Gestures
+follow the media surface's rules: composed with `Race`, origins captured at
+activation, commit on settle inside the tool batch — no `Exclusive`-against-tap.
+
+**Perspective.** Zero is an exact no-op. No background is exposed anywhere in the
+supported range, at any straighten angle, with or without a crop — asserted by
+sampling the frame edges, which is how it was measured on Instagram. Hit-testing
+uses the same transform as rendering.
 
 ## Verification plan
 
@@ -183,14 +246,26 @@ failures. Quantitative parity and frame timing recorded, as in Milestones 5 and 
 A boundary test asserting the example contains no editor implementation logic will
 be added alongside slice 1 and kept green throughout.
 
-## Open questions for the reviewer
+## Questions from the first draft — all now answered
 
-1. **Instagram research for photo tools** — commission the pass, or specify tilt
-   shift and perspective from first principles and drop the comparison claim?
-2. **Lux** — is a deterministic fixed-proportion slider the intended reading of
-   "deterministic, adjustable output", or is an image-analysing `analyze()` that
-   proposes editable values wanted as well?
-3. **Perspective cover behaviour** — auto-scale to hide exposed corners (matching
-   Instagram), or leave them and let the existing background fill show?
-4. **Scope** — five slices is a large milestone. Is it acceptable to land and
-   review them individually rather than as one?
+1. **Instagram research** — done; see [`photo-editor-ux.md`](./photo-editor-ux.md).
+2. **Lux model** — analyzer plus editable scalar, and measurement confirms Lux is
+   image-dependent, so the fixed-proportion alternative is ruled out.
+3. **Perspective cover** — auto-cover, with one unified calculation. Confirmed as
+   Instagram's behaviour by corner sampling.
+4. **Scope** — six individually reviewed slices, as tabulated above.
+
+## Remaining uncertainty, carried into the slices
+
+- Lux correction **magnitude** on real photographs is uncalibrated: both probes
+  were synthetic and already well-formed. Slice 3 should tune magnitude against a
+  generated image with genuinely clipped shadows, and state the tuning basis.
+- Tilt-shift **blur radius and feather width** in absolute terms are uncalibrated
+  for the same reason. Slice 5 needs a finer, higher-contrast probe.
+- **Perspective range endpoints** were not measured; only one dial position
+  (`4.9°`). Slice 6's spike should establish a defensible range.
+- **Linear tilt-shift** gestures (band width, rotation, repositioning) were not
+  exercised. Slice 5 needs either a follow-up pass or a first-principles spec.
+- The **`Color`** tool was not opened, so shadow/highlight tinting behaviour is
+  unmeasured. Slice 4 needs a follow-up pass or a first-principles spec — and
+  should say which it used.
