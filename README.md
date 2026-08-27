@@ -243,11 +243,30 @@ including the taps of a double-tap that `Gesture.Exclusive` goes on to win — s
 plain tap opened and closed a whole interaction underneath the animation it was
 racing. Each recognizer now takes ownership in `onStart`.
 
-Measured after all four fixes: the backdrop holds still to within compression
-noise across a 40-frame drag; three consecutive double-taps animate monotonically
-over ~10 frames at 60 fps with no spike; a drag starts within 4 px of the finger
-and runs at **0% janky, 0 missed vsync, 0 high-input-latency frames** (from 13.8%
-before); export parity unchanged at 0.063° / 0.060%.
+A third session reported two-finger positioning still unsmooth next to the Post
+editor's crop tool — which composes the same three recognizers — and that turned
+up four more defects. Rotation was writing the focal point as well as pinch, and
+because Gesture Handler computes its rotation anchor and pinch focal separately
+they disagree by a pixel or two, so the focal oscillated every frame. The frame
+was re-based whenever a recognizer reported a changed pointer count, but the
+three report inconsistently within one frame, re-anchoring the base mid-gesture;
+the recognizers already keep their own values continuous, so that is gone. The
+settle took its completion signal from the `liveScale` animation, and a gesture
+clamped in position but *not* scale leaves scale already at its target —
+`withTiming` from a value to itself finishes in one frame, so the settle
+committed 6 ms into its 180 ms and the correction landed as a snap; a dedicated
+0 → 1 progress value now keeps time. And the preview delta was measured against a
+baseline that lagged the document by one render, flashing the transform applied
+twice; the baseline is now snapshotted when the interaction begins, and ownership
+runs until the document reports the committed value back rather than until
+`dispatch` is called.
+
+Measured after all eight fixes: the backdrop holds still to within compression
+noise across a 40-frame drag; a gesture settle decelerates over 11 frames and
+double-taps animate over ~12 frames at 60 fps, with **no single-frame outliers
+anywhere in the sequence**; a drag starts within 4 px of the finger; **0% janky,
+0 missed vsync** (high-input-latency frames down from 13.8% to ~2%); export
+parity unchanged at 0.063° / 0.060%.
 
 **Later review fixes.** A second review found two more defects, both fixed. A
 settle kept its animations and coordinator entry alive to completion, so a touch
