@@ -26,6 +26,15 @@ export interface TextMeasureStore {
   get(layerId: string): Size | undefined
   /** Forget a layer — it was removed, or the document was replaced. */
   forget(layerId: string): void
+  /**
+   * Keep only these layers, dropping every other measurement.
+   *
+   * Called once per render so that a cancelled draft, a deleted layer or a
+   * replaced document cannot leave an entry behind for the lifetime of the
+   * renderer. Silent: pruning is bookkeeping, not a change anyone should
+   * re-render for.
+   */
+  retain(layerIds: Iterable<string>): void
   /** Notified when any measurement changes, so hit geometry can be rebuilt. */
   subscribe(listener: () => void): () => void
 }
@@ -59,6 +68,10 @@ export function createTextMeasureStore(): TextMeasureStore {
     get: (layerId) => sizes.get(layerId),
     forget(layerId) {
       if (sizes.delete(layerId)) notify()
+    },
+    retain(layerIds) {
+      const live = new Set(layerIds)
+      for (const id of [...sizes.keys()]) if (!live.has(id)) sizes.delete(id)
     },
     subscribe(listener) {
       listeners.add(listener)

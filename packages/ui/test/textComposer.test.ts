@@ -63,10 +63,8 @@ describe('composing disables canvas gestures', () => {
 describe('style controls cover what the renderer supports', () => {
   // The renderer supports stroke and shadow, so the default composer exposes
   // them rather than leaving capability the UI cannot reach.
-  const source = readFileSync(
-    new URL('../src/composer/TextComposer.tsx', import.meta.url),
-    'utf8',
-  )
+  // vitest runs with the package root as cwd
+  const source = readFileSync('src/composer/TextComposer.tsx', 'utf8')
 
   it('offers every style the milestone requires', () => {
     for (const label of [

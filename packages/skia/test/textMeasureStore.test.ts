@@ -80,3 +80,33 @@ describe('preferMeasuredSize', () => {
     expect(preferMeasuredSize({ width: 0, height: 0 }, estimate)).toBe(estimate)
   })
 })
+
+describe('retain', () => {
+  it('drops measurements for layers no longer in the document', () => {
+    // a cancelled draft must not leave an entry for the renderer's lifetime
+    const store = createTextMeasureStore()
+    store.set('kept', { width: 0.9, height: 0.3 })
+    store.set('cancelled-draft', { width: 0.9, height: 0.1 })
+    store.retain(['kept'])
+    expect(store.get('kept')).toBeDefined()
+    expect(store.get('cancelled-draft')).toBeUndefined()
+  })
+
+  it('is silent, since pruning is bookkeeping not a visual change', () => {
+    const store = createTextMeasureStore()
+    store.set('a', { width: 0.9, height: 0.3 })
+    const listener = vi.fn()
+    store.subscribe(listener)
+    store.retain([])
+    expect(listener).not.toHaveBeenCalled()
+  })
+
+  it('keeps everything when every layer is still present', () => {
+    const store = createTextMeasureStore()
+    store.set('a', { width: 0.9, height: 0.3 })
+    store.set('b', { width: 0.8, height: 0.2 })
+    store.retain(['a', 'b', 'c'])
+    expect(store.get('a')).toBeDefined()
+    expect(store.get('b')).toBeDefined()
+  })
+})

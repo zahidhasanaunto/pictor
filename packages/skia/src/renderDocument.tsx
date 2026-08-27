@@ -140,6 +140,10 @@ export function renderDocumentNode(
     )
   }
 
+  // Drop measurements for layers that are no longer in the document, so a
+  // cancelled draft cannot leave an entry behind for the renderer's lifetime.
+  if (!opts.isExport) textMeasures?.retain(doc.layers.map((layer) => layer.id))
+
   const chromeSelection = selectionForChrome(
     opts.selection,
     opts.showSelectionChrome !== false,
