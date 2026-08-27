@@ -348,3 +348,123 @@ describe('a new gesture interrupts a settle', () => {
     expect(s.commits).toEqual(['fresh'])
   })
 })
+
+describe('preview ownership', () => {
+  /**
+   * The preview is a *delta* from the committed transform. It is only valid
+   * while an interaction owns the transform, and ownership has to flip on the
+   * JS thread so the resync that follows a commit is never skipped.
+   */
+  function owner() {
+    const events: string[] = []
+    let owning = false
+    let previewRegistered = false
+    let committedBaseline = 1
+    let documentScale = 1
+    let live = 1
+    let count = 0
+
+    const resync = () => {
+      // the effect that runs after every document change
+      if (owning) return
+      committedBaseline = documentScale
+      live = documentScale
+    }
+    return {
+      events,
+      get rendered() {
+        // what the canvas draws: document transform, times the preview delta
+        return previewRegistered ? documentScale * (live / committedBaseline) : documentScale
+      },
+      get previewRegistered() {
+        return previewRegistered
+      },
+      /** A recognizer activated. */
+      start() {
+        const started = onRecognizerBegin(count)
+        count = started.count
+        if (!started.isFirst) return
+        owning = true
+        previewRegistered = true
+        events.push('own')
+      },
+      /** A recognizer that never activated finalizing. */
+      finalizeWithoutStart() {
+        events.push('ignored')
+      },
+      drag(to: number) {
+        if (owning) live = to
+      },
+      end() {
+        const ended = onRecognizerEnd(count)
+        count = ended.count
+        if (!ended.isLast) return
+        // commit: ownership drops and the preview clears in the same step
+        owning = false
+        previewRegistered = false
+        documentScale = live
+        events.push('commit')
+        resync()
+      },
+    }
+  }
+
+  it('never draws the transform twice across a commit', () => {
+    const o = owner()
+    o.start()
+    o.drag(2)
+    expect(o.rendered).toBeCloseTo(2)
+    o.end()
+    expect(o.rendered).toBeCloseTo(2)
+
+    // the second interaction must start from a baseline that tracks the document
+    o.start()
+    expect(o.rendered).toBeCloseTo(2) // not 4
+    o.drag(1)
+    expect(o.rendered).toBeCloseTo(1)
+    o.end()
+    expect(o.rendered).toBeCloseTo(1)
+  })
+
+  it('survives repeated interactions without drifting', () => {
+    const o = owner()
+    for (const target of [2, 4, 2, 1, 3]) {
+      o.start()
+      o.drag(target)
+      o.end()
+      expect(o.rendered).toBeCloseTo(target)
+    }
+  })
+
+  it('leaves no preview registered once an interaction ends', () => {
+    const o = owner()
+    o.start()
+    o.drag(2)
+    expect(o.previewRegistered).toBe(true)
+    o.end()
+    expect(o.previewRegistered).toBe(false)
+  })
+
+  it('a recognizer that never activates does not open an interaction', () => {
+    const o = owner()
+    // the taps of a double-tap: onBegin/onFinalize fire, onStart never does
+    o.finalizeWithoutStart()
+    o.finalizeWithoutStart()
+    expect(o.events).toEqual(['ignored', 'ignored'])
+    expect(o.previewRegistered).toBe(false)
+    expect(o.rendered).toBeCloseTo(1)
+  })
+
+  it('opens exactly one interaction however many recognizers activate', () => {
+    const o = owner()
+    o.start()
+    o.start()
+    o.start()
+    o.drag(2)
+    o.end()
+    o.end()
+    expect(o.events.filter((e) => e === 'commit')).toHaveLength(0)
+    o.end()
+    expect(o.events).toEqual(['own', 'commit'])
+  })
+})

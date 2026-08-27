@@ -102,21 +102,42 @@ export function StoryMediaGestureSurface({
   const active = useSharedValue(false)
   /** How many of pan/pinch/rotation are still live. */
   const recognizers = useSharedValue(0)
-  /** True while the settle animation owns the live values. */
-  const settling = useSharedValue(false)
-  /** Monotonic settle token; only the newest settle may clear `settling`. */
-  const settleToken = useSharedValue(0)
+  /**
+   * Whether each recognizer actually activated.
+   *
+   * `onBegin` fires on touch-down for every recognizer, including the taps of a
+   * double-tap that `Gesture.Exclusive` will go on to win. Ownership has to key
+   * off activation instead, or a plain tap opens and closes a whole interaction
+   * -- registering a preview, settling and committing -- underneath the
+   * double-tap animation it is racing.
+   */
+  const startedPan = useSharedValue(false)
+  const startedPinch = useSharedValue(false)
+  const startedRotate = useSharedValue(false)
 
   const committed = layer?.transform
 
+  /**
+   * Whether an interaction currently owns the transform.
+   *
+   * A plain ref, deliberately: this is read during render on the JS thread, and
+   * a shared value written on the UI thread reaches the JS side only
+   * asynchronously. Guarding on one meant the guard could still read `true`
+   * after the interaction had ended, so the resync below was skipped and the
+   * committed baseline stayed stale — leaving the preview delta to be applied
+   * on top of a transform the document had already absorbed. That is the
+   * blink. Both writers of this ref (`beginInteraction`, `commitNow`) run on
+   * the JS thread, so it is never stale.
+   */
+  const owning = useRef(false)
+
   // Re-seed from the document whenever the committed transform changes from
-  // outside the gesture (undo, Cancel, a fresh photo).
+  // outside the gesture (undo, Cancel, a fresh photo) and whenever a gesture
+  // commits — the preview is a delta from these, so they must track the
+  // document exactly.
   useEffect(() => {
     if (!committed) return
-    // Never fight the settle animation: the commit that ends a gesture changes
-    // `committed`, and re-seeding here would cancel the animation still running
-    // toward exactly that value.
-    if (settling.value || active.value) return
+    if (owning.current) return
     liveX.value = committed.x
     liveY.value = committed.y
     liveScale.value = committed.scale
@@ -141,27 +162,33 @@ export function StoryMediaGestureSurface({
     ]
   }, [canvas.width, canvas.height])
 
-  // Register the preview for the whole time the tool is open, so the canvas
-  // renders the live transform without React state.
-  useEffect(() => {
-    if (!layer) return
-    setPreview({ layerId: layer.id, transform: previewTransform })
-    return () => setPreview(null)
-  }, [layer?.id, previewTransform, setPreview, layer])
+  // The preview is a *delta* from the committed transform, so it may only be
+  // registered while an interaction actually owns the transform. Leaving it
+  // registered across a commit means the canvas briefly draws the layer at its
+  // new document transform with the old delta still applied on top — a visible
+  // one-frame blink. Registering on grab and clearing it in the same function
+  // that dispatches keeps the two in one React commit.
+  useEffect(() => () => setPreview(null), [setPreview])
 
-  const latest = useRef({ layer, dispatch, onInteractionChange })
-  latest.current = { layer, dispatch, onInteractionChange }
+  const latest = useRef({ layer, dispatch, onInteractionChange, previewTransform })
+  latest.current = { layer, dispatch, onInteractionChange, previewTransform }
   const settleCoordinatorRef = useRef<SettleCoordinator<Transform> | null>(null)
 
-  const notify = useCallback((value: boolean) => {
+  /** Hand the transform to the gesture: stop any settle, start previewing. */
+  const beginInteraction = useCallback(() => {
     // A touch that lands during a settle takes ownership of the transform, so
     // the settle in flight must never commit its stale target. This runs in the
     // same `runOnJS` hop `begin()` already makes, and the interrupted
     // animation's own completion callback is queued ahead of it, so there is no
     // window in which the old settle can still write.
-    if (value) settleCoordinatorRef.current?.cancel()
-    latest.current.onInteractionChange?.(value)
-  }, [])
+    settleCoordinatorRef.current?.cancel()
+    owning.current = true
+    const current = latest.current.layer
+    if (current) {
+      setPreview({ layerId: current.id, transform: latest.current.previewTransform })
+    }
+    latest.current.onInteractionChange?.(true)
+  }, [setPreview])
 
   /**
    * Write the settled transform. One document write per gesture — and none at
@@ -170,6 +197,12 @@ export function StoryMediaGestureSurface({
    */
   const commitNow = useCallback((next: Transform) => {
     const current = latest.current.layer
+    // Dropping the preview and dispatching in one function lets React batch
+    // them into a single commit, so the delta disappears exactly as the
+    // document picks the transform up. Split across two renders, the layer is
+    // drawn with the transform applied twice for a frame.
+    owning.current = false
+    setPreview(null)
     latest.current.onInteractionChange?.(false)
     if (!current) return
     if (isSameTransform(current.transform, next)) return
@@ -178,7 +211,7 @@ export function StoryMediaGestureSurface({
       id: current.id,
       patch: { x: next.x, y: next.y, scale: next.scale, rotation: next.rotation },
     })
-  }, [])
+  }, [setPreview])
 
   const settleCoordinator = useMemo(
     () => createSettleCoordinator<Transform>((target) => commitNow(target)),
@@ -186,7 +219,7 @@ export function StoryMediaGestureSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
-  // `notify` is created before the coordinator exists, so it reaches it here.
+  // `beginInteraction` is created before the coordinator exists, so it reaches it here.
   settleCoordinatorRef.current = settleCoordinator
 
   /**
@@ -196,12 +229,6 @@ export function StoryMediaGestureSurface({
    */
   const settleTo = useCallback(
     (target: Transform, duration: number) => {
-      settling.value = true
-      settleToken.value += 1
-      // Starting a settle while another is running makes the old animation
-      // report `finished: false`, and that late callback must not clear the
-      // flag the new settle just raised.
-      const mine = settleToken.value
       settleCoordinator.settle(target, (done) => {
         liveX.value = withTiming(target.x, { duration })
         liveY.value = withTiming(target.y, { duration })
@@ -209,7 +236,6 @@ export function StoryMediaGestureSurface({
         // one controlling animation reports for all four
         liveScale.value = withTiming(target.scale, { duration }, (finished) => {
           'worklet'
-          if (settleToken.value === mine) settling.value = false
           runOnJS(done)(finished === true)
         })
       })
@@ -224,11 +250,11 @@ export function StoryMediaGestureSurface({
   useEffect(
     () => () => {
       settleCoordinator.cancel()
+      owning.current = false
       cancelAnimation(liveX)
       cancelAnimation(liveY)
       cancelAnimation(liveScale)
       cancelAnimation(liveRotation)
-      settling.value = false
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settleCoordinator],
@@ -242,9 +268,11 @@ export function StoryMediaGestureSurface({
         x: xDp / metrics.width,
         y: yDp / metrics.height,
       })
+      // the animation drives the live values, so it needs the preview too
+      beginInteraction()
       settleTo(target, config.settleMs)
     },
-    [metrics, canvas, intrinsic, config, settleTo],
+    [metrics, canvas, intrinsic, config, settleTo, beginInteraction],
   )
 
   const gesture = useMemo(() => {
@@ -315,14 +343,14 @@ export function StoryMediaGestureSurface({
       // stopped first so `live*` holds what is actually on screen, and that is
       // what the new gesture bases itself on — grabbing a photo mid-settle
       // continues from where the finger sees it, with no jump.
-      settleToken.value += 1
-      settling.value = false
       cancelAnimation(liveX)
       cancelAnimation(liveY)
       cancelAnimation(liveScale)
       cancelAnimation(liveRotation)
       active.value = true
       pointers.value = count
+      // each recognizer seeds its own raw/origin pair in its onStart; anything
+      // that has not activated contributes a neutral value
       rawPanX.value = 0
       rawPanY.value = 0
       rawPinch.value = 1
@@ -337,7 +365,7 @@ export function StoryMediaGestureSurface({
       baseRotation.value = liveRotation.value
       focalX.value = liveX.value
       focalY.value = liveY.value
-      runOnJS(notify)(true)
+      runOnJS(beginInteraction)()
     }
 
     const finish = () => {
@@ -377,16 +405,14 @@ export function StoryMediaGestureSurface({
     const pan = Gesture.Pan()
       .minPointers(1)
       .maxPointers(2)
-      .onBegin((e) => {
-        'worklet'
-        begin(e.numberOfPointers)
-      })
       // A recognizer only activates once the finger has travelled past the
       // touch slop, and by then its cumulative value already includes that
       // travel. Taking the origin at activation is what keeps the photo still
       // under the finger; taking it at touch-down makes it leap by the slop.
       .onStart((e) => {
         'worklet'
+        startedPan.value = true
+        begin(e.numberOfPointers)
         rawPanX.value = e.translationX
         rawPanY.value = e.translationY
         originPanX.value = e.translationX
@@ -401,16 +427,16 @@ export function StoryMediaGestureSurface({
       })
       .onFinalize(() => {
         'worklet'
+        if (!startedPan.value) return
+        startedPan.value = false
         finish()
       })
 
     const pinch = Gesture.Pinch()
-      .onBegin((e) => {
-        'worklet'
-        begin(e.numberOfPointers)
-      })
       .onStart((e) => {
         'worklet'
+        startedPinch.value = true
+        begin(e.numberOfPointers)
         rawPinch.value = e.scale
         originPinch.value = e.scale
         focalX.value = e.focalX / width
@@ -426,17 +452,17 @@ export function StoryMediaGestureSurface({
       })
       .onFinalize(() => {
         'worklet'
+        if (!startedPinch.value) return
+        startedPinch.value = false
         finish()
       })
 
     const rotate = Gesture.Rotation()
       .enabled(config.rotationEnabled)
-      .onBegin((e) => {
-        'worklet'
-        begin(e.numberOfPointers)
-      })
       .onStart((e) => {
         'worklet'
+        startedRotate.value = true
+        begin(e.numberOfPointers)
         rawRotate.value = e.rotation
         originRotate.value = e.rotation
         focalX.value = e.anchorX / width
@@ -452,6 +478,8 @@ export function StoryMediaGestureSurface({
       })
       .onFinalize(() => {
         'worklet'
+        if (!startedRotate.value) return
+        startedRotate.value = false
         finish()
       })
 
@@ -464,7 +492,7 @@ export function StoryMediaGestureSurface({
 
     return Gesture.Exclusive(doubleTap, Gesture.Simultaneous(pan, pinch, rotate))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [metrics, canvas, intrinsic, config, settleTo, notify, runDoubleTap])
+  }, [metrics, canvas, intrinsic, config, settleTo, beginInteraction, runDoubleTap])
 
   if (!layer) return null
   return (
