@@ -373,11 +373,19 @@ lines.
 
 | Gate | Status |
 | --- | --- |
-| Emoji and Bengali entry | **Open.** `adb shell input text` cannot send non-ASCII, so this needs a human with the keyboard. The renderer path is covered by unit tests for non-Latin and emoji estimates. |
-| Hardware back behaviour | **Open.** Implemented as dismiss-keyboard-then-cancel, not yet exercised on device. |
-| Keyboard listener leak across many sessions | **Open.** Listeners are token-guarded and removed on unmount, and repeated open/close is unit-tested for batch depth, but a long device soak has not been run. |
-| Stroke and shadow controls | **Not exposed.** The renderer supports both and the parity tests cover their scaling; the default composer does not yet offer controls for them. |
+| Hardware back behaviour | **Closed.** On device: the first press dismisses the keyboard and leaves the composer open; the second cancels the session and leaves nothing behind. |
+| Repeated-session soak | **Closed.** 50 sessions alternating Cancel and Done, plus 25 Cancel-only: every transaction correct, nothing left by a cancelled session, no fatal log lines and no listener errors. Memory is discussed below. |
+| Stroke and shadow controls | **Closed.** Outline (off / hairline / bold) and shadow (off / soft / hard), both driven through the public session API so a replacement composer can offer the same. |
+| Emoji and Bengali entry | **Open.** `adb shell input text` cannot send non-ASCII, so this needs a human at the keyboard. The renderer and estimate paths are covered by unit tests for emoji and non-Latin scripts. |
 | Real-finger gain calibration (Milestone 5) | Still open. |
+
+**Memory during the soak.** GPU surface memory (`EGL mtrack`) grows toward roughly
+82 MB over repeated tool sessions and stays there while the app is foregrounded,
+dropping to ~41 MB when it is backgrounded. It is **not** composer-specific: 25
+open/close cycles of the *media* tool reach the same ceiling, so this is bounded
+platform surface caching rather than something this milestone introduced. The one
+real accumulation found — a stale text measurement per cancelled draft — is fixed by
+pruning each render.
 
 **Limitations.** Android draws IME composing text itself and ignores the input's
 transparent colour, so the word currently being composed can show a faint
@@ -390,17 +398,24 @@ alignment and position, but Skia and the platform measure text differently, so
 the caret tracks the rendered glyphs closely rather than exactly. Text positioned
 low on the canvas can sit behind the control bar while composing.
 
-Selection and hit-testing still use core's character-count estimate rather than
-the renderer's measured paragraph, so a text layer's touch box does not exactly
-match its drawn box. Pre-existing; fixing it changes the `measure` contract and
-belongs in its own milestone.
+**Hit-test parity — resolved.** Selection and hit-testing previously used core's
+character-count estimate rather than the renderer's measured paragraph, so a text
+layer's touch box did not match its drawn box. The text renderer now publishes the
+natural size it measured, and both the overlay hit geometry and the selection chrome
+read it back, falling back to the estimate only for a layer that has not been drawn.
+
+Deliberately *not* document state: a measurement is derived from the layer's data and
+the document width, so writing it into the document would put a renderer-derived value
+into history and serialization, make every re-measure an undoable change, and break
+round-tripping for hosts with no renderer. The store is keyed by layer id, pruned each
+render, skipped for export, and does not notify when a re-measure produces the same
+numbers.
 
 ### 7–10. Planned
 
-Full-screen Story text composition and keyboard choreography; completeness of the core
-editing tools; an audit of the public customization surface and the library boundary;
-production hardening and package release; and finally video architecture as optional
-packages. Nothing in 6–10 is started, by design.
+Completeness of the core editing tools; an audit of the public customization surface
+and the library boundary; production hardening and package release; and finally video
+architecture as optional packages. Nothing in 7–10 is started, by design.
 
 
 ## Why
