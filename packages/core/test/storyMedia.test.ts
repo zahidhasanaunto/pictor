@@ -91,14 +91,53 @@ describe('fit-to-width placement', () => {
     expect(bounds.maxY).toBeGreaterThan(bounds.minY)
   })
 
-  it('landscape media leaves canvas uncovered and pins vertically', () => {
+  it('landscape media leaves canvas uncovered and stays pannable', () => {
     const t = initialMediaTransform(LANDSCAPE, CANVAS, RAW)
     const box = mediaBox(LANDSCAPE, t.scale)
     expect(box.height).toBeLessThan(CANVAS.height)
     const bounds = mediaPanBounds(LANDSCAPE, CANVAS, t.scale, 0)
-    // nothing to reveal vertically, so the anchor is pinned to the centre
-    expect(bounds.minY).toBeCloseTo(0.5, 10)
-    expect(bounds.maxY).toBeCloseTo(0.5, 10)
+    // The photo is shorter than the canvas, and the derived backdrop fills the
+    // rest — so it can be positioned vertically. Pinning it here made every
+    // drag pure rubber-band that sprang back, at the *default* Story fit.
+    expect(bounds.maxY).toBeGreaterThan(bounds.minY)
+    // it may travel until its edge meets the canvas edge, staying fully visible
+    const travel = ((CANVAS.height - box.height) / CANVAS.height) / 2
+    expect(bounds.maxY - 0.5).toBeCloseTo(travel, 10)
+    expect(0.5 - bounds.minY).toBeCloseTo(travel, 10)
+  })
+
+  it('the default Story fit can actually be repositioned', () => {
+    // the regression: at fit-to-width both axes were pinned, so the media tool's
+    // headline interaction did nothing
+    for (const source of [LANDSCAPE, SQUARE, PORTRAIT]) {
+      const t = initialMediaTransform(source, CANVAS, RAW)
+      const b = mediaPanBounds(source, CANVAS, t.scale, 0)
+      expect(b.maxY - b.minY).toBeGreaterThan(0)
+    }
+  })
+
+  it('travel is continuous through the covering/letterboxed crossover', () => {
+    // an axis the media matches exactly cannot move without revealing a gap
+    const exact = mediaPanBounds(EXACT, CANVAS, 1, 0)
+    expect(exact.maxY - exact.minY).toBeCloseTo(0, 8)
+    // and either side of it the freedom grows smoothly
+    const under = mediaPanBounds(EXACT, CANVAS, 0.98, 0)
+    const over = mediaPanBounds(EXACT, CANVAS, 1.02, 0)
+    expect(under.maxY - under.minY).toBeGreaterThan(0)
+    expect(over.maxY - over.minY).toBeGreaterThan(0)
+    expect(under.maxY - under.minY).toBeCloseTo(over.maxY - over.minY, 3)
+  })
+
+  it('a letterboxed photo can be moved to either edge but no further', () => {
+    const t = initialMediaTransform(LANDSCAPE, CANVAS, RAW)
+    const b = mediaPanBounds(LANDSCAPE, CANVAS, t.scale, 0)
+    const box = mediaBox(LANDSCAPE, t.scale)
+    // at maxY the photo's bottom edge sits on the canvas bottom
+    const bottom = b.maxY * CANVAS.height + box.height / 2
+    expect(bottom).toBeCloseTo(CANVAS.height, 6)
+    // at minY its top edge sits on the canvas top
+    const top = b.minY * CANVAS.height - box.height / 2
+    expect(top).toBeCloseTo(0, 6)
   })
 
   it('square media is centred', () => {

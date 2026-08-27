@@ -68,8 +68,8 @@ export function mediaPanBoundsUI(
   const sin = Math.abs(Math.sin(rotation))
   const boxW = w * cos + h * sin
   const boxH = w * sin + h * cos
-  const dx = Math.max(0, (boxW - canvas.width) / (2 * canvas.width))
-  const dy = Math.max(0, (boxH - canvas.height) / (2 * canvas.height))
+  const dx = Math.abs(boxW - canvas.width) / (2 * canvas.width)
+  const dy = Math.abs(boxH - canvas.height) / (2 * canvas.height)
   return { minX: 0.5 - dx, maxX: 0.5 + dx, minY: 0.5 - dy, maxY: 0.5 + dy }
 }
 

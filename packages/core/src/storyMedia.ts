@@ -231,11 +231,28 @@ export interface MediaPanBounds {
 }
 
 /**
- * Legal anchor positions, from how far the *rotated* media overhangs the
- * canvas. Along an axis where the media is no larger than the canvas there is
- * nothing to reveal, so the anchor is pinned to centre — which is what lets
- * fit-to-width landscape media sit still with canvas deliberately uncovered
- * above and below, instead of being forced to cover.
+ * Legal anchor positions, from how far the *rotated* media and the canvas
+ * differ in size along each axis.
+ *
+ * Two regimes, and the travel is the same expression in both:
+ *
+ * - **Covering** — the media is larger than the canvas, so it may travel until
+ *   its edge reaches the canvas edge. Any further would reveal a gap it is
+ *   meant to be filling.
+ * - **Letterboxed** — the media is smaller, so it may travel until its edge
+ *   reaches the canvas edge from the inside, staying wholly visible. The
+ *   derived backdrop fills whatever it does not cover; that is what the
+ *   backdrop is *for*.
+ *
+ * An earlier version pinned the anchor to centre whenever the media did not
+ * cover the axis. At the Story default — fit-to-width, so the media matches the
+ * canvas width exactly and is shorter than it — that pinned the photo in *both*
+ * axes: every drag was pure rubber-band and sprang straight back, which is
+ * exactly what "drag to reposition" must not do.
+ *
+ * The two regimes meet continuously at exactly-covering, where the travel is
+ * zero: an axis the media matches exactly cannot move without revealing a gap
+ * on one side.
  */
 export function mediaPanBounds(
   intrinsic: Size,
@@ -244,8 +261,8 @@ export function mediaPanBounds(
   rotation = 0,
 ): MediaPanBounds {
   const box = rotatedBox(mediaBoxPx(intrinsic, canvas, scale), rotation)
-  const dx = Math.max(0, (box.width - canvas.width) / (2 * canvas.width))
-  const dy = Math.max(0, (box.height - canvas.height) / (2 * canvas.height))
+  const dx = Math.abs(box.width - canvas.width) / (2 * canvas.width)
+  const dy = Math.abs(box.height - canvas.height) / (2 * canvas.height)
   return { minX: 0.5 - dx, maxX: 0.5 + dx, minY: 0.5 - dy, maxY: 0.5 + dy }
 }
 
