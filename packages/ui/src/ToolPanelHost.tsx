@@ -10,9 +10,15 @@ import { LayoutPanel } from './panels/LayoutPanel'
 import { MediaPanel } from './panels/MediaPanel'
 import { LayersPanel } from './panels/LayersPanel'
 import { StickerPanel } from './panels/StickerPanel'
-import { TextPanel } from './panels/TextPanel'
 
-/** Built-in panels for the built-in tool ids. Pure — unit tested. */
+/**
+ * Built-in panels for the built-in tool ids. Pure — unit tested.
+ *
+ * `text` deliberately has no panel: the text tool is served by the full-screen
+ * composer slot, which owns its own controls. Leaving a panel here would open a
+ * second history batch alongside the composer's and render a bottom sheet
+ * underneath it.
+ */
 export function resolvePanel(
   toolId: string | null,
   pluginPanel: unknown,
@@ -28,7 +34,6 @@ export const BUILTIN_PANELS: Record<string, ComponentType> = {
   filter: FilterStrip,
   adjust: AdjustPanel,
   crop: CropPanel,
-  text: TextPanel,
   draw: DrawPanel,
   sticker: StickerPanel,
   layout: LayoutPanel,

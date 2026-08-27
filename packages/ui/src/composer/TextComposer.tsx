@@ -1,0 +1,407 @@
+import {
+  MAX_TEXT_SIZE,
+  MIN_TEXT_SIZE,
+  fontChoices,
+  useEditor,
+  useEditorStore,
+  type TextLayerData,
+} from '@pictor/core'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import {
+  BackHandler,
+  Keyboard,
+  Platform,
+  Pressable,
+  ScrollView,
+  Text,
+  TextInput,
+  View,
+  type TextInputSelectionChangeEventData,
+  type NativeSyntheticEvent,
+} from 'react-native'
+import { Slider } from '../components/Slider'
+import { useTheme } from '../theme'
+import { composerInsets, HIDDEN_KEYBOARD, type ComposerInsets } from './keyboardLayout'
+import { useTextSession, type TextSessionController } from './useTextSession'
+
+const SWATCHES = ['#ffffff', '#000000', '#ed4956', '#ffe25c', '#78de85', '#4dc4ff', '#a15fed']
+const ALIGNS = ['left', 'center', 'right'] as const
+const ALIGN_GLYPH = { left: '⇤', center: '☰', right: '⇥' } as const
+const FILL_MODES = [undefined, 'solid', 'perLine'] as const
+
+/**
+ * Props a text composer receives.
+ *
+ * The default composer is built on exactly this, so a replacement has
+ * everything the built-in one had — no privileged access to reach for.
+ *
+ * @experimental
+ */
+export interface TextComposerProps {
+  /** The live session: layer, value, style commands, Done and Cancel. */
+  session: TextSessionController
+  /** Where the controls should sit, given the keyboard. */
+  insets: ComposerInsets
+  /** Finish and keep the text. */
+  onDone(): void
+  /** Abandon, restoring the document. */
+  onCancel(): void
+}
+
+/**
+ * The full-screen Story text composer.
+ *
+ * An absolute overlay above the canvas. The canvas keeps rendering the layer
+ * being typed — there is no second text renderer and no editing chrome inside
+ * `renderDocument` — so what is on screen while composing is what exports.
+ *
+ * The `TextInput` itself is invisible and stretched over the canvas: it owns
+ * the caret, the platform selection handles and the IME, while the *visible*
+ * text is the real Skia layer underneath. That is what keeps preview and export
+ * identical without giving up native text editing.
+ *
+ * @experimental
+ */
+export function TextComposer({ session, insets, onDone, onCancel }: TextComposerProps) {
+  const theme = useTheme()
+  const store = useEditorStore()
+  const input = useRef<TextInput>(null)
+  const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | undefined>(
+    undefined,
+  )
+
+  const data = session.data
+  const span = session.span
+  const fonts = useMemo(() => fontChoices(store.registry.fonts), [store.registry.fonts])
+
+  // Focus once the overlay is up. A frame's delay lets the mount settle so the
+  // keyboard animates in rather than appearing half-drawn.
+  useEffect(() => {
+    const handle = setTimeout(() => input.current?.focus(), 50)
+    return () => clearTimeout(handle)
+  }, [])
+
+  const onSelectionChange = useCallback(
+    (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
+      setSelectionRange(event.nativeEvent.selection)
+    },
+    [],
+  )
+
+  /**
+   * Apply a style without disturbing the caret.
+   *
+   * Style controls are outside the input, so tapping one would ordinarily blur
+   * it and collapse the selection. Re-focusing and restoring the range keeps
+   * the user where they were — the difference between styling a selection and
+   * losing it.
+   */
+  const keepFocus = useCallback(
+    (apply: () => void) => {
+      apply()
+      if (!input.current?.isFocused()) input.current?.focus()
+      if (selectionRange) {
+        const range = selectionRange
+        requestAnimationFrame(() => input.current?.setNativeProps({ selection: range }))
+      }
+    },
+    [selectionRange],
+  )
+
+  const cycleAlign = () => {
+    if (!data) return
+    const next = ALIGNS[(ALIGNS.indexOf(data.align) + 1) % ALIGNS.length]!
+    keepFocus(() => session.styleText({ align: next }))
+  }
+
+  const cycleFill = () => {
+    if (!data || !span) return
+    const index = FILL_MODES.indexOf(data.fill?.mode as (typeof FILL_MODES)[number])
+    const next = FILL_MODES[(index + 1) % FILL_MODES.length]
+    keepFocus(() =>
+      session.styleText({
+        fill: next
+          ? {
+              color: span.color === '#000000' ? '#ffffff' : '#000000',
+              radius: 0.012,
+              padding: 0.012,
+              mode: next,
+            }
+          : undefined,
+      }),
+    )
+  }
+
+  // Hardware back dismisses the keyboard first, and only closes the session on
+  // a second press — so a stray back does not discard what was typed.
+  useEffect(() => {
+    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
+      if (Keyboard.isVisible?.() ?? insets.keyboardVisible) {
+        Keyboard.dismiss()
+        return true
+      }
+      onCancel()
+      return true
+    })
+    return () => subscription.remove()
+  }, [onCancel, insets.keyboardVisible])
+
+  const controlRow = {
+    flexDirection: 'row' as const,
+    alignItems: 'center' as const,
+    gap: theme.spacing.sm,
+    paddingHorizontal: theme.spacing.md,
+  }
+
+  return (
+    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}>
+      {/* Subdues the canvas so the text being typed reads clearly. Preview-only
+          React Native UI — never part of renderDocument, so it cannot export. */}
+      <View
+        pointerEvents="none"
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#00000055' }}
+      />
+
+      {/* The invisible editing surface. The visible glyphs are the Skia layer
+          underneath; this owns the caret, selection handles and IME. */}
+      <TextInput
+        ref={input}
+        value={session.value}
+        onChangeText={session.setValue}
+        onSelectionChange={onSelectionChange}
+        multiline
+        autoCorrect={false}
+        accessibilityLabel="Story text"
+        placeholder=""
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: insets.bottom,
+          // Transparent glyphs: the Skia layer is what the user reads, and
+          // drawing the same text twice would double it.
+          color: 'transparent',
+          // A visible caret still needs a colour of its own.
+          ...(Platform.OS === 'ios' ? {} : { textAlignVertical: 'center' as const }),
+          fontSize: theme.font.size,
+          textAlign: data?.align ?? 'center',
+        }}
+        selectionColor={theme.colors.accent}
+      />
+
+      {/* Top bar: Cancel / Done, above the keyboard-independent area. */}
+      <View
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          top: 0,
+          height: 56,
+          flexDirection: 'row',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          paddingHorizontal: theme.spacing.lg,
+        }}
+      >
+        <Pressable accessibilityRole="button" accessibilityLabel="Cancel text" onPress={onCancel}>
+          <Text style={{ color: theme.colors.text, fontSize: theme.font.size }}>Cancel</Text>
+        </Pressable>
+        <Pressable accessibilityRole="button" accessibilityLabel="Done editing text" onPress={onDone}>
+          <Text
+            style={{
+              color: theme.colors.accent,
+              fontSize: theme.font.size,
+              fontWeight: theme.font.weight,
+            }}
+          >
+            Done
+          </Text>
+        </Pressable>
+      </View>
+
+      {/* Controls ride the keyboard. The canvas never moves. */}
+      <View
+        style={{
+          position: 'absolute',
+          left: 0,
+          right: 0,
+          bottom: insets.bottom,
+          paddingVertical: theme.spacing.sm,
+          gap: theme.spacing.sm,
+          backgroundColor: '#00000066',
+        }}
+      >
+        <View style={controlRow}>
+          <Text
+            style={{ color: theme.colors.textMuted, fontSize: theme.font.sizeSm, width: 34 }}
+            accessibilityLabel="Text size"
+          >
+            Aa
+          </Text>
+          <View style={{ flex: 1 }}>
+            <Slider
+              value={span?.fontSize ?? MIN_TEXT_SIZE}
+              min={MIN_TEXT_SIZE}
+              max={MAX_TEXT_SIZE}
+              centered={false}
+              onChange={(size) => session.setSize(size)}
+            />
+          </View>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel={`Alignment ${data?.align ?? 'center'}`}
+            onPress={cycleAlign}
+            style={{ padding: theme.spacing.sm }}
+          >
+            <Text style={{ color: theme.colors.text, fontWeight: theme.font.weight }}>
+              {ALIGN_GLYPH[data?.align ?? 'center']}
+            </Text>
+          </Pressable>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Text background"
+            accessibilityState={{ selected: Boolean(data?.fill) }}
+            onPress={cycleFill}
+            style={{ padding: theme.spacing.sm }}
+          >
+            <Text
+              style={{
+                color: data?.fill ? theme.colors.accent : theme.colors.text,
+                fontWeight: theme.font.weight,
+              }}
+            >
+              {data?.fill?.mode === 'perLine' ? 'A⃞⃞' : 'A⃞'}
+            </Text>
+          </Pressable>
+        </View>
+
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: theme.spacing.sm, paddingHorizontal: theme.spacing.md, alignItems: 'center' }}
+          style={{ flexGrow: 0 }}
+        >
+          {fonts.map((font) => (
+            <Pressable
+              key={font.family}
+              accessibilityRole="button"
+              accessibilityLabel={`Font ${font.label}`}
+              accessibilityState={{ selected: span?.fontFamily === font.family }}
+              onPress={() => keepFocus(() => session.styleSpan({ fontFamily: font.family }))}
+              style={{
+                paddingHorizontal: theme.spacing.md,
+                paddingVertical: theme.spacing.xs,
+                borderRadius: theme.radii.md,
+                backgroundColor:
+                  span?.fontFamily === font.family ? theme.colors.surface : 'transparent',
+                borderWidth: 1,
+                borderColor:
+                  span?.fontFamily === font.family ? theme.colors.accent : theme.colors.track,
+              }}
+            >
+              <Text style={{ color: theme.colors.text, fontSize: theme.font.sizeSm }}>
+                {font.label}
+              </Text>
+            </Pressable>
+          ))}
+        </ScrollView>
+
+        <ScrollView
+          horizontal
+          keyboardShouldPersistTaps="always"
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={{ gap: theme.spacing.sm, paddingHorizontal: theme.spacing.md, alignItems: 'center' }}
+          style={{ flexGrow: 0 }}
+        >
+          {SWATCHES.map((color) => (
+            <Pressable
+              key={color}
+              accessibilityRole="button"
+              accessibilityLabel={`Text colour ${color}`}
+              accessibilityState={{ selected: span?.color === color }}
+              onPress={() => keepFocus(() => session.styleSpan({ color }))}
+              style={{
+                width: 28,
+                height: 28,
+                borderRadius: 14,
+                backgroundColor: color,
+                borderWidth: span?.color === color ? 3 : 1,
+                borderColor: span?.color === color ? theme.colors.accent : theme.colors.track,
+              }}
+            />
+          ))}
+        </ScrollView>
+      </View>
+    </View>
+  )
+}
+
+/**
+ * Mounts a text session and the composer for it, and keeps the keyboard inset
+ * up to date. This is what `<Editor>` renders while the text tool is active.
+ *
+ * @experimental
+ */
+export function TextComposerHost({
+  Composer = TextComposer,
+}: {
+  /** Replace the default composer without replacing the canvas or editor. */
+  Composer?: React.ComponentType<TextComposerProps>
+}) {
+  const { setActiveTool } = useEditor()
+  const session = useTextSession()
+  const [frame, setFrame] = useState(HIDDEN_KEYBOARD)
+
+  // A monotonic token so a keyboard event that arrives after this session has
+  // closed cannot resize a later one.
+  const token = useRef(0)
+  useEffect(() => {
+    token.current += 1
+    const mine = token.current
+    const show = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillShow' : 'keyboardDidShow',
+      (event) => {
+        if (mine !== token.current) return
+        setFrame({ height: event.endCoordinates?.height ?? 0, duration: event.duration })
+      },
+    )
+    const hide = Keyboard.addListener(
+      Platform.OS === 'ios' ? 'keyboardWillHide' : 'keyboardDidHide',
+      (event) => {
+        if (mine !== token.current) return
+        setFrame({ height: 0, duration: event?.duration })
+      },
+    )
+    return () => {
+      token.current += 1
+      show.remove()
+      hide.remove()
+    }
+  }, [])
+
+  const insets = useMemo(() => composerInsets(frame), [frame])
+
+  const finish = useCallback(
+    (commit: boolean) => {
+      if (commit) session.commit()
+      else session.cancel()
+      Keyboard.dismiss()
+      setActiveTool(null)
+    },
+    [session, setActiveTool],
+  )
+
+  return (
+    <Composer
+      session={session}
+      insets={insets}
+      onDone={() => finish(true)}
+      onCancel={() => finish(false)}
+    />
+  )
+}
+
+/** Narrow re-export so the composer's data type is reachable without deep imports. */
+export type { TextLayerData }

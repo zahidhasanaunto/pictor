@@ -44,6 +44,24 @@ export {
 } from './gestures/controller'
 // Convenience re-exports so consumers of the default UI need one import
 export { POST_PROFILE, STORY_PROFILE } from '@pictor/core'
+export {
+  TextComposer,
+  TextComposerHost,
+  type TextComposerProps,
+} from './composer/TextComposer'
+export {
+  useTextSession,
+  type TextSessionController,
+  type UseTextSessionOptions,
+} from './composer/useTextSession'
+export {
+  composerContentHeight,
+  composerInsets,
+  isCurrentSession,
+  HIDDEN_KEYBOARD,
+  type ComposerInsets,
+  type KeyboardFrame,
+} from './composer/keyboardLayout'
 export { TextPanel } from './panels/TextPanel'
 export { DrawPanel } from './panels/DrawPanel'
 export { StickerPanel, type StickerAsset } from './panels/StickerPanel'

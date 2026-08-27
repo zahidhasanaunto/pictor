@@ -20,9 +20,12 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
  * replacement are built on exactly the same surface — which is what makes the
  * default one genuinely replaceable rather than merely swappable-in-principle.
  *
- * The session does **not** own its history batch. `ToolPanelHost` opens one
- * when a tool with a panel activates and rolls it back on Cancel or unmount;
- * opening another here would nest batches and leak depth.
+ * The session owns its history batch. The text tool has no bottom-sheet panel —
+ * the composer *is* its UI — so `ToolPanelHost` never opens one for it, and the
+ * session must, or every keystroke would be its own undo entry. Opening it here
+ * also fixes the ordering: the batch is open before the draft is created,
+ * which it would not be if a parent opened it in its own mount effect (effects
+ * run child-first).
  *
  * @experimental
  */
@@ -86,14 +89,23 @@ export function useTextSession(options: UseTextSessionOptions = {}): TextSession
   const latest = useRef({ document, dispatch, select, selection, profile })
   latest.current = { document, dispatch, select, selection, profile }
 
-  // Create the draft once, on mount, inside the tool's batch.
+  // Open the transaction, then create the draft inside it. Both exactly once:
+  // a second draft would be a second layer, and a second batch would leak depth.
   useEffect(() => {
-    if (session.kind !== 'draft') return
-    const draft = createTextDraft(latest.current.profile)
-    setDraftId(draft.id)
-    latest.current.dispatch({ type: 'layer/add', layer: draft })
-    latest.current.select([draft.id])
-    // deliberately once: a second draft would be a second layer
+    latest.current.dispatch({ type: 'history/beginBatch', label: 'text' })
+    if (session.kind === 'draft') {
+      const draft = createTextDraft(latest.current.profile)
+      setDraftId(draft.id)
+      latest.current.dispatch({ type: 'layer/add', layer: draft })
+      latest.current.select([draft.id])
+    }
+    return () => {
+      // Unmounting without Done or Cancel — a tool switch, a navigation, an
+      // unmount mid-typing — must not leave the batch open or the edit applied.
+      if (finished.current) return
+      finished.current = true
+      latest.current.dispatch({ type: 'history/cancelBatch' })
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

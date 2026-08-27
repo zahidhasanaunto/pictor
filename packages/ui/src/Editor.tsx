@@ -24,6 +24,7 @@ import { UiStateProvider, useUiState } from './uiState'
 import { type StickerAsset } from './panels/StickerPanel'
 import { ThemeContext, mergeTheme, useTheme, type PartialTheme } from './theme'
 import { ToolPanelHost } from './ToolPanelHost'
+import { TextComposer, TextComposerHost, type TextComposerProps } from './composer/TextComposer'
 import { TopBar, type TopBarProps } from './components/TopBar'
 import { ToolRail } from './components/ToolRail'
 
@@ -37,6 +38,16 @@ export interface EditorSlots {
   CanvasStage: ComponentType<CanvasStageProps> | null
   ToolRail: ComponentType | null
   ToolPanelHost: ComponentType | null
+  /**
+   * The full-screen text composer, shown while the `text` tool is active.
+   *
+   * Replace it to ship your own composition UI without replacing the canvas or
+   * the editor; it receives everything the default one gets. `null` removes it,
+   * leaving text editing to a host-built surface.
+   *
+   * @experimental
+   */
+  TextComposer: ComponentType<TextComposerProps> | null
 }
 
 export interface CanvasStageProps {
@@ -101,6 +112,7 @@ export function mergeSlots(overrides?: Partial<EditorSlots>): EditorSlots {
     CanvasStage,
     ToolRail,
     ToolPanelHost,
+    TextComposer,
     ...overrides,
   }
 }
@@ -138,7 +150,17 @@ function EditorBody({
       }
     : undefined
 
-  const { TopBar: Top, CanvasStage: Stage, ToolRail: Rail, ToolPanelHost: PanelHost } = slots
+  const {
+    TopBar: Top,
+    CanvasStage: Stage,
+    ToolRail: Rail,
+    ToolPanelHost: PanelHost,
+    TextComposer: Composer,
+  } = slots
+  // The composer is full-screen and owns the whole interaction, so the ordinary
+  // chrome and the tool panel stand down while it is up rather than competing
+  // with it for the keyboard and for taps.
+  const composing = activeTool === 'text' && Composer !== null
   // While a layer is being dragged the editing chrome gets out of the way, so
   // the canvas and the delete target are all that is on screen.
   //
@@ -155,13 +177,13 @@ function EditorBody({
     // is harmless).
     <GestureHandlerRootView style={{ flex: 1 }}>
       <View style={{ flex: 1, backgroundColor: theme.colors.background }}>
-        {Top ? (
+        {Top && !composing ? (
           <View style={hidden} pointerEvents={hits}>
             <Top onCancel={onCancel} onNext={handleNext} busy={busy} />
           </View>
         ) : null}
         {Stage ? <Stage onError={onError} /> : null}
-        {PanelHost ? (
+        {PanelHost && !composing ? (
           <View style={hidden} pointerEvents={hits}>
             <PanelHost />
           </View>
@@ -171,6 +193,7 @@ function EditorBody({
             <Rail />
           </View>
         ) : null}
+        {composing && Composer ? <TextComposerHost Composer={Composer} /> : null}
       </View>
     </GestureHandlerRootView>
   )
