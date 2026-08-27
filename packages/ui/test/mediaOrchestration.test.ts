@@ -468,3 +468,69 @@ describe('preview ownership', () => {
     expect(o.events).toEqual(['own', 'commit'])
   })
 })
+
+describe('settle timekeeping', () => {
+  /**
+   * `withTiming` from a value to itself completes in a single frame. A settle
+   * that takes its completion signal from one of the transform animations is
+   * therefore only as long as *that* component's journey — and a gesture
+   * clamped in position but not scale leaves scale already at its target.
+   */
+  function timedAnimator() {
+    const running: Array<{ from: number; to: number; done?: (f: boolean) => void }> = []
+    return {
+      /** Models withTiming: a zero-distance animation reports back immediately. */
+      animate(from: number, to: number, done?: (finished: boolean) => void) {
+        running.push({ from, to, done })
+        if (from === to) done?.(true)
+      },
+      /** The timer elapses: everything still outstanding reports. */
+      elapse() {
+        for (const a of running) if (a.from !== a.to) a.done?.(true)
+      },
+    }
+  }
+
+  const START = { x: 0.71, y: 0.5, scale: 1.212, rotation: 0.08 }
+  // a clamp that moves the photo back in bounds without changing its zoom
+  const TARGET = { x: 0.63, y: 0.5, scale: 1.212, rotation: 0.08 }
+
+  it('a transform component makes an unreliable timekeeper', () => {
+    const a = timedAnimator()
+    let committed = false
+    // the old shape: scale carries the callback
+    a.animate(START.x, TARGET.x)
+    a.animate(START.scale, TARGET.scale, () => {
+      committed = true
+    })
+    // scale had nowhere to go, so the settle "finished" before x moved
+    expect(committed).toBe(true)
+  })
+
+  it('a dedicated 0 -> 1 progress value always runs the full duration', () => {
+    const a = timedAnimator()
+    let committed = false
+    a.animate(START.x, TARGET.x)
+    a.animate(START.y, TARGET.y)
+    a.animate(START.scale, TARGET.scale)
+    a.animate(START.rotation, TARGET.rotation)
+    a.animate(0, 1, () => {
+      committed = true
+    })
+    expect(committed).toBe(false)
+    a.elapse()
+    expect(committed).toBe(true)
+  })
+
+  it('holds even when nothing about the transform changes', () => {
+    const a = timedAnimator()
+    let committed = false
+    for (const k of ['x', 'y', 'scale', 'rotation'] as const) a.animate(START[k], START[k])
+    a.animate(0, 1, () => {
+      committed = true
+    })
+    expect(committed).toBe(false)
+    a.elapse()
+    expect(committed).toBe(true)
+  })
+})

@@ -25,6 +25,13 @@ import {
   onRecognizerEnd,
 } from './mediaGestureWorklet'
 import { createSettleCoordinator, type SettleCoordinator } from './settleCoordinator'
+import {
+  beginOwnership,
+  commitOwnership,
+  documentChanged,
+  IDLE_OWNERSHIP,
+  type OwnershipState,
+} from './transformOwnership'
 import { useInteractionState } from './interactionState'
 
 export interface StoryMediaGestureSurfaceProps {
@@ -77,11 +84,6 @@ export function StoryMediaGestureSurface({
   const liveY = useSharedValue(0.5)
   const liveScale = useSharedValue(1)
   const liveRotation = useSharedValue(0)
-  // committed transform: the preview is always a delta from this
-  const committedX = useSharedValue(0.5)
-  const committedY = useSharedValue(0.5)
-  const committedScale = useSharedValue(1)
-  const committedRotation = useSharedValue(0)
   // ── frame base, re-captured on every pointer-count change ──
   const baseX = useSharedValue(0.5)
   const baseY = useSharedValue(0.5)
@@ -98,7 +100,6 @@ export function StoryMediaGestureSurface({
   const rawRotate = useSharedValue(0)
   const focalX = useSharedValue(0.5)
   const focalY = useSharedValue(0.5)
-  const pointers = useSharedValue(0)
   const active = useSharedValue(false)
   /** How many of pan/pinch/rotation are still live. */
   const recognizers = useSharedValue(0)
@@ -114,60 +115,76 @@ export function StoryMediaGestureSurface({
   const startedPan = useSharedValue(false)
   const startedPinch = useSharedValue(false)
   const startedRotate = useSharedValue(false)
+  /**
+   * Drives the settle's timing, and nothing else.
+   *
+   * The commit has to happen when the settle *finishes*, which means some
+   * animation has to report completion. Using one of the four transform
+   * animations for that is a trap: a gesture clamped in position but not scale
+   * ends with `liveScale` already at its target, and `withTiming` from a value
+   * to itself completes in a single frame. That committed 6ms into a 180ms
+   * settle and cut the x/y animations off before they had moved. This value
+   * always travels 0 -> 1, so it always takes the full duration.
+   */
+  const settleProgress = useSharedValue(0)
 
   const committed = layer?.transform
 
   /**
-   * Whether an interaction currently owns the transform.
+   * Ownership of the transform, as a plain ref.
    *
-   * A plain ref, deliberately: this is read during render on the JS thread, and
-   * a shared value written on the UI thread reaches the JS side only
-   * asynchronously. Guarding on one meant the guard could still read `true`
-   * after the interaction had ended, so the resync below was skipped and the
-   * committed baseline stayed stale — leaving the preview delta to be applied
-   * on top of a transform the document had already absorbed. That is the
-   * blink. Both writers of this ref (`beginInteraction`, `commitNow`) run on
-   * the JS thread, so it is never stale.
+   * Deliberately not a shared value: this is read during render on the JS
+   * thread, and a shared value written on the UI thread reaches the JS side
+   * only asynchronously, so the guard could read stale and skip the reseed.
+   * Every writer here runs on the JS thread.
    */
-  const owning = useRef(false)
+  const ownership = useRef<OwnershipState>(IDLE_OWNERSHIP)
 
   // Re-seed from the document whenever the committed transform changes from
   // outside the gesture (undo, Cancel, a fresh photo) and whenever a gesture
   // commits — the preview is a delta from these, so they must track the
   // document exactly.
   useEffect(() => {
-    if (!committed) return
-    if (owning.current) return
+    const next = documentChanged(ownership.current, committed)
+    ownership.current = next.state
+    if (!next.reseed || !committed) return
     liveX.value = committed.x
     liveY.value = committed.y
     liveScale.value = committed.scale
     liveRotation.value = committed.rotation
-    committedX.value = committed.x
-    committedY.value = committed.y
-    committedScale.value = committed.scale
-    committedRotation.value = committed.rotation
     // shared values are stable refs; only committed scalars resync them
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [committed?.x, committed?.y, committed?.scale, committed?.rotation])
 
+  /**
+   * The transform the canvas already drew the layer at, captured when the
+   * interaction begins.
+   *
+   * The preview is a *delta* from it, so the two must never disagree. Deriving
+   * it from the document each render sounds safer but is worse: the preview is
+   * registered from an effect, so on the render that commits, the canvas holds
+   * the new document transform and still the previous preview — one frame of
+   * the delta applied to the wrong baseline. Capturing it at grab sidesteps the
+   * question entirely, because the document cannot change during an
+   * interaction, and the preview is cleared in the same call that dispatches.
+   */
+  const baseCommittedX = useSharedValue(0.5)
+  const baseCommittedY = useSharedValue(0.5)
+  const baseCommittedScale = useSharedValue(1)
+  const baseCommittedRotation = useSharedValue(0)
+
   const previewTransform = useDerivedValue(() => {
-    const ratio = liveScale.value / Math.max(committedScale.value, 1e-9)
+    const ratio = liveScale.value / Math.max(baseCommittedScale.value, 1e-9)
     return [
       { translateX: liveX.value * canvas.width },
       { translateY: liveY.value * canvas.height },
-      { rotate: liveRotation.value - committedRotation.value },
+      { rotate: liveRotation.value - baseCommittedRotation.value },
       { scale: ratio },
-      { translateX: -committedX.value * canvas.width },
-      { translateY: -committedY.value * canvas.height },
+      { translateX: -baseCommittedX.value * canvas.width },
+      { translateY: -baseCommittedY.value * canvas.height },
     ]
   }, [canvas.width, canvas.height])
 
-  // The preview is a *delta* from the committed transform, so it may only be
-  // registered while an interaction actually owns the transform. Leaving it
-  // registered across a commit means the canvas briefly draws the layer at its
-  // new document transform with the old delta still applied on top — a visible
-  // one-frame blink. Registering on grab and clearing it in the same function
-  // that dispatches keeps the two in one React commit.
   useEffect(() => () => setPreview(null), [setPreview])
 
   const latest = useRef({ layer, dispatch, onInteractionChange, previewTransform })
@@ -182,12 +199,19 @@ export function StoryMediaGestureSurface({
     // animation's own completion callback is queued ahead of it, so there is no
     // window in which the old settle can still write.
     settleCoordinatorRef.current?.cancel()
-    owning.current = true
+    ownership.current = beginOwnership()
     const current = latest.current.layer
     if (current) {
+      // snapshot the baseline the canvas is drawing at, then start previewing
+      baseCommittedX.value = current.transform.x
+      baseCommittedY.value = current.transform.y
+      baseCommittedScale.value = current.transform.scale
+      baseCommittedRotation.value = current.transform.rotation
       setPreview({ layerId: current.id, transform: latest.current.previewTransform })
     }
     latest.current.onInteractionChange?.(true)
+    // shared values are stable refs
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [setPreview])
 
   /**
@@ -197,15 +221,16 @@ export function StoryMediaGestureSurface({
    */
   const commitNow = useCallback((next: Transform) => {
     const current = latest.current.layer
-    // Dropping the preview and dispatching in one function lets React batch
-    // them into a single commit, so the delta disappears exactly as the
-    // document picks the transform up. Split across two renders, the layer is
-    // drawn with the transform applied twice for a frame.
-    owning.current = false
+    // Cleared in the same call that dispatches, so React batches them into one
+    // render: the delta goes away exactly as the document takes the transform.
     setPreview(null)
     latest.current.onInteractionChange?.(false)
-    if (!current) return
-    if (isSameTransform(current.transform, next)) return
+    // A no-op commit means no document update is coming, so ownership ends
+    // here. Otherwise it lasts until the document reports `next` back — until
+    // then `live` already holds it, and reseeding would flash the old value.
+    const dispatched = current !== undefined && !isSameTransform(current.transform, next)
+    ownership.current = commitOwnership(next, dispatched, current?.transform)
+    if (!dispatched || !current) return
     latest.current.dispatch({
       type: 'layer/transform',
       id: current.id,
@@ -233,8 +258,10 @@ export function StoryMediaGestureSurface({
         liveX.value = withTiming(target.x, { duration })
         liveY.value = withTiming(target.y, { duration })
         liveRotation.value = withTiming(target.rotation, { duration })
-        // one controlling animation reports for all four
-        liveScale.value = withTiming(target.scale, { duration }, (finished) => {
+        liveScale.value = withTiming(target.scale, { duration })
+        // the timekeeper: never degenerate, so it always runs the full duration
+        settleProgress.value = 0
+        settleProgress.value = withTiming(1, { duration }, (finished) => {
           'worklet'
           runOnJS(done)(finished === true)
         })
@@ -250,11 +277,12 @@ export function StoryMediaGestureSurface({
   useEffect(
     () => () => {
       settleCoordinator.cancel()
-      owning.current = false
+      ownership.current = IDLE_OWNERSHIP
       cancelAnimation(liveX)
       cancelAnimation(liveY)
       cancelAnimation(liveScale)
       cancelAnimation(liveRotation)
+      cancelAnimation(settleProgress)
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [settleCoordinator],
@@ -279,18 +307,6 @@ export function StoryMediaGestureSurface({
     const width = metrics?.width ?? 0
     const height = metrics?.height ?? 0
     const settleMs = config.settleMs
-
-    const rebase = () => {
-      'worklet'
-      baseX.value = liveX.value
-      baseY.value = liveY.value
-      baseScale.value = liveScale.value
-      baseRotation.value = liveRotation.value
-      originPanX.value = rawPanX.value
-      originPanY.value = rawPanY.value
-      originPinch.value = rawPinch.value
-      originRotate.value = rawRotate.value
-    }
 
     const recompute = () => {
       'worklet'
@@ -321,24 +337,15 @@ export function StoryMediaGestureSurface({
       liveRotation.value = out.rotation
     }
 
-    /** Re-base whenever the pointer count changes, so lifting a finger cannot jump. */
-    const syncPointers = (count: number) => {
-      'worklet'
-      if (active.value && count !== pointers.value) {
-        pointers.value = count
-        rebase()
-      }
-    }
-
-    const begin = (count: number) => {
+    const begin = () => {
       'worklet'
       const started = onRecognizerBegin(recognizers.value)
       recognizers.value = started.count
-      if (!started.isFirst) {
-        // a second or third recognizer joining an interaction already in flight
-        syncPointers(count)
-        return
-      }
+      // A recognizer joining an interaction already in flight seeds its own
+      // raw/origin pair in its onStart and needs nothing else: each one's
+      // contribution is measured from its own activation, so they compose
+      // without re-anchoring the frame.
+      if (!started.isFirst) return
       // Take the transform away from any settle in flight. The animations are
       // stopped first so `live*` holds what is actually on screen, and that is
       // what the new gesture bases itself on — grabbing a photo mid-settle
@@ -347,8 +354,8 @@ export function StoryMediaGestureSurface({
       cancelAnimation(liveY)
       cancelAnimation(liveScale)
       cancelAnimation(liveRotation)
+      cancelAnimation(settleProgress)
       active.value = true
-      pointers.value = count
       // each recognizer seeds its own raw/origin pair in its onStart; anything
       // that has not activated contributes a neutral value
       rawPanX.value = 0
@@ -377,7 +384,6 @@ export function StoryMediaGestureSurface({
       // the interaction short, so wait for the last recognizer.
       if (!ended.isLast || !active.value) return
       active.value = false
-      pointers.value = 0
       // settle: hard-clamp back inside the bounds, then animate there
       const settled = composeMediaGestureUI(
         {
@@ -412,7 +418,7 @@ export function StoryMediaGestureSurface({
       .onStart((e) => {
         'worklet'
         startedPan.value = true
-        begin(e.numberOfPointers)
+        begin()
         rawPanX.value = e.translationX
         rawPanY.value = e.translationY
         originPanX.value = e.translationX
@@ -422,7 +428,6 @@ export function StoryMediaGestureSurface({
         'worklet'
         rawPanX.value = e.translationX
         rawPanY.value = e.translationY
-        syncPointers(e.numberOfPointers)
         recompute()
       })
       .onFinalize(() => {
@@ -436,7 +441,7 @@ export function StoryMediaGestureSurface({
       .onStart((e) => {
         'worklet'
         startedPinch.value = true
-        begin(e.numberOfPointers)
+        begin()
         rawPinch.value = e.scale
         originPinch.value = e.scale
         focalX.value = e.focalX / width
@@ -447,7 +452,6 @@ export function StoryMediaGestureSurface({
         rawPinch.value = e.scale
         focalX.value = e.focalX / width
         focalY.value = e.focalY / height
-        syncPointers(e.numberOfPointers)
         recompute()
       })
       .onFinalize(() => {
@@ -462,18 +466,17 @@ export function StoryMediaGestureSurface({
       .onStart((e) => {
         'worklet'
         startedRotate.value = true
-        begin(e.numberOfPointers)
+        begin()
         rawRotate.value = e.rotation
         originRotate.value = e.rotation
-        focalX.value = e.anchorX / width
-        focalY.value = e.anchorY / height
       })
       .onUpdate((e) => {
         'worklet'
+        // Only the pinch owns the focal point. Gesture Handler's rotation
+        // anchor and pinch focal are computed separately and disagree by a
+        // pixel or two, so letting both write it made the focal — and with it
+        // the whole composed transform — oscillate every frame.
         rawRotate.value = e.rotation
-        focalX.value = e.anchorX / width
-        focalY.value = e.anchorY / height
-        syncPointers(e.numberOfPointers)
         recompute()
       })
       .onFinalize(() => {
