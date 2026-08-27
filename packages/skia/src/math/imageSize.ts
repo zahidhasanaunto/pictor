@@ -1,6 +1,35 @@
 import { type Size } from '@pictor/core'
 
 /**
+ * A decoded size together with the source it was decoded from.
+ *
+ * The pairing is the point: a bare `Size` cannot say *which* image it measured,
+ * so a component that switches sources would keep reporting the old one until
+ * the new one resolved.
+ */
+export interface ResolvedSizeState {
+  source: unknown
+  size: Size
+}
+
+/**
+ * The decoded size, but only when it belongs to `source`.
+ *
+ * Switching sources returns `null` synchronously — during the very render that
+ * changes the source, before any effect runs — so geometry falls back to the
+ * new layer's declared intrinsic instead of borrowing the previous image's
+ * aspect ratio. A late resolution from the abandoned source cannot win either,
+ * because its state no longer matches the current source.
+ */
+export function selectResolvedSize(
+  state: ResolvedSizeState | null,
+  source: unknown,
+): Size | null {
+  if (!state || source == null) return null
+  return state.source === source ? state.size : null
+}
+
+/**
  * The size geometry should use: the decoded size when available, the layer's
  * declared intrinsic when it is usable, and a square as the last resort.
  *

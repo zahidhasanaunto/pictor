@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest'
-import { preferResolvedSize } from '../src/math/imageSize'
+import {
+  preferResolvedSize,
+  selectResolvedSize,
+  type ResolvedSizeState,
+} from '../src/math/imageSize'
 
 /**
  * `ImageLayerData.intrinsic` is a hint, not a fact — a host that only has a
@@ -45,5 +49,52 @@ describe('preferResolvedSize', () => {
     expect(preferResolvedSize({ width: 3024, height: 4032 }, { width: 4032, height: 3024 })).toEqual(
       { width: 3024, height: 4032 },
     )
+  })
+})
+
+describe('selectResolvedSize', () => {
+  const A = { uri: 'a.jpg' }
+  const B = { uri: 'b.jpg' }
+  const LANDSCAPE = { width: 4000, height: 2250 }
+  const PORTRAIT = { width: 2250, height: 4000 }
+
+  it('returns the size when it belongs to the current source', () => {
+    expect(selectResolvedSize({ source: A, size: LANDSCAPE }, A)).toEqual(LANDSCAPE)
+  })
+
+  it('switching sources drops the previous size immediately', () => {
+    // the render that changes the source runs before any effect, so the stale
+    // landscape aspect must not survive into B's geometry for even one frame
+    expect(selectResolvedSize({ source: A, size: LANDSCAPE }, B)).toBeNull()
+  })
+
+  it('walks the whole A -> B handover', () => {
+    // A resolves
+    let state: ResolvedSizeState = { source: A, size: LANDSCAPE }
+    expect(selectResolvedSize(state, A)).toEqual(LANDSCAPE)
+    // the layer switches to B, which has not decoded yet
+    expect(selectResolvedSize(state, B)).toBeNull()
+    expect(preferResolvedSize(selectResolvedSize(state, B), PORTRAIT)).toEqual(PORTRAIT)
+    // B resolves
+    state = { source: B, size: PORTRAIT }
+    expect(selectResolvedSize(state, B)).toEqual(PORTRAIT)
+  })
+
+  it('a late resolution from the abandoned source cannot replace the current one', () => {
+    const state: ResolvedSizeState = { source: B, size: PORTRAIT }
+    // A finishing after the switch would write {source: A, ...}; selecting for B
+    // ignores it, so B keeps its own size
+    expect(selectResolvedSize({ source: A, size: LANDSCAPE }, B)).toBeNull()
+    expect(selectResolvedSize(state, B)).toEqual(PORTRAIT)
+  })
+
+  it('is null before anything resolves and for a null source', () => {
+    expect(selectResolvedSize(null, A)).toBeNull()
+    expect(selectResolvedSize({ source: A, size: LANDSCAPE }, null)).toBeNull()
+  })
+
+  it('distinguishes two sources that merely look alike', () => {
+    // object identity is the key: a fresh object literal is a different source
+    expect(selectResolvedSize({ source: A, size: LANDSCAPE }, { uri: 'a.jpg' })).toBeNull()
   })
 })
