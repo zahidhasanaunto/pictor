@@ -381,6 +381,17 @@ export function StoryMediaGestureSurface({
         'worklet'
         begin(e.numberOfPointers)
       })
+      // A recognizer only activates once the finger has travelled past the
+      // touch slop, and by then its cumulative value already includes that
+      // travel. Taking the origin at activation is what keeps the photo still
+      // under the finger; taking it at touch-down makes it leap by the slop.
+      .onStart((e) => {
+        'worklet'
+        rawPanX.value = e.translationX
+        rawPanY.value = e.translationY
+        originPanX.value = e.translationX
+        originPanY.value = e.translationY
+      })
       .onUpdate((e) => {
         'worklet'
         rawPanX.value = e.translationX
@@ -397,6 +408,13 @@ export function StoryMediaGestureSurface({
       .onBegin((e) => {
         'worklet'
         begin(e.numberOfPointers)
+      })
+      .onStart((e) => {
+        'worklet'
+        rawPinch.value = e.scale
+        originPinch.value = e.scale
+        focalX.value = e.focalX / width
+        focalY.value = e.focalY / height
       })
       .onUpdate((e) => {
         'worklet'
@@ -416,6 +434,13 @@ export function StoryMediaGestureSurface({
       .onBegin((e) => {
         'worklet'
         begin(e.numberOfPointers)
+      })
+      .onStart((e) => {
+        'worklet'
+        rawRotate.value = e.rotation
+        originRotate.value = e.rotation
+        focalX.value = e.anchorX / width
+        focalY.value = e.anchorY / height
       })
       .onUpdate((e) => {
         'worklet'
