@@ -91,69 +91,49 @@ describe('fit-to-width placement', () => {
     expect(bounds.maxY).toBeGreaterThan(bounds.minY)
   })
 
-  it('landscape media leaves canvas uncovered and stays pannable', () => {
+  it('landscape media leaves canvas uncovered and is freely pannable', () => {
     const t = initialMediaTransform(LANDSCAPE, CANVAS, RAW)
     const box = mediaBox(LANDSCAPE, t.scale)
     expect(box.height).toBeLessThan(CANVAS.height)
     const bounds = mediaPanBounds(LANDSCAPE, CANVAS, t.scale, 0)
-    // The photo is shorter than the canvas, and the derived backdrop fills the
-    // rest — so it can be positioned vertically. Pinning it here made every
-    // drag pure rubber-band that sprang back, at the *default* Story fit.
-    expect(bounds.maxY).toBeGreaterThan(bounds.minY)
-    // it may travel until its edge meets the canvas edge, staying fully visible
-    const travel = ((CANVAS.height - box.height) / CANVAS.height) / 2
-    expect(bounds.maxY - 0.5).toBeCloseTo(travel, 10)
-    expect(0.5 - bounds.minY).toBeCloseTo(travel, 10)
+    // The backdrop fills whatever the photo does not cover, so there is no gap
+    // to protect against — the photo moves like any other layer.
+    expect(bounds.maxY - bounds.minY).toBeCloseTo(1, 10)
+    expect(bounds.maxX - bounds.minX).toBeCloseTo(1, 10)
   })
 
-  it('the default Story fit can actually be repositioned', () => {
-    // the regression: at fit-to-width both axes were pinned, so the media tool's
-    // headline interaction did nothing
-    for (const source of [LANDSCAPE, SQUARE, PORTRAIT]) {
+  it('the default Story fit can be repositioned on BOTH axes', () => {
+    // The regression, in two rounds. `max(0, box - canvas)` pinned both axes at
+    // fit-to-width; `|box - canvas|` still pinned the axis the media matches
+    // exactly, so sideways drags did nothing and the photo fought the finger.
+    for (const source of [LANDSCAPE, SQUARE, PORTRAIT, EXACT]) {
       const t = initialMediaTransform(source, CANVAS, RAW)
       const b = mediaPanBounds(source, CANVAS, t.scale, 0)
-      expect(b.maxY - b.minY).toBeGreaterThan(0)
+      expect(b.maxX - b.minX).toBeGreaterThan(0.5)
+      expect(b.maxY - b.minY).toBeGreaterThan(0.5)
     }
   })
 
-  it('travel is continuous through the covering/letterboxed crossover', () => {
-    // an axis the media matches exactly cannot move without revealing a gap
-    const exact = mediaPanBounds(EXACT, CANVAS, 1, 0)
-    expect(exact.maxY - exact.minY).toBeCloseTo(0, 8)
-    // and either side of it the freedom grows smoothly
-    const under = mediaPanBounds(EXACT, CANVAS, 0.98, 0)
-    const over = mediaPanBounds(EXACT, CANVAS, 1.02, 0)
-    expect(under.maxY - under.minY).toBeGreaterThan(0)
-    expect(over.maxY - over.minY).toBeGreaterThan(0)
-    expect(under.maxY - under.minY).toBeCloseTo(over.maxY - over.minY, 3)
+  it('travel does not depend on aspect, scale or rotation', () => {
+    const seen = new Set<string>()
+    for (const source of [LANDSCAPE, PORTRAIT, SQUARE, EXACT]) {
+      for (const scale of [0.5, 1, 2, 8]) {
+        for (const rotation of [0, 0.3, Math.PI / 2, -1.1]) {
+          const b = mediaPanBounds(source, CANVAS, scale, rotation)
+          seen.add(`${b.minX},${b.maxX},${b.minY},${b.maxY}`)
+        }
+      }
+    }
+    // one bound for every case: nothing about the media narrows where it may go
+    expect(seen.size).toBe(1)
   })
 
-  it('a letterboxed photo can be moved to either edge but no further', () => {
-    const t = initialMediaTransform(LANDSCAPE, CANVAS, RAW)
-    const b = mediaPanBounds(LANDSCAPE, CANVAS, t.scale, 0)
-    const box = mediaBox(LANDSCAPE, t.scale)
-    // at maxY the photo's bottom edge sits on the canvas bottom
-    const bottom = b.maxY * CANVAS.height + box.height / 2
-    expect(bottom).toBeCloseTo(CANVAS.height, 6)
-    // at minY its top edge sits on the canvas top
-    const top = b.minY * CANVAS.height - box.height / 2
-    expect(top).toBeCloseTo(0, 6)
-  })
-
-  it('square media is centred', () => {
-    const t = initialMediaTransform(SQUARE, CANVAS, RAW)
-    expect(t.x).toBeCloseTo(0.5, 10)
-    expect(t.y).toBeCloseTo(0.5, 10)
-    expect(t.rotation).toBe(0)
-  })
-
-  it('media exactly matching the canvas covers it with no pan freedom', () => {
-    const t = initialMediaTransform(EXACT, CANVAS, RAW)
-    const bounds = mediaPanBounds(EXACT, CANVAS, t.scale, 0)
-    expect(bounds.minX).toBeCloseTo(0.5, 8)
-    expect(bounds.maxX).toBeCloseTo(0.5, 8)
-    expect(bounds.minY).toBeCloseTo(0.5, 8)
-    expect(bounds.maxY).toBeCloseTo(0.5, 8)
+  it('holds the anchor on the canvas so the media can always be dragged back', () => {
+    const b = mediaPanBounds(LANDSCAPE, CANVAS, 4, 0)
+    expect(b.minX).toBeCloseTo(0, 10)
+    expect(b.maxX).toBeCloseTo(1, 10)
+    expect(b.minY).toBeCloseTo(0, 10)
+    expect(b.maxY).toBeCloseTo(1, 10)
   })
 
   it('keeps document state normalized for very large sources', () => {
@@ -304,27 +284,14 @@ describe('pointer rebasing', () => {
   })
 })
 
-describe('rotation-aware pan bounds', () => {
-  it('a quarter turn swaps which axis can travel', () => {
+describe('pan bounds', () => {
+  it('rotation never restricts travel', () => {
     const scale = mediaFitScale(PORTRAIT, CANVAS, 'width')
     const upright = mediaPanBounds(PORTRAIT, CANVAS, scale, 0)
     const turned = mediaPanBounds(PORTRAIT, CANVAS, scale, Math.PI / 2)
-    // upright: taller than the canvas, so vertical travel only
-    expect(upright.maxY - upright.minY).toBeGreaterThan(0)
-    expect(upright.maxX - upright.minX).toBeCloseTo(0, 10)
-    // turned: the long edge is now horizontal
-    expect(turned.maxX - turned.minX).toBeGreaterThan(0)
-  })
-
-  it('bounds grow with scale', () => {
-    let previous = 0
-    for (const scale of [1, 1.5, 2, 4]) {
-      const b = mediaPanBounds(PORTRAIT, CANVAS, scale, 0)
-      const travel = b.maxX - b.minX
-      expect(travel).toBeGreaterThanOrEqual(previous)
-      previous = travel
-    }
-    expect(previous).toBeGreaterThan(0)
+    expect(turned).toEqual(upright)
+    expect(upright.maxX - upright.minX).toBeCloseTo(1, 10)
+    expect(upright.maxY - upright.minY).toBeCloseTo(1, 10)
   })
 
   it('are symmetric about the centre', () => {
@@ -336,8 +303,7 @@ describe('rotation-aware pan bounds', () => {
   it('are sign-independent for rotation', () => {
     const a = mediaPanBounds(PORTRAIT, CANVAS, 2, 0.4)
     const b = mediaPanBounds(PORTRAIT, CANVAS, 2, -0.4)
-    expect(a.minX).toBeCloseTo(b.minX, 12)
-    expect(a.minY).toBeCloseTo(b.minY, 12)
+    expect(a).toEqual(b)
   })
 })
 

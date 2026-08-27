@@ -55,22 +55,15 @@ export function mediaFitScaleUI(
 
 /** Mirror of core's `mediaPanBounds`. */
 export function mediaPanBoundsUI(
-  intrinsic: MediaWorkletSize,
-  canvas: MediaWorkletSize,
-  scale: number,
-  rotation: number,
+  _intrinsic: MediaWorkletSize,
+  _canvas: MediaWorkletSize,
+  _scale: number,
+  _rotation: number,
 ): { minX: number; maxX: number; minY: number; maxY: number } {
   'worklet'
-  const w = scale * canvas.width
-  const aspect = intrinsic.width > 0 ? intrinsic.height / intrinsic.width : 1
-  const h = w * aspect
-  const cos = Math.abs(Math.cos(rotation))
-  const sin = Math.abs(Math.sin(rotation))
-  const boxW = w * cos + h * sin
-  const boxH = w * sin + h * cos
-  const dx = Math.abs(boxW - canvas.width) / (2 * canvas.width)
-  const dy = Math.abs(boxH - canvas.height) / (2 * canvas.height)
-  return { minX: 0.5 - dx, maxX: 0.5 + dx, minY: 0.5 - dy, maxY: 0.5 + dy }
+  // Mirror of core's `mediaPanBounds`: the media is freely positionable, held
+  // only so its anchor stays on the canvas and it can always be dragged back.
+  return { minX: 0, maxX: 1, minY: 0, maxY: 1 }
 }
 
 /** Mirror of core's `composeMediaGesture`. */

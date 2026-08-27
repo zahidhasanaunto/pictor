@@ -231,39 +231,34 @@ export interface MediaPanBounds {
 }
 
 /**
- * Legal anchor positions, from how far the *rotated* media and the canvas
- * differ in size along each axis.
+ * Legal anchor positions for the base media.
  *
- * Two regimes, and the travel is the same expression in both:
+ * Story media is **freely positionable**, not a crop. The anchor may sit
+ * anywhere on the canvas, so a one-finger drag tracks the finger in both axes
+ * for its whole travel — the same feel as dragging any other layer.
  *
- * - **Covering** — the media is larger than the canvas, so it may travel until
- *   its edge reaches the canvas edge. Any further would reveal a gap it is
- *   meant to be filling.
- * - **Letterboxed** — the media is smaller, so it may travel until its edge
- *   reaches the canvas edge from the inside, staying wholly visible. The
- *   derived backdrop fills whatever it does not cover; that is what the
- *   backdrop is *for*.
+ * This is the whole reason the derived backdrop exists: the media is never
+ * obliged to cover the canvas, so there is no gap to protect against and no
+ * reason to constrain it to one. Two earlier models both got this wrong by
+ * treating the media as a crop that must cover:
  *
- * An earlier version pinned the anchor to centre whenever the media did not
- * cover the axis. At the Story default — fit-to-width, so the media matches the
- * canvas width exactly and is shorter than it — that pinned the photo in *both*
- * axes: every drag was pure rubber-band and sprang straight back, which is
- * exactly what "drag to reposition" must not do.
+ * - `max(0, box - canvas)` pinned *both* axes at the Story default, because
+ *   fit-to-width makes the media exactly the canvas width and shorter than its
+ *   height. Every drag was rubber-band that sprang back.
+ * - `|box - canvas|` freed the short axis but still pinned the one the media
+ *   matches exactly, so sideways drags did nothing and the photo fought the
+ *   finger diagonally.
  *
- * The two regimes meet continuously at exactly-covering, where the travel is
- * zero: an axis the media matches exactly cannot move without revealing a gap
- * on one side.
+ * Keeping the anchor on the canvas is the one limit worth having: it means the
+ * media can always be dragged back, however far it has been pushed.
  */
 export function mediaPanBounds(
-  intrinsic: Size,
-  canvas: Size,
-  scale: number,
-  rotation = 0,
+  _intrinsic: Size,
+  _canvas: Size,
+  _scale: number,
+  _rotation = 0,
 ): MediaPanBounds {
-  const box = rotatedBox(mediaBoxPx(intrinsic, canvas, scale), rotation)
-  const dx = Math.abs(box.width - canvas.width) / (2 * canvas.width)
-  const dy = Math.abs(box.height - canvas.height) / (2 * canvas.height)
-  return { minX: 0.5 - dx, maxX: 0.5 + dx, minY: 0.5 - dy, maxY: 0.5 + dy }
+  return { minX: 0, maxX: 1, minY: 0, maxY: 1 }
 }
 
 /** Rubber-band a value past a limit instead of stopping dead at it. */
