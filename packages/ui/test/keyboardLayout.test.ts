@@ -3,6 +3,7 @@ import {
   HIDDEN_KEYBOARD,
   composerContentHeight,
   composerInsets,
+  fitCanvasRect,
   isCurrentSession,
 } from '../src/composer/keyboardLayout'
 
@@ -80,5 +81,51 @@ describe('composerContentHeight', () => {
     const open = composerContentHeight(2400, insets, 120, 80)
     const closed = composerContentHeight(2400, composerInsets(HIDDEN_KEYBOARD), 120, 80)
     expect(closed).toBeGreaterThan(open)
+  })
+})
+
+describe('fitCanvasRect', () => {
+  const STORY = { width: 1080, height: 1920 }
+
+  it('fits a tall document by height and centres it', () => {
+    const rect = fitCanvasRect({ width: 411, height: 640 }, STORY)
+    expect(rect.height).toBeCloseTo(640, 6)
+    expect(rect.width).toBeCloseTo(640 * (1080 / 1920), 6)
+    expect(rect.left).toBeGreaterThan(0)
+    expect(rect.top).toBeCloseTo(0, 6)
+  })
+
+  it('fits by width when the container is tall and narrow', () => {
+    const rect = fitCanvasRect({ width: 300, height: 2000 }, STORY)
+    expect(rect.width).toBeCloseTo(300, 6)
+    expect(rect.top).toBeGreaterThan(0)
+  })
+
+  it('preserves the document aspect exactly', () => {
+    for (const container of [
+      { width: 411, height: 640 },
+      { width: 1000, height: 500 },
+      { width: 50, height: 50 },
+    ]) {
+      const rect = fitCanvasRect(container, STORY)
+      expect(rect.width / rect.height).toBeCloseTo(1080 / 1920, 10)
+    }
+  })
+
+  it('never exceeds the container', () => {
+    const rect = fitCanvasRect({ width: 411, height: 640 }, STORY)
+    expect(rect.width).toBeLessThanOrEqual(411)
+    expect(rect.height).toBeLessThanOrEqual(640)
+  })
+
+  it('is zero for a container that has not been measured yet', () => {
+    // this is what made the composer's input zero-width and swallow keystrokes
+    expect(fitCanvasRect({ width: 0, height: 0 }, STORY)).toEqual({
+      width: 0,
+      height: 0,
+      left: 0,
+      top: 0,
+    })
+    expect(fitCanvasRect({ width: 411, height: 640 }, { width: 0, height: 0 }).width).toBe(0)
   })
 })

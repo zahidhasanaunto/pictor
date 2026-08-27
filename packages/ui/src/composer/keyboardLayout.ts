@@ -87,3 +87,44 @@ export function composerContentHeight(
 ): number {
   return Math.max(0, screenHeight - topChrome - controlsHeight - insets.bottom)
 }
+
+export interface Box {
+  width: number
+  height: number
+}
+
+export interface CanvasRect {
+  /** Size of the fitted canvas inside the container. */
+  width: number
+  height: number
+  /** Offset of the canvas inside the container, which centres it. */
+  left: number
+  top: number
+}
+
+/**
+ * Where the canvas sits inside a container, fitted to the document's aspect.
+ *
+ * The composer needs this to lay its input over the text it is editing, and it
+ * cannot ask the canvas: `useCanvasMetrics` is provided by `EditorCanvas` to
+ * its own children, and the composer is a sibling of the canvas, not a child.
+ * Reading it there returns `null` — which, when used as a width, silently
+ * produced a zero-width input that swallowed every keystroke.
+ *
+ * So the fit is recomputed here from the same rule `EditorCanvas` uses:
+ * contain, then centre.
+ */
+export function fitCanvasRect(container: Box, document: Box): CanvasRect {
+  if (container.width <= 0 || container.height <= 0 || document.width <= 0 || document.height <= 0) {
+    return { width: 0, height: 0, left: 0, top: 0 }
+  }
+  const scale = Math.min(container.width / document.width, container.height / document.height)
+  const width = document.width * scale
+  const height = document.height * scale
+  return {
+    width,
+    height,
+    left: (container.width - width) / 2,
+    top: (container.height - height) / 2,
+  }
+}

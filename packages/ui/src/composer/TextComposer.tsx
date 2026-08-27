@@ -21,7 +21,12 @@ import {
 } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
-import { composerInsets, HIDDEN_KEYBOARD, type ComposerInsets } from './keyboardLayout'
+import {
+  composerInsets,
+  fitCanvasRect,
+  HIDDEN_KEYBOARD,
+  type ComposerInsets,
+} from './keyboardLayout'
 import { useTextSession, type TextSessionController } from './useTextSession'
 
 const SWATCHES = ['#ffffff', '#000000', '#ed4956', '#ffe25c', '#78de85', '#4dc4ff', '#a15fed']
@@ -65,6 +70,10 @@ export interface TextComposerProps {
 export function TextComposer({ session, insets, onDone, onCancel }: TextComposerProps) {
   const theme = useTheme()
   const store = useEditorStore()
+  const { document } = useEditor()
+  // Measured rather than taken from `useCanvasMetrics`: that context belongs to
+  // EditorCanvas's children, and the composer is its sibling.
+  const [container, setContainer] = useState({ width: 0, height: 0 })
   const input = useRef<TextInput>(null)
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | undefined>(
     undefined,
@@ -72,6 +81,31 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
 
   const data = session.data
   const span = session.span
+
+  /**
+   * Lay the input out over the text it is editing.
+   *
+   * The visible glyphs are the Skia layer; this input is transparent and only
+   * carries the caret, the selection handles and the IME. For the caret to land
+   * where the user sees their text, the input's own layout has to match the
+   * layer's: same font size in dp, same alignment, and a box centred on the
+   * layer's normalized y. It will never be glyph-exact — Skia and the platform
+   * measure differently — but it tracks closely enough to edit by.
+   */
+  const layout = useMemo(() => {
+    const canvas = fitCanvasRect(container, document.size)
+    const fontSize = (span?.fontSize ?? 0.08) * canvas.width
+    const centreY = canvas.top + (session.layer?.transform.y ?? 0.42) * canvas.height
+    const height = canvas.height
+    return {
+      fontSize: Math.max(1, fontSize),
+      lineHeight: Math.max(1, fontSize * (span?.lineHeight ?? 1.2)),
+      left: canvas.left,
+      width: Math.max(1, canvas.width),
+      top: Math.max(0, centreY - height / 2),
+      height: Math.max(1, height),
+    }
+  }, [container, document.size, span?.fontSize, span?.lineHeight, session.layer?.transform.y])
   const fonts = useMemo(() => fontChoices(store.registry.fonts), [store.registry.fonts])
 
   // Focus once the overlay is up. A frame's delay lets the mount settle so the
@@ -154,7 +188,15 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
   }
 
   return (
-    <View style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}>
+    <View
+      style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+      onLayout={(event) => {
+        const { width, height } = event.nativeEvent.layout
+        setContainer((current) =>
+          current.width === width && current.height === height ? current : { width, height },
+        )
+      }}
+    >
       {/* Subdues the canvas so the text being typed reads clearly. Preview-only
           React Native UI — never part of renderDocument, so it cannot export. */}
       <View
@@ -170,24 +212,46 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
         onChangeText={session.setValue}
         onSelectionChange={onSelectionChange}
         multiline
+        // Enter inserts a newline. Without this, a submit blurs the input and
+        // the session ends on the first line break the user types.
+        submitBehavior="newline"
+        // Android draws IME composing text itself, ignoring the transparent
+        // colour below, which ghosts the input's glyphs beside the Skia ones.
+        // Correction, spell-check and autofill are off to keep the composing
+        // region as small as possible.
+        //
+        // DECISION: `keyboardType="visible-password"` suppresses composing
+        // entirely and removes the ghost completely — but it also strips the
+        // emoji key and language switching from the keyboard, which this
+        // milestone needs for emoji and Bengali. A faint composing underline on
+        // the word being typed is the better trade.
         autoCorrect={false}
+        spellCheck={false}
+        autoComplete="off"
+        importantForAutofill="no"
         accessibilityLabel="Story text"
         placeholder=""
         style={{
           position: 'absolute',
-          left: 0,
-          right: 0,
-          top: 0,
-          bottom: insets.bottom,
-          // Transparent glyphs: the Skia layer is what the user reads, and
-          // drawing the same text twice would double it.
-          color: 'transparent',
-          // A visible caret still needs a colour of its own.
-          ...(Platform.OS === 'ios' ? {} : { textAlignVertical: 'center' as const }),
-          fontSize: theme.font.size,
+          left: layout.left,
+          width: layout.width,
+          top: layout.top,
+          height: layout.height,
+          // Fully transparent glyphs. The Skia layer is what the user reads;
+          // drawing the same text twice would double it on screen. Written as
+          // rgba rather than the 'transparent' keyword because the keyword is
+          // not reliably honoured for TextInput colour on Android.
+          color: 'rgba(0,0,0,0)',
+          fontSize: layout.fontSize,
+          lineHeight: layout.lineHeight,
           textAlign: data?.align ?? 'center',
+          ...(Platform.OS === 'ios' ? {} : { textAlignVertical: 'center' as const }),
+          padding: 0,
         }}
+        // The caret and the selection highlight must stay visible even though
+        // the glyphs are not.
         selectionColor={theme.colors.accent}
+        cursorColor={theme.colors.accent}
       />
 
       {/* Top bar: Cancel / Done, above the keyboard-independent area. */}
