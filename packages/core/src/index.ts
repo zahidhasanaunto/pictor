@@ -118,3 +118,10 @@ export {
   MIN_TEXT_SIZE,
   type TextSession,
 } from './textSession'
+export {
+  adjustmentResetPatch,
+  flipPatch,
+  hasAdjustment,
+  isFlipped,
+  type FlipAxis,
+} from './editingControls'
