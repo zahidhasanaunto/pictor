@@ -117,14 +117,28 @@ remount, and invalidate-while-pending cases. Pixel 7 release APK: clean launch, 
 no permission prompt, cloud photo renders, JPEG export, and a deliberately undecodable
 source producing a reported `AssetLoadError`.
 
-**Limitations.** `Skia.Data.fromURI` does not reject when a fetch yields no data, so those
-failures reach the canvas as a silent placeholder instead of an `AssetLoadError`. Measured on
-device: a URL returning **200 with non-image bytes** reports correctly through `onError`
-(`AssetLoadError: … failed to decode image`), while a **404** and a missing `file://` URI both
-render a placeholder with no error at all. The distinction is whether bytes arrive — once they
-do, the decode failure is reported. Closing this needs the library to own the fetch (a `fetch`
-pre-flight, or a host-supplied byte loader) rather than delegating it to Skia, which is a design
-decision rather than a bug fix, so it is tracked as a follow-up.
+**Known limitation — silent asset failures when no bytes arrive.** `Skia.Data.fromURI`
+does not reject when a fetch yields nothing, so those failures reach the canvas as a
+placeholder rather than an `AssetLoadError`. Measured on device:
+
+| Case | `onError` fires? |
+| --- | --- |
+| HTTP 200 with non-image bytes | **Yes** — `AssetLoadError: … failed to decode image` |
+| HTTP 404 | No — silent placeholder |
+| Missing `file://` URI | No — silent placeholder |
+
+The dividing line is whether bytes arrive at all: once they do, the decode failure is
+reported correctly. So this is not a gap in the error plumbing — that works — but in
+delegating the fetch to Skia, which reports only decode outcomes.
+
+**Direction when this is picked up:** a *scheme-aware* loading and error policy, not a
+global timeout. A timeout cannot distinguish a slow network from a missing file, so it
+would either fail slow-but-valid remote images or leave `file://` broken; and any value
+chosen would be wrong on some device or connection. `file://` can be resolved
+definitively and cheaply (the file either exists or it does not), and `http(s)://` has a
+real status code worth honouring — a `fetch` pre-flight, or a host-supplied byte loader,
+gives both without guessing. Not blocking: a host that needs this today can validate the
+source before handing it to the editor.
 
 ### 5. Story base-media interaction — implementation complete, verification gates open
 
