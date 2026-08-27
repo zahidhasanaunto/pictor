@@ -1,5 +1,6 @@
 import {
   EditorProvider,
+  selectionChromeEnabled,
   useEditor,
   type EditorPlugin,
   type EditorProfile,
@@ -53,7 +54,7 @@ export function CanvasStage({ children, onError }: CanvasStageProps) {
       style={{ flex: 1 }}
       onError={onError}
       previewTransforms={previews}
-      showSelectionChrome={profile.interaction?.layers?.selectionChrome !== false}
+      showSelectionChrome={selectionChromeEnabled(profile)}
     >
       {/* exactly one surface owns the canvas; precedence is resolveGestureSurface */}
       {surface === 'draw' ? (

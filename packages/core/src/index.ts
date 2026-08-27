@@ -62,6 +62,7 @@ export {
   isOverDeleteTarget,
   isDirectManipulationLayer,
   layerGestureConfigFromProfile,
+  selectionChromeEnabled,
   nearestRightAngle,
   NO_SNAP,
   rebaseGesture,

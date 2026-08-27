@@ -24,7 +24,7 @@ exists, how it is built, and what was actually verified.
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
 | 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
-| 6 | Full-screen Story text composer | 🚧 Next |
+| 6 | Full-screen Story text composer | 🚧 In progress |
 | 7 | Core editing-tool completeness | Planned |
 | 8 | Public customization & library-boundary audit | Planned |
 | 9 | Production hardening & package release | Planned |
@@ -218,6 +218,18 @@ p95 10 ms, 0.43% janky, 1 missed vsync** over 232 frames, no fatal log lines.
 
 **Research.** Audit, acceptance criteria and design note in
 [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
+
+**Selection chrome — observation closed.** An outline seen around the base photo
+during device testing was **selection chrome in the *Post* editor, behaving as
+configured**: `POST_PROFILE` has no `interaction.layers` block, so
+`selectionChrome` is undefined and defaults on. Story sets it to `false` and
+draws none — verified on device with a sticker selected. No fix was needed, and
+no unrelated chrome behaviour was changed.
+
+The rule had been split across two files and stated whole in neither, so it is
+now one chain with a test at each link: `selectionChromeEnabled(profile)` in
+core answers "does this editor use chrome at all", and `selectionForChrome` in
+the renderer adds "and never on export".
 
 **Outstanding verification gates.** These were Milestone 2 acceptance cases and
 are *not* closed. They are tracked here as gates rather than as limitations,

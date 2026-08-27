@@ -14,11 +14,12 @@ import {
   rebaseGesture,
   resistScale,
   resolveLayerGestureConfig,
+  selectionChromeEnabled,
   snapWithHysteresis,
   type LayerGestureInput,
   type ResolvedLayerGestureConfig,
 } from '../src/layerGesture'
-import { IDENTITY, STORY_PROFILE, type Transform } from '../src/types'
+import { IDENTITY, POST_PROFILE, STORY_PROFILE, type Transform } from '../src/types'
 
 const ASPECT = 1920 / 1080 // story canvas
 const DEG = Math.PI / 180
@@ -439,5 +440,26 @@ describe('config resolution', () => {
     const cfg = DEFAULT_LAYER_GESTURE_CONFIG
     expect(cfg.centerSnapRelease).toBeGreaterThan(cfg.centerSnap as number)
     expect(cfg.rotationSnapRelease).toBeGreaterThan(cfg.rotationSnap as number)
+  })
+})
+
+describe('selectionChromeEnabled', () => {
+  it('is on for a profile that says nothing', () => {
+    // POST_PROFILE has no interaction.layers block at all
+    expect(selectionChromeEnabled(POST_PROFILE)).toBe(true)
+    expect(selectionChromeEnabled({})).toBe(true)
+    expect(selectionChromeEnabled({ interaction: {} })).toBe(true)
+    expect(selectionChromeEnabled({ interaction: { layers: {} } })).toBe(true)
+  })
+
+  it('is off for the Story profile', () => {
+    expect(selectionChromeEnabled(STORY_PROFILE)).toBe(false)
+  })
+
+  it('only false disables it', () => {
+    expect(selectionChromeEnabled({ interaction: { layers: { selectionChrome: true } } })).toBe(true)
+    expect(selectionChromeEnabled({ interaction: { layers: { selectionChrome: false } } })).toBe(
+      false,
+    )
   })
 })

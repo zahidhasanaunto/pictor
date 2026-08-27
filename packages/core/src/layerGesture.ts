@@ -305,3 +305,21 @@ export function isOverDeleteTarget(
   const dy = (point.y - target.y) * aspect
   return Math.hypot(dx, dy) <= target.radius
 }
+
+/**
+ * Whether this profile draws selection chrome (dashed outline and handles).
+ *
+ * A profile that says nothing gets chrome, which is why the Post editor shows
+ * it. A direct-manipulation profile such as Story sets
+ * `interaction.layers.selectionChrome: false`: there is no selected-then-act
+ * step to visualise, and handles on the base photo would be misleading.
+ *
+ * Separate from the render-time rule in `@pictor/skia`, which additionally
+ * suppresses chrome on export — this answers only "does this editor use
+ * chrome at all", which is a profile question and so belongs in core.
+ */
+export function selectionChromeEnabled(profile: {
+  interaction?: { layers?: ProfileLayerInteraction }
+}): boolean {
+  return profile.interaction?.layers?.selectionChrome !== false
+}
