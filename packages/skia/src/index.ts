@@ -36,6 +36,12 @@ export { renderSelectionChrome } from './selection'
 export { EFFECTS_SHADER_SOURCE, needsEffectsPass } from './shaders/effects'
 export { CONVOLUTION_SHADER_SOURCE, needsConvolutionPass } from './shaders/convolution'
 export { renderTextLayer } from './renderers/TextLayer'
+export {
+  fontFamiliesFor,
+  hasVisibleText,
+  textMetricsFor,
+  type TextMetrics,
+} from './renderers/textMetrics'
 export { renderDrawLayer } from './renderers/DrawLayer'
 export { renderStickerLayer } from './renderers/StickerLayer'
 export { perLineBoxes, clampFillRadius, type FillLine } from './renderers/textFill'

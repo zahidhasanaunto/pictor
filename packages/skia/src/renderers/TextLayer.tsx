@@ -11,6 +11,7 @@ import {
 import React from 'react'
 import { placeLayer } from '../math/layout'
 import { clampFillRadius, perLineBoxes } from './textFill'
+import { fontFamiliesFor, textMetricsFor } from './textMetrics'
 import { type SkiaRenderContext } from './types'
 
 const ALIGN = {
@@ -27,31 +28,32 @@ function buildParagraph(
 ): SkParagraph {
   const builder = Skia.ParagraphBuilder.Make({ textAlign: ALIGN[data.align] }, ctx.fonts?.provider)
   for (const span of data.spans) {
+    const metrics = textMetricsFor(span, data, docWidth)
     const style = {
       color: Skia.Color(span.color),
-      fontFamilies: [span.fontFamily],
-      fontSize: span.fontSize * docWidth,
+      fontFamilies: fontFamiliesFor(span),
+      fontSize: metrics.fontSize,
       ...(span.fontWeight !== undefined ? { fontStyle: { weight: span.fontWeight } } : {}),
-      ...(span.letterSpacing !== undefined
-        ? { letterSpacing: span.letterSpacing * docWidth }
+      ...(metrics.letterSpacing !== undefined ? { letterSpacing: metrics.letterSpacing } : {}),
+      ...(metrics.heightMultiplier !== undefined
+        ? { heightMultiplier: metrics.heightMultiplier }
         : {}),
-      ...(span.lineHeight !== undefined ? { heightMultiplier: span.lineHeight } : {}),
-      ...(data.shadow && !stroke
+      ...(metrics.shadow && data.shadow && !stroke
         ? {
             shadows: [
               {
                 color: Skia.Color(data.shadow.color),
-                blurRadius: data.shadow.blur * docWidth,
-                offset: { x: data.shadow.dx * docWidth, y: data.shadow.dy * docWidth },
+                blurRadius: metrics.shadow.blurRadius,
+                offset: metrics.shadow.offset,
               },
             ],
           }
         : {}),
     }
-    if (stroke && data.stroke) {
+    if (stroke && data.stroke && metrics.strokeWidth !== undefined) {
       const paint = Skia.Paint()
       paint.setStyle(PaintStyle.Stroke)
-      paint.setStrokeWidth(data.stroke.width * docWidth)
+      paint.setStrokeWidth(metrics.strokeWidth)
       paint.setColor(Skia.Color(data.stroke.color))
       builder.pushStyle(style, paint)
     } else {
