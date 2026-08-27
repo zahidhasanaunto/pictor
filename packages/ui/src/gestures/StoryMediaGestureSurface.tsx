@@ -24,7 +24,7 @@ import {
   onRecognizerBegin,
   onRecognizerEnd,
 } from './mediaGestureWorklet'
-import { createSettleCoordinator } from './settleCoordinator'
+import { createSettleCoordinator, type SettleCoordinator } from './settleCoordinator'
 import { useInteractionState } from './interactionState'
 
 export interface StoryMediaGestureSurfaceProps {
@@ -151,8 +151,15 @@ export function StoryMediaGestureSurface({
 
   const latest = useRef({ layer, dispatch, onInteractionChange })
   latest.current = { layer, dispatch, onInteractionChange }
+  const settleCoordinatorRef = useRef<SettleCoordinator<Transform> | null>(null)
 
   const notify = useCallback((value: boolean) => {
+    // A touch that lands during a settle takes ownership of the transform, so
+    // the settle in flight must never commit its stale target. This runs in the
+    // same `runOnJS` hop `begin()` already makes, and the interrupted
+    // animation's own completion callback is queued ahead of it, so there is no
+    // window in which the old settle can still write.
+    if (value) settleCoordinatorRef.current?.cancel()
     latest.current.onInteractionChange?.(value)
   }, [])
 
@@ -179,6 +186,8 @@ export function StoryMediaGestureSurface({
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [],
   )
+  // `notify` is created before the coordinator exists, so it reaches it here.
+  settleCoordinatorRef.current = settleCoordinator
 
   /**
    * Animate to `target`, then write it. The write happens in the animation's
@@ -302,6 +311,16 @@ export function StoryMediaGestureSurface({
         syncPointers(count)
         return
       }
+      // Take the transform away from any settle in flight. The animations are
+      // stopped first so `live*` holds what is actually on screen, and that is
+      // what the new gesture bases itself on — grabbing a photo mid-settle
+      // continues from where the finger sees it, with no jump.
+      settleToken.value += 1
+      settling.value = false
+      cancelAnimation(liveX)
+      cancelAnimation(liveY)
+      cancelAnimation(liveScale)
+      cancelAnimation(liveRotation)
       active.value = true
       pointers.value = count
       rawPanX.value = 0

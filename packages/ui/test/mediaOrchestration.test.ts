@@ -203,3 +203,148 @@ describe('settle coordinator', () => {
     expect(commit).toHaveBeenNthCalledWith(2, 'b')
   })
 })
+
+describe('a new gesture interrupts a settle', () => {
+  /**
+   * Models the surface's ownership rules: a settle owns the transform until
+   * something touches the photo, at which point the gesture takes it over and
+   * the settle must never write.
+   */
+  function surface() {
+    const commits: string[] = []
+    const coordinator = createSettleCoordinator<string>((t) => commits.push(t))
+    const pending: Array<{ done: (finished: boolean) => void; live: string }> = []
+    let count = 0
+    let active = false
+    let live = 'fit'
+
+    return {
+      commits,
+      get live() {
+        return live
+      },
+      isSettling: () => coordinator.isSettling(),
+      /** Start a settle toward `target`, animating from wherever we are now. */
+      settle(target: string) {
+        coordinator.settle(target, (done) => pending.push({ done, live: target }))
+      },
+      /** Advance the settle part-way, as withTiming does each frame. */
+      tick(partial: string) {
+        if (coordinator.isSettling()) live = partial
+      },
+      /** The animation reaches its target. */
+      complete() {
+        const p = pending[pending.length - 1]
+        if (!p) return
+        live = p.live
+        p.done(true)
+      },
+      begin() {
+        const started = onRecognizerBegin(count)
+        count = started.count
+        if (!started.isFirst) return
+        active = true
+        // the surface cancels the coordinator and the animations, then bases
+        // the new gesture on whatever is on screen right now
+        coordinator.cancel()
+        const p = pending[pending.length - 1]
+        if (p) p.done(false) // cancelAnimation reports an interrupted animation
+      },
+      drag(to: string) {
+        if (active) live = to
+      },
+      end(target: string) {
+        const ended = onRecognizerEnd(count)
+        count = ended.count
+        if (!ended.isLast || !active) return
+        active = false
+        this.settle(target)
+      },
+    }
+  }
+
+  it('touching the photo mid-settle cancels the settle and commits once', () => {
+    const s = surface()
+    // overscroll and release: a settle starts back toward the bounds
+    s.begin()
+    s.drag('overscrolled')
+    s.end('inbounds')
+    expect(s.isSettling()).toBe(true)
+    s.tick('halfway')
+
+    // the user grabs it again before the settle finishes
+    s.begin()
+    expect(s.isSettling()).toBe(false)
+    expect(s.commits).toEqual([])
+
+    // the old animation's completion arrives late and must not write
+    s.complete()
+    expect(s.commits).toEqual([])
+
+    // the new drag continues from where the settle had got to
+    s.drag('dragged')
+    s.end('final')
+    s.complete()
+    expect(s.commits).toEqual(['final'])
+  })
+
+  it('the interrupted settle never becomes the committed value', () => {
+    const s = surface()
+    s.begin()
+    s.end('stale')
+    s.tick('halfway')
+    s.begin()
+    s.drag('elsewhere')
+    s.end('fresh')
+    s.complete()
+    expect(s.commits).toEqual(['fresh'])
+    expect(s.commits).not.toContain('stale')
+  })
+
+  it('the new gesture starts from what is on screen, not from the settle target', () => {
+    const s = surface()
+    s.begin()
+    s.end('target')
+    s.tick('halfway')
+    s.begin()
+    // no drag yet: the transform is whatever the animation had reached
+    expect(s.live).toBe('halfway')
+  })
+
+  it('an uninterrupted settle still commits', () => {
+    const s = surface()
+    s.begin()
+    s.end('settled')
+    s.complete()
+    expect(s.commits).toEqual(['settled'])
+  })
+
+  it('repeated grab-and-release cycles commit once each', () => {
+    const s = surface()
+    for (const target of ['a', 'b', 'c']) {
+      s.begin()
+      s.drag('moving')
+      s.end(target)
+      s.complete()
+    }
+    expect(s.commits).toEqual(['a', 'b', 'c'])
+  })
+
+  it('grabbing during a settle with two fingers still cancels only once', () => {
+    const s = surface()
+    s.begin()
+    s.end('stale')
+    s.tick('halfway')
+    s.begin() // pan
+    s.begin() // pinch joins
+    s.begin() // rotation joins
+    s.complete() // the abandoned settle's animation reports in
+    expect(s.commits).toEqual([])
+    s.end('x')
+    s.end('x')
+    expect(s.commits).toEqual([])
+    s.end('fresh')
+    s.complete()
+    expect(s.commits).toEqual(['fresh'])
+  })
+})
