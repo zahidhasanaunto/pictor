@@ -213,7 +213,23 @@ because the implementation is not considered fully verified until each is done:
 | --- | --- |
 | Deterministic remote image over the network | **Closed.** The example's Story picker now takes a URL, and a host loading one declares `0 × 0` because it cannot know the size. Fetched over HTTP on device, the fit, the media-tool baseline and the double-tap toggle all land on coordinates identical to the same image loaded from a file, and export matches preview to 0.063° / 0.060%. TLS itself was not exercised — that is Skia and platform code, not ours. See the `onError` caveat below. |
 | Fixture with a real EXIF orientation tag | **Closed.** A generated orientation-6 JPEG (landscape 2000×1200 tagged rotate-90-CW) decodes orientation-corrected: the four corner landmarks land exactly one quarter-turn around and the drawn aspect is 1.66666 against a predicted 1.66667. Gestures agree — the double-tap holds the tapped point to 0.6 px on the free axis and clamps on the bounded one, and a second double-tap returns to a pixel-identical fit. Export matches preview to 0.035° and 0.010%. |
-| Real-finger gain calibration for pinch and rotation | **Open.** Requires a human. Synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied, and pinch shows the same shortfall — so injection can confirm that a gesture is applied, settles, commits and survives into the export, but not its gain. |
+| Real-finger gain calibration for pinch and rotation | **Open.** Requires a human. Synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied, and pinch shows the same shortfall — so injection can confirm that a gesture is applied, settles, commits and survives into the export, but not its gain. A first real-finger session found two defects injection had missed (see below), so this gate is worth closing properly. |
+
+**Real-finger findings.** A hands-on session reported the interaction was not
+smooth, and tracing the recording found two causes that synthetic pointers had
+hidden. A recognizer only activates once the finger passes the touch slop, and
+its cumulative value already includes that travel; zeroing the origins at
+touch-down applied all of it on the first update, so the photo **leapt 89 px in
+one frame** whenever a drag began. Taking each origin at activation drops that
+to 2 px. Separately, the derived backdrop was rendered inside the image layer,
+which put it under the live preview transform — it was dragged around during a
+gesture, exposing bare canvas at the edges, and its full-canvas blur was
+re-composited under a changing transform every frame. It is a cover fill of the
+canvas computed from the photo's pixels alone, so it is now drawn as a document
+background beside `renderBackground`, with a cached paint. Measured after both
+fixes: the backdrop holds still to within compression noise across a 40-frame
+drag, and high input latency fell from **13.8% of frames to 2.5%** (p90 12 ms →
+8 ms, missed vsync 4 → 0), with export parity unchanged at 0.063° / 0.060%.
 
 **Later review fixes.** A second review found two more defects, both fixed. A
 settle kept its animations and coordinator entry alive to completion, so a touch
