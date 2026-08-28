@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-77 exported names.
+78 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -452,6 +452,7 @@ only when someone deliberately marks it.
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
 | `layout` | function | yes | pre-1.0 |
+| `MAX_JSON_DEPTH` | const | yes | pre-1.0 |
 | `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
 | `MediaMetadata` | interface | yes | pre-1.0 |
 | `MediaSource` | type | yes | pre-1.0 |
@@ -501,4 +502,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 443 | 443 | 0 | 398 | 45 | 0 |
+| 444 | 444 | 0 | 399 | 45 | 0 |

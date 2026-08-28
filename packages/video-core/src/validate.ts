@@ -34,8 +34,26 @@ const isNormalized = (v: unknown): v is number => isFiniteNumber(v) && v >= 0 &&
  * value in this range excludes.
  */
 const COORD_BOUND = 3
+
+/** A positive width and height, whatever else the value claims to be. */
+function isSize(value: unknown): boolean {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return false
+  const size = value as Record<string, unknown>
+  return (
+    isFiniteNumber(size.width) &&
+    isFiniteNumber(size.height) &&
+    size.width > 0 &&
+    size.height > 0
+  )
+}
 const isPlacement = (v: unknown): v is number =>
   isFiniteNumber(v) && v >= -COORD_BOUND && v <= COORD_BOUND
+
+/** A source duration, or undefined when the metadata is not a shape that has one. */
+function asMetadataDuration(metadata: unknown): unknown {
+  if (metadata === null || typeof metadata !== 'object' || Array.isArray(metadata)) return undefined
+  return (metadata as Record<string, unknown>).duration
+}
 
 const NOT_JSON =
   'must be JSON — a native handle, function, Date, Map or BigInt cannot be persisted'
@@ -65,29 +83,16 @@ function checkOptionalJson(value: unknown, path: string, issues: ValidationIssue
 }
 
 function checkMetadata(metadata: unknown, path: string, issues: ValidationIssue[]): void {
-  if (metadata === undefined || metadata === null || typeof metadata !== 'object') {
-    issues.push({ path, message: 'missing metadata' })
-    return
-  }
-  const m = metadata as Record<string, unknown>
+  const m = asObject(metadata, path, 'a metadata object', issues)
+  if (!m) return
   if (m.duration !== undefined && (!isMicros(m.duration) || (m.duration as number) < 0)) {
     issues.push({ path: `${path}.duration`, message: 'must be a non-negative integer µs' })
   }
   if (m.fps !== undefined && (!isFiniteNumber(m.fps) || m.fps <= 0)) {
     issues.push({ path: `${path}.fps`, message: 'must be a positive number' })
   }
-  if (m.size !== undefined) {
-    const size = m.size as Record<string, unknown> | null
-    if (
-      !size ||
-      typeof size !== 'object' ||
-      !isFiniteNumber(size.width) ||
-      !isFiniteNumber(size.height) ||
-      (size.width as number) <= 0 ||
-      (size.height as number) <= 0
-    ) {
-      issues.push({ path: `${path}.size`, message: 'must be a positive width and height' })
-    }
+  if (m.size !== undefined && !isSize(m.size)) {
+    issues.push({ path: `${path}.size`, message: 'must be a positive width and height' })
   }
   if (m.hasAudio !== undefined && typeof m.hasAudio !== 'boolean') {
     issues.push({ path: `${path}.hasAudio`, message: 'must be a boolean' })
@@ -104,12 +109,38 @@ function checkTime(value: unknown, path: string, issues: ValidationIssue[]): voi
   }
 }
 
-function checkTransform(transform: unknown, path: string, issues: ValidationIssue[]): void {
-  const t = transform as Record<string, unknown> | undefined
-  if (!t || typeof t !== 'object') {
-    issues.push({ path, message: 'missing transform' })
-    return
+/**
+ * A plain object, or a finding saying what arrived instead.
+ *
+ * The gate every nested validator goes through. They were previously typed
+ * `(clip: VideoClip)` and read fields straight away, which is a claim about
+ * what *should* arrive rather than a check on what does — so a document holding
+ * `clips: [null]` threw a `TypeError` out through the very boundary that exists
+ * to convert bad documents into findings.
+ */
+function asObject(
+  value: unknown,
+  path: string,
+  what: string,
+  issues: ValidationIssue[],
+): Record<string, unknown> | null {
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) {
+    issues.push({ path, message: `must be ${what}, not ${describeValue(value)}` })
+    return null
   }
+  return value as Record<string, unknown>
+}
+
+/** What a value is, for a finding a human has to act on. */
+function describeValue(value: unknown): string {
+  if (value === null) return 'null'
+  if (Array.isArray(value)) return 'an array'
+  return typeof value
+}
+
+function checkTransform(transform: unknown, path: string, issues: ValidationIssue[]): void {
+  const t = asObject(transform, path, 'a transform object', issues)
+  if (!t) return
   for (const key of ['x', 'y'] as const) {
     if (!isPlacement(t[key])) {
       issues.push({
@@ -126,9 +157,12 @@ function checkTransform(transform: unknown, path: string, issues: ValidationIssu
   }
 }
 
-function checkClip(clip: VideoClip, index: number, issues: ValidationIssue[]): void {
+function checkClip(value: unknown, index: number, issues: ValidationIssue[]): void {
   const at = `clips[${index}]`
-  if (!clip.id) issues.push({ path: `${at}.id`, message: 'missing id' })
+  const raw = asObject(value, at, 'a clip object', issues)
+  if (!raw) return
+  const clip = raw as unknown as VideoClip
+  if (typeof clip.id !== 'string' || !clip.id) issues.push({ path: `${at}.id`, message: 'missing id' })
   if (clip.kind !== 'video' && clip.kind !== 'photo') {
     issues.push({ path: `${at}.kind`, message: "must be 'video' or 'photo'" })
   }
@@ -138,7 +172,7 @@ function checkClip(clip: VideoClip, index: number, issues: ValidationIssue[]): v
     if (clip.sourceOut - clip.sourceIn < MIN_CLIP_MICROS) {
       issues.push({ path: at, message: `shorter than the ${MIN_CLIP_MICROS} µs minimum` })
     }
-    const limit = clip.metadata?.duration
+    const limit = asMetadataDuration(clip.metadata)
     if (isDuration(limit) && clip.sourceOut > limit) {
       issues.push({ path: `${at}.sourceOut`, message: 'trimmed past the end of its source' })
     }
@@ -151,17 +185,24 @@ function checkClip(clip: VideoClip, index: number, issues: ValidationIssue[]): v
   }
   checkTransform(clip.transform, `${at}.transform`, issues)
   checkMetadata(clip.metadata, `${at}.metadata`, issues)
-  checkRequiredJson(clip.source, `${at}.source`, issues)
-  checkOptionalJson(clip.meta, `${at}.meta`, issues)
+  checkRequiredJson(raw.source, `${at}.source`, issues)
+  checkOptionalJson(raw.meta, `${at}.meta`, issues)
   if (clip.muted !== undefined && typeof clip.muted !== 'boolean') {
     issues.push({ path: `${at}.muted`, message: 'must be a boolean' })
   }
 }
 
-function checkOverlay(overlay: VideoOverlay, index: number, issues: ValidationIssue[]): void {
+function checkOverlay(value: unknown, index: number, issues: ValidationIssue[]): void {
   const at = `overlays[${index}]`
-  if (!overlay.id) issues.push({ path: `${at}.id`, message: 'missing id' })
-  if (!overlay.type) issues.push({ path: `${at}.type`, message: 'missing type' })
+  const raw = asObject(value, at, 'an overlay object', issues)
+  if (!raw) return
+  const overlay = raw as unknown as VideoOverlay
+  if (typeof overlay.id !== 'string' || !overlay.id) {
+    issues.push({ path: `${at}.id`, message: 'missing id' })
+  }
+  if (typeof overlay.type !== 'string' || !overlay.type) {
+    issues.push({ path: `${at}.type`, message: 'missing type' })
+  }
   checkTime(overlay.start, `${at}.start`, issues)
   checkTime(overlay.duration, `${at}.duration`, issues)
   if (isMicros(overlay.duration) && overlay.duration <= 0) {
@@ -171,12 +212,15 @@ function checkOverlay(overlay: VideoOverlay, index: number, issues: ValidationIs
     issues.push({ path: `${at}.opacity`, message: 'must be within 0..1' })
   }
   checkTransform(overlay.transform, `${at}.transform`, issues)
-  checkRequiredJson(overlay.data, `${at}.data`, issues)
+  checkRequiredJson((raw as Record<string, unknown>).data, `${at}.data`, issues)
 }
 
-function checkAudio(item: AudioItem, index: number, issues: ValidationIssue[]): void {
+function checkAudio(value: unknown, index: number, issues: ValidationIssue[]): void {
   const at = `audio[${index}]`
-  if (!item.id) issues.push({ path: `${at}.id`, message: 'missing id' })
+  const raw = asObject(value, at, 'an audio object', issues)
+  if (!raw) return
+  const item = raw as unknown as AudioItem
+  if (typeof item.id !== 'string' || !item.id) issues.push({ path: `${at}.id`, message: 'missing id' })
   checkTime(item.start, `${at}.start`, issues)
   checkTime(item.sourceIn, `${at}.sourceIn`, issues)
   checkTime(item.sourceOut, `${at}.sourceOut`, issues)
@@ -185,9 +229,9 @@ function checkAudio(item: AudioItem, index: number, issues: ValidationIssue[]): 
   }
   if (!isNormalized(item.gain)) issues.push({ path: `${at}.gain`, message: 'must be within 0..1' })
   checkMetadata(item.metadata, `${at}.metadata`, issues)
-  checkRequiredJson(item.source, `${at}.source`, issues)
+  checkRequiredJson(raw.source, `${at}.source`, issues)
 
-  const limit = item.metadata?.duration
+  const limit = asMetadataDuration(item.metadata)
   if (isDuration(limit) && isMicros(item.sourceOut) && item.sourceOut > limit) {
     issues.push({ path: `${at}.sourceOut`, message: 'trimmed past the end of its source' })
   }
@@ -200,7 +244,7 @@ function checkAudio(item: AudioItem, index: number, issues: ValidationIssue[]): 
   }
   // Overlapping fades would each be scaling a gain the other has already
   // scaled, so the result depends on which the player applies first.
-  const length = audioDuration(item)
+  const length = isMicros(item.sourceIn) && isMicros(item.sourceOut) ? audioDuration(item) : 0
   const fadeIn = isMicros(item.fadeIn) && item.fadeIn > 0 ? item.fadeIn : 0
   const fadeOut = isMicros(item.fadeOut) && item.fadeOut > 0 ? item.fadeOut : 0
   if (length > 0 && fadeIn + fadeOut > length) {
@@ -229,12 +273,11 @@ function checkBackground(background: unknown, issues: ValidationIssue[]): void {
 /** Every structural problem with a project. Empty means it is usable. */
 export function validateProject(project: VideoProject): ValidationIssue[] {
   const issues: ValidationIssue[] = []
-  if (!project || typeof project !== 'object') {
-    return [{ path: '', message: 'not an object' }]
+  if (asObject(project, '', 'a project object', issues) === null) return issues
+  if (typeof project.id !== 'string' || !project.id) {
+    issues.push({ path: 'id', message: 'missing id' })
   }
-  if (!project.id) issues.push({ path: 'id', message: 'missing id' })
-  const size = project.size
-  if (!size || !isFiniteNumber(size.width) || !isFiniteNumber(size.height) || size.width <= 0 || size.height <= 0) {
+  if (!isSize(project.size)) {
     issues.push({ path: 'size', message: 'must be a positive width and height' })
   }
   if (!isFiniteNumber(project.fps) || project.fps <= 0) {
@@ -256,6 +299,7 @@ export function validateProject(project: VideoProject): ValidationIssue[] {
   }
   checkBackground(project.background, issues)
   checkOptionalJson(project.meta, 'meta', issues)
+  const itemIssuesFrom = issues.length
   if (!Array.isArray(project.clips)) issues.push({ path: 'clips', message: 'must be an array' })
   else project.clips.forEach((clip, i) => checkClip(clip, i, issues))
   if (!Array.isArray(project.overlays)) issues.push({ path: 'overlays', message: 'must be an array' })
@@ -263,17 +307,20 @@ export function validateProject(project: VideoProject): ValidationIssue[] {
   if (!Array.isArray(project.audio)) issues.push({ path: 'audio', message: 'must be an array' })
   else project.audio.forEach((a, i) => checkAudio(a, i, issues))
 
-  if (Array.isArray(project.clips) && Array.isArray(project.overlays) && Array.isArray(project.audio)) {
-    // Each item can be legal on its own while the timeline they form is not
-    // addressable — no per-item check can see that. Measured against the
-    // *effective* duration, so an `extend` project is judged on the sound or
-    // overlay that actually decides where it ends.
-    if (projectDuration(project) > MAX_TIMELINE_MICROS) {
-      issues.push({
-        path: 'clips',
-        message: `runs past the ${MAX_TIMELINE_MICROS} µs timeline limit`,
-      })
-    }
+  // Each item can be legal on its own while the timeline they form is not
+  // addressable — no per-item check can see that. Measured against the
+  // *effective* duration, so an `extend` project is judged on the sound or
+  // overlay that actually decides where it ends.
+  //
+  // Only when every item already checked out: `projectDuration` reads fields
+  // off each item, so running it over a list that is already known to hold
+  // nonsense would crash the one function that must not, and an aggregate over
+  // garbage would mean nothing anyway.
+  if (issues.length === itemIssuesFrom && projectDuration(project) > MAX_TIMELINE_MICROS) {
+    issues.push({
+      path: 'clips',
+      message: `runs past the ${MAX_TIMELINE_MICROS} µs timeline limit`,
+    })
   }
 
   const ids = new Set<string>()

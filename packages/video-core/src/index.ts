@@ -24,6 +24,7 @@ export {
 export {
   equalValue,
   isJsonValue,
+  MAX_JSON_DEPTH,
   type JsonObject,
   type JsonValue,
 } from './json'

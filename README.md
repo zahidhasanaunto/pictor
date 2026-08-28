@@ -11,7 +11,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 ## Implementation status
 
 Pre-release. Every phase of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) is code-complete,
-with **1022 tests** across the workspace and `pnpm verify` green. Work
+with **1159 tests** across the workspace and `pnpm verify` green. Work
 now proceeds as numbered milestones; the tracker below is the durable record of what
 exists, how it is built, and what was actually verified.
 
@@ -1268,7 +1268,27 @@ A second review pass found three more, fixed in the same way:
 | Stepping back a *nominal* frame skipped a real one whenever the trim did not fall on a frame boundary, and had nothing to step by on a variable-frame-rate source | `sourceOut - 1`, per the decoder contract. Pinned by an unaligned-trim case: frames at 0/33.3/66.6 ms trimmed at 80 ms previously asked for 46.7 ms and landed on 33.3 ms, skipping the valid 66.6 ms frame |
 | The duration-policy change altered how an existing document reads, which CLAUDE.md says requires a schema bump | `VIDEO_SCHEMA_VERSION` is 2, and a shipped `VIDEO_MIGRATIONS` writes `durationPolicy: 'extend'` into v1 documents — the behaviour they were authored under. New projects still default to `'sequence'`. `deserializeVideo` runs the built-ins ahead of any a host supplies |
 
-**Verified.** 164 tests in plain Node, and the workspace invariant suite now
+A third pass found the one that mattered most, because it defeated the boundary
+itself: **`validateProject` could throw.** A document with `clips: [null]` — an
+ordinary result of hand-editing or a truncated write — reached a validator typed
+`(clip: VideoClip)` that read `clip.id` immediately, so a `TypeError` escaped
+through the function whose whole job is turning bad documents into findings.
+`deserializeVideo` leaked it, and because the reducer's post-condition calls
+`isValidProject`, a malformed `clip/add` took the reducer down too.
+
+Every nested validator now takes `unknown` and passes through one structural
+gate before reading a field. Types describe what *should* arrive; they are not a
+check on what does. Two totality holes were found alongside it: the aggregate
+duration check read fields off items already known to be nonsense, and
+`isJsonValue` recursed without bound, so a legal-but-deep JSON payload overflowed
+the stack — now capped at `MAX_JSON_DEPTH`.
+
+Covered by a hostile-input matrix — fourteen malformed shapes against clips,
+overlays, audio, metadata, transforms, backgrounds and the project envelope — plus
+a seeded generator over 400 documents, asserting only that validation never
+throws and that every one is refused.
+
+**Verified.** 301 tests in plain Node, and the workspace invariant suite now
 enforces for `video-core` what it already enforced for `core`: no React Native or
 Skia import, no `@pictor/*` import at all, no runtime or peer dependencies, and a
 command set that is closed in both directions — every declared command handled,

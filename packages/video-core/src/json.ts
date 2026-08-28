@@ -41,10 +41,23 @@ export type JsonObject = { [key: string]: JsonValue }
  * sub-object (the same style record on two overlays) valid.
  */
 export function isJsonValue(value: unknown): value is JsonValue {
-  return check(value, new Set())
+  return check(value, new Set(), 0)
 }
 
-function check(value: unknown, path: Set<unknown>): boolean {
+/**
+ * How deep a persisted payload may nest.
+ *
+ * A 5,000-deep chain of `{ next: … }` is legal JSON that `JSON.parse` will
+ * happily produce, and walking it recursively overflows the stack — a crash in
+ * the middle of validation, which is the one place that must never crash.
+ * Beyond this depth a payload is rejected as unrepresentable rather than
+ * checked, which is honest: nothing in a timeline needs 64 levels, and a value
+ * this deep is far likelier to be a mistake than a document.
+ */
+export const MAX_JSON_DEPTH = 64
+
+function check(value: unknown, path: Set<unknown>, depth: number): boolean {
+  if (depth > MAX_JSON_DEPTH) return false
   if (value === null) return true
   switch (typeof value) {
     case 'string':
@@ -66,7 +79,7 @@ function check(value: unknown, path: Set<unknown>): boolean {
     if (Array.isArray(value)) {
       // A sparse array's holes serialize as null, so length must match content.
       for (let i = 0; i < value.length; i++) {
-        if (!(i in value) || !check(value[i], path)) return false
+        if (!(i in value) || !check(value[i], path, depth + 1)) return false
       }
       return true
     }
@@ -75,7 +88,7 @@ function check(value: unknown, path: Set<unknown>): boolean {
     const proto = Object.getPrototypeOf(value)
     if (proto !== Object.prototype && proto !== null) return false
     for (const key of Object.keys(value as object)) {
-      if (!check((value as Record<string, unknown>)[key], path)) return false
+      if (!check((value as Record<string, unknown>)[key], path, depth + 1)) return false
     }
     return true
   } finally {
@@ -96,12 +109,19 @@ function check(value: unknown, path: Set<unknown>): boolean {
  * absent one, because the two serialize identically but read differently.
  */
 export function equalValue(a: unknown, b: unknown): boolean {
+  return compare(a, b, 0)
+}
+
+function compare(a: unknown, b: unknown, depth: number): boolean {
   if (Object.is(a, b)) return true
+  // Same bound as `isJsonValue`, for the same reason: this walks host-supplied
+  // payloads, and a comparison must not be able to take the reducer down.
+  if (depth > MAX_JSON_DEPTH) return false
   if (typeof a !== 'object' || typeof b !== 'object' || a === null || b === null) return false
 
   if (Array.isArray(a) || Array.isArray(b)) {
     if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false
-    return a.every((item, i) => equalValue(item, b[i]))
+    return a.every((item, i) => compare(item, b[i], depth + 1))
   }
 
   const aKeys = Object.keys(a)
@@ -109,7 +129,7 @@ export function equalValue(a: unknown, b: unknown): boolean {
   if (aKeys.length !== bKeys.length) return false
   for (const key of aKeys) {
     if (!Object.prototype.hasOwnProperty.call(b, key)) return false
-    if (!equalValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])) {
+    if (!compare((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key], depth + 1)) {
       return false
     }
   }
