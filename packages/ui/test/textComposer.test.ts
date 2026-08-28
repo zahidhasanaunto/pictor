@@ -32,7 +32,7 @@ describe('text tool has no bottom-sheet panel', () => {
   })
 
   it('still resolves panels for every other built-in tool', () => {
-    for (const tool of ['media', 'filter', 'lux', 'adjust', 'color', 'tilt', 'crop', 'draw', 'sticker', 'layout', 'layers']) {
+    for (const tool of ['media', 'filter', 'lux', 'adjust', 'color', 'tilt', 'perspective', 'crop', 'draw', 'sticker', 'layout', 'layers']) {
       expect(resolvePanel(tool, undefined)).toBeTypeOf('function')
     }
   })

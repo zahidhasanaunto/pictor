@@ -11,6 +11,7 @@ import { LayoutPanel } from './panels/LayoutPanel'
 import { LuxPanel } from './panels/LuxPanel'
 import { MediaPanel } from './panels/MediaPanel'
 import { LayersPanel } from './panels/LayersPanel'
+import { PerspectivePanel } from './panels/PerspectivePanel'
 import { StickerPanel } from './panels/StickerPanel'
 import { TiltShiftPanel } from './panels/TiltShiftPanel'
 
@@ -39,6 +40,7 @@ export const BUILTIN_PANELS: Record<string, ComponentType> = {
   lux: LuxPanel,
   color: ColorPanel,
   tilt: TiltShiftPanel,
+  perspective: PerspectivePanel,
   crop: CropPanel,
   draw: DrawPanel,
   sticker: StickerPanel,
