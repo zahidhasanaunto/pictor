@@ -3,6 +3,7 @@ import React, { useEffect, useRef, type ComponentType } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useTheme } from './theme'
 import { AdjustPanel } from './panels/AdjustPanel'
+import { AddPhotoPanel } from './panels/AddPhotoPanel'
 import { ColorPanel } from './panels/ColorPanel'
 import { CropPanel } from './panels/CropPanel'
 import { DrawPanel } from './panels/DrawPanel'
@@ -35,6 +36,7 @@ export function resolvePanel(
 
 export const BUILTIN_PANELS: Record<string, ComponentType> = {
   media: MediaPanel,
+  addPhoto: AddPhotoPanel,
   filter: FilterStrip,
   adjust: AdjustPanel,
   lux: LuxPanel,

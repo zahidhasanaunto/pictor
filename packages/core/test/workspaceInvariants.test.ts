@@ -173,6 +173,29 @@ describe('invariant 3 — the command set is closed', () => {
 })
 
 describe('the example app is a host, not part of the library', () => {
+  it('acquires media but never constructs, places or records it', () => {
+    // The split this milestone rests on: the host owns the picker, its
+    // permissions and any transcoding; the library owns layer construction,
+    // placement, history batching and gestures. A helper leaking across that
+    // line is how an example quietly becomes a second implementation.
+    const forbidden = [
+      'createImageLayer',
+      'insertImageCommands',
+      'history/beginBatch',
+      'layer/add',
+      'transform:',
+      'Gesture.',
+    ]
+    const offenders: string[] = []
+    for (const file of walk(join(ROOT, 'apps/example/src')).filter((f) => /\.tsx?$/.test(f))) {
+      const source = readFileSync(file, 'utf8')
+      for (const term of forbidden) {
+        if (source.includes(term)) offenders.push(`${file.slice(ROOT.length + 1)} → ${term}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
   it('never reaches into a package by relative path or deep import', () => {
     // Deep-importing past a package entry point would let the example depend on
     // internals the public surface does not promise, and quietly make those

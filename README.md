@@ -27,7 +27,7 @@ exists, how it is built, and what was actually verified.
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
 | 8 | Public customization & library-boundary audit | ✅ Complete |
-| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slices 1–4 of 6](#9-story-multi-photo--extended-zoom-out) complete |
+| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slices 1–5 of 6](#9-story-multi-photo--extended-zoom-out) complete |
 | 10 | Production hardening & package release | Planned |
 | 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
@@ -1055,6 +1055,42 @@ backdrop are computed from the base photo, where following the selection would
 be wrong rather than merely different. They use an explicitly base-scoped helper
 and are tested for it, instead of inheriting the behaviour from whichever helper
 was nearest. `useBaseImageLayer` stays exported and unchanged.
+
+**Slice 5 — the host contract.** `<Editor requestImages>` is an optional
+`() => Promise<readonly InsertableImage[] | null>`. The library never touches
+the gallery: permissions, the picker and any HEIC/HEIF transcoding stay with the
+host, which is what keeps it free of Expo and of native code.
+
+*The asynchronous behaviour is not render logic,* so it lives in
+`createAddPhotoController` — testable without mounting anything, and callable by
+a host that wants neither the controller nor the default panel, since
+acquisition is kept separate from insertion.
+
+What it guarantees: nothing opens on mount, only on an explicit press. A second
+press while the picker is open is ignored, so one intent asks the host once. A
+result arriving after the panel unmounts is discarded — the picker can resolve
+long after the user moved on, and mutating the document then is a surprise from
+nowhere. `null`, `undefined` and `[]` are cancellation: no command, no selection
+change, no history entry, and nothing reported. A rejection or a malformed
+result adds nothing and reaches `<Editor onError>`. A failure does not wedge the
+controller; the next press tries again. With no callback the control renders
+disabled rather than throwing.
+
+The whole picker result inserts through the existing batched helper as one undo
+entry, and **only the last photo is selected** — the topmost, and the one the
+user ends up looking at. Selecting all of them would invite a bulk edit that is
+not designed.
+
+*Callbacks are held in a ref, not state.* A callback prop is usually an inline
+arrow recreated every render; in state that would notify on every render and
+re-render forever.
+
+*The example stays a host.* It maps picker results into `InsertableImage` and
+nothing else — the boundary test now fails if example code mentions
+`createImageLayer`, `insertImageCommands`, `history/beginBatch`, `layer/add`, a
+transform or a gesture. Multi-select reuses the same `PHOTO_PICKER_OPTIONS` as
+the single picker, because duplicating the `quality: 0.99` normalization is how
+one of the two copies eventually stops transcoding HEIC.
 
 ### 10–11. Planned
 

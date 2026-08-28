@@ -5,7 +5,7 @@ import React, { useState } from 'react'
 import { Alert, Button, Image, StyleSheet, Text, TextInput, View } from 'react-native'
 import { demoFonts } from '../demoFonts'
 import { DEMO_STICKERS } from '../demoStickers'
-import { pickPhoto, type PickedPhoto } from '../samplePhoto'
+import { pickImages, pickPhoto, type PickedPhoto } from '../samplePhoto'
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 function toBase64(bytes: Uint8Array): string {
@@ -114,6 +114,17 @@ export function StoryEditor() {
       source={{ uri: photo.uri }}
       intrinsic={{ width: photo.width, height: photo.height }}
       stickers={STICKERS}
+      // Acquisition only. The host owns the picker, its permissions and the
+      // HEIC/HEIF normalization; the library owns placement, layer
+      // construction, history and gestures. Cancelling returns null, which the
+      // library treats as "add nothing".
+      requestImages={async () => {
+        const picked = await pickImages()
+        return picked?.map((p) => ({
+          source: { uri: p.uri },
+          intrinsic: { width: p.width, height: p.height },
+        })) ?? null
+      }}
       onCancel={() => setPhoto(null)}
       // asset-load failures and export failures both arrive here
       onError={(e) => Alert.alert('Editor error', String(e))}

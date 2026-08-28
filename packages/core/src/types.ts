@@ -706,7 +706,7 @@ export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
   aspects: [9 / 16],
-  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'color', 'tilt', 'layout', 'layers'],
+  tools: ['media', 'addPhoto', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'color', 'tilt', 'layout', 'layers'],
   export: { format: 'jpeg', quality: 0.9 },
   interaction: {
     media: {

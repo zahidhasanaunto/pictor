@@ -4,6 +4,14 @@ export { ToolRail } from './components/ToolRail'
 export { ToolPanelHost, resolvePanel } from './ToolPanelHost'
 export { FilterStrip, useBaseImageLayer } from './panels/FilterStrip'
 export { useTargetImageLayer } from './panels/useTargetImageLayer'
+export { AddPhotoPanel } from './panels/AddPhotoPanel'
+export {
+  createAddPhotoController,
+  InvalidImageResultError,
+  type AddPhotoController,
+  type AddPhotoControllerOptions,
+} from './panels/addPhotoController'
+export { HostCallbacksProvider, useHostCallbacks, type HostCallbacks } from './hostCallbacks'
 export { AdjustPanel } from './panels/AdjustPanel'
 export { CropPanel } from './panels/CropPanel'
 export {

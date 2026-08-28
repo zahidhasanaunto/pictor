@@ -20,6 +20,7 @@ describe('registry', () => {
     const registry = createRegistry(STORY_PROFILE)
     expect(registry.tools.map((t) => t.id)).toEqual([
       'media',
+      'addPhoto',
       'sticker',
       'text',
       'draw',

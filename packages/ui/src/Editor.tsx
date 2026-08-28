@@ -6,12 +6,14 @@ import {
   type EditorProfile,
   type EditorDocument,
   type ExportSpec,
+  type InsertableImage,
   type Size,
 } from '@pictor/core'
 import { EditorCanvas } from '@pictor/skia'
 import React, { useState, type ComponentType, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { HostCallbacksProvider } from './hostCallbacks'
 import { DrawingSurface } from './gestures/DrawingSurface'
 import { CropGestureSurface } from './gestures/CropGestureSurface'
 import { TiltShiftGestureSurface } from './gestures/TiltShiftGestureSurface'
@@ -118,6 +120,18 @@ export interface EditorProps {
   theme?: PartialTheme
   /** Host-supplied sticker catalog for the built-in sticker panel. */
   stickers?: StickerAsset[]
+  /**
+   * Asked to supply photos when the user presses the add-photo control.
+   *
+   * The library never touches the gallery: permissions, the picker and any
+   * HEIC/HEIF transcoding stay with the host, which is what keeps it free of
+   * Expo and of native code. Resolve `null` or `[]` for cancellation, which
+   * adds nothing. Omit it and the control renders unavailable rather than
+   * throwing.
+   *
+   * @experimental
+   */
+  requestImages?: () => Promise<readonly InsertableImage[] | null>
 }
 
 /** Merge slot overrides over the defaults. Pure — unit tested. */
@@ -231,6 +245,7 @@ export function Editor({
   slots,
   theme,
   stickers,
+  requestImages,
 }: EditorProps) {
   return (
     <EditorProvider
@@ -242,16 +257,18 @@ export function Editor({
     >
       <ThemeContext.Provider value={mergeTheme(theme)}>
         <UiStateProvider>
-          <InteractionProvider>
-            <EditorBody
-              slots={mergeSlots(slots)}
-              onExport={onExport}
-              onCancel={onCancel}
-              onError={onError}
-              exportSpec={exportSpec}
-              stickers={stickers}
-            />
-          </InteractionProvider>
+          <HostCallbacksProvider value={{ requestImages, onError }}>
+            <InteractionProvider>
+              <EditorBody
+                slots={mergeSlots(slots)}
+                onExport={onExport}
+                onCancel={onCancel}
+                onError={onError}
+                exportSpec={exportSpec}
+                stickers={stickers}
+              />
+            </InteractionProvider>
+          </HostCallbacksProvider>
         </UiStateProvider>
       </ThemeContext.Provider>
     </EditorProvider>

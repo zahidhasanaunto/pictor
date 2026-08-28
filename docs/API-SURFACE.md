@@ -311,10 +311,13 @@ only when someone deliberately marks it.
 
 ## @pictor/ui
 
-80 exported names.
+88 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `AddPhotoController` | interface | yes | experimental |
+| `AddPhotoControllerOptions` | interface | yes | experimental |
+| `AddPhotoPanel` | function | yes | experimental |
 | `AdjustPanel` | function | yes | pre-1.0 |
 | `BrushConfig` | interface | yes | pre-1.0 |
 | `canvasSizeForAspect` | function | yes | pre-1.0 |
@@ -322,6 +325,7 @@ only when someone deliberately marks it.
 | `CanvasStageProps` | interface | yes | pre-1.0 |
 | `cellToTransformPatch` | function | yes | pre-1.0 |
 | `centeredCropForAspect` | function | yes | pre-1.0 |
+| `createAddPhotoController` | function | yes | experimental |
 | `createDrawController` | function | yes | pre-1.0 |
 | `createGestureController` | function | yes | pre-1.0 |
 | `createUiStateStore` | function | yes | pre-1.0 |
@@ -346,9 +350,12 @@ only when someone deliberately marks it.
 | `GestureMetrics` | interface | yes | pre-1.0 |
 | `GestureSnapEvent` | interface | yes | pre-1.0 |
 | `GestureSurfaceKind` | type | yes | pre-1.0 |
+| `HostCallbacks` | interface | yes | experimental |
+| `HostCallbacksProvider` | function | yes | experimental |
 | `InteractionGuides` | function | yes | pre-1.0 |
 | `InteractionGuidesProps` | interface | yes | pre-1.0 |
 | `InteractionProvider` | function | yes | pre-1.0 |
+| `InvalidImageResultError` | class | yes | experimental |
 | `LayerGestureSurface` | function | yes | pre-1.0 |
 | `LayerGestureSurfaceProps` | interface | yes | pre-1.0 |
 | `LayersPanel` | function | yes | pre-1.0 |
@@ -389,6 +396,7 @@ only when someone deliberately marks it.
 | `UiStateStore` | interface | yes | pre-1.0 |
 | `useBaseImageLayer` | function | yes | pre-1.0 |
 | `useBaseMediaLayer` | function | yes | pre-1.0 |
+| `useHostCallbacks` | function | yes | experimental |
 | `useInteractionState` | function | yes | pre-1.0 |
 | `useTargetImageLayer` | function | yes | experimental |
 | `useTextSession` | function | yes | pre-1.0 |
@@ -409,4 +417,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 358 | 358 | 0 | 322 | 36 | 0 |
+| 366 | 366 | 0 | 322 | 44 | 0 |

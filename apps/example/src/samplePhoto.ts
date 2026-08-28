@@ -42,6 +42,30 @@ export const PHOTO_PICKER_OPTIONS: ImagePicker.ImagePickerOptions = {
   quality: 0.99,
 }
 
+/**
+ * Several photos at once, for the Story add-photo tool.
+ *
+ * Deliberately built on the same `PHOTO_PICKER_OPTIONS` as the single picker
+ * above — the `quality: 0.99` normalization is the whole reason those options
+ * exist, and duplicating them here is how one of the two copies eventually
+ * stops transcoding HEIC.
+ *
+ * Returns `null` when the user cancels, which the library treats as "add
+ * nothing".
+ */
+export async function pickImages(): Promise<readonly PickedPhoto[] | null> {
+  const result = await ImagePicker.launchImageLibraryAsync({
+    ...PHOTO_PICKER_OPTIONS,
+    allowsMultipleSelection: true,
+  })
+  if (result.canceled || !result.assets?.length) return null
+  return result.assets.map((asset) => ({
+    uri: asset.uri,
+    width: asset.width,
+    height: asset.height,
+  }))
+}
+
 export async function pickPhoto(): Promise<PickedPhoto | null> {
   // No runtime permission request: launchImageLibraryAsync goes through the
   // system photo picker, which grants access to just the chosen item. Asking

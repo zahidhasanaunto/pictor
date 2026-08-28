@@ -94,6 +94,7 @@ export const corePlugin: EditorPlugin = {
   ],
   tools: [
     { id: 'media', label: 'Media', surfaces: ['story'] },
+    { id: 'addPhoto', label: 'Add photo', surfaces: ['story'] },
     { id: 'filter', label: 'Filter' },
     { id: 'adjust', label: 'Adjust' },
     { id: 'color', label: 'Color' },
