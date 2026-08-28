@@ -9,7 +9,7 @@ import React, { useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
-import { useBaseImageLayer } from './FilterStrip'
+import { useTargetImageLayer } from './useTargetImageLayer'
 
 /**
  * Split toning: a colour cast on the shadows, another on the highlights.
@@ -52,7 +52,7 @@ const INITIAL_STRENGTH = 0.5
 export function ColorPanel() {
   const { dispatch } = useEditor()
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const [end, setEnd] = useState<'shadows' | 'highlights'>('shadows')
 
   if (!layer) return null

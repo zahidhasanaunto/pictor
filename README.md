@@ -27,7 +27,7 @@ exists, how it is built, and what was actually verified.
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
 | 8 | Public customization & library-boundary audit | ✅ Complete |
-| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slices 1–3 of 6](#9-story-multi-photo--extended-zoom-out) complete |
+| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slices 1–4 of 6](#9-story-multi-photo--extended-zoom-out) complete |
 | 10 | Production hardening & package release | Planned |
 | 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
@@ -1025,6 +1025,36 @@ by re-selecting, so the caller selects from the ids it already holds.
 The API-surface gate did its job here — the eight new exports failed
 `pnpm api:check` until they were reviewed, documented and tagged
 `@experimental`.
+
+**Slice 4 — which image a panel edits.** With one photo the answer was always
+"the only one", and the panels asked for *the first image layer*. With several,
+that silently keeps editing the base while the user has a different photo
+selected.
+
+*The target is pinned to the session.* It resolves once, from the selection at
+the moment the panel mounts, and is then held by id — `ToolPanelHost` mounts a
+fresh panel per activation, so a mount **is** a session and reopening resolves
+again. Re-resolving per render would let a selection change mid-drag redirect
+the next slider movement to a different photo, and an edit landing silently on
+the wrong image is worse than one that does nothing. So a target deleted, locked
+or hidden mid-session returns nothing and the panel disables; it never quietly
+falls back to the base.
+
+Resolution: a selected editable image wins; text, a sticker, a locked or hidden
+image, a deleted id or an empty selection all fall back to the base. Several
+images selected picks the **topmost** — one explicit target, because bulk
+editing is not designed and applying one slider to several photos by accident is
+the surprise this exists to prevent.
+
+*Surfaces follow their panels.* The tilt-shift and crop gesture surfaces used the
+base helper too; left alone, the focus ring would have moved one photo while its
+sliders edited another.
+
+*Base-only capabilities now say so.* Story media placement and the derived
+backdrop are computed from the base photo, where following the selection would
+be wrong rather than merely different. They use an explicitly base-scoped helper
+and are tested for it, instead of inheriting the behaviour from whichever helper
+was nearest. `useBaseImageLayer` stays exported and unchanged.
 
 ### 10–11. Planned
 

@@ -10,7 +10,7 @@ import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
-import { useBaseImageLayer } from './FilterStrip'
+import { useTargetImageLayer } from './useTargetImageLayer'
 
 /**
  * Geometry: vertical keystone, straighten, horizontal keystone.
@@ -41,7 +41,7 @@ const toDegrees = (radians: number) => (radians * 180) / Math.PI
 export function PerspectivePanel() {
   const { dispatch } = useEditor()
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const [mode, setMode] = useState<ModeKey>('vertical')
 
   if (!layer) return null

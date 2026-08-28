@@ -21,7 +21,7 @@ only when someone deliberately marks it.
 
 ## @pictor/core
 
-230 exported names.
+234 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -30,6 +30,7 @@ only when someone deliberately marks it.
 | `Adjustments` | type | yes | pre-1.0 |
 | `ALL_ADJUSTMENTS` | const | yes | pre-1.0 |
 | `AVG_GLYPH_WIDTH` | const | yes | pre-1.0 |
+| `baseImageLayer` | function | yes | experimental |
 | `BlendMode` | type | yes | pre-1.0 |
 | `BuiltinLayer` | type | yes | pre-1.0 |
 | `CENTER_SNAP_THRESHOLD` | const | yes | pre-1.0 |
@@ -122,6 +123,7 @@ only when someone deliberately marks it.
 | `isBaseImageLayer` | function | yes | pre-1.0 |
 | `isBlankText` | function | yes | pre-1.0 |
 | `isDirectManipulationLayer` | function | yes | pre-1.0 |
+| `isEditableImageTarget` | function | yes | experimental |
 | `isFlipped` | function | yes | pre-1.0 |
 | `isInertTint` | function | yes | pre-1.0 |
 | `isOverDeleteTarget` | function | yes | pre-1.0 |
@@ -186,6 +188,7 @@ only when someone deliberately marks it.
 | `Perspective` | interface | yes | experimental |
 | `perspectiveMatrix` | function | yes | pre-1.0 |
 | `perspectivePatch` | function | yes | pre-1.0 |
+| `pinnedTargetImageLayer` | function | yes | experimental |
 | `POST_PROFILE` | const | yes | pre-1.0 |
 | `ProfileLayerInteraction` | interface | yes | experimental |
 | `ProfileMediaInteraction` | interface | yes | experimental |
@@ -201,6 +204,7 @@ only when someone deliberately marks it.
 | `ResolvedMediaConfig` | interface | yes | pre-1.0 |
 | `resolveLayerGestureConfig` | function | yes | pre-1.0 |
 | `resolveMediaConfig` | function | yes | pre-1.0 |
+| `resolveTargetImageLayer` | function | yes | experimental |
 | `resolveTextSession` | function | yes | pre-1.0 |
 | `Rgb` | interface | yes | experimental |
 | `rotateTiltBand` | function | yes | pre-1.0 |
@@ -307,7 +311,7 @@ only when someone deliberately marks it.
 
 ## @pictor/ui
 
-79 exported names.
+80 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -386,6 +390,7 @@ only when someone deliberately marks it.
 | `useBaseImageLayer` | function | yes | pre-1.0 |
 | `useBaseMediaLayer` | function | yes | pre-1.0 |
 | `useInteractionState` | function | yes | pre-1.0 |
+| `useTargetImageLayer` | function | yes | experimental |
 | `useTextSession` | function | yes | pre-1.0 |
 | `UseTextSessionOptions` | interface | yes | pre-1.0 |
 | `useTheme` | function | yes | pre-1.0 |
@@ -404,4 +409,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 353 | 353 | 0 | 322 | 31 | 0 |
+| 358 | 358 | 0 | 322 | 36 | 0 |

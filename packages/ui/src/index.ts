@@ -3,6 +3,7 @@ export { TopBar, type TopBarProps } from './components/TopBar'
 export { ToolRail } from './components/ToolRail'
 export { ToolPanelHost, resolvePanel } from './ToolPanelHost'
 export { FilterStrip, useBaseImageLayer } from './panels/FilterStrip'
+export { useTargetImageLayer } from './panels/useTargetImageLayer'
 export { AdjustPanel } from './panels/AdjustPanel'
 export { CropPanel } from './panels/CropPanel'
 export {

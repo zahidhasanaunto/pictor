@@ -1,17 +1,25 @@
-import { useEditor, useLuts, type ImageLayerData, type LutRef } from '@pictor/core'
+import { baseImageLayer, useEditor, useLuts, type ImageLayerData, type LutRef } from '@pictor/core'
 import { useRenderer } from '@pictor/skia'
 import { Canvas, Image as SkiaImage, type SkImage } from '@shopify/react-native-skia'
 import React, { useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 import { Slider } from '../components/Slider'
+import { useTargetImageLayer } from './useTargetImageLayer'
 
 const THUMB = 84
 
-/** Find the editable base image layer (bottom-most image). */
+/**
+ * The base photo — the bottom-most image layer.
+ *
+ * Unchanged, and deliberately still available: some capabilities are genuinely
+ * about *the base photo* rather than about whichever photo is selected — Story
+ * media placement and the derived background are computed from it. Panels that
+ * edit "the current image" use {@link useTargetImageLayer} instead.
+ */
 export function useBaseImageLayer() {
   const { document } = useEditor()
-  return document.layers.find((l) => l.type === 'image')
+  return baseImageLayer(document)
 }
 
 function Thumb({ lut, label, active }: { lut: LutRef | undefined; label: string; active: boolean }) {
@@ -74,7 +82,7 @@ export function FilterStrip() {
   const { dispatch } = useEditor()
   const luts = useLuts()
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const [intensityFor, setIntensityFor] = useState<string | null>(null)
 
   if (!layer) return null

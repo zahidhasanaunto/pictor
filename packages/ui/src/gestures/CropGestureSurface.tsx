@@ -12,7 +12,7 @@ import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
-import { useBaseImageLayer } from '../panels/FilterStrip'
+import { useTargetImageLayer } from '../panels/useTargetImageLayer'
 import { useEditor } from '@pictor/core'
 import { useInteractionState } from './interactionState'
 
@@ -33,7 +33,7 @@ export interface CropGestureSurfaceProps {
  */
 export function CropGestureSurface({ fit, maxScale, rotationEnabled, onInteractionChange }: CropGestureSurfaceProps) {
   const { document, dispatch, profile } = useEditor()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const metrics = useCanvasMetrics()
   const interaction = useInteractionState()
   const config = profile.interaction?.crop

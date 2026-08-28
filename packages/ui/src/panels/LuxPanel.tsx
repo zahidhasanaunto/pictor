@@ -10,7 +10,7 @@ import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
-import { useBaseImageLayer } from './FilterStrip'
+import { useTargetImageLayer } from './useTargetImageLayer'
 
 /**
  * Lux: one intensity slider over an analysis of the photograph.
@@ -31,7 +31,7 @@ import { useBaseImageLayer } from './FilterStrip'
 export function LuxPanel() {
   const { dispatch } = useEditor()
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const data = layer?.data as ImageLayerData | undefined
   const proposal = useLuxAnalysis(data?.source)
 

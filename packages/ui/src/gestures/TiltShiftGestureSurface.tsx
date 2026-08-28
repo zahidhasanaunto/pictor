@@ -14,7 +14,7 @@ import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
-import { useBaseImageLayer } from '../panels/FilterStrip'
+import { useTargetImageLayer } from '../panels/useTargetImageLayer'
 
 /**
  * Placing the focus region: drag to move it, pinch to size it, twist to turn a
@@ -38,7 +38,7 @@ import { useBaseImageLayer } from '../panels/FilterStrip'
  */
 export function TiltShiftGestureSurface() {
   const { dispatch } = useEditor()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const metrics = useCanvasMetrics()
   const tilt = (layer?.data as ImageLayerData | undefined)?.tiltShift
   const active = needsTiltShift(tilt)

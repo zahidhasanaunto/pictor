@@ -13,7 +13,7 @@ import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
-import { useBaseImageLayer } from './FilterStrip'
+import { useTargetImageLayer } from './useTargetImageLayer'
 
 /**
  * Selective focus: Off · Radial · Linear, then the shape of the region.
@@ -35,7 +35,7 @@ const MODES = [
 export function TiltShiftPanel() {
   const { dispatch } = useEditor()
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
 
   if (!layer) return null
   const data = layer.data as ImageLayerData

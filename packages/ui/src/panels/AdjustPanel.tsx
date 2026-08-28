@@ -10,7 +10,7 @@ import React, { useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 import { Slider } from '../components/Slider'
-import { useBaseImageLayer } from './FilterStrip'
+import { useTargetImageLayer } from './useTargetImageLayer'
 
 const LABELS: Record<string, string> = {
   brightness: 'Brightness',
@@ -36,7 +36,7 @@ export function AdjustPanel() {
   const { dispatch } = useEditor()
   const store = useEditorStore()
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   const keys = store.registry.adjustments
   const [activeKey, setActiveKey] = useState(keys[0] ?? 'brightness')
 

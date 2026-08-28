@@ -195,3 +195,9 @@ export {
   type InsertImageOptions,
   type InsertImageTransaction,
 } from './insertImage'
+export {
+  baseImageLayer,
+  isEditableImageTarget,
+  pinnedTargetImageLayer,
+  resolveTargetImageLayer,
+} from './targetImage'

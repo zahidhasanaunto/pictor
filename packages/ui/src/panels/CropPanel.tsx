@@ -11,7 +11,7 @@ import React from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 import { StraightenRuler } from '../components/StraightenRuler'
-import { useBaseImageLayer } from './FilterStrip'
+import { useTargetImageLayer } from './useTargetImageLayer'
 import {
   canvasSizeForAspect,
 } from './cropMath'
@@ -37,7 +37,7 @@ export function CropPanel() {
   const { document, dispatch, profile } = useEditor()
   useEditorStore() // subscribe
   const theme = useTheme()
-  const layer = useBaseImageLayer()
+  const layer = useTargetImageLayer()
   if (!layer) return null
   const data = layer.data as ImageLayerData
   const straighten = data.straighten ?? 0
