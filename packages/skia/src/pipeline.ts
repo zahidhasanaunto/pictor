@@ -1,5 +1,12 @@
-import { effectiveAdjustments, tintingUniforms, type ColorPipeline } from '@pictor/core'
-import { Skia, type SkImage, type SkImageFilter, type SkPaint } from '@shopify/react-native-skia'
+import {
+  effectiveAdjustments,
+  needsTiltShift,
+  tiltShiftUniforms,
+  tintingUniforms,
+  type ColorPipeline,
+  type TiltShift,
+} from '@pictor/core'
+import { Skia, TileMode, type SkImage, type SkImageFilter, type SkPaint } from '@shopify/react-native-skia'
 import { composeAdjustmentMatrix } from './math/colorMatrix'
 import { lutShaderSource } from './math/lut'
 import {
@@ -8,6 +15,7 @@ import {
   needsConvolutionPass,
 } from './shaders/convolution'
 import { EFFECTS_SHADER_SOURCE, needsEffectsPass } from './shaders/effects'
+import { TILT_SHIFT_SHADER_SOURCE } from './shaders/tiltShift'
 
 const effectCache = new Map<string, ReturnType<typeof Skia.RuntimeEffect.Make>>()
 
@@ -37,14 +45,20 @@ export interface PipelineOptions {
    */
   width: number
   height: number
+  /**
+   * Selective focus. Not part of `ColorPipeline` — it is geometry, not colour —
+   * but it belongs in this chain so a layer still composes to one filter and
+   * the single render path is preserved.
+   */
+  tiltShift?: TiltShift
 }
 
 /**
  * Compose the full color pipeline into ONE SkImageFilter chain with a fixed,
  * documented order (a breaking change to reorder — ARCHITECTURE.md):
  *
- *   content → LUT → color-matrix product → highlights/shadows/vignette/grain
- *           → structure/sharpen convolution
+ *   content → LUT → color-matrix product → highlights/shadows/tinting/vignette
+ *           /grain → structure/sharpen convolution → tilt-shift blur
  *
  * Every stage at rest is skipped entirely; returns null when nothing applies
  * (a provable no-op).
@@ -128,6 +142,26 @@ export function buildColorPipelineFilter(
       convolutionSampleRadius(px),
       ['image'],
       [filter],
+    )
+  }
+
+  // 5 — tilt shift, last so it blurs the finished grade rather than fighting
+  // the sharpen stage above it. Appended to the documented order rather than
+  // inserted into it, so no existing document's output moves.
+  if (needsTiltShift(opts.tiltShift)) {
+    const u = tiltShiftUniforms(opts.tiltShift!, opts.width, opts.height)
+    const effect = getEffect('tiltShift', TILT_SHIFT_SHADER_SOURCE)
+    const builder = Skia.RuntimeShaderBuilder(effect)
+    builder.setUniform('mode', [u.mode])
+    builder.setUniform('center', u.center)
+    builder.setUniform('radius', [u.radius])
+    builder.setUniform('feather', [u.feather])
+    builder.setUniform('normal', u.normal)
+    filter = Skia.ImageFilter.MakeRuntimeShaderWithChildren(
+      builder,
+      0,
+      ['image', 'blurred'],
+      [filter, Skia.ImageFilter.MakeBlur(u.sigma, u.sigma, TileMode.Clamp, filter)],
     )
   }
 

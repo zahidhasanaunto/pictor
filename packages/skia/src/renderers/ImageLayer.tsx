@@ -76,6 +76,7 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   const filter = buildColorPipelineFilter(data.color, lutInput, {
     width: p.width,
     height: p.height,
+    tiltShift: data.tiltShift,
   })
 
   const content = (
