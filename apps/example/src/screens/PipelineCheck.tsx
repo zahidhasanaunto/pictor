@@ -14,6 +14,7 @@ import { Button, ScrollView, StyleSheet, Text, View } from 'react-native'
 import {
   CHANGE_THRESHOLD,
   CORNER_SAMPLE,
+  FRAME_CORNERS,
   EDGE_SAMPLES,
   FIXTURE_HEIGHT,
   FIXTURE_WIDTH,
@@ -56,6 +57,9 @@ const luma = (rgb: Rgb) => Math.round((rgb[0] + rgb[1] + rgb[2]) / 3)
 /** The largest per-channel difference — sees a hue shift the mean cannot. */
 const channelDelta = (a: Rgb, b: Rgb) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)))
 
+/** Drop alpha — every colour claim is about the visible channels. */
+const rgb = (c: [number, number, number, number]): Rgb => [c[0], c[1], c[2]]
+
 interface Reading {
   /** Sampled pixels at the flat points, preview scale then export scale. */
   preview: Rgb[]
@@ -64,6 +68,8 @@ interface Reading {
   edge: number[]
   /** The vignette corner, at both scales. */
   corner: { preview: number; export: number }
+  /** Alpha at each frame corner — 255 means no background is showing. */
+  frame: number[]
 }
 
 interface CaseResult {
@@ -84,7 +90,7 @@ async function readPoints(
   scale: number,
   isExport: boolean,
   points: ReadonlyArray<{ x: number; y: number }>,
-): Promise<Rgb[]> {
+): Promise<Array<[number, number, number, number]>> {
   const width = Math.max(1, Math.round(doc.size.width * scale))
   const height = Math.max(1, Math.round(doc.size.height * scale))
   // The SAME render path the canvas and the exporter use — differing only by
@@ -105,7 +111,12 @@ async function readPoints(
     const py = Math.min(height - 1, Math.max(0, Math.round(y * height)))
     const i = (py * width + px) * 4
     const at = (o: number) => (float ? (pixels[i + o] as number) * 255 : (pixels[i + o] as number))
-    return [Math.round(at(0)), Math.round(at(1)), Math.round(at(2))] as Rgb
+    return [Math.round(at(0)), Math.round(at(1)), Math.round(at(2)), Math.round(at(3))] as [
+      number,
+      number,
+      number,
+      number,
+    ]
   })
 }
 
@@ -119,6 +130,8 @@ function applyCase(doc: EditorDocument, c: PipelineCase): EditorDocument {
         ...layer,
         data: {
           ...data,
+          ...(c.perspective ? { perspective: c.perspective } : {}),
+          ...(c.straighten !== undefined ? { straighten: c.straighten } : {}),
           ...(c.tiltShift ? { tiltShift: c.tiltShift } : {}),
           color: {
             adjustments: c.adjustments,
@@ -157,6 +170,8 @@ function checkCase(
     } else if (!(c.flatSteps ? c.flatSteps.includes(sample.step) : true)) {
       // Outside the stage's documented range, so the only claim left is the
       // single-render-path one below.
+    } else if (c.flat === 'any') {
+      // No per-sample claim — see FlatExpectation.
     } else if (c.flat === 'unchanged' && moved > CHANGE_THRESHOLD) {
       failures.push(`${label}: expected the source ${sample.source}, got ${rgb.join('/')}`)
     } else if (c.flat === 'brighter' && delta <= CHANGE_THRESHOLD) {
@@ -216,6 +231,17 @@ function checkCase(
       }
     }
   }
+  // The acceptance criterion for a geometric correction: it must enlarge the
+  // image enough that no document background shows at any frame corner.
+  if (c.coversFrame) {
+    reading.frame.forEach((alpha, i) => {
+      if (alpha < 255) {
+        failures.push(
+          `frame ${FRAME_CORNERS[i]!.label}: alpha ${alpha} — background exposed at the corner`,
+        )
+      }
+    })
+  }
   // The spatial uniform is the one thing that could differ by scale.
   if (Math.abs(reading.corner.preview - reading.corner.export) > (c.scaleTolerance ?? SCALE_TOLERANCE)) {
     failures.push(`corner: preview ${reading.corner.preview} ≠ export ${reading.corner.export}`)
@@ -235,7 +261,7 @@ function Runner() {
     setError(null)
     try {
       const lut = lutsClassic.luts?.[0]
-      const points = [...FLAT_SAMPLES, ...EDGE_SAMPLES, CORNER_SAMPLE]
+      const points = [...FLAT_SAMPLES, ...EDGE_SAMPLES, CORNER_SAMPLE, ...FRAME_CORNERS]
       // Decode the fixture before the first case renders. Without this the
       // first render draws the missing-asset placeholder and reads back as a
       // uniform grey — which looks exactly like a broken pipeline.
@@ -251,15 +277,16 @@ function Runner() {
         const preview = await readPoints(renderer, doc, PREVIEW_SCALE, false, points)
         const exported = await readPoints(renderer, doc, EXPORT_SCALE, true, points)
         const reading: Reading = {
-          preview: preview.slice(0, FLAT_SAMPLES.length),
-          export: exported.slice(0, FLAT_SAMPLES.length),
+          preview: preview.slice(0, FLAT_SAMPLES.length).map(rgb),
+          export: exported.slice(0, FLAT_SAMPLES.length).map(rgb),
           edge: exported
             .slice(FLAT_SAMPLES.length, FLAT_SAMPLES.length + EDGE_SAMPLES.length)
-            .map(luma),
+            .map((c2) => luma(rgb(c2))),
           corner: {
-            preview: luma(preview[preview.length - 1]!),
-            export: luma(exported[exported.length - 1]!),
+            preview: luma(rgb(preview[FLAT_SAMPLES.length + EDGE_SAMPLES.length]!)),
+            export: luma(rgb(exported[FLAT_SAMPLES.length + EDGE_SAMPLES.length]!)),
           },
+          frame: exported.slice(-FRAME_CORNERS.length).map((c2) => c2[3]),
         }
         byId.set(c.id, reading)
         out.push({
@@ -299,7 +326,8 @@ function Runner() {
           <Text style={styles.detail}>stages: {r.stages}</Text>
           <Text style={styles.detail}>export  [{r.reading.export.map(luma).join(', ')}]</Text>
           <Text style={styles.detail}>
-            edge    [{r.reading.edge.join(', ')}] · corner {r.reading.corner.export}
+            edge    [{r.reading.edge.join(', ')}] · corner {r.reading.corner.export} · frame α [
+            {r.reading.frame.join(', ')}]
           </Text>
           <Text style={styles.detail}>
             preview [{r.reading.preview.map(luma).join(', ')}] · rgb{' '}

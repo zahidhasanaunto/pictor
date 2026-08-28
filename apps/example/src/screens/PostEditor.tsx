@@ -4,6 +4,7 @@ import { Editor } from '@pictor/ui'
 import React, { useState } from 'react'
 import { Alert, Button, Image, StyleSheet, View } from 'react-native'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'
+import { fixtureDataUri, FIXTURE_HEIGHT, FIXTURE_WIDTH } from '../pipelineFixture'
 
 const B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
 function toBase64(bytes: Uint8Array): string {
@@ -40,6 +41,16 @@ export function PostEditor() {
     return (
       <View style={styles.center}>
         <Button title="Pick a photo" onPress={async () => setPhoto(await pickPhoto())} />
+        {/* Device verification must not depend on the system photo picker,
+            which goes into a state where it silently refuses to open. The
+            generated fixture is deterministic and always available — the same
+            reason the Pipeline Check builds its own image. */}
+        <Button
+          title="Use test fixture"
+          onPress={() =>
+            setPhoto({ uri: fixtureDataUri(), width: FIXTURE_WIDTH, height: FIXTURE_HEIGHT })
+          }
+        />
       </View>
     )
   }

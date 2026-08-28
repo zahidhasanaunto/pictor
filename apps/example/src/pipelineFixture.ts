@@ -1,4 +1,10 @@
-import { type Adjustments, type LutRef, type TiltShift, type Tinting } from '@pictor/core'
+import {
+  type Adjustments,
+  type LutRef,
+  type Perspective,
+  type TiltShift,
+  type Tinting,
+} from '@pictor/core'
 
 /**
  * Fixture and case matrix for the composed-pipeline device check.
@@ -186,6 +192,22 @@ export const EDGE_SAMPLES = [-6, -5, -4, -3, -2, -1, 0, 1, 2, 3, 4, 5, 6].map((d
  */
 export const CORNER_SAMPLE = { label: 'corner', x: 0.97, y: 0.97 }
 
+/**
+ * All four frame corners, just inside the edge.
+ *
+ * Sampled for **alpha**, not colour. A geometric correction that failed to
+ * cover would leave the document background showing through, and background is
+ * transparent — whereas its *colour* would be indistinguishable from the
+ * fixture's own black. This is the acceptance criterion for perspective, and
+ * the same thing that was measured on the reference implementation.
+ */
+export const FRAME_CORNERS = [
+  { label: 'TL', x: 0.01, y: 0.01 },
+  { label: 'TR', x: 0.99, y: 0.01 },
+  { label: 'BL', x: 0.01, y: 0.99 },
+  { label: 'BR', x: 0.99, y: 0.99 },
+]
+
 // ── Cases ────────────────────────────────────────────────────────────────────
 
 /**
@@ -194,17 +216,26 @@ export const CORNER_SAMPLE = { label: 'corner', x: 0.97, y: 0.97 }
  * `unchanged` is not "we did not check" — it is the assertion that a stage
  * which cannot affect a flat region leaves it *exactly* alone, which is how a
  * convolution-only case is told apart from a broken chain.
+ *
+ * `any` makes no per-sample claim, for a case whose evidence lives elsewhere.
+ * A geometric correction warps the wedge, so a stripe centre may legitimately
+ * land on the same stripe it started in — measured, on two of four samples.
+ * Those cases are characterised by `differsFrom` and `coversFrame` instead,
+ * which is where their real content is.
  */
-export type FlatExpectation = 'unchanged' | 'brighter' | 'different'
+export type FlatExpectation = 'unchanged' | 'brighter' | 'different' | 'any'
 
 export interface PipelineCase {
   id: string
   label: string
   /** Which pipeline stages this case switches on. */
-  stages: ReadonlyArray<'lut' | 'matrix' | 'effects' | 'convolution' | 'tiltShift'>
+  stages: ReadonlyArray<'lut' | 'matrix' | 'effects' | 'convolution' | 'tiltShift' | 'geometry'>
   adjustments: Adjustments
   tinting?: Tinting
   tiltShift?: TiltShift
+  perspective?: Perspective
+  /** Straighten in radians, to exercise the unified cover with perspective. */
+  straighten?: number
   lut?: LutRef
   flat: FlatExpectation
   /**
@@ -225,6 +256,8 @@ export interface PipelineCase {
    * anything moving here means a tint escaped its end of the range.
    */
   unchangedSteps?: readonly number[]
+  /** Every frame corner must be fully opaque — no background exposed. */
+  coversFrame?: boolean
   /** Ids whose flat samples this case must NOT match, or it dropped a stage. */
   differsFrom: readonly string[]
   /**
@@ -315,6 +348,13 @@ export const PIPELINE_CASES: readonly PipelineCase[] = [
   // A vertical band. Its edge span must differ from the radial case's, which is
   // what shows the mask geometry is really being used rather than any blur.
   { id: 'tilt-linear', label: 'tilt shift · linear band', stages: ['tiltShift'], adjustments: {}, tiltShift: { mode: 'linear', x: 0.5, y: 0.5, radius: 0.2, feather: 0.1, rotation: Math.PI / 2, blur: 0.02 }, flat: 'unchanged', unchangedSteps: [2, 5, 10, 13], differsFrom: [], edgeBaseline: 'source', edgeDiffersFrom: 'tilt-radial', scaleTolerance: 8 },
+  // Perspective. The claim that matters is the cover one, asserted at the frame
+  // corners in alpha; the flat samples only confirm the geometry moved at all.
+  // Straighten is included in one case because the whole point of the unified
+  // cover is that the family is corrected once rather than zoom-by-zoom.
+  { id: 'persp-v', label: 'perspective · vertical', stages: ['geometry'], adjustments: {}, perspective: { vertical: 1, horizontal: 0 }, flat: 'any', differsFrom: ['source'], coversFrame: true, scaleTolerance: 12 },
+  { id: 'persp-h', label: 'perspective · horizontal', stages: ['geometry'], adjustments: {}, perspective: { vertical: 0, horizontal: -1 }, flat: 'any', differsFrom: ['source', 'persp-v'], coversFrame: true, scaleTolerance: 12 },
+  { id: 'persp+straighten', label: 'perspective + straighten', stages: ['geometry'], adjustments: {}, perspective: { vertical: 1, horizontal: 1 }, straighten: 0.15, flat: 'any', differsFrom: ['source', 'persp-v', 'persp-h'], coversFrame: true, scaleTolerance: 12 },
 ] as const
 
 /** A sample has moved if it differs by more than this. Well above resampling noise. */
