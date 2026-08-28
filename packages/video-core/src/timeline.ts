@@ -1,4 +1,4 @@
-import { clampMicros, isDuration, MICROS_PER_SECOND, type Micros } from './time'
+import { clampMicros, isDuration, type Micros } from './time'
 import {
   type AudioItem,
   type DurationPolicy,
@@ -120,28 +120,21 @@ export interface PlayheadClip {
 }
 
 /**
- * How far back from `sourceOut` the final instant reads, when the source does
- * not say its frame rate. Shorter than one frame at any plausible rate, so it
- * cannot skip a frame, and coarse enough to survive integer rounding.
- */
-export const LAST_FRAME_FALLBACK_MICROS = 1_000
-
-/**
  * The last source timestamp that is actually inside a clip's window.
  *
  * `sourceOut` is an **exclusive** bound everywhere else in this package, so
- * handing it to a decoder asks for a frame the trim excludes — which returns
- * either nothing or a frame the user trimmed away. One frame back is the last
- * one the clip really contains.
+ * handing it to a decoder asks for a frame the trim excludes. One microsecond
+ * back is the last instant the clip genuinely contains, and `VideoDecoder`
+ * promises the "nearest decodable frame at or before the request" — so this
+ * lands on the true final frame and needs no frame rate to do it.
+ *
+ * Stepping back a *nominal frame* instead, as this first did, is wrong twice
+ * over: a trim that does not fall on a frame boundary asks for a time before a
+ * frame that is genuinely inside the window and skips it, and a
+ * variable-frame-rate source has no nominal frame to step by.
  */
-function lastFrameOf(clip: VideoClip): Micros {
-  const fps = clip.metadata.fps
-  const step =
-    typeof fps === 'number' && Number.isFinite(fps) && fps > 0
-      ? Math.round(MICROS_PER_SECOND / fps)
-      : LAST_FRAME_FALLBACK_MICROS
-  // A clip shorter than one frame still has a first frame; never step past it.
-  return Math.max(clip.sourceIn, clip.sourceOut - Math.max(1, step))
+function lastInstantOf(clip: VideoClip): Micros {
+  return Math.max(clip.sourceIn, clip.sourceOut - 1)
 }
 
 /** The clip under the playhead, or null when the timeline is empty. */
@@ -158,8 +151,8 @@ export function clipAt(project: VideoProject, time: Micros): PlayheadClip | null
     if (!within) continue
     // The final instant is the one exception to the half-open rule, so that
     // seeking to the end shows the last frame rather than nothing. It must
-    // resolve to a frame that exists — see `lastFrameOf`.
-    const sourceTime = atFinalInstant ? lastFrameOf(placement.clip) : timelineToSource(placement, t)
+    // resolve to a frame that exists — see `lastInstantOf`.
+    const sourceTime = atFinalInstant ? lastInstantOf(placement.clip) : timelineToSource(placement, t)
     return { placement, sourceTime }
   }
   return null

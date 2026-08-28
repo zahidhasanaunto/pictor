@@ -25,6 +25,21 @@ export interface VideoMigration {
   up(project: any): any
 }
 
+/**
+ * The migrations this build ships, applied before any a host supplies.
+ *
+ * **1 → 2 — the duration policy.** Version 1 had no `durationPolicy` field and
+ * `projectDuration` returned the last moment of *anything*, so a v1 document
+ * with music longer than its clips meant "extend". Version 2 makes the policy
+ * explicit and absent means `'sequence'`, the Reels behaviour — so a v1
+ * document read without migrating would silently lose its tail. The migration
+ * writes the policy the document was authored under; new projects still default
+ * to `'sequence'`.
+ */
+export const VIDEO_MIGRATIONS: readonly VideoMigration[] = [
+  { from: 1, to: 2, up: (project) => ({ ...project, durationPolicy: 'extend' }) },
+]
+
 /** The project in hand cannot be written without losing or corrupting data. */
 export class VideoSerializeError extends Error {
   constructor(message: string) {
@@ -117,7 +132,9 @@ export function deserializeVideo(
       `schema version ${parsed.schemaVersion} is newer than this build understands (${VIDEO_SCHEMA_VERSION})`,
     )
   }
-  const migrated = runVideoMigrations(parsed, migrations)
+  // Built-ins first, so a host supplying its own steps cannot accidentally
+  // shadow the ones this build depends on for its own schema history.
+  const migrated = runVideoMigrations(parsed, [...VIDEO_MIGRATIONS, ...migrations])
   const issues = validateProject(migrated as VideoProject)
   if (issues.length > 0) {
     throw new VideoDeserializeError(`invalid project — ${describeIssues(issues)}`)

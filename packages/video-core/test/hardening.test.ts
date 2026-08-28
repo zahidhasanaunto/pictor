@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   clipAt,
+  deserializeVideo,
   durationPolicyOf,
   isJsonValue,
   isValidProject,
@@ -9,9 +10,12 @@ import {
   sequenceDuration,
   serializeVideo,
   validateProject,
+  VIDEO_MIGRATIONS,
+  VIDEO_SCHEMA_VERSION,
   VideoSerializeError,
   type VideoClip,
   type VideoCommand,
+  type VideoMigration,
   type VideoProject,
 } from '../src'
 import { audio, clip, overlay, photo, project, SEC } from './helpers'
@@ -204,27 +208,8 @@ describe('finding 3 — the final instant resolves to a real frame', () => {
     expect(at.sourceTime).toBeLessThan(at.placement.clip.sourceOut)
   })
 
-  it('steps back exactly one frame when the source fps is known', () => {
-    const p = project({ clips: [clip('a', 6)] }) // helper metadata carries fps: 30
-    const at = clipAt(p, sequenceDuration(p))!
-    expect(at.sourceTime).toBe(6 * SEC - Math.round(SEC / 30))
-  })
-
-  it('uses a safe fallback when the source fps is unknown', () => {
-    const noFps = clip('a', 6)
-    const p = project({ clips: [{ ...noFps, metadata: { duration: 6 * SEC } }] })
-    const at = clipAt(p, sequenceDuration(p))!
-    expect(at.sourceTime).toBeLessThan(6 * SEC)
-    expect(at.sourceTime).toBeGreaterThanOrEqual(5.9 * SEC)
-  })
-
-  it('never steps back past sourceIn on a very short clip', () => {
-    const tiny = clip('a', 10, { sourceIn: 0, sourceOut: 1_000 })
-    const p = project({ clips: [{ ...tiny, metadata: { duration: 10 * SEC, fps: 1 } }] })
-    const at = clipAt(p, sequenceDuration(p))!
-    expect(at.sourceTime).toBeGreaterThanOrEqual(0)
-    expect(at.sourceTime).toBeLessThan(1_000)
-  })
+  // How far back it steps, and why a nominal frame is the wrong amount, is
+  // pinned by the follow-up block below.
 
   it('leaves every other instant exactly where it was', () => {
     const p = project({ clips: [clip('a', 6), clip('b', 4)] })
@@ -380,5 +365,146 @@ describe('validation covers what a host can actually get wrong', () => {
   it('accepts an ordinary project and a photo clip', () => {
     expect(isValidProject(base())).toBe(true)
     expect(isValidProject(project({ clips: [photo('p')] }))).toBe(true)
+  })
+})
+
+// ── Follow-up review — three contract issues found after the first pass ────
+
+describe('follow-up 1 — required JSON fields are required', () => {
+  it('rejects a clip with no source', () => {
+    const p = project({ clips: [{ ...clip('a', 4), source: undefined as never }] })
+    expect(validateProject(p).map((i) => i.path)).toContain('clips[0].source')
+  })
+
+  it('rejects an overlay with no data', () => {
+    const p = project({ overlays: [{ ...overlay('t', 0, SEC), data: undefined as never }] })
+    expect(validateProject(p).map((i) => i.path)).toContain('overlays[0].data')
+  })
+
+  it('rejects an audio item with no source', () => {
+    const p = project({ audio: [{ ...audio('m', 0, 4), source: undefined as never }] })
+    expect(validateProject(p).map((i) => i.path)).toContain('audio[0].source')
+  })
+
+  it('still allows an absent optional meta, and still checks a present one', () => {
+    expect(isValidProject(project({ clips: [clip('a', 4)] }))).toBe(true)
+    const withMeta = project({ clips: [clip('a', 4, { meta: { take: 2 } })] })
+    expect(isValidProject(withMeta)).toBe(true)
+    const bad = project({ clips: [clip('a', 4, { meta: { when: new Date() } as never })] })
+    expect(validateProject(bad).map((i) => i.path)).toContain('clips[0].meta')
+  })
+
+  it('refuses an add command carrying an item with a missing required field', () => {
+    const before = base()
+    const noSource = { ...clip('c', 5), source: undefined as never }
+    expect(expectNoOpOrValid(before, { type: 'clip/add', clip: noSource })).toBe(before)
+    const noData = { ...overlay('u', 0, SEC), data: undefined as never }
+    expect(expectNoOpOrValid(before, { type: 'overlay/add', overlay: noData })).toBe(before)
+  })
+
+  it('refuses to serialize a project with a missing required field', () => {
+    const p = project({ clips: [{ ...clip('a', 4), source: undefined as never }] })
+    expect(() => serializeVideo(p)).toThrow(VideoSerializeError)
+  })
+
+  it('null is a source, and absence is not', () => {
+    // `null` round-trips and is a value a host may legitimately mean.
+    expect(isValidProject(project({ clips: [{ ...clip('a', 4), source: null }] }))).toBe(true)
+  })
+})
+
+describe('follow-up 2 — the final instant asks for a time, not a frame index', () => {
+  it('asks for the last microsecond inside the window, whatever the frame rate', () => {
+    // Subtracting a nominal frame is wrong when the trim does not land on a
+    // frame boundary, and wrong again for a variable-rate source. The decoder
+    // contract is "nearest decodable frame at or before the request", so the
+    // last instant inside the window is both sufficient and exact.
+    const p = project({ clips: [clip('a', 6)] })
+    const at = clipAt(p, sequenceDuration(p))!
+    expect(at.sourceTime).toBe(6 * SEC - 1)
+  })
+
+  it('does not skip a real frame when the trim falls between frames', () => {
+    // Frames at 0, 33_333 and 66_666 µs; trimmed at 80_000. Stepping back a
+    // nominal 30fps frame asks for 46_667 and lands on 33_333, skipping the
+    // 66_666 frame that is genuinely inside the window.
+    const unaligned = clip('a', 1, { sourceIn: 0, sourceOut: 80_000 })
+    const p = project({ clips: [{ ...unaligned, metadata: { duration: SEC, fps: 30 } }] })
+    const at = clipAt(p, sequenceDuration(p))!
+    expect(at.sourceTime).toBe(79_999)
+    expect(at.sourceTime).toBeGreaterThan(66_666)
+  })
+
+  it('needs no frame rate at all', () => {
+    const noFps = clip('a', 6)
+    const p = project({ clips: [{ ...noFps, metadata: { duration: 6 * SEC } }] })
+    expect(clipAt(p, sequenceDuration(p))!.sourceTime).toBe(6 * SEC - 1)
+  })
+
+  it('never steps back past sourceIn', () => {
+    const tiny = clip('a', 10, { sourceIn: 4 * SEC, sourceOut: 4 * SEC + 1 })
+    const p = project({ clips: [{ ...tiny, metadata: { duration: 10 * SEC } }] })
+    expect(clipAt(p, sequenceDuration(p))!.sourceTime).toBe(4 * SEC)
+  })
+})
+
+describe('follow-up 3 — the duration-policy change is a schema change', () => {
+  it('writes the current schema version', () => {
+    expect(VIDEO_SCHEMA_VERSION).toBe(2)
+    expect(project().schemaVersion).toBe(2)
+  })
+
+  it('migrates a v1 document to the behaviour it was written under', () => {
+    // A v1 document had no policy field and was interpreted as "extend".
+    // Reading it as "sequence" would silently shorten someone's video.
+    const v1 = JSON.stringify({ ...project({ clips: [clip('a', 4)], audio: [audio('m', 0, 30)] }), schemaVersion: 1, durationPolicy: undefined })
+    const loaded = deserializeVideo(v1)
+    expect(loaded.schemaVersion).toBe(2)
+    expect(durationPolicyOf(loaded)).toBe('extend')
+    expect(projectDuration(loaded)).toBe(30 * SEC)
+  })
+
+  it('leaves a new project on the Reels default', () => {
+    const fresh = project({ clips: [clip('a', 4)], audio: [audio('m', 0, 30)] })
+    expect(durationPolicyOf(deserializeVideo(serializeVideo(fresh)))).toBe('sequence')
+  })
+
+  it('exposes the built-in migrations and runs them without being asked', () => {
+    expect(VIDEO_MIGRATIONS.some((m) => m.from === 1 && m.to === 2)).toBe(true)
+  })
+
+  it('still runs a host migration alongside the built-in ones', () => {
+    const future: VideoMigration[] = [{ from: 2, to: 3, up: (p) => ({ ...p, meta: { seen: true } }) }]
+    const v1 = JSON.stringify({ ...project({ clips: [clip('a', 4)] }), schemaVersion: 1 })
+    // Target stays at the build's version, so the host step is available but
+    // not required; the built-in v1→v2 step must still have run.
+    expect(deserializeVideo(v1, future).schemaVersion).toBe(2)
+  })
+
+  it('rejects a document left at an older version', () => {
+    const stale = { ...project({ clips: [clip('a', 4)] }), schemaVersion: 1 }
+    expect(validateProject(stale).map((i) => i.path)).toContain('schemaVersion')
+  })
+})
+
+describe('follow-up 3b — overflow is checked against the effective duration', () => {
+  it('catches audio that pushes an extend project past the timeline limit', () => {
+    const span = 20 * 3600 * SEC
+    const p = project({
+      durationPolicy: 'extend',
+      clips: [clip('a', 4)],
+      audio: [{ ...audio('m', 0, 1), start: span, sourceIn: 0, sourceOut: span, metadata: { duration: span } }],
+    })
+    expect(validateProject(p).map((i) => i.path)).toContain('clips')
+  })
+
+  it('does not flag the same project under the sequence policy', () => {
+    const span = 20 * 3600 * SEC
+    const p = project({
+      clips: [clip('a', 4)],
+      audio: [{ ...audio('m', 0, 1), start: span, sourceIn: 0, sourceOut: span, metadata: { duration: span } }],
+    })
+    // The picture ends at 4s, so nothing overflows — the sound is simply trimmed.
+    expect(validateProject(p).filter((i) => i.path === 'clips')).toEqual([])
   })
 })

@@ -14,7 +14,7 @@ import { VIDEO_IDENTITY, type AudioItem, type MediaMetadata, type MediaSource, t
  */
 
 /** The schema version this build writes. */
-export const VIDEO_SCHEMA_VERSION = 1
+export const VIDEO_SCHEMA_VERSION = 2
 
 /** How long a photo shows for when the caller does not say. */
 export const DEFAULT_PHOTO_MICROS: Micros = 3 * MICROS_PER_SECOND

@@ -451,7 +451,6 @@ only when someone deliberately marks it.
 | `isValidProject` | function | yes | pre-1.0 |
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
-| `LAST_FRAME_FALLBACK_MICROS` | const | yes | pre-1.0 |
 | `layout` | function | yes | pre-1.0 |
 | `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
 | `MediaMetadata` | interface | yes | pre-1.0 |
@@ -480,6 +479,7 @@ only when someone deliberately marks it.
 | `ValidationIssue` | interface | yes | experimental |
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
 | `VIDEO_IDENTITY` | const | yes | pre-1.0 |
+| `VIDEO_MIGRATIONS` | const | yes | pre-1.0 |
 | `VIDEO_SCHEMA_VERSION` | const | yes | pre-1.0 |
 | `VideoClip` | interface | yes | pre-1.0 |
 | `VideoCommand` | type | yes | pre-1.0 |

@@ -1,6 +1,7 @@
 import { isJsonValue } from './json'
+import { VIDEO_SCHEMA_VERSION } from './project'
 import { isDuration, isMicros, MAX_TIMELINE_MICROS } from './time'
-import { audioDuration, clipDuration, MIN_CLIP_MICROS } from './timeline'
+import { audioDuration, MIN_CLIP_MICROS, projectDuration } from './timeline'
 import { type AudioItem, type VideoClip, type VideoOverlay, type VideoProject } from './types'
 
 /**
@@ -36,15 +37,31 @@ const COORD_BOUND = 3
 const isPlacement = (v: unknown): v is number =>
   isFiniteNumber(v) && v >= -COORD_BOUND && v <= COORD_BOUND
 
-/** A persisted opaque payload must survive a JSON round trip. See `./json`. */
-function checkJson(value: unknown, path: string, issues: ValidationIssue[]): void {
-  if (value === undefined) return
-  if (!isJsonValue(value)) {
-    issues.push({
-      path,
-      message: 'must be JSON — a native handle, function, Date, Map or BigInt cannot be persisted',
-    })
+const NOT_JSON =
+  'must be JSON — a native handle, function, Date, Map or BigInt cannot be persisted'
+
+/**
+ * A field that must be present *and* persistable.
+ *
+ * `undefined` is the case worth naming: it is not "no value", it is a key that
+ * `JSON.stringify` **deletes**, so a clip with `source: undefined` round-trips
+ * into a clip with no source at all. Lumping it in with the optional fields let
+ * exactly that through both validation and the reducer's post-condition.
+ *
+ * `null` is fine and stays fine — it round-trips, and a host may mean it.
+ */
+function checkRequiredJson(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (value === undefined) {
+    issues.push({ path, message: 'is required and must not be undefined' })
+    return
   }
+  if (!isJsonValue(value)) issues.push({ path, message: NOT_JSON })
+}
+
+/** A field that may be absent, but must be persistable when it is there. */
+function checkOptionalJson(value: unknown, path: string, issues: ValidationIssue[]): void {
+  if (value === undefined) return
+  if (!isJsonValue(value)) issues.push({ path, message: NOT_JSON })
 }
 
 function checkMetadata(metadata: unknown, path: string, issues: ValidationIssue[]): void {
@@ -134,8 +151,8 @@ function checkClip(clip: VideoClip, index: number, issues: ValidationIssue[]): v
   }
   checkTransform(clip.transform, `${at}.transform`, issues)
   checkMetadata(clip.metadata, `${at}.metadata`, issues)
-  checkJson(clip.source, `${at}.source`, issues)
-  checkJson(clip.meta, `${at}.meta`, issues)
+  checkRequiredJson(clip.source, `${at}.source`, issues)
+  checkOptionalJson(clip.meta, `${at}.meta`, issues)
   if (clip.muted !== undefined && typeof clip.muted !== 'boolean') {
     issues.push({ path: `${at}.muted`, message: 'must be a boolean' })
   }
@@ -154,7 +171,7 @@ function checkOverlay(overlay: VideoOverlay, index: number, issues: ValidationIs
     issues.push({ path: `${at}.opacity`, message: 'must be within 0..1' })
   }
   checkTransform(overlay.transform, `${at}.transform`, issues)
-  checkJson(overlay.data, `${at}.data`, issues)
+  checkRequiredJson(overlay.data, `${at}.data`, issues)
 }
 
 function checkAudio(item: AudioItem, index: number, issues: ValidationIssue[]): void {
@@ -168,7 +185,7 @@ function checkAudio(item: AudioItem, index: number, issues: ValidationIssue[]): 
   }
   if (!isNormalized(item.gain)) issues.push({ path: `${at}.gain`, message: 'must be within 0..1' })
   checkMetadata(item.metadata, `${at}.metadata`, issues)
-  checkJson(item.source, `${at}.source`, issues)
+  checkRequiredJson(item.source, `${at}.source`, issues)
 
   const limit = item.metadata?.duration
   if (isDuration(limit) && isMicros(item.sourceOut) && item.sourceOut > limit) {
@@ -225,12 +242,20 @@ export function validateProject(project: VideoProject): ValidationIssue[] {
   }
   if (!Number.isInteger(project.schemaVersion) || (project.schemaVersion as number) < 1) {
     issues.push({ path: 'schemaVersion', message: 'must be a positive integer' })
+  } else if (project.schemaVersion !== VIDEO_SCHEMA_VERSION) {
+    // An un-migrated document is not a usable project. Naming it here means the
+    // host learns it forgot to migrate, rather than meeting the consequences
+    // later as a field the reducer does not understand.
+    issues.push({
+      path: 'schemaVersion',
+      message: `must be ${VIDEO_SCHEMA_VERSION}; migrate the document before using it`,
+    })
   }
   if (project.durationPolicy !== undefined && project.durationPolicy !== 'sequence' && project.durationPolicy !== 'extend') {
     issues.push({ path: 'durationPolicy', message: "must be 'sequence' or 'extend'" })
   }
   checkBackground(project.background, issues)
-  checkJson(project.meta, 'meta', issues)
+  checkOptionalJson(project.meta, 'meta', issues)
   if (!Array.isArray(project.clips)) issues.push({ path: 'clips', message: 'must be an array' })
   else project.clips.forEach((clip, i) => checkClip(clip, i, issues))
   if (!Array.isArray(project.overlays)) issues.push({ path: 'overlays', message: 'must be an array' })
@@ -238,12 +263,16 @@ export function validateProject(project: VideoProject): ValidationIssue[] {
   if (!Array.isArray(project.audio)) issues.push({ path: 'audio', message: 'must be an array' })
   else project.audio.forEach((a, i) => checkAudio(a, i, issues))
 
-  if (Array.isArray(project.clips)) {
-    // Each clip can be legal on its own while the sequence they form is not
-    // addressable — no per-item check can see that.
-    const total = project.clips.reduce((sum, c) => sum + (c ? clipDuration(c) : 0), 0)
-    if (total > MAX_TIMELINE_MICROS) {
-      issues.push({ path: 'clips', message: `sequence runs past the ${MAX_TIMELINE_MICROS} µs timeline limit` })
+  if (Array.isArray(project.clips) && Array.isArray(project.overlays) && Array.isArray(project.audio)) {
+    // Each item can be legal on its own while the timeline they form is not
+    // addressable — no per-item check can see that. Measured against the
+    // *effective* duration, so an `extend` project is judged on the sound or
+    // overlay that actually decides where it ends.
+    if (projectDuration(project) > MAX_TIMELINE_MICROS) {
+      issues.push({
+        path: 'clips',
+        message: `runs past the ${MAX_TIMELINE_MICROS} µs timeline limit`,
+      })
     }
   }
 
