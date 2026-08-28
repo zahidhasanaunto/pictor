@@ -1,4 +1,4 @@
-import { type Adjustments, type LutRef } from '@pictor/core'
+import { type Adjustments, type LutRef, type Tinting } from '@pictor/core'
 
 /**
  * Fixture and case matrix for the composed-pipeline device check.
@@ -203,6 +203,7 @@ export interface PipelineCase {
   /** Which pipeline stages this case switches on. */
   stages: ReadonlyArray<'lut' | 'matrix' | 'effects' | 'convolution'>
   adjustments: Adjustments
+  tinting?: Tinting
   lut?: LutRef
   flat: FlatExpectation
   /**
@@ -214,6 +215,15 @@ export interface PipelineCase {
    * expectation exact instead of weakening it to "something changed".
    */
   flatSteps?: readonly number[]
+  /**
+   * Steps this case must leave *exactly* alone.
+   *
+   * How the split-tone acceptance criterion is asserted: a shadow tint must not
+   * reach the highlights, or the reverse. The masks make that exact rather than
+   * approximate — `sMask` is 0 above luma 0.55 and `hMask` is 0 below 0.45 — so
+   * anything moving here means a tint escaped its end of the range.
+   */
+  unchangedSteps?: readonly number[]
   /** Ids whose flat samples this case must NOT match, or it dropped a stage. */
   differsFrom: readonly string[]
   /**
@@ -253,6 +263,12 @@ export const PIPELINE_CASES: readonly PipelineCase[] = [
   // Convolution cannot move a flat sample, so this must equal `effects` there
   // and differ from it only at the edge — asserted separately.
   { id: 'effects+convolution', label: 'effects + convolution', stages: ['effects', 'convolution'], adjustments: { shadows: 0.8, sharpen: 1 }, flat: 'brighter', flatSteps: SHADOW_STEPS, differsFrom: ['source'], convolutionBaseline: 'effects' },
+  // Split toning — its own controls, because each tint must be visible at its
+  // end of the range and *invisible* at the other.
+  { id: 'tint-shadows', label: 'tint shadows', stages: ['effects'], adjustments: {}, tinting: { shadows: { color: '#1f8a8a', strength: 1 } }, flat: 'different', flatSteps: [2, 5], unchangedSteps: [10, 13], differsFrom: ['source'] },
+  { id: 'tint-highlights', label: 'tint highlights', stages: ['effects'], adjustments: {}, tinting: { highlights: { color: '#d99038', strength: 1 } }, flat: 'different', flatSteps: [10, 13], unchangedSteps: [2, 5], differsFrom: ['source', 'tint-shadows'] },
+  { id: 'matrix+tint', label: 'matrix + both tints', stages: ['matrix', 'effects'], adjustments: { brightness: 0.4 }, tinting: { shadows: { color: '#1f8a8a', strength: 1 }, highlights: { color: '#d99038', strength: 1 } }, flat: 'different', differsFrom: ['source', 'matrix', 'tint-shadows', 'tint-highlights'] },
+
   { id: 'full', label: 'full chain', stages: ['lut', 'matrix', 'effects', 'convolution'], adjustments: { brightness: 0.4, shadows: 0.8, sharpen: 1, vignette: 0.5 }, // Not compared against `lut+matrix+effects` at the flat samples: the only
   // things this case adds are convolution and vignette, and neither can move a
   // flat point near the centre. Both are asserted where they do act.

@@ -41,10 +41,25 @@ import {
  * Run it on a release build after any change to the filter chain.
  */
 
+/** A sampled pixel as 0..255 R, G, B. */
+type Rgb = [number, number, number]
+
+/**
+ * Mean channel value — what a *brightness* claim is about.
+ *
+ * Only ever used for brightness. Difference claims go per channel: a tint is
+ * close to luminance-neutral by design, so averaging hid a plainly teal sample
+ * behind a 3/255 mean change.
+ */
+const luma = (rgb: Rgb) => Math.round((rgb[0] + rgb[1] + rgb[2]) / 3)
+
+/** The largest per-channel difference — sees a hue shift the mean cannot. */
+const channelDelta = (a: Rgb, b: Rgb) => Math.max(...a.map((v, i) => Math.abs(v - b[i]!)))
+
 interface Reading {
-  /** Sampled greys at the flat points, preview scale then export scale. */
-  preview: number[]
-  export: number[]
+  /** Sampled pixels at the flat points, preview scale then export scale. */
+  preview: Rgb[]
+  export: Rgb[]
   /** The edge span, export scale only — the two scales differ in geometry there. */
   edge: number[]
   /** The vignette corner, at both scales. */
@@ -69,7 +84,7 @@ async function readPoints(
   scale: number,
   isExport: boolean,
   points: ReadonlyArray<{ x: number; y: number }>,
-): Promise<number[]> {
+): Promise<Rgb[]> {
   const width = Math.max(1, Math.round(doc.size.width * scale))
   const height = Math.max(1, Math.round(doc.size.height * scale))
   // The SAME render path the canvas and the exporter use — differing only by
@@ -90,9 +105,7 @@ async function readPoints(
     const py = Math.min(height - 1, Math.max(0, Math.round(y * height)))
     const i = (py * width + px) * 4
     const at = (o: number) => (float ? (pixels[i + o] as number) * 255 : (pixels[i + o] as number))
-    // The fixture is neutral grey, so any channel reads the same value; the
-    // luma average keeps a LUT's slight channel split from looking like noise.
-    return Math.round((at(0) + at(1) + at(2)) / 3)
+    return [Math.round(at(0)), Math.round(at(1)), Math.round(at(2))] as Rgb
   })
 }
 
@@ -106,7 +119,11 @@ function applyCase(doc: EditorDocument, c: PipelineCase): EditorDocument {
         ...layer,
         data: {
           ...data,
-          color: { adjustments: c.adjustments, ...(c.lut ? { lut: c.lut } : {}) },
+          color: {
+            adjustments: c.adjustments,
+            ...(c.lut ? { lut: c.lut } : {}),
+            ...(c.tinting ? { tinting: c.tinting } : {}),
+          },
         } satisfies ImageLayerData,
       },
     ],
@@ -119,27 +136,39 @@ function checkCase(
   byId: Map<string, Reading>,
 ): string[] {
   const failures: string[] = []
-  const source = FLAT_SAMPLES.map((s) => s.source)
+  // The fixture is neutral grey, so its source pixel is the same in all three
+  // channels.
+  const source: Rgb[] = FLAT_SAMPLES.map((s) => [s.source, s.source, s.source])
 
-  reading.export.forEach((value, i) => {
+  reading.export.forEach((rgb, i) => {
     const sample = FLAT_SAMPLES[i]!
     const label = sample.label
-    const delta = value - source[i]!
-    const applies = c.flatSteps ? c.flatSteps.includes(sample.step) : true
-    if (!applies) {
+    const src = source[i]!
+    const value = luma(rgb)
+    const moved = channelDelta(rgb, src)
+    const delta = value - luma(src)
+    if (c.unchangedSteps?.includes(sample.step)) {
+      if (moved > 0) {
+        failures.push(
+          `${label}: must be untouched at ${sample.source}, got ${rgb.join('/')} — a tint escaped its range`,
+        )
+      }
+    } else if (!(c.flatSteps ? c.flatSteps.includes(sample.step) : true)) {
       // Outside the stage's documented range, so the only claim left is the
       // single-render-path one below.
-    } else if (c.flat === 'unchanged' && Math.abs(delta) > CHANGE_THRESHOLD) {
-      failures.push(`${label}: expected the source ${source[i]}, got ${value}`)
+    } else if (c.flat === 'unchanged' && moved > CHANGE_THRESHOLD) {
+      failures.push(`${label}: expected the source ${sample.source}, got ${rgb.join('/')}`)
     } else if (c.flat === 'brighter' && delta <= CHANGE_THRESHOLD) {
-      failures.push(`${label}: expected brighter than ${source[i]}, got ${value}`)
-    } else if (c.flat === 'different' && Math.abs(delta) <= CHANGE_THRESHOLD) {
-      failures.push(`${label}: expected to differ from ${source[i]}, got ${value}`)
+      failures.push(`${label}: expected brighter than ${sample.source}, got ${value}`)
+    } else if (c.flat === 'different' && moved <= CHANGE_THRESHOLD) {
+      failures.push(`${label}: expected to differ from ${sample.source}, got ${rgb.join('/')}`)
     }
     // The single-render-path invariant, measured rather than assumed.
-    const previewValue = reading.preview[i]!
-    if (Math.abs(previewValue - value) > SCALE_TOLERANCE) {
-      failures.push(`${label}: preview ${previewValue} ≠ export ${value}`)
+    const drift = channelDelta(reading.preview[i]!, rgb)
+    if (drift > SCALE_TOLERANCE) {
+      failures.push(
+        `${label}: preview ${reading.preview[i]!.join('/')} ≠ export ${rgb.join('/')}`,
+      )
     }
   })
 
@@ -148,7 +177,7 @@ function checkCase(
   for (const otherId of c.differsFrom) {
     const other = byId.get(otherId)
     if (!other) continue
-    const same = reading.export.every((v, i) => Math.abs(v - other.export[i]!) <= CHANGE_THRESHOLD)
+    const same = reading.export.every((rgb, i) => channelDelta(rgb, other.export[i]!) <= CHANGE_THRESHOLD)
     if (same) failures.push(`flat samples identical to "${otherId}" — a stage was dropped`)
   }
 
@@ -210,8 +239,13 @@ function Runner() {
         const reading: Reading = {
           preview: preview.slice(0, FLAT_SAMPLES.length),
           export: exported.slice(0, FLAT_SAMPLES.length),
-          edge: exported.slice(FLAT_SAMPLES.length, FLAT_SAMPLES.length + EDGE_SAMPLES.length),
-          corner: { preview: preview[preview.length - 1]!, export: exported[exported.length - 1]! },
+          edge: exported
+            .slice(FLAT_SAMPLES.length, FLAT_SAMPLES.length + EDGE_SAMPLES.length)
+            .map(luma),
+          corner: {
+            preview: luma(preview[preview.length - 1]!),
+            export: luma(exported[exported.length - 1]!),
+          },
         }
         byId.set(c.id, reading)
         out.push({
@@ -249,11 +283,14 @@ function Runner() {
             {r.failures.length ? '✗' : '✓'} {r.label}
           </Text>
           <Text style={styles.detail}>stages: {r.stages}</Text>
-          <Text style={styles.detail}>export  [{r.reading.export.join(', ')}]</Text>
+          <Text style={styles.detail}>export  [{r.reading.export.map(luma).join(', ')}]</Text>
           <Text style={styles.detail}>
             edge    [{r.reading.edge.join(', ')}] · corner {r.reading.corner.export}
           </Text>
-          <Text style={styles.detail}>preview [{r.reading.preview.join(', ')}]</Text>
+          <Text style={styles.detail}>
+            preview [{r.reading.preview.map(luma).join(', ')}] · rgb{' '}
+            {r.reading.export.map((c2) => c2.join('/')).join('  ')}
+          </Text>
           {r.failures.map((f) => (
             <Text key={f} style={styles.fail}>
               {'  '}· {f}
