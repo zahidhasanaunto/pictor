@@ -119,6 +119,7 @@ function applyCase(doc: EditorDocument, c: PipelineCase): EditorDocument {
         ...layer,
         data: {
           ...data,
+          ...(c.tiltShift ? { tiltShift: c.tiltShift } : {}),
           color: {
             adjustments: c.adjustments,
             ...(c.lut ? { lut: c.lut } : {}),
@@ -165,7 +166,7 @@ function checkCase(
     }
     // The single-render-path invariant, measured rather than assumed.
     const drift = channelDelta(reading.preview[i]!, rgb)
-    if (drift > SCALE_TOLERANCE) {
+    if (drift > (c.scaleTolerance ?? SCALE_TOLERANCE)) {
       failures.push(
         `${label}: preview ${reading.preview[i]!.join('/')} ≠ export ${rgb.join('/')}`,
       )
@@ -182,12 +183,12 @@ function checkCase(
   }
 
   // Convolution is invisible on flat regions, so it is asserted at the edge.
-  if (c.convolutionBaseline) {
-    const baseline = byId.get(c.convolutionBaseline)
+  if (c.edgeBaseline) {
+    const baseline = byId.get(c.edgeBaseline)
     if (baseline) {
       const peak = Math.max(...reading.edge.map((v, i) => Math.abs(v - baseline.edge[i]!)))
       if (peak <= CHANGE_THRESHOLD) {
-        failures.push(`edge span moved by at most ${peak} — the convolution stage did nothing`)
+        failures.push(`edge span moved by at most ${peak} — that stage did nothing`)
       }
     }
   }
@@ -202,8 +203,21 @@ function checkCase(
       )
     }
   }
+  // Two focus geometries are only distinguishable at the edge, since the flat
+  // samples cannot see a blur on this fixture.
+  if (c.edgeDiffersFrom) {
+    const other = byId.get(c.edgeDiffersFrom)
+    if (other) {
+      const peak = Math.max(...reading.edge.map((v, i) => Math.abs(v - other.edge[i]!)))
+      if (peak <= CHANGE_THRESHOLD) {
+        failures.push(
+          `edge span within ${peak} of "${c.edgeDiffersFrom}" — the focus geometry was ignored`,
+        )
+      }
+    }
+  }
   // The spatial uniform is the one thing that could differ by scale.
-  if (Math.abs(reading.corner.preview - reading.corner.export) > SCALE_TOLERANCE) {
+  if (Math.abs(reading.corner.preview - reading.corner.export) > (c.scaleTolerance ?? SCALE_TOLERANCE)) {
     failures.push(`corner: preview ${reading.corner.preview} ≠ export ${reading.corner.export}`)
   }
   return failures

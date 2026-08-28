@@ -1,4 +1,4 @@
-import { type Adjustments, type LutRef, type Tinting } from '@pictor/core'
+import { type Adjustments, type LutRef, type TiltShift, type Tinting } from '@pictor/core'
 
 /**
  * Fixture and case matrix for the composed-pipeline device check.
@@ -201,9 +201,10 @@ export interface PipelineCase {
   id: string
   label: string
   /** Which pipeline stages this case switches on. */
-  stages: ReadonlyArray<'lut' | 'matrix' | 'effects' | 'convolution'>
+  stages: ReadonlyArray<'lut' | 'matrix' | 'effects' | 'convolution' | 'tiltShift'>
   adjustments: Adjustments
   tinting?: Tinting
+  tiltShift?: TiltShift
   lut?: LutRef
   flat: FlatExpectation
   /**
@@ -227,11 +228,33 @@ export interface PipelineCase {
   /** Ids whose flat samples this case must NOT match, or it dropped a stage. */
   differsFrom: readonly string[]
   /**
+   * An id whose **edge span** this case must not match.
+   *
+   * The only way to tell two focus geometries apart on this fixture: the flat
+   * samples cannot see a blur at all (see the tilt-shift cases below), so
+   * `differsFrom` has nothing to work with there.
+   */
+  edgeDiffersFrom?: string
+  /**
+   * Preview/export tolerance for this case, overriding {@link SCALE_TOLERANCE}.
+   *
+   * Only the blur needs it. The tilt-shift *mask* is provably scale-invariant —
+   * a unit test holds core's and the shader's versions equal at every scale —
+   * but Skia's Gaussian is approximated with box passes whose count depends on
+   * sigma, so a blurred pixel at the extreme frame corner reads 5/255 apart
+   * between a 0.25x preview and a 1x export. Measured, not assumed.
+   */
+  scaleTolerance?: number
+  /**
    * The case to compare against when checking that a stage did something where
    * flat samples cannot see it — the same case minus this one's edge/corner
    * stage. Named explicitly rather than inferred, so each claim is exact.
+   *
+   * `edgeBaseline` covers both stages that only show up at an edge: the
+   * convolution, whose kernel sums to 1 and so leaves flat regions alone, and
+   * the tilt-shift blur, which does the same wherever the image is flat.
    */
-  convolutionBaseline?: string
+  edgeBaseline?: string
   vignetteBaseline?: string
 }
 
@@ -251,7 +274,7 @@ export const PIPELINE_CASES: readonly PipelineCase[] = [
   { id: 'matrix', label: 'matrix only', stages: ['matrix'], adjustments: { brightness: 0.4 }, flat: 'brighter', differsFrom: ['source'] },
   { id: 'effects', label: 'effects only', stages: ['effects'], adjustments: { shadows: 0.8 }, flat: 'brighter', flatSteps: SHADOW_STEPS, differsFrom: ['source'] },
   // Flat-invariant by construction — see EDGE_SAMPLE.
-  { id: 'convolution', label: 'convolution only', stages: ['convolution'], adjustments: { sharpen: 1 }, flat: 'unchanged', differsFrom: [], convolutionBaseline: 'source' },
+  { id: 'convolution', label: 'convolution only', stages: ['convolution'], adjustments: { sharpen: 1 }, flat: 'unchanged', differsFrom: [], edgeBaseline: 'source' },
   // Scoped: the classic LUT used here is near-identity at the extreme highlight
   // (step 13 moves by only ~3/255), which is a property of that LUT rather than
   // of the chain, so asserting it there would be testing someone's colour taste.
@@ -262,7 +285,7 @@ export const PIPELINE_CASES: readonly PipelineCase[] = [
   { id: 'lut+matrix+effects', label: 'LUT + matrix + effects', stages: ['lut', 'matrix', 'effects'], adjustments: { brightness: 0.4, shadows: 0.8 }, flat: 'different', flatSteps: [2, 5, 10], differsFrom: ['source', 'lut', 'matrix+effects'] },
   // Convolution cannot move a flat sample, so this must equal `effects` there
   // and differ from it only at the edge — asserted separately.
-  { id: 'effects+convolution', label: 'effects + convolution', stages: ['effects', 'convolution'], adjustments: { shadows: 0.8, sharpen: 1 }, flat: 'brighter', flatSteps: SHADOW_STEPS, differsFrom: ['source'], convolutionBaseline: 'effects' },
+  { id: 'effects+convolution', label: 'effects + convolution', stages: ['effects', 'convolution'], adjustments: { shadows: 0.8, sharpen: 1 }, flat: 'brighter', flatSteps: SHADOW_STEPS, differsFrom: ['source'], edgeBaseline: 'effects' },
   // Split toning — its own controls, because each tint must be visible at its
   // end of the range and *invisible* at the other.
   { id: 'tint-shadows', label: 'tint shadows', stages: ['effects'], adjustments: {}, tinting: { shadows: { color: '#1f8a8a', strength: 1 } }, flat: 'different', flatSteps: [2, 5], unchangedSteps: [10, 13], differsFrom: ['source'] },
@@ -272,7 +295,26 @@ export const PIPELINE_CASES: readonly PipelineCase[] = [
   { id: 'full', label: 'full chain', stages: ['lut', 'matrix', 'effects', 'convolution'], adjustments: { brightness: 0.4, shadows: 0.8, sharpen: 1, vignette: 0.5 }, // Not compared against `lut+matrix+effects` at the flat samples: the only
   // things this case adds are convolution and vignette, and neither can move a
   // flat point near the centre. Both are asserted where they do act.
-  flat: 'different', flatSteps: [2, 5, 10], differsFrom: ['source', 'lut', 'matrix', 'effects'], convolutionBaseline: 'lut+matrix+effects', vignetteBaseline: 'lut+matrix+effects' },
+  flat: 'different', flatSteps: [2, 5, 10], differsFrom: ['source', 'lut', 'matrix', 'effects'], edgeBaseline: 'lut+matrix+effects', vignetteBaseline: 'lut+matrix+effects' },
+  // Selective focus. Sized so the focus region provably covers the flat
+  // samples while the edge band, up at y 0.1, falls outside it — which lets one
+  // case assert both halves of the acceptance criterion at once: the focus
+  // region is *bit-identical* to the unblurred render, and the blur is real.
+  //
+  // A blur cannot move a flat sample on this fixture *at all* — and not only
+  // inside the focus region. The wedge is a linear ramp in x, and convolving a
+  // linear ramp with a symmetric kernel returns the same ramp, so a stripe
+  // centre reads identically whether it was blurred or not. Measured: the
+  // outer stripes of the linear-band case sit fully outside the band and still
+  // came back byte-identical.
+  //
+  // So the flat samples assert the half of the criterion they *can* see —
+  // that the focus region is bit-identical to the unblurred render — and the
+  // edge span, which is a step rather than a ramp, carries the rest.
+  { id: 'tilt-radial', label: 'tilt shift · radial', stages: ['tiltShift'], adjustments: {}, tiltShift: { mode: 'radial', x: 0.5, y: 0.5, radius: 0.45, feather: 0.05, rotation: 0, blur: 0.02 }, flat: 'unchanged', unchangedSteps: [2, 5, 10, 13], differsFrom: [], edgeBaseline: 'source', scaleTolerance: 8 },
+  // A vertical band. Its edge span must differ from the radial case's, which is
+  // what shows the mask geometry is really being used rather than any blur.
+  { id: 'tilt-linear', label: 'tilt shift · linear band', stages: ['tiltShift'], adjustments: {}, tiltShift: { mode: 'linear', x: 0.5, y: 0.5, radius: 0.2, feather: 0.1, rotation: Math.PI / 2, blur: 0.02 }, flat: 'unchanged', unchangedSteps: [2, 5, 10, 13], differsFrom: [], edgeBaseline: 'source', edgeDiffersFrom: 'tilt-radial', scaleTolerance: 8 },
 ] as const
 
 /** A sample has moved if it differs by more than this. Well above resampling noise. */
