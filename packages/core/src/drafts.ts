@@ -13,6 +13,7 @@ export interface DraftStorage {
   list?(): string[] | Promise<string[]>
 }
 
+/** Saves, loads and lists documents in progress. */
 export interface DraftStore {
   save(key: string, doc: EditorDocument): Promise<void>
   load(key: string): Promise<EditorDocument | null>
@@ -20,6 +21,12 @@ export interface DraftStore {
   list(): Promise<string[]>
 }
 
+/**
+ * A draft store over any key-value storage the host provides.
+ *
+ * Core ships no storage of its own — that would mean a native dependency — so
+ * the host supplies AsyncStorage, MMKV or whatever it already uses.
+ */
 export function createDraftStore(
   storage: DraftStorage,
   /** Migrations to run on load — pass registry.migrations for plugin layers. */

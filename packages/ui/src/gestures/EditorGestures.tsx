@@ -10,6 +10,7 @@ import {
   type GestureSnapEvent,
 } from './controller'
 
+/** Overrides forwarded to whichever gesture surface the active tool mounts. */
 export interface EditorGesturesProps {
   /** Optional haptic hook — fired once per snap engagement. */
   onSnap?: (event: GestureSnapEvent) => void

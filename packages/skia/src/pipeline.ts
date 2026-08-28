@@ -29,12 +29,14 @@ function getEffect(key: string, source: string) {
   return effect
 }
 
+/** A resolved LUT ready to sample: the decoded strip, its size, and how far to blend. */
 export interface LutInput {
   image: SkImage
   intensity: number
   size: 16 | 32 | 64
 }
 
+/** What the colour pipeline needs beyond the layer's own colour state. */
 export interface PipelineOptions {
   /**
    * Layer content size in document pixels. Runtime-shader image filters

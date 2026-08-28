@@ -5,6 +5,7 @@ import Animated from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
 import { useTheme } from '../theme'
 
+/** The straighten dial: a value in -1..1 and the callbacks bracketing a drag. */
 export interface StraightenRulerProps {
   value: number
   min?: number

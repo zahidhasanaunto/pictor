@@ -99,9 +99,12 @@ export function hitTestDocument(
 // Snapping (ARCHITECTURE: rotation ±0/90/180 within 4°, centre guides)
 // ─────────────────────────────────────────────────────────────
 
+/** How near a right angle a rotation must come before it snaps. */
 export const ROTATION_SNAP_THRESHOLD = (4 * Math.PI) / 180
+/** How near the centre a layer must come before it snaps, in document units. */
 export const CENTER_SNAP_THRESHOLD = 0.02
 
+/** A snapped value, and whether it snapped — the flag drives the guide. */
 export interface SnapResult {
   value: number
   snapped: boolean

@@ -3,6 +3,7 @@ import React from 'react'
 import { ActivityIndicator, Pressable, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 
+/** What the top bar slot receives: the transaction actions and undo state. */
 export interface TopBarProps {
   onCancel?: () => void
   onNext?: () => void
@@ -10,6 +11,7 @@ export interface TopBarProps {
   busy?: boolean
 }
 
+/** The default top bar: cancel, undo/redo, and the action that ends the session. */
 export function TopBar({ onCancel, onNext, busy = false }: TopBarProps) {
   const { canUndo, canRedo, dispatch } = useEditor()
   const theme = useTheme()

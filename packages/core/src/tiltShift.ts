@@ -61,6 +61,7 @@ export function needsTiltShift(tilt: TiltShift | undefined): boolean {
   return !!tilt && clamp(tilt.blur, 0, MAX_TILT_BLUR) > 0
 }
 
+/** The focus geometry in document pixels, ready for the shader. */
 export interface TiltShiftUniforms {
   /** 0 radial, 1 linear — the shader has no enums. */
   mode: number

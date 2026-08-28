@@ -21,6 +21,24 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
 const PACKAGES = ['core', 'skia', 'ui', 'luts-classic']
 const OUT = join(ROOT, 'docs/API-SURFACE.md')
 
+/**
+ * Names re-exported straight from another package, with no local declaration.
+ *
+ * `export { X } from '@pictor/core'` carries no doc comment of its own, but an
+ * IDE resolves through to the original — so these are documented where they are
+ * defined, not undocumented here.
+ */
+function reExports(dts) {
+  const out = new Map()
+  for (const block of dts.matchAll(/export\s*\{([^}]*)\}\s*from\s*'([^']+)'/g)) {
+    for (const part of block[1].split(',')) {
+      const name = part.trim().replace(/^type\s+/, '').split(/\s+as\s+/).pop()?.trim()
+      if (name && /^[A-Za-z_$][\w$]*$/.test(name)) out.set(name, block[2])
+    }
+  }
+  return out
+}
+
 /** Names re-exported from the package entry point. */
 function exportedNames(dts) {
   const names = new Set()
@@ -89,18 +107,21 @@ function inventory() {
     }
     const dts = readFileSync(dtsPath, 'utf8')
     const names = [...exportedNames(dts)].sort((a, b) => a.localeCompare(b))
+    const forwarded = reExports(dts)
     const rows = names.map((name) => {
       const decl = declarationOf(dts, name)
       const doc = decl?.doc ?? ''
+      const from = decl ? null : forwarded.get(name)
       return {
         name,
-        kind: decl?.kind ?? 'unknown',
-        documented: doc.trim().startsWith('/**'),
+        kind: decl?.kind ?? (from ? 're-export' : 'unknown'),
+        // A forwarded name is documented at its source; an IDE resolves through.
+        documented: from ? `from ${from}` : doc.trim().startsWith('/**') ? 'yes' : '—',
         experimental: doc.includes('@experimental'),
       }
     })
     totals.names += rows.length
-    totals.documented += rows.filter((r) => r.documented).length
+    totals.documented += rows.filter((r) => r.documented !== '—').length
     totals.experimental += rows.filter((r) => r.experimental).length
 
     lines.push(`## @pictor/${pkg}`, '')
@@ -108,7 +129,7 @@ function inventory() {
     lines.push('| name | kind | documented | stability |', '| --- | --- | --- | --- |')
     for (const r of rows) {
       lines.push(
-        `| \`${r.name}\` | ${r.kind} | ${r.documented ? 'yes' : '—'} | ${r.experimental ? '@experimental' : 'stable'} |`,
+        `| \`${r.name}\` | ${r.kind} | ${r.documented} | ${r.experimental ? '@experimental' : 'stable'} |`,
       )
     }
     lines.push('')

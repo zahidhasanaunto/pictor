@@ -24,12 +24,14 @@ export function centeredCropForAspect(intrinsic: Size, aspect: number): Rect {
   return { x: 0, y: (1 - height) / 2, width: 1, height }
 }
 
+/** The straighten dial's range: ±45°, in radians. */
 export const STRAIGHTEN_LIMIT = (45 * Math.PI) / 180
 
 /** Straighten dial value (-1..1) ↔ radians (±45°). */
 export function straightenToRadians(value: number): number {
   return Math.max(-1, Math.min(1, value)) * STRAIGHTEN_LIMIT
 }
+/** Radians to dial value (-1..1), clamped to the limit. */
 export function radiansToStraighten(rad: number): number {
   return Math.max(-1, Math.min(1, rad / STRAIGHTEN_LIMIT))
 }

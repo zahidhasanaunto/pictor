@@ -5,6 +5,14 @@ import Animated from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
 import { useTheme } from '../theme'
 
+/**
+ * A slider's value and range.
+ *
+ * `centered` is the adjustment shape — `-1..1` resting in the middle with a
+ * detent at zero. A quantity with no meaningful negative (Lux, tint strength,
+ * blur) uses `min: 0` and `centered: false` instead, which is the control shape
+ * measured on the reference editor.
+ */
 export interface SliderProps {
   /** -1..1 when centered, 0..1 otherwise */
   value: number

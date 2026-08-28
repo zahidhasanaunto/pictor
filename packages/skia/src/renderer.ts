@@ -17,6 +17,13 @@ import { resolveExportSize } from './math/exportSize'
 import { findUnresolvedLayers } from './preload'
 import { renderDocumentNode, type RenderOptions } from './renderDocument'
 
+/**
+ * The Skia renderer: draws documents, and owns the caches drawing needs.
+ *
+ * One per editor store, so a canvas, the filter thumbnails and the exporter all
+ * share the same decoded images and loaded typefaces rather than each holding
+ * their own copy.
+ */
 export interface SkiaRenderer extends Renderer<ReactNode> {
   readonly registry: EditorRegistry
   readonly assets: AssetCache
@@ -31,6 +38,13 @@ export interface SkiaRenderer extends Renderer<ReactNode> {
   ): Promise<SkImage>
 }
 
+/**
+ * An export was asked for while a layer's image had not decoded.
+ *
+ * Thrown rather than exporting a placeholder: a silently incomplete export is
+ * worse than a failed one, because it looks like a finished picture. The
+ * failing layer ids are carried so a host can say which.
+ */
 export class UnresolvedAssetsError extends Error {
   constructor(public readonly layerIds: string[]) {
     super(`export failed: unresolved assets on layer(s) ${layerIds.join(', ')}`)
@@ -55,6 +69,12 @@ function layerAssetSources(layer: Layer, registry: EditorRegistry): unknown[] {
 
 const formatMap = { jpeg: ImageFormat.JPEG, png: ImageFormat.PNG, webp: ImageFormat.WEBP } as const
 
+/**
+ * Build a renderer for a registry.
+ *
+ * Prefer `useRenderer()` inside an editor, which returns the shared one; call
+ * this directly only when rendering outside a React tree.
+ */
 export function createRenderer(registry: EditorRegistry): SkiaRenderer {
   const assets = createAssetCache()
   const fonts = createFontStore()

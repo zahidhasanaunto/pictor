@@ -16,6 +16,7 @@ import { useBaseImageLayer } from '../panels/FilterStrip'
 import { useEditor } from '@pictor/core'
 import { useInteractionState } from './interactionState'
 
+/** Overrides for crop gestures, defaulting to the profile's interaction settings. */
 export interface CropGestureSurfaceProps {
   /** Override profile crop fit for this surface. */
   fit?: 'contain' | 'cover'

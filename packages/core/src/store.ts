@@ -8,6 +8,12 @@ import {
   type ExportSpec,
 } from './types'
 
+/**
+ * Everything the editor holds: the document, plus the ephemeral state around it.
+ *
+ * Only `document` is serialized or undoable. Selection and the active tool are
+ * deliberately outside history, so undo never surprises you by re-selecting.
+ */
 export interface EditorState {
   document: EditorDocument
   /** Ephemeral UI state — never serialized, never in history. */
@@ -17,8 +23,21 @@ export interface EditorState {
   canRedo: boolean
 }
 
+/**
+ * Renders a document to encoded bytes.
+ *
+ * Supplied by the renderer rather than implemented here — core cannot draw —
+ * which is what lets `editor.export()` work headlessly once a canvas has
+ * registered one.
+ */
 export type Exporter = (doc: EditorDocument, spec: ExportSpec) => Promise<Uint8Array>
 
+/**
+ * The editor's state container: read, subscribe, dispatch.
+ *
+ * Framework-agnostic on purpose. The React bindings are a thin layer over this,
+ * so the document model is usable without React at all.
+ */
 export interface EditorStore {
   getState(): EditorState
   subscribe(listener: () => void): () => void
@@ -35,6 +54,7 @@ export interface EditorStore {
   export(spec?: Partial<ExportSpec>): Promise<Uint8Array>
 }
 
+/** What a store needs at creation: the profile, its plugins, and a document. */
 export interface CreateEditorStoreOptions {
   profile: EditorProfile
   plugins?: EditorPlugin[]

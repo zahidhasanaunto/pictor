@@ -14,6 +14,7 @@ import { initialMediaTransform, mediaConfigFromProfile } from './storyMedia'
 /** Bumps come with a migration + test, always (IMPLEMENTATION.md). */
 export const SCHEMA_VERSION = 1
 
+/** A new empty document. `size` is the export resolution and is required. */
 export function createDocument(init: Partial<EditorDocument> & { size: Size }): EditorDocument {
   return {
     id: init.id ?? createId('doc'),

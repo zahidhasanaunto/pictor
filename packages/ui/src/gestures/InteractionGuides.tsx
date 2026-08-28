@@ -5,6 +5,7 @@ import { StyleSheet, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 import { useInteractionState } from './interactionState'
 
+/** The centre and rotation guides shown while a layer snaps. */
 export interface InteractionGuidesProps {
   /** Label shown above the delete target. */
   deleteLabel?: string

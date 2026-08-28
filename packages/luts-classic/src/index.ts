@@ -33,6 +33,13 @@ export const classicLuts: LutDefinition[] = [
   { id: 'sol', label: 'Sol', source: sol, size: 64 },
 ]
 
+/**
+ * An optional pack of LUT filters, registered like any other plugin.
+ *
+ * Separate from `@pictor/ui` so a consumer inherits no colour taste they did
+ * not ask for, and can ship their own pack in its place. The names are our own
+ * — no filter here is a reproduction of anyone else's recipe.
+ */
 export const lutsClassic: EditorPlugin = {
   id: 'pictor.luts-classic',
   luts: classicLuts,

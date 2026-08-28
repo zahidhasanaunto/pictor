@@ -26,7 +26,7 @@ exists, how it is built, and what was actually verified.
 | 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
-| 8 | Public customization & library-boundary audit | 🚧 In progress |
+| 8 | Public customization & library-boundary audit | ✅ Complete |
 | 9 | Production hardening & package release | Planned |
 | 10 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
@@ -886,6 +886,26 @@ headless screen must build a working editor **without importing `@pictor/ui`**
 saying it does not import it); it must use public entry points only; and every
 member of `EditorSlots` must accept `| null`, so a host can swap a slot or drop
 it entirely.
+
+**Slice 4 — documenting what remains.** Every one of the 345 public names now
+carries TSDoc, up from 213. The point was not coverage for its own sake: a doc
+that restates the name is worse than none, because it looks like an answer. Each
+says the thing the signature cannot — why `Rect` is normalized but against
+different references depending on the field; why `Layer`'s open arm means a
+document survives a missing plugin; why `UnresolvedAssetsError` throws instead of
+exporting a placeholder; why haptics are a callback rather than a behaviour.
+
+One generator fix fell out of it. `POST_PROFILE` and `STORY_PROFILE` are
+re-exported from `@pictor/core` by `@pictor/ui`, so they have no local
+declaration to attach a comment to — an IDE resolves through to core and shows
+the real doc, but the inventory called them undocumented. It now recognises a
+pure re-export and records where the name is defined instead, which is more
+useful than a comment duplicated in two packages.
+
+| | before | after |
+| --- | --- | --- |
+| exported names | 387 | **345** |
+| documented | 213 | **345** |
 
 ### 9–10. Planned
 

@@ -1,7 +1,9 @@
 import { type Size, type Transform } from '@pictor/core'
 
+/** The bundled multi-photo arrangements, by cell count and split direction. */
 export type LayoutPreset = '1' | '2v' | '2h' | '3v' | '4grid'
 
+/** One slot in a layout: where its photo sits, in normalized document units. */
 export interface LayoutCell {
   /** centre + scale in normalized document units */
   x: number
@@ -50,6 +52,7 @@ export function layoutCells(preset: LayoutPreset, _doc: Size): LayoutCell[] {
   }
 }
 
+/** The transform patch that moves a layer into a cell, leaving its other fields alone. */
 export function cellToTransformPatch(cell: LayoutCell): Partial<Transform> {
   return { x: cell.x, y: cell.y, scale: cell.scale, rotation: 0 }
 }

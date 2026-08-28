@@ -45,6 +45,13 @@ function isSkImage(source: unknown): source is SkImage {
   )
 }
 
+/**
+ * Reduce any image source to a URI Skia can load.
+ *
+ * Accepts what React Native accepts — a string, a `{ uri }`, or a Metro asset
+ * id from `require()` — which is why `ImageLayerData.source` is `unknown` in
+ * core: the shape is the platform's business, not the document model's.
+ */
 export function sourceToUri(source: unknown): string | null {
   if (typeof source === 'string') return source
   if (typeof source === 'number') {
@@ -59,6 +66,12 @@ export function sourceToUri(source: unknown): string | null {
   return null
 }
 
+/**
+ * A decoded-image cache keyed by source.
+ *
+ * Keyed structurally for strings and asset ids, and by identity for objects, so
+ * an inline `{ uri }` recreated each render does not decode the image again.
+ */
 export function createAssetCache(): AssetCache {
   const objectKeys = new WeakMap<object, string>()
   let nextObjectKey = 0

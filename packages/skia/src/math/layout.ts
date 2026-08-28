@@ -19,6 +19,7 @@ export function layerPixelSize(natural: Size, transform: Transform, doc: EditorD
   }
 }
 
+/** Where a layer lands on the canvas, in document pixels. */
 export interface LayerPlacement {
   /** anchor position in document pixels */
   cx: number
@@ -33,6 +34,12 @@ export interface LayerPlacement {
   ay: number
 }
 
+/**
+ * Resolve a layer's normalized transform into document pixels.
+ *
+ * The single place normalized geometry becomes pixels, so rendering and
+ * hit-testing cannot disagree about where a layer is.
+ */
 export function placeLayer(layer: Layer, natural: Size, doc: EditorDocument): LayerPlacement {
   const { width, height } = layerPixelSize(natural, layer.transform, doc)
   const anchor = layer.transform.anchor ?? { x: 0.5, y: 0.5 }

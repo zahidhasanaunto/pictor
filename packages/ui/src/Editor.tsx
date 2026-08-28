@@ -51,12 +51,20 @@ export interface EditorSlots {
   TextComposer: ComponentType<TextComposerProps> | null
 }
 
+/** What the canvas slot receives. Children draw over the canvas, in its coordinates. */
 export interface CanvasStageProps {
   children?: ReactNode
   /** Reported when a layer's image source fails to load. */
   onError?: (error: unknown) => void
 }
 
+/**
+ * The canvas plus whichever gesture surface the active tool calls for.
+ *
+ * Exactly one surface is mounted at a time — precedence lives in
+ * `resolveGestureSurface`, not in this JSX — so two recognisers can never
+ * arbitrate over the same touch.
+ */
 export function CanvasStage({ children, onError }: CanvasStageProps) {
   const { activeTool, profile } = useEditor()
   const { previews } = useInteractionState()
@@ -91,6 +99,10 @@ export function CanvasStage({ children, onError }: CanvasStageProps) {
   )
 }
 
+/**
+ * What `<Editor>` accepts: a profile, its plugins, a document or a source, and
+ * any slots or theme you want to replace.
+ */
 export interface EditorProps {
   profile: EditorProfile
   plugins?: EditorPlugin[]

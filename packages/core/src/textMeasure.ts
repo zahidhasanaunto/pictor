@@ -8,12 +8,20 @@ import { type TextLayerData } from './types'
  */
 export const AVG_GLYPH_WIDTH = 0.55 // × fontSize per character
 
+/** An approximate text size: enough for hit-testing before the renderer measures. */
 export interface TextEstimate {
   width: number
   height: number
   lines: number
 }
 
+/**
+ * Approximate a text layer's size from character counts.
+ *
+ * Core cannot lay out text — that needs Skia — so this is deliberately a
+ * rough estimate, replaced by the renderer's real measurement as soon as the
+ * layer has been drawn once.
+ */
 export function estimateTextSize(data: TextLayerData): TextEstimate {
   const maxWidth = data.maxWidth
   let lines = 0

@@ -35,6 +35,7 @@ export interface MediaGestureInput {
   focal: DocPoint
 }
 
+/** No gesture in progress. The value a surface resets to between interactions. */
 export const IDLE_MEDIA_INPUT: MediaGestureInput = {
   pan: { x: 0, y: 0 },
   scale: 1,
@@ -42,6 +43,12 @@ export const IDLE_MEDIA_INPUT: MediaGestureInput = {
   focal: { x: 0.5, y: 0.5 },
 }
 
+/**
+ * How base-media gestures behave, as a host may override them.
+ *
+ * Every field optional: a profile states only what it wants to differ from the
+ * defaults, and {@link resolveMediaConfig} fills the rest.
+ */
 export interface MediaGestureConfig {
   fit?: MediaFit
   /** Multiplier on the fit scale giving the minimum. 1 pins the fit as floor. */
@@ -56,6 +63,7 @@ export interface MediaGestureConfig {
   settleMs?: number
 }
 
+/** A {@link MediaGestureConfig} with every default filled in. */
 export interface ResolvedMediaConfig {
   fit: MediaFit
   minScaleFactor: number
@@ -81,10 +89,18 @@ export const DEFAULT_MEDIA_CONFIG: ResolvedMediaConfig = {
   settleMs: 180,
 }
 
+/** Fill a partial config with the defaults. */
 export function resolveMediaConfig(config?: MediaGestureConfig): ResolvedMediaConfig {
   return { ...DEFAULT_MEDIA_CONFIG, ...config }
 }
 
+/**
+ * The media config a profile implies.
+ *
+ * Separate from {@link resolveMediaConfig} because a profile nests its
+ * interaction settings and may omit the block entirely, in which case the
+ * defaults apply rather than the media tool being unavailable.
+ */
 export function mediaConfigFromProfile(
   media?: ProfileMediaInteraction,
 ): ResolvedMediaConfig {
@@ -104,6 +120,12 @@ export function mediaConfigFromProfile(
 // Derived background
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * The blurred, darkened fill drawn behind media that does not cover the canvas.
+ *
+ * Derived from the media itself rather than a colour, so a portrait photo on a
+ * story canvas reads as intentional instead of letterboxed.
+ */
 export const DEFAULT_MEDIA_BACKGROUND: MediaBackground = {
   blur: 0.05,
   darken: 0.25,
@@ -206,6 +228,7 @@ export function initialMediaTransform(
   }
 }
 
+/** The scale range a gesture may reach, derived from the fit and the config. */
 export interface MediaScaleLimits {
   min: number
   max: number
@@ -223,6 +246,13 @@ export function mediaScaleLimits(
   return { min, max: Math.max(min, config.maxScale) }
 }
 
+/**
+ * How far media may be moved, in normalized document units.
+ *
+ * Currently the full 0..1 on both axes — media is freely positionable, and
+ * pinning it to keep the canvas covered was measured to feel like the photo
+ * fighting the finger.
+ */
 export interface MediaPanBounds {
   minX: number
   maxX: number

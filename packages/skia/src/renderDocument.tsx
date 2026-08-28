@@ -20,12 +20,27 @@ import { toSkiaBlendMode } from './renderers/blend'
 import { type LayerRendererFn, type SkiaRenderContext } from './renderers/types'
 import { renderSelectionChrome } from './selection'
 
+/**
+ * A transform applied to one layer in the interactive preview only.
+ *
+ * How a gesture moves a layer at 60fps without touching the document: the
+ * transform is a Reanimated shared value living on the UI thread, and the
+ * document is written once on release.
+ *
+ * @experimental
+ */
 export interface PreviewLayerTransform {
   layerId: string
   /** Skia accepts Reanimated shared values structurally without a dependency. */
   transform: React.ComponentProps<typeof Group>['transform']
 }
 
+/**
+ * The only two things that differ between preview and export.
+ *
+ * `scale` is the document-to-output pixel ratio; `isExport` suppresses editing
+ * chrome. Everything else is identical, which is what makes the two agree.
+ */
 export interface RenderOptions {
   /** document → output pixel ratio. THE only thing that differs preview↔export. */
   scale: number

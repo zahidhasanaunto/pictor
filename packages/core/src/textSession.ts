@@ -14,7 +14,9 @@ import { type EditorProfile, type Layer, type TextLayerData, type TextSpan } fro
 
 /** Normalized text sizes: a fraction of document width, never pixels. */
 export const MIN_TEXT_SIZE = 0.02
+/** Largest text size, as a fraction of document width. */
 export const MAX_TEXT_SIZE = 0.28
+/** The size a fresh text layer starts at, as a fraction of document width. */
 export const DEFAULT_TEXT_SIZE = 0.08
 
 /** Where a fresh Story text layer lands: centred, slightly above the middle. */
@@ -99,6 +101,7 @@ export function editableTextLayer(
   return undefined
 }
 
+/** One composing session: what is being edited, and what to restore on cancel. */
 export interface TextSession {
   /**
    * `existing` edits a layer that was already in the document; `draft` creates

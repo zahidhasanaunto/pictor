@@ -6,16 +6,24 @@ import {
   type Transform,
 } from '@pictor/core'
 
+/** The fitted canvas's size in dp, for turning touches into document units. */
 export interface GestureMetrics {
   /** canvas size in dp (the fitted preview) */
   width: number
   height: number
 }
 
+/** Emitted the moment a gesture snaps — the hook for haptics. */
 export interface GestureSnapEvent {
   kind: 'rotation' | 'centerX' | 'centerY'
 }
 
+/**
+ * Host callbacks a gesture controller may fire.
+ *
+ * Callbacks rather than behaviour: haptics would mean a native dependency, so
+ * the library reports the moment and the host decides what it means.
+ */
 export interface GestureControllerOptions {
   /** e.g. trigger haptics — optional callback, no haptics dependency here. */
   onSnap?: (event: GestureSnapEvent) => void
@@ -140,4 +148,5 @@ export function createGestureController(
   }
 }
 
+/** Turns raw gesture input into layer transforms, with snapping. */
 export type GestureController = ReturnType<typeof createGestureController>

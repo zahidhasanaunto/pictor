@@ -1,7 +1,9 @@
 import { type Size, type Transform } from './types'
 
+/** Whether the image fits inside the crop window or covers it. */
 export type CropFit = 'contain' | 'cover'
 
+/** The limits a crop transform is held within, derived from the fit. */
 export interface CropTransformBounds {
   minScale: number
   maxScale: number
@@ -23,6 +25,12 @@ function rotatedBaseSize(source: Size, viewport: Size, rotation: number): Size {
   return { width: width * cos + height * sin, height: width * sin + height * cos }
 }
 
+/**
+ * The scale at which the source exactly satisfies `fit` in the viewport.
+ *
+ * Accounts for `rotation`, so a straightened image is measured by the box it
+ * actually occupies rather than its unrotated size.
+ */
 export function cropFitScale(source: Size, viewport: Size, fit: CropFit, rotation = 0): number {
   if (source.width <= 0 || source.height <= 0 || viewport.width <= 0 || viewport.height <= 0) return 1
   const base = rotatedBaseSize(source, viewport, rotation)
@@ -59,6 +67,7 @@ export function focalZoomTransform(base: Transform, scale: number, focal: { x: n
   }
 }
 
+/** Hold a crop transform inside its bounds, so no background is exposed. */
 export function clampCropTransform(transform: Transform, bounds: CropTransformBounds): Transform {
   const scale = Math.min(bounds.maxScale, Math.max(bounds.minScale, transform.scale))
   return {

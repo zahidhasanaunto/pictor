@@ -23,6 +23,7 @@ import {
 
 const EditorContext = createContext<EditorStore | null>(null)
 
+/** What `<EditorProvider>` needs: a profile, its plugins, and a starting document. */
 export interface EditorProviderProps {
   profile: EditorProfile
   plugins?: EditorPlugin[]
@@ -93,15 +94,23 @@ export function useEditor(): EditorApi {
   )
 }
 
+/**
+ * One layer by id, or `undefined` if it has been removed.
+ *
+ * Typed on the caller's `T` because core cannot know a plugin layer's data
+ * shape — the cast is the plugin author's assertion, not a guarantee.
+ */
 export function useLayer<T = unknown>(id: string): LayerBase<string, T> | undefined {
   const state = useEditorState()
   return state.document.layers.find((l) => l.id === id) as LayerBase<string, T> | undefined
 }
 
+/** The tools this profile offers, in the order it lists them. */
 export function useTools(): ToolDefinition[] {
   return useEditorStore().registry.tools
 }
 
+/** The LUTs available, in profile order — this is the filter strip. */
 export function useLuts(): LutDefinition[] {
   return useEditorStore().registry.luts
 }

@@ -43,11 +43,18 @@ export type Matrix3 = readonly [
   number, number, number,
 ]
 
+/**
+ * The identity matrix, as a shared instance.
+ *
+ * Compared by reference elsewhere, which is what makes "no correction" a
+ * provable no-op rather than a matrix that happens to be close to identity.
+ */
 export const IDENTITY_3: Matrix3 = [1, 0, 0, 0, 1, 0, 0, 0, 1]
 
 const clamp = (v: number, lo: number, hi: number) =>
   Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : 0
 
+/** Clamp both axes to -1..1, treating a non-finite value as zero. */
 export function normalizePerspective(p: Perspective): Perspective {
   return { vertical: clamp(p.vertical, -1, 1), horizontal: clamp(p.horizontal, -1, 1) }
 }
@@ -59,6 +66,7 @@ export function needsPerspective(p: Perspective | undefined): boolean {
   return n.vertical !== 0 || n.horizontal !== 0
 }
 
+/** Matrix product. `multiply3(a, b)` applies `b` first, then `a`. */
 export function multiply3(a: Matrix3, b: Matrix3): Matrix3 {
   const o = new Array(9).fill(0)
   for (let r = 0; r < 3; r++) {

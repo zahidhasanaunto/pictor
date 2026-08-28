@@ -10,6 +10,7 @@ export function serialize(doc: EditorDocument): string {
   return JSON.stringify(doc)
 }
 
+/** The stored document was not a document, or could not be migrated. */
 export class DeserializeError extends Error {}
 
 function assertShape(doc: any): asserts doc is EditorDocument {
@@ -40,6 +41,12 @@ export function runMigrations(doc: any, migrations: Migration[], target = SCHEMA
   return current
 }
 
+/**
+ * Parse a serialized document, running migrations to bring it up to date.
+ *
+ * Pass `registry.migrations` so plugin layer data is migrated too; without
+ * them an older plugin layer survives untouched rather than being upgraded.
+ */
 export function deserialize(json: string, migrations: Migration[] = []): EditorDocument {
   let parsed: any
   try {

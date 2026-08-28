@@ -26,6 +26,7 @@ export interface LayerGestureInput {
   focal: DocPoint
 }
 
+/** No gesture in progress. What a surface reports between interactions. */
 export const IDLE_GESTURE_INPUT: LayerGestureInput = {
   pan: { x: 0, y: 0 },
   scale: 1,
@@ -40,8 +41,10 @@ export interface LayerSnapState {
   rotation: boolean
 }
 
+/** Nothing snapped — no guide should be drawn. */
 export const NO_SNAP: LayerSnapState = { centerX: false, centerY: false, rotation: false }
 
+/** How overlay-layer gestures behave. Every field optional; see {@link resolveLayerGestureConfig}. */
 export interface LayerGestureConfig {
   minScale?: number
   maxScale?: number
@@ -61,6 +64,7 @@ export interface LayerGestureConfig {
   scaleResistance?: number
 }
 
+/** A {@link LayerGestureConfig} with every default filled in. */
 export interface ResolvedLayerGestureConfig {
   minScale: number
   maxScale: number
@@ -90,6 +94,7 @@ export const DEFAULT_LAYER_GESTURE_CONFIG: ResolvedLayerGestureConfig = {
   scaleResistance: 0.35,
 }
 
+/** Fill a partial config with the defaults. */
 export function resolveLayerGestureConfig(
   config?: LayerGestureConfig,
 ): ResolvedLayerGestureConfig {
@@ -151,10 +156,17 @@ export function resistScale(
   return raw
 }
 
+/** Constrain a scale to its configured range. */
 export function clampScale(raw: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, raw))
 }
 
+/**
+ * A value after snapping, and whether it snapped.
+ *
+ * The flag is separate because the *guide* is drawn from it: a value that
+ * happens to equal the centre is not the same as one being held there.
+ */
 export interface SnapOutcome {
   value: number
   snapped: boolean
@@ -184,6 +196,12 @@ export function nearestRightAngle(rotation: number): number {
   return Math.round(rotation / step) * step
 }
 
+/**
+ * The transform a gesture produces, plus which guides to show.
+ *
+ * Returned together because they are computed together — deriving the guides
+ * separately would mean snapping twice and risking disagreement.
+ */
 export interface ComposeResult {
   transform: Transform
   snap: LayerSnapState

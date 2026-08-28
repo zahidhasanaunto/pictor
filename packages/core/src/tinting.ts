@@ -69,6 +69,7 @@ export function needsTinting(tinting: Tinting | undefined): boolean {
   return !isInertTint(tinting.shadows) || !isInertTint(tinting.highlights)
 }
 
+/** One tint reduced to what a shader needs: a colour and a mix fraction. */
 export interface TintUniform {
   /** The tint colour as 0..1 RGB. Zeroed when inert, so the shader term vanishes. */
   color: [number, number, number]

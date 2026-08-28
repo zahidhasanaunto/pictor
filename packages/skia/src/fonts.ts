@@ -13,6 +13,12 @@ export interface FontStore {
   subscribe(listener: () => void): () => void
 }
 
+/**
+ * Loads and holds the typefaces a registry's fonts declare.
+ *
+ * Asynchronous by nature — a face may still be loading when a layer first
+ * draws — so it notifies subscribers, and the canvas redraws when one arrives.
+ */
 export function createFontStore(): FontStore {
   const provider = Skia.TypefaceFontProvider.Make()
   const loaded = new Set<string>()

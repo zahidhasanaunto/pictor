@@ -60,6 +60,7 @@ export interface TextSessionController {
   cancel(): void
 }
 
+/** Hooks into the composing session — chiefly what to do when it ends. */
 export interface UseTextSessionOptions {
   /**
    * Edit this layer instead of resolving from the selection. Lets a custom UI

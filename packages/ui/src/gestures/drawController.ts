@@ -1,6 +1,7 @@
 import { createId, type EditorStore, type Stroke } from '@pictor/core'
 import { type GestureMetrics } from './controller'
 
+/** The active brush: kind, colour and width. Width is a fraction of document width. */
 export interface BrushConfig {
   brush: Stroke['brush']
   color: string
@@ -99,4 +100,5 @@ export function createDrawController(
   }
 }
 
+/** Accumulates touch points into strokes and commits them to the document. */
 export type DrawController = ReturnType<typeof createDrawController>

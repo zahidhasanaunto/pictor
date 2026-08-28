@@ -4,6 +4,13 @@ import { type Command, type EditorDocument } from './types'
 /** Cap past-stack length so a long session can't grow memory unbounded. */
 export const HISTORY_CAP = 100
 
+/**
+ * Undo/redo over whole documents.
+ *
+ * Entries are documents, not diffs — they are small, structurally shared, and
+ * it means undo cannot drift from the state it claims to restore. Batches nest,
+ * so a gesture is one entry however many commands it dispatched.
+ */
 export interface History {
   readonly present: EditorDocument
   readonly canUndo: boolean

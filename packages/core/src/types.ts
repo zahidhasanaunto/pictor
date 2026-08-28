@@ -18,6 +18,12 @@ export interface Size {
   width: number
   height: number
 }
+/**
+ * A rectangle in **normalized** units — 0..1 of whatever it is relative to.
+ *
+ * Which thing it is relative to depends on the field: a crop is a window within
+ * the *source image*, while a layout cell is a fraction of the *document*.
+ */
 export interface Rect {
   x: number
   y: number
@@ -40,12 +46,20 @@ export interface Transform {
   flipY?: boolean
 }
 
+/** An untouched layer: centred, unscaled, unrotated. */
 export const IDENTITY: Transform = { x: 0.5, y: 0.5, scale: 1, rotation: 0 }
 
 // ─────────────────────────────────────────────────────────────
 // Colour pipeline
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * The colour adjustments every profile can offer.
+ *
+ * A closed union, unlike layer types: adding one means adding a render stage,
+ * so it is not something a plugin can contribute. A profile picks a subset and
+ * an order through {@link EditorProfile.adjustments}.
+ */
 export type AdjustmentKey =
   | 'brightness'
   | 'contrast'
@@ -127,11 +141,24 @@ export interface LuxState {
   analysis: LuxAnalysis
 }
 
+/**
+ * A LUT referenced **by id**, never by asset.
+ *
+ * LUTs are registered by a plugin and resolved through the registry, so a
+ * document stays small and portable — it names a look rather than carrying it.
+ */
 export interface LutRef {
   id: string
   intensity: number // 0..1
 }
 
+/**
+ * Everything colour about a layer, applied in a fixed documented order:
+ * LUT, then the colour-matrix product, then the effects pass, then convolution.
+ *
+ * The order is part of the public contract (`ARCHITECTURE.md`) because changing
+ * it changes rendered output. Every stage is a provable no-op at rest.
+ */
 export interface ColorPipeline {
   lut?: LutRef
   adjustments: Adjustments
@@ -174,6 +201,7 @@ export interface LutDefinition {
 // Layers
 // ─────────────────────────────────────────────────────────────
 
+/** The Skia blend modes a layer may use. Defaults to `normal`. */
 export type BlendMode =
   | 'normal'
   | 'multiply'
@@ -198,6 +226,14 @@ export interface TimeRange {
   end: number
 } // seconds
 
+/**
+ * What every layer has, whoever defined it.
+ *
+ * `TData` is opaque to core: the reducer copies and merges it but never
+ * interprets it, which is what lets a plugin add a layer type without a reducer
+ * branch. Geometry, opacity and blending stay here so selection, hit-testing
+ * and z-order work the same for built-in and plugin layers alike.
+ */
 export interface LayerBase<TType extends string = string, TData = unknown> {
   id: string
   /**
@@ -219,6 +255,13 @@ export interface LayerBase<TType extends string = string, TData = unknown> {
 
 // ── Built-in layer data ──
 
+/**
+ * A photo: the source, the window taken from it, and how it is graded.
+ *
+ * Geometry that belongs to the *frame* — crop, straighten, perspective — lives
+ * here rather than in `transform`, because it selects from the source image;
+ * `transform` places the resulting picture on the canvas.
+ */
 export interface ImageLayerData {
   source: unknown // resolved by the renderer, not core
   intrinsic: Size // natural pixel size, needed for crop math
@@ -287,6 +330,12 @@ export interface TiltShift {
   blur: number
 }
 
+/**
+ * A run of text with one style.
+ *
+ * A layer holds an array of these so mixed styling is expressible, though the
+ * default composer edits a single span and collapses on open.
+ */
 export interface TextSpan {
   text: string
   fontFamily: string
@@ -297,6 +346,7 @@ export interface TextSpan {
   lineHeight?: number
 }
 
+/** A text layer: its styled runs, how they wrap, and any decoration. */
 export interface TextLayerData {
   spans: TextSpan[]
   align: 'left' | 'center' | 'right'
@@ -307,6 +357,12 @@ export interface TextLayerData {
   shadow?: { color: string; blur: number; dx: number; dy: number }
 }
 
+/**
+ * One continuous drawn line.
+ *
+ * Points are normalized and `width` is a fraction of document width, so a
+ * stroke drawn on a preview exports at full resolution without rescaling.
+ */
 export interface Stroke {
   points: Array<{ x: number; y: number; pressure?: number }>
   color: string
@@ -314,10 +370,12 @@ export interface Stroke {
   brush: 'pen' | 'marker' | 'neon' | 'highlighter' | 'eraser'
 }
 
+/** A drawing: strokes in the order they were made. */
 export interface DrawLayerData {
   strokes: Stroke[]
 }
 
+/** A sticker image. `tint` recolours a monochrome asset. */
 export interface StickerLayerData {
   source: unknown
   animated?: boolean
@@ -325,6 +383,7 @@ export interface StickerLayerData {
   tint?: string
 }
 
+/** A vector shape. `path` is SVG path data in normalized coordinates. */
 export interface ShapeLayerData {
   kind: 'rect' | 'ellipse' | 'path'
   path?: string // SVG path data, normalized
@@ -333,6 +392,7 @@ export interface ShapeLayerData {
   cornerRadius?: number
 }
 
+/** The layer types core ships renderers and measurement for. */
 export type BuiltinLayer =
   | LayerBase<'image', ImageLayerData>
   | LayerBase<'text', TextLayerData>
@@ -340,12 +400,26 @@ export type BuiltinLayer =
   | LayerBase<'sticker', StickerLayerData>
   | LayerBase<'shape', ShapeLayerData>
 
+/**
+ * Any layer, built-in or plugin-defined.
+ *
+ * The open arm is deliberate: an unknown type round-trips through
+ * serialization untouched, so a document edited in an app with a plugin still
+ * loads in one without it.
+ */
 export type Layer = BuiltinLayer | LayerBase<string, unknown>
 
 // ─────────────────────────────────────────────────────────────
 // Document
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * The entire editable state — serializable, and the only thing that is.
+ *
+ * Nothing here knows about pixels on screen, gestures or the renderer: `size`
+ * is the *export* resolution and every layer is placed in normalized units, so
+ * the same document renders identically at preview scale and at export scale.
+ */
 export interface EditorDocument {
   id: string
   /** Export resolution. Preview derives from this; nothing else knows pixels. */
@@ -386,8 +460,15 @@ export type Command =
   /** Discard every change made since the outermost beginBatch. */
   | { type: 'history/cancelBatch' }
 
+/** Applies a command. The only way to change a document. */
 export type Dispatch = (cmd: Command) => void
 
+/**
+ * One step in bringing an older serialized document up to date.
+ *
+ * Plugins ship migrations for their own layer data, so a document containing a
+ * third-party layer can be upgraded without core knowing what it holds.
+ */
 export interface Migration {
   from: number
   to: number
@@ -425,6 +506,7 @@ export interface LayerTypeDefinition<TData = unknown, TNode = unknown> {
   migrate?: Migration[]
 }
 
+/** What a tool panel receives. `close()` commits the tool session. */
 export interface ToolPanelProps {
   document: EditorDocument
   selection: string[]
@@ -432,6 +514,12 @@ export interface ToolPanelProps {
   close: () => void
 }
 
+/**
+ * Which editor surface a tool belongs to.
+ *
+ * Open-ended — `(string & {})` keeps the built-in names autocompleting while
+ * still allowing a host to define its own surface.
+ */
 export type SurfaceKind = 'post' | 'story' | 'reel' | (string & {})
 
 /**
@@ -483,6 +571,12 @@ export interface FontDefinition {
 // Profiles — how you get "post / story / reel" from one engine
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * How a document is encoded on export.
+ *
+ * `scale` multiplies `document.size`, so `1` is native resolution; the whole
+ * point of storing normalized geometry is that any scale is exact.
+ */
 export interface ExportSpec {
   format: 'jpeg' | 'png' | 'webp'
   quality?: number // 0..1
@@ -555,6 +649,13 @@ export interface ProfileLayerInteraction {
   selectionChrome?: boolean
 }
 
+/**
+ * A profile *is* the editor's configuration — there are no feature flags.
+ *
+ * "Post", "story" and "reel" are not modes in the code; they are three values
+ * of this type. The tool list is the toolbar, the LUT list is the filter strip,
+ * and a host defines a fourth surface by writing a fourth profile.
+ */
 export interface EditorProfile {
   id: string
   canvas: Size
@@ -581,6 +682,7 @@ export interface EditorProfile {
   }
 }
 
+/** The bundled square-ish photo-post editor: 1080x1350, JPEG. */
 export const POST_PROFILE: EditorProfile = {
   id: 'post',
   canvas: { width: 1080, height: 1350 },
@@ -599,6 +701,7 @@ export const POST_PROFILE: EditorProfile = {
   },
 }
 
+/** The bundled full-screen story editor: 1080x1920, overlays and drafts. */
 export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
@@ -668,6 +771,10 @@ export interface Renderer<TNode = unknown> {
 // Headless API (@pictor/core react bindings implement this)
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * What `useEditor()` returns — the document, what is selected, and the ways to
+ * change either.
+ */
 export interface EditorApi {
   document: EditorDocument
   profile: EditorProfile

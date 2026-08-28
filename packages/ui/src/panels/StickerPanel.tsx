@@ -4,6 +4,12 @@ import { Image, Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'
 import { useUiState } from '../uiState'
 
+/**
+ * One sticker offered by the panel.
+ *
+ * Supplied by the host: the library ships no sticker artwork, so what appears
+ * here is entirely the app's own.
+ */
 export interface StickerAsset {
   id: string
   /** image source (require() result, {uri}, or URL string) */

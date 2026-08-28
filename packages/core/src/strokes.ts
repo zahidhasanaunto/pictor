@@ -10,6 +10,7 @@ export interface StrokePoint {
   pressure?: number
 }
 
+/** One cubic piece of a smoothed stroke: two endpoints and two controls. */
 export interface CubicSegment {
   p0: StrokePoint
   c1: StrokePoint

@@ -41,6 +41,7 @@ export interface TextMeasureStore {
 
 const EPSILON = 1e-6
 
+/** A store for the renderer's measured text sizes. One per renderer. */
 export function createTextMeasureStore(): TextMeasureStore {
   const sizes = new Map<string, Size>()
   const listeners = new Set<() => void>()

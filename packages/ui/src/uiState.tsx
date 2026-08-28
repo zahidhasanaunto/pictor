@@ -11,6 +11,7 @@ export interface UiStateStore {
   subscribe(listener: () => void): () => void
 }
 
+/** A scratch store for UI state that is neither document nor history. */
 export function createUiStateStore(): UiStateStore {
   const values = new Map<string, unknown>()
   const listeners = new Set<() => void>()
@@ -30,12 +31,19 @@ export function createUiStateStore(): UiStateStore {
 
 const UiStateContext = createContext<UiStateStore | null>(null)
 
+/**
+ * Holds ephemeral panel state — which tab is open, which swatch is selected.
+ *
+ * Deliberately outside the document: none of it should be serialized, undoable,
+ * or survive the editor closing.
+ */
 export function UiStateProvider({ children }: { children?: React.ReactNode }) {
   const ref = useRef<UiStateStore | null>(null)
   if (!ref.current) ref.current = createUiStateStore()
   return <UiStateContext.Provider value={ref.current}>{children}</UiStateContext.Provider>
 }
 
+/** Read and write one key of the ephemeral UI state. Throws outside an `<Editor>`. */
 export function useUiState<T>(key: string, fallback: T): [T, (value: T) => void] {
   const store = useContext(UiStateContext)
   if (!store) throw new Error('useUiState must be used inside <Editor> (UiStateProvider)')

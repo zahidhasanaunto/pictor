@@ -27,6 +27,7 @@ import {
 import { useInteractionState } from './interactionState'
 import { type GestureSnapEvent } from './controller'
 
+/** Overrides for overlay-layer gestures, defaulting to the profile's settings. */
 export interface LayerGestureSurfaceProps {
   /** Fired once per snap engagement — hook up haptics here if you want them. */
   onSnap?: (event: GestureSnapEvent) => void

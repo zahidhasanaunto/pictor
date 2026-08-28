@@ -7,6 +7,7 @@ import { createRenderer, type SkiaRenderer } from './renderer'
 import { rendererForStore } from './rendererStore'
 import { type PreviewLayerTransform } from './renderDocument'
 
+/** What `<EditorCanvas>` accepts. Children are drawn over the canvas, in its coordinates. */
 export interface EditorCanvasProps {
   style?: StyleProp<ViewStyle>
   /**
@@ -23,6 +24,12 @@ export interface EditorCanvasProps {
   showSelectionChrome?: boolean
 }
 
+/**
+ * The fitted canvas's size and its document-to-dp ratio.
+ *
+ * What gesture surfaces need to turn a touch in dp into a normalized document
+ * point. Provided to `<EditorCanvas>`'s **children** — a sibling reads `null`.
+ */
 export interface CanvasMetrics {
   /** canvas size in dp */
   width: number

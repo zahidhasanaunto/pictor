@@ -34,6 +34,7 @@ import {
 } from './transformOwnership'
 import { useInteractionState } from './interactionState'
 
+/** Overrides for base-media gestures, defaulting to the profile's settings. */
 export interface StoryMediaGestureSurfaceProps {
   /** Fired when a media gesture starts and ends — for host haptics/chrome. */
   onInteractionChange?: (active: boolean) => void

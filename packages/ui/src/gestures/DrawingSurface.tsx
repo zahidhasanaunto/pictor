@@ -8,6 +8,7 @@ import { runOnJS } from 'react-native-worklets'
 import { useUiState } from '../uiState'
 import { createDrawController, type BrushConfig } from './drawController'
 
+/** The brush a drawing session starts with. */
 export const DEFAULT_BRUSH: BrushConfig = { brush: 'pen', color: '#ffffff', width: 0.012 }
 
 /**

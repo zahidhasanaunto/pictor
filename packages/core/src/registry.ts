@@ -10,6 +10,7 @@ import {
   type ToolDefinition,
 } from './types'
 
+/** Every adjustment, in the order a profile gets by default. */
 export const ALL_ADJUSTMENTS: AdjustmentKey[] = [
   'brightness',
   'contrast',
@@ -26,6 +27,12 @@ export const ALL_ADJUSTMENTS: AdjustmentKey[] = [
   'vignette',
 ]
 
+/**
+ * Everything the plugins and profile resolved to, ready to use.
+ *
+ * Built once at startup and then read-only, so a lookup during render can never
+ * fail halfway: unknown ids and duplicates throw here instead.
+ */
 export interface EditorRegistry {
   profile: EditorProfile
   layerTypes: ReadonlyMap<string, LayerTypeDefinition<any, any>>
@@ -40,6 +47,12 @@ export interface EditorRegistry {
   migrations: Migration[]
 }
 
+/**
+ * A plugin or profile that cannot be resolved — a duplicate id, or a profile
+ * naming something no plugin registered.
+ *
+ * Thrown at startup rather than at render time, so the failure names the cause.
+ */
 export class RegistryError extends Error {}
 
 /**

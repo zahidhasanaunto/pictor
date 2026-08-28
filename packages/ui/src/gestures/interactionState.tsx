@@ -30,6 +30,12 @@ export interface InteractionState {
 
 const Context = createContext<InteractionState | null>(null)
 
+/**
+ * Shares the in-flight interaction between the gesture surfaces and the canvas.
+ *
+ * How a live preview transform reaches the renderer without going through the
+ * document — which would mean dispatching every frame.
+ */
 export function InteractionProvider({ children }: { children?: React.ReactNode }) {
   const [preview, setPreviewValue] = useState<PreviewLayerTransform | null>(null)
   const [cropActive, setCropActive] = useState(false)
@@ -67,6 +73,7 @@ export function InteractionProvider({ children }: { children?: React.ReactNode }
   return <Context.Provider value={value}>{children}</Context.Provider>
 }
 
+/** The current interaction. Throws outside an `<Editor>`, where there is none. */
 export function useInteractionState(): InteractionState {
   const value = useContext(Context)
   if (!value) throw new Error('interaction components must be used inside <Editor>')
