@@ -84,9 +84,14 @@ default, so a host that disagrees changes one number.
 Two things to prove rather than assume, because they are where a floor change
 usually breaks:
 
-- `mediaFitScale` depends on rotation, so the floor moves as the photo rotates.
-  A photo rotated 45° has a different fitted scale, and the minimum must track it
-  rather than being captured once at gesture start.
+- ~~`mediaFitScale` depends on rotation, so the floor moves as the photo
+  rotates.~~ **Corrected in slice 2 by the tests.** `mediaFitScale` returns
+  exactly `1` for `fit: 'width'` whatever the source aspect or rotation, because
+  the renderer normalizes a layer's natural width to one document-width unit. The
+  Story floor is therefore a *constant* 0.3, not a computation, and rotation
+  cannot invalidate it. The concern is real for `cover` and `contain` fits, where
+  `composeMediaGesture` already recomputes the limits from the live rotation each
+  frame — asserted so a profile that switches fit is covered before it exists.
 - The backdrop is a *cover* fill of the canvas computed from the source image,
   independent of the photo's transform — so it should already cover at 0.3×.
   This is exactly the kind of claim that is true structurally and worth a device

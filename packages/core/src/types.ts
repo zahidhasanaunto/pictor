@@ -711,6 +711,13 @@ export const STORY_PROFILE: EditorProfile = {
   interaction: {
     media: {
       fit: 'width',
+      /**
+       * The base photo may shrink to 30% of its fitted size, exposing the
+       * derived background around it — a Story is composed *around* the photo,
+       * not only within it. The general default stays 1 (fit is the floor),
+       * which is what the Post profile and any host that says nothing get.
+       */
+      minScaleFactor: 0.3,
       maxScale: 8,
       rotationEnabled: true,
       resistance: 0.35,
