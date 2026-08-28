@@ -152,3 +152,19 @@ export {
   type Rgb,
   type TintUniform,
 } from './tinting'
+export {
+  createTiltShift,
+  moveTiltCenter,
+  needsTiltShift,
+  normalizeTiltShift,
+  rotateTiltBand,
+  scaleTiltRadius,
+  tiltShiftBlurAt,
+  tiltShiftPatch,
+  tiltShiftUniforms,
+  MAX_TILT_BLUR,
+  MAX_TILT_FEATHER,
+  MAX_TILT_RADIUS,
+  TILT_SHIFT_MODES,
+  type TiltShiftUniforms,
+} from './tiltShift'

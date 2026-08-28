@@ -97,6 +97,7 @@ export const corePlugin: EditorPlugin = {
     { id: 'filter', label: 'Filter' },
     { id: 'adjust', label: 'Adjust' },
     { id: 'color', label: 'Color' },
+    { id: 'tilt', label: 'Tilt Shift' },
     { id: 'lux', label: 'Lux' },
     { id: 'crop', label: 'Crop', surfaces: ['post'] },
     { id: 'text', label: 'Text' },

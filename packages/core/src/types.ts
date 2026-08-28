@@ -225,6 +225,42 @@ export interface ImageLayerData {
   crop?: Rect // normalized within the source image
   straighten?: number // radians, applied before crop
   color: ColorPipeline
+  /**
+   * Selective focus: sharp inside a region, blurred outside it.
+   *
+   * Additive and optional — a document without it renders exactly as before.
+   * See `./tiltShift`.
+   *
+   * @experimental
+   */
+  tiltShift?: TiltShift
+}
+
+/**
+ * Selective focus — the shape of the sharp region and how hard the blur is.
+ *
+ * Every value is normalized so the effect is resolution-independent by
+ * construction: preview and export cannot disagree because neither knows its
+ * own pixel size. `x`/`y` are fractions of the document; `radius`, `feather`
+ * and `blur` are fractions of the **document width**, so an aspect change
+ * cannot stretch a circle into an ellipse.
+ *
+ * @experimental
+ */
+export interface TiltShift {
+  /** `radial` is a circle; `linear` is a band. */
+  mode: 'radial' | 'linear'
+  /** Focus centre, 0..1 of the document. Defaults to the centre. */
+  x: number
+  y: number
+  /** Half-width of the fully sharp region, as a fraction of document width. */
+  radius: number
+  /** Width of the sharp→blurred transition, same units. Zero is a hard edge. */
+  feather: number
+  /** Band rotation in radians. Ignored when `mode` is `radial`. */
+  rotation: number
+  /** Blur amount as a fraction of document width. Zero skips the pass. */
+  blur: number
 }
 
 export interface TextSpan {
@@ -525,7 +561,7 @@ export const POST_PROFILE: EditorProfile = {
   id: 'post',
   canvas: { width: 1080, height: 1350 },
   aspects: [4 / 5, 1, 16 / 9, 'free'],
-  tools: ['filter', 'lux', 'adjust', 'color', 'crop'],
+  tools: ['filter', 'lux', 'adjust', 'color', 'tilt', 'crop'],
   export: { format: 'jpeg', quality: 0.92 },
   interaction: {
     crop: {
@@ -543,7 +579,7 @@ export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
   aspects: [9 / 16],
-  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'color', 'layout', 'layers'],
+  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'color', 'tilt', 'layout', 'layers'],
   export: { format: 'jpeg', quality: 0.9 },
   interaction: {
     media: {
