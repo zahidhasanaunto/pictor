@@ -89,14 +89,60 @@ describe('invariant 5 — the core packages import nothing from React Native or 
   })
 })
 
-describe('invariant 4 — zero native code, in any package, ever', () => {
-  it('ships no podspec, gradle, config plugin or native source', () => {
-    // The whole promise of the library: no pods, no gradle edits, no config
-    // plugin, so it installs into an Expo app without prebuilding.
-    const native = walk(join(ROOT, 'packages')).filter((f) =>
-      /\.podspec$|(^|\/)build\.gradle|(^|\/)app\.plugin\.js$|\.(java|kt|m|mm|h|swift)$/.test(f),
+describe('invariant 4 — native code lives only in separately installed adapters', () => {
+  const NATIVE = /\.podspec$|(^|\/)build\.gradle|(^|\/)CMakeLists\.txt$|(^|\/)app\.plugin\.js$|\.(java|kt|m|mm|h|cpp|swift)$/
+
+  /** Packages permitted to contain native code. Adding one is a decision. */
+  const ADAPTERS = ['video-android']
+
+  it('keeps every default-installed package free of it', () => {
+    // The promise the library is sold on: no pods, no gradle edits, no config
+    // plugin, so it installs into an Expo app without prebuilding. An adapter
+    // is opt-in and cannot weaken that for anyone who does not install it.
+    const offenders = walk(join(ROOT, 'packages'))
+      .filter((f) => NATIVE.test(f))
+      .map((f) => f.slice(ROOT.length + 1))
+      .filter((f) => !ADAPTERS.some((a) => f.startsWith(`packages/${a}/`)))
+    expect(offenders).toEqual([])
+  })
+
+  it('names every package that does contain it, so the list cannot grow quietly', () => {
+    const withNative = new Set(
+      walk(join(ROOT, 'packages'))
+        .filter((f) => NATIVE.test(f))
+        .map((f) => f.slice(ROOT.length + 1).split('/')[1]!),
     )
-    expect(native.map((f) => f.slice(ROOT.length + 1))).toEqual([])
+    expect([...withNative].sort()).toEqual([...ADAPTERS].sort())
+  })
+
+  it('lets no default-installed package depend on an adapter', () => {
+    // The failure this prevents is subtle: a dependency edge from `core` or
+    // `skia` to an adapter would make native code arrive with an image-only
+    // install, and the invariant above would still pass.
+    const offenders: string[] = []
+    for (const pkg of PACKAGES) {
+      const manifest = JSON.parse(
+        readFileSync(join(ROOT, 'packages', pkg, 'package.json'), 'utf8'),
+      )
+      const declared = {
+        ...manifest.dependencies,
+        ...manifest.peerDependencies,
+      } as Record<string, string>
+      for (const name of Object.keys(declared)) {
+        if (ADAPTERS.some((a) => name === `@pictor/${a}`)) offenders.push(`${pkg} → ${name}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('keeps the adapter Android-only for now, and says so in one place', () => {
+    // iOS is deferred until the Android architecture is measured. An empty
+    // `ios` target in the autolink config is what makes that a skip rather
+    // than a build failure on a Mac.
+    const config = readFileSync(join(ROOT, 'packages/video-android/react-native.config.js'), 'utf8')
+    expect(config).toContain('ios: null')
+    const podspecs = walk(join(ROOT, 'packages/video-android')).filter((f) => f.endsWith('.podspec'))
+    expect(podspecs).toEqual([])
   })
 })
 

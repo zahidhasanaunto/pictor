@@ -1,0 +1,50 @@
+/* eslint-disable @typescript-eslint/no-wrapper-object-types --
+ * React Native's codegen recognises the upper-cased `Object` as its
+ * `UnsafeObject` type and rejects the primitive `object`. This file is a
+ * codegen spec before it is TypeScript, so the generator's spelling wins.
+ */
+import { TurboModuleRegistry, type TurboModule } from 'react-native'
+
+/**
+ * The native surface. **Internal** until the Pixel 7 measurements validate it.
+ *
+ * Deliberately not a Promise-based API. Frame acquisition and the audio
+ * timestamp are read once per displayed frame, so they are synchronous
+ * TurboModule calls — a Promise per frame would put the scheduler between the
+ * clock and the picture it is meant to be driving.
+ *
+ * Pointers cross as **decimal strings**. Codegen has no BigInt, and an
+ * `AHardwareBuffer` address does not reliably fit a double; the JS side does
+ * `BigInt(pointer)` and hands that to `Skia.Image.MakeImageFromNativeBuffer`.
+ */
+export interface Spec extends TurboModule {
+  /** Open a local file. Returns a handle, or throws with a readable reason. */
+  prepare(uri: string): number
+  /** `{ durationUs, width, height, fps, sampleRate, hasAudio, rotation }`. */
+  getInfo(handle: number): Object
+  play(handle: number): void
+  pause(handle: number): void
+  /** Target in microseconds. Bumps the generation before returning. */
+  seek(handle: number, positionUs: number): void
+  setRate(handle: number, rate: number): void
+  /** Explicit. Releases on the decode threads, never from a finalizer. */
+  release(handle: number): void
+
+  /**
+   * The next decoded frame, or null.
+   *
+   * The returned buffer is **borrowed** — the native side still owns it, and
+   * the caller must pass its `id` back to {@link releaseFrame} exactly once.
+   * `{ id, pointer, ptsUs, generation, width, height }`.
+   */
+  acquireFrame(handle: number): Object | null
+  releaseFrame(handle: number, id: number): void
+
+  /** `{ framePosition, nanoTime }` from AudioTrack, or null if not yet valid. */
+  audioTimestamp(handle: number): Object | null
+
+  /** `{ decoded, dropped, late, queued, decodeP50Us, decodeP90Us, … }`. */
+  stats(handle: number): Object
+}
+
+export default TurboModuleRegistry.get<Spec>('PictorVideo')

@@ -8,7 +8,7 @@ import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
-import { VideoSpike } from './src/screens/VideoSpike'
+import { VideoPlaybackLab } from './src/screens/VideoPlaybackLab'
 
 const SCREENS = {
   postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
@@ -17,7 +17,7 @@ const SCREENS = {
   headless: { title: 'Headless (core hooks only)', component: Headless },
   headlessVideo: { title: 'Headless Video (timeline only)', component: HeadlessVideo },
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
-  videoSpike: { title: 'Video Spike (M2 research)', component: VideoSpike },
+  videoLab: { title: 'Video Playback Lab', component: VideoPlaybackLab },
 } as const
 
 type ScreenKey = keyof typeof SCREENS

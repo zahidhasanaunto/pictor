@@ -1,0 +1,53 @@
+/**
+ * `@pictor/video-android` — optional Android video playback adapter.
+ *
+ * **Requires Android API 29 or higher.** Each step up was forced by the
+ * pipeline rather than chosen: 26 for `HardwareBuffer` at all, 28 for
+ * `Image.getHardwareBuffer()`, and 29 for the `ImageReader` overload that takes
+ * `USAGE_GPU_SAMPLED_IMAGE` — without which Skia cannot sample the buffer and
+ * nothing draws.
+ * Installing this package raises a host's `minSdkVersion`; not installing it
+ * leaves image-only consumers exactly where they were.
+ *
+ * The surface here is **internal** until the Pixel 7 measurements validate it.
+ * Nothing is re-exported from a package a consumer installs by default.
+ *
+ * @experimental
+ */
+export {
+  AUDIO_TIMESTAMP_STALE_NANOS,
+  clockPosition,
+  createClockState,
+  driftAgainst,
+  onAudioTimestamp,
+  onPause,
+  onRate,
+  onResume,
+  onSeek,
+  type AudioTimestamp,
+  type ClockState,
+} from './clock'
+
+export { frameToImage, type SkiaImageFactory } from './skiaFrame'
+
+export {
+  AndroidVideoPlayer,
+  type PlayerStats,
+  type Tick,
+  type VideoInfo,
+} from './player'
+
+export {
+  acquire,
+  chooseFrame,
+  createFrameQueue,
+  isStale,
+  nextGeneration,
+  release,
+  releaseAll,
+  releaseSuperseded,
+  DEFAULT_FRAME_CAPACITY,
+  type FrameQueue,
+  type NativeFrame,
+  type ReleaseFn,
+} from './frames'

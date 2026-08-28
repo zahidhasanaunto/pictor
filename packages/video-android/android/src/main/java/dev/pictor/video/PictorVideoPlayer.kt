@@ -1,0 +1,165 @@
+package dev.pictor.video
+
+import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.net.Uri
+
+/**
+ * One prepared source: a video decoder, and the audio clock it follows.
+ *
+ * Deliberately one clip. Multi-clip seams, overlays and export are later work,
+ * and building for them now would mean designing the public API before the
+ * measurements that are supposed to inform it.
+ *
+ * The extractors are separate instances on purpose. One `MediaExtractor` can
+ * only hold one read position, and video and audio are read at different rates
+ * and seek independently — sharing it would make each seek disturb the other.
+ */
+internal class PictorVideoPlayer private constructor(
+    private val video: VideoDecoder,
+    private val audio: AudioClock?,
+    val durationUs: Long,
+) {
+    val width get() = video.width
+    val height get() = video.height
+    val rotation get() = video.rotation
+    val frameRate get() = video.frameRate
+    val sampleRate get() = audio?.sampleRate ?: 0
+    val hasAudio get() = audio != null
+
+    @Volatile private var released = false
+    @Volatile var rateSupported = true; private set
+
+    fun play() {
+        if (released) return
+        audio?.play()
+    }
+
+    fun pause() {
+        if (released) return
+        audio?.pause()
+    }
+
+    /**
+     * Seek both streams.
+     *
+     * Video first: it bumps the generation synchronously, so by the time this
+     * returns nothing decoded for the old position can be drawn — even though
+     * the decode itself is still in flight.
+     */
+    fun seekTo(positionUs: Long) {
+        if (released) return
+        val target = positionUs.coerceIn(0, if (durationUs > 0) durationUs else Long.MAX_VALUE)
+        video.seekTo(target)
+        audio?.seekTo(target)
+    }
+
+    fun setRate(rate: Float) {
+        if (released) return
+        rateSupported = audio?.setRate(rate) ?: true
+    }
+
+    fun acquireFrame(): VideoDecoder.Frame? = if (released) null else video.acquireFrame()
+
+    fun releaseFrame(slot: Int) {
+        if (!released) video.releaseFrame(slot)
+    }
+
+    fun audioTimestamp(): LongArray? = if (released) null else audio?.timestamp()
+
+    fun generation(): Int = video.generation
+
+    fun stats(): Map<String, Any> {
+        val p = video.decodePercentiles()
+        return mapOf(
+            "decoded" to video.decodedCount.get(),
+            "dropped" to video.droppedCount.get(),
+            "decodeP50Us" to p[0],
+            "decodeP90Us" to p[1],
+            "decodeP95Us" to p[2],
+            "decodeP99Us" to p[3],
+            "generation" to video.generation,
+        )
+    }
+
+    /**
+     * Explicit, idempotent teardown.
+     *
+     * Audio first so nothing is heard past the moment the picture stops, then
+     * video. Both release on their own threads and wait, bounded.
+     */
+    fun release() {
+        if (released) return
+        released = true
+        audio?.release()
+        video.release()
+    }
+
+    companion object {
+        /**
+         * Open a local source.
+         *
+         * Throws with a readable reason rather than returning null: "no video
+         * track in <uri>" is something a host can show a user, whereas a null
+         * handle is a puzzle three call sites away.
+         */
+        fun prepare(context: Context, uriString: String): PictorVideoPlayer {
+            val uri = Uri.parse(uriString)
+
+            val videoExtractor = MediaExtractor()
+            videoExtractor.setDataSource(context, uri, null)
+            val videoTrack = selectTrack(videoExtractor, "video/")
+            if (videoTrack < 0) {
+                videoExtractor.release()
+                throw IllegalArgumentException("no video track in $uriString")
+            }
+            videoExtractor.selectTrack(videoTrack)
+            val videoFormat = videoExtractor.getTrackFormat(videoTrack)
+
+            var durationUs = 0L
+            if (videoFormat.containsKey(MediaFormat.KEY_DURATION)) {
+                durationUs = videoFormat.getLong(MediaFormat.KEY_DURATION)
+            }
+
+            val audio = openAudio(context, uri)
+
+            val decoder = try {
+                VideoDecoder(videoExtractor, videoTrack, videoFormat)
+            } catch (error: Throwable) {
+                // Partial construction must not leak the pieces already made.
+                audio?.release()
+                videoExtractor.release()
+                throw error
+            }
+            return PictorVideoPlayer(decoder, audio, durationUs)
+        }
+
+        /** Audio is optional: a silent clip is a clip, not a failure. */
+        private fun openAudio(context: Context, uri: Uri): AudioClock? {
+            val extractor = MediaExtractor()
+            return try {
+                extractor.setDataSource(context, uri, null)
+                val track = selectTrack(extractor, "audio/")
+                if (track < 0) {
+                    extractor.release()
+                    null
+                } else {
+                    extractor.selectTrack(track)
+                    AudioClock(extractor, extractor.getTrackFormat(track))
+                }
+            } catch (_: Throwable) {
+                runCatching { extractor.release() }
+                null
+            }
+        }
+
+        private fun selectTrack(extractor: MediaExtractor, prefix: String): Int {
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith(prefix)) return i
+            }
+            return -1
+        }
+    }
+}

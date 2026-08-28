@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.13)
+project(pictor_video)
+add_library(pictor_video SHARED src/main/cpp/pictor_video.cpp)
+find_library(log-lib log)
+find_library(android-lib android)
+target_link_libraries(pictor_video ${log-lib} ${android-lib})

@@ -1,0 +1,234 @@
+package dev.pictor.video
+
+import android.media.AudioAttributes
+import android.media.AudioFormat
+import android.media.AudioManager
+import android.media.AudioTimestamp
+import android.media.AudioTrack
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import android.os.Handler
+import android.os.HandlerThread
+
+/**
+ * Clip audio, and the clock everything else follows.
+ *
+ * This is the piece the whole Android adapter exists for. Skia's binding plays
+ * audio through a `MediaPlayer` whose position it never reads, so video time is
+ * derived from wall-clock deltas and drifts without bound. Here the audio
+ * device is asked, several times a second, what it has actually played — and
+ * that answer is the playhead.
+ *
+ * [timestamp] returns AudioTrack's own `(framePosition, nanoTime)` pair
+ * unchanged. Turning it into a position is arithmetic, and arithmetic belongs
+ * in `src/clock.ts` where it can be tested in Node rather than inferred from a
+ * device.
+ *
+ * Decode and playback run on [thread]. Nothing here is reachable from a
+ * finalizer; [release] is explicit and runs on that same thread.
+ */
+internal class AudioClock(
+    private val extractor: MediaExtractor,
+    format: MediaFormat,
+) {
+    val sampleRate: Int = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+    private val channelCount: Int = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+
+    private val codec: MediaCodec =
+        MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+
+    private val channelMask =
+        if (channelCount >= 2) AudioFormat.CHANNEL_OUT_STEREO else AudioFormat.CHANNEL_OUT_MONO
+
+    private val minBuffer = AudioTrack.getMinBufferSize(
+        sampleRate,
+        channelMask,
+        AudioFormat.ENCODING_PCM_16BIT,
+    ).coerceAtLeast(MIN_BUFFER_FLOOR)
+
+    private val track: AudioTrack = AudioTrack.Builder()
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build(),
+        )
+        .setAudioFormat(
+            AudioFormat.Builder()
+                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                .setSampleRate(sampleRate)
+                .setChannelMask(channelMask)
+                .build(),
+        )
+        .setBufferSizeInBytes(minBuffer * BUFFER_MULTIPLIER)
+        .setTransferMode(AudioTrack.MODE_STREAM)
+        .build()
+
+    private val thread = HandlerThread("pictor-audio").apply { start() }
+    private val handler = Handler(thread.looper)
+    private val stamp = AudioTimestamp()
+
+    @Volatile private var released = false
+    @Volatile private var playing = false
+    @Volatile private var inputDone = false
+
+    /**
+     * Frames written before the most recent flush.
+     *
+     * `AudioTrack.getTimestamp()` counts from the last flush, not from the
+     * start of the media, so a seek would otherwise report a position near zero
+     * and drag the whole timeline back with it.
+     */
+    @Volatile private var baseFrames: Long = 0
+
+    init {
+        codec.configure(format, null, null, 0)
+        codec.start()
+        pump()
+    }
+
+    private fun pump() {
+        if (released) return
+        handler.post {
+            if (released) return@post
+            try {
+                step()
+            } catch (_: IllegalStateException) {
+                // Flushed by a concurrent seek; the seek re-primes the pipeline.
+            }
+            pump()
+        }
+    }
+
+    private fun step() {
+        if (!playing) return
+
+        if (!inputDone) {
+            val inputId = codec.dequeueInputBuffer(0)
+            if (inputId >= 0) {
+                val buffer = codec.getInputBuffer(inputId)!!
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) {
+                    codec.queueInputBuffer(inputId, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                    inputDone = true
+                } else {
+                    codec.queueInputBuffer(inputId, 0, size, extractor.sampleTime, 0)
+                    extractor.advance()
+                }
+            }
+        }
+
+        val info = MediaCodec.BufferInfo()
+        val outputId = codec.dequeueOutputBuffer(info, DEQUEUE_TIMEOUT_US)
+        if (outputId >= 0) {
+            val out = codec.getOutputBuffer(outputId)
+            if (out != null && info.size > 0) {
+                val bytes = ByteArray(info.size)
+                out.position(info.offset)
+                out.get(bytes, 0, info.size)
+                // Blocking write, on our own thread. Back-pressure from the
+                // audio device is what paces the whole pipeline, and it is the
+                // reason this must never run on the UI thread.
+                track.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+            }
+            codec.releaseOutputBuffer(outputId, false)
+        }
+    }
+
+    /**
+     * `(framePosition, nanoTime)` from the audio device, or null.
+     *
+     * Null before the device has played enough to have an opinion — the caller
+     * holds its previous position rather than inventing one.
+     */
+    fun timestamp(): LongArray? {
+        if (released || !playing) return null
+        if (!track.getTimestamp(stamp)) return null
+        return longArrayOf(baseFrames + stamp.framePosition, stamp.nanoTime)
+    }
+
+    fun play() {
+        if (released || playing) return
+        playing = true
+        track.play()
+    }
+
+    fun pause() {
+        if (released || !playing) return
+        playing = false
+        track.pause()
+    }
+
+    /**
+     * Move to [positionUs].
+     *
+     * The track is flushed so nothing already queued is heard after the jump,
+     * and [baseFrames] absorbs the counter reset so reported positions stay on
+     * the media's own timeline rather than restarting at zero.
+     */
+    fun seekTo(positionUs: Long) {
+        if (released) return
+        val wasPlaying = playing
+        playing = false
+        track.pause()
+        track.flush()
+        baseFrames = positionUs * sampleRate / 1_000_000
+        handler.post {
+            if (released) return@post
+            runCatching {
+                extractor.seekTo(positionUs, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+                codec.flush()
+                codec.start()
+                inputDone = false
+            }
+        }
+        if (wasPlaying) {
+            playing = true
+            track.play()
+        }
+    }
+
+    /**
+     * Playback rate.
+     *
+     * Returns false when the device refuses the rate, so the caller can report
+     * that honestly rather than letting audio and video diverge silently.
+     */
+    fun setRate(rate: Float): Boolean {
+        if (released) return false
+        return runCatching {
+            track.playbackParams = track.playbackParams.setSpeed(rate)
+            true
+        }.getOrDefault(false)
+    }
+
+    /** Explicit teardown on the audio thread. Never from a finalizer. */
+    fun release() {
+        if (released) return
+        released = true
+        playing = false
+        val done = java.util.concurrent.CountDownLatch(1)
+        handler.post {
+            try {
+                runCatching { track.pause() }
+                runCatching { track.flush() }
+                runCatching { track.release() }
+                runCatching { codec.stop() }
+                runCatching { codec.release() }
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        thread.quitSafely()
+    }
+
+    private companion object {
+        const val DEQUEUE_TIMEOUT_US = 2_000L
+        const val MIN_BUFFER_FLOOR = 8 * 1024
+        /** Enough slack that a scheduling hiccup does not underrun the track. */
+        const val BUFFER_MULTIPLIER = 4
+        const val RELEASE_TIMEOUT_MS = 1_500L
+    }
+}

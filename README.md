@@ -30,7 +30,8 @@ exists, how it is built, and what was actually verified.
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
-| V2 | Video playback foundation | Researched and spiked; native adapter not yet built |
+| V2 | Video playback foundation | Researched and spiked |
+| V2B | Android native playback adapter | In progress — decode and audio clock working on device, display not yet correct |
 | V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1247,6 +1248,52 @@ all. Two constraints fall out of the same run: **`minSdk` must be ≥ 26** (Expo
 SDK 54 defaults to 24, and Skia compiles its `AHardwareBuffer` path out below
 26), and the adapter must never touch JNI in a destructor reachable from the GC
 thread.
+
+### V2B. Android native playback adapter — in progress
+
+**Scope.** Android only, single clip, by decision: iOS is deferred until this
+architecture is measured, and no second native implementation is started until
+the first one is proven.
+
+**`@pictor/video-android`** is the first — and only — Pictor package containing
+native code, which is what CLAUDE.md permits for separately installed video
+adapters and nowhere else. Installing it raises a host's `minSdkVersion`; not
+installing it leaves image-only consumers exactly where they were, and the
+workspace invariant suite now enforces both halves of that: no default-installed
+package contains native code, and none may depend on an adapter.
+
+**Requires Android API 29.** Each step up was forced by the pipeline rather than
+chosen — 26 for `HardwareBuffer` to exist at all and for Skia to compile its
+path in, 28 for `Image.getHardwareBuffer()`, 29 for the `ImageReader` overload
+taking `USAGE_GPU_SAMPLED_IMAGE`, without which Skia cannot sample the buffer.
+
+**Design.** `MediaCodec` decodes into an `ImageReader`; frames are handed to JS
+as `AHardwareBuffer` addresses and become `SkImage`s through
+`MakeImageFromNativeBuffer`, so they draw down the ordinary composition path.
+`AudioTrack.getTimestamp()` is the authoritative clock — the arithmetic that
+turns its `(framePosition, nanoTime)` pair into a playhead lives in
+`src/clock.ts` and is tested in plain Node. Frame ownership and source-keyed
+generations live in `src/frames.ts`, likewise pure and likewise tested there:
+every borrowed buffer has one owner and one release point, and a seek bumps a
+generation so frames still in flight are released rather than drawn.
+
+Nothing native is reachable from a finalizer. That is a direct response to the
+`Skia.Video` crash: `~RNSkAndroidVideo` calls JNI from Hermes' GC thread and
+aborts the process, so here every handle is an integer into a map the module
+owns and `release` is explicit.
+
+**Measured on the Pixel 7, release APK.** Decode **p50 1.0 ms, p90 1.9 ms,
+p95 2.2 ms, p99 2.7 ms** for 1080×1920 H.264 — comfortably inside a 16.7 ms
+vsync. All 300 frames of the fixture decode. The audio clock advances and
+frames now carry true presentation times.
+
+**Not yet working, and not claimed to be.** The canvas is still black: an
+`SkImage` is created from each buffer but nothing appears, and the most likely
+cause is the example disposing the previous image before React has drawn the
+new one. Video also lags audio by ~1.2 s, so the pipeline is not yet filling
+fast enough to keep up with the clock. Until both are fixed, none of the gates —
+five-minute drift, seek latency, stale-frame checks, twenty create/release
+cycles — has been run, and no claim is made about them.
 
 ### V1. Video timeline core — complete
 

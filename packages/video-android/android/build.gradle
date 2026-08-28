@@ -1,0 +1,51 @@
+buildscript {
+  repositories { google(); mavenCentral() }
+  dependencies {
+    classpath "com.android.tools.build:gradle:8.6.0"
+    classpath "org.jetbrains.kotlin:kotlin-gradle-plugin:2.0.21"
+  }
+}
+
+apply plugin: "com.android.library"
+apply plugin: "org.jetbrains.kotlin.android"
+apply plugin: "com.facebook.react"
+
+android {
+  namespace "dev.pictor.video"
+  compileSdk 35
+
+  defaultConfig {
+    // API 29, and each step up was forced rather than chosen:
+    //   26  HardwareBuffer exists, and Skia compiles its path out below this
+    //   28  Image.getHardwareBuffer()
+    //   29  ImageReader.newInstance(..., usage) — without USAGE_GPU_SAMPLED_IMAGE
+    //       Skia cannot sample the buffer, so nothing draws
+    // Installing this package raises a host's minSdk; not installing it leaves
+    // image-only Pictor consumers exactly where they were.
+    minSdk 29
+    externalNativeBuild {
+      cmake { cppFlags "-std=c++17" }
+    }
+  }
+
+  externalNativeBuild {
+    cmake {
+      path "CMakeLists.txt"
+      version "3.22.1"
+    }
+  }
+
+  buildFeatures { buildConfig false }
+  compileOptions {
+    sourceCompatibility JavaVersion.VERSION_17
+    targetCompatibility JavaVersion.VERSION_17
+  }
+  kotlinOptions { jvmTarget = "17" }
+}
+
+repositories { google(); mavenCentral() }
+
+dependencies {
+  implementation "com.facebook.react:react-android"
+  implementation "org.jetbrains.kotlin:kotlin-stdlib"
+}
