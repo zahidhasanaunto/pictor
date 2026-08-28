@@ -30,7 +30,7 @@ exists, how it is built, and what was actually verified.
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
-| V2 | Video playback foundation | Research complete, awaiting a clock decision |
+| V2 | Video playback foundation | Researched; decision taken, spike in progress |
 | V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1227,8 +1227,16 @@ Android with the pinned API, and video time is derived from wall-clock deltas
 instead. The research documents three options, their costs, and what still needs
 a device spike to settle.
 
-Implementation is paused on that decision, since two of the three options need
-approval this milestone cannot grant itself.
+**Decision: a Pictor-owned native decoder**, in a separately installed adapter
+package, with a device spike first. It is the only option that meets the brief
+on both platforms, and the only one giving random-access `frameAt(sourceTime)`
+rather than a stream pull — which every other M2 requirement (frame-stepping,
+seam handover, no stale frame after a seek) is easier against.
+
+It needs no Skia fork: `Skia.Image.MakeImageFromNativeBuffer` takes a raw
+pointer as a JS `BigInt`, so a native decoder can hand across an
+`AHardwareBuffer*` and get an `SkImage` that draws through the ordinary
+composition path.
 
 ### V1. Video timeline core — complete
 

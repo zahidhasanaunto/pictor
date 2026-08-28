@@ -148,6 +148,36 @@ invalidated (`makeNonTextureImage()`, then `dispose()` the original). [OBS] Any
 frame cache we keep must hold copies, and must dispose them — a cache of live
 textures would be a use-after-free, not merely a leak.
 
+## The seam a Pictor-owned decoder needs already exists
+
+If Pictor decodes video itself, its frames must still become `SkImage` without
+forking or patching Skia. They can: [OBS]
+
+```ts
+// skia/types/Image/ImageFactory.d.ts
+MakeImageFromNativeBuffer: (nativeBuffer: NativeBuffer) => SkImage
+// skia/types/NativeBuffer/NativeBuffer.d.ts
+export type NativeBufferAddr = NativeBuffer<bigint>
+```
+
+```cpp
+// cpp/api/JsiSkImageFactory.h
+JSI_HOST_FUNCTION(MakeImageFromNativeBuffer) {
+  jsi::BigInt pointer = arguments[0].asBigInt(runtime);
+  void *rawPointer = reinterpret_cast<void *>(pointer.asUint64(runtime));
+  auto image = getContext()->makeImageFromNativeBuffer(rawPointer);
+```
+
+So the contract is a **raw pointer carried as a JS `BigInt`** — an
+`AHardwareBuffer*` on Android, a `CVPixelBufferRef` on Apple. A Pictor decoder
+can produce a buffer natively, hand its address across, and get an `SkImage`
+that draws through the ordinary composition path. This is the same route Skia's
+own `RNSkVideo` takes internally, and it is public API. [OBS]
+
+`Skia.NativeBuffer.MakeFromImage(image)` produces exactly such an address, so
+the seam is testable in JS **before any native code is written** — round-trip an
+image through it and see whether the pointer survives. That is spike S6.
+
 ## Options for the clock
 
 None of these is free, and the choice is the user's because two of them need
@@ -253,15 +283,30 @@ None of these can be settled by reading source, and each is [UNVERIFIED]:
 - Behaviour of a second `Skia.Video` opened at a clip seam: whether both can be
   live briefly, which the seam handover depends on.
 
-## Open question for the user
+## Decision
 
-Options B and C each need a decision that is not mine: B adds a runtime
-dependency, C commits to Pictor-owned native code. A needs neither but cannot
-meet the A/V sync gate on Android as written.
+**Option C — a Pictor-owned native decoder — with a device spike first.**
+Recorded 2026-08-29; the recommendation in this document had been A, and was
+overruled deliberately.
 
-The recommendation is **A now, structured so B or C drops in later** — the
-`PlaybackClock` contract already exists, so the clock is the one thing that can
-be replaced without disturbing the renderer, the cache or the core. That gets
-play, pause, seek, frame-step, seam handover, overlays and the device gates
-built and measured, and turns the sync question from an argument into a
-measurement.
+The reasoning that carries it: C is the only option meeting the brief on both
+platforms, and it is the only one giving **random-access `frameAt(sourceTime)`**
+rather than a stream you pull from. Every hard requirement in M2 —
+frame-stepping, exact seam handover, no stale frame after a seek, trim windows —
+is easier against random access than against `nextImage()`, so the cost buys
+more than A/V sync alone. `MakeImageFromNativeBuffer` means it needs no fork,
+and CLAUDE.md permits native code in a separately installed adapter, which is
+where it goes.
+
+The spike still runs first, because several of its answers shape the native
+design rather than merely validating Skia's:
+
+| | Question | Why it still matters under C |
+| --- | --- | --- |
+| S6 | Does the native-buffer pointer round-trip? | **Decides whether C is possible at all.** Run first |
+| S1 | 1080p decode pace, and cost of `makeNonTextureImage` | Sets the frame budget our decoder must beat, and the cache's copy cost |
+| S2 | `seek()` cost against GOP length | Tells us whether `frameAt` must be async off the UI thread — almost certainly yes |
+| S3 | Wall-clock drift over five minutes | Quantifies what C is being built to fix, so the fix can be shown to work |
+| S4 | Memory for a bounded cache of frame copies | Same ceiling applies whoever decodes |
+| S5 | Two decoders live at once | A seam handover needs the next clip primed before the current one ends |
+| S7 | Missing, malformed and remote sources | The failure paths the lab must handle |
