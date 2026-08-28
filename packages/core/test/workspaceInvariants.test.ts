@@ -18,7 +18,9 @@ import { describe, expect, it } from 'vitest'
  */
 
 const ROOT = join(__dirname, '..', '..', '..')
-const PACKAGES = ['core', 'skia', 'ui', 'luts-classic']
+const PACKAGES = ['core', 'skia', 'ui', 'luts-classic', 'video-core']
+/** Packages that must run in plain Node: no React Native, no Skia. */
+const PURE_PACKAGES = ['core', 'video-core']
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -39,8 +41,8 @@ function imports(file: string): string[] {
   return [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!)
 }
 
-describe('invariant 5 — @pictor/core imports nothing from React Native or Skia', () => {
-  it('holds for every source file', () => {
+describe('invariant 5 — the core packages import nothing from React Native or Skia', () => {
+  it.each(PURE_PACKAGES)('holds for every source file in %s', (pkg) => {
     // This is what lets core run and be tested in plain Node, and what lets a
     // host use the document model on a server or in a web app.
     const banned = [
@@ -51,7 +53,7 @@ describe('invariant 5 — @pictor/core imports nothing from React Native or Skia
       'react-native-worklets',
     ]
     const offenders: string[] = []
-    for (const file of sourcesOf('core')) {
+    for (const file of sourcesOf(pkg)) {
       for (const spec of imports(file)) {
         if (banned.some((b) => spec === b || spec.startsWith(`${b}/`))) {
           offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
@@ -59,6 +61,25 @@ describe('invariant 5 — @pictor/core imports nothing from React Native or Skia
       }
     }
     expect(offenders).toEqual([])
+  })
+
+  it('keeps @pictor/video-core independent of @pictor/core', () => {
+    // Two separate document models. Coupling them would make a video project
+    // drag in the image editor, and would put one package's schema changes on
+    // the other's release schedule.
+    const offenders: string[] = []
+    for (const file of sourcesOf('video-core')) {
+      for (const spec of imports(file)) {
+        if (spec.startsWith('@pictor/')) offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('gives video-core no dependencies at all', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/video-core/package.json'), 'utf8'))
+    expect(pkg.dependencies ?? {}).toEqual({})
+    expect(pkg.peerDependencies ?? {}).toEqual({})
   })
 
   it('depends on react alone, and only as a peer', () => {
@@ -118,6 +139,34 @@ describe('invariant 1 — one render path', () => {
       /export function renderDocument|export const renderDocument/.test(readFileSync(f, 'utf8')),
     )
     expect(definitions.map((f) => f.slice(ROOT.length + 1))).toHaveLength(1)
+  })
+})
+
+describe('invariant 3b — the video command set is closed too', () => {
+  it('handles video commands in exactly one reducer plus its history machine', () => {
+    const switches = sourcesOf('video-core')
+      .filter((f) => /switch \(command\.type\)/.test(readFileSync(f, 'utf8')))
+      .map((f) => f.slice(ROOT.length + 1))
+      .sort()
+    expect(switches).toEqual([
+      'packages/video-core/src/history.ts',
+      'packages/video-core/src/reducer.ts',
+    ])
+  })
+
+  it('handles exactly the commands the video union declares', () => {
+    const types = readFileSync(join(ROOT, 'packages/video-core/src/types.ts'), 'utf8')
+    const union = types.slice(types.indexOf('export type VideoCommand ='))
+    const declared = new Set(
+      [...union.slice(0, union.indexOf('\n\n')).matchAll(/type: '([^']+)'/g)].map((m) => m[1]!),
+    )
+    const handled = new Set<string>()
+    for (const file of sourcesOf('video-core')) {
+      for (const m of readFileSync(file, 'utf8').matchAll(/case '([a-z]+\/[A-Za-z]+)'/g)) {
+        handled.add(m[1]!)
+      }
+    }
+    expect([...handled].sort()).toEqual([...declared].sort())
   })
 })
 
@@ -269,6 +318,15 @@ describe('@pictor/ui is optional, and provably so', () => {
       '@pictor/luts-classic',
       '@pictor/skia',
     ])
+  })
+
+  it('the video timeline demo needs neither a renderer nor a UI package', () => {
+    // Video M1 ships the timeline model before anything can draw it. If this
+    // screen ever needs Skia to show where a clip lands, the model has leaked
+    // rendering concerns and the "one time-aware composition path" boundary is
+    // no longer being decided in video-core.
+    const specifiers = imports(join(ROOT, 'apps/example/src/screens/HeadlessVideo.tsx'))
+    expect(specifiers.filter((s) => s.startsWith('@pictor/'))).toEqual(['@pictor/video-core'])
   })
 
   it('every editor slot can be replaced or removed', () => {

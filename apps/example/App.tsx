@@ -3,6 +3,7 @@ import React, { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Headless } from './src/screens/Headless'
+import { HeadlessVideo } from './src/screens/HeadlessVideo'
 import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
 import { RenderLab } from './src/screens/RenderLab'
@@ -13,6 +14,7 @@ const SCREENS = {
   storyEditor: { title: 'Story Editor', component: StoryEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },
   headless: { title: 'Headless (core hooks only)', component: Headless },
+  headlessVideo: { title: 'Headless Video (timeline only)', component: HeadlessVideo },
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
 } as const
 

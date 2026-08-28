@@ -413,8 +413,82 @@ only when someone deliberately marks it.
 | `classicLuts` | const | yes | pre-1.0 |
 | `lutsClassic` | const | yes | pre-1.0 |
 
+## @pictor/video-core
+
+67 exported names.
+
+| name | kind | documented | stability |
+| --- | --- | --- | --- |
+| `activeAt` | function | yes | pre-1.0 |
+| `ActiveItems` | interface | yes | pre-1.0 |
+| `audioDuration` | function | yes | pre-1.0 |
+| `AudioItem` | interface | yes | pre-1.0 |
+| `clampMicros` | function | yes | pre-1.0 |
+| `clampTrim` | function | yes | pre-1.0 |
+| `clipAt` | function | yes | pre-1.0 |
+| `clipDuration` | function | yes | pre-1.0 |
+| `ClipPlacement` | interface | yes | pre-1.0 |
+| `createAudioItem` | function | yes | pre-1.0 |
+| `createVideoClip` | function | yes | pre-1.0 |
+| `createVideoHistory` | function | yes | pre-1.0 |
+| `createVideoId` | function | yes | pre-1.0 |
+| `createVideoOverlay` | function | yes | pre-1.0 |
+| `createVideoProject` | function | yes | pre-1.0 |
+| `DecodedFrame` | interface | yes | pre-1.0 |
+| `DEFAULT_PHOTO_MICROS` | const | yes | pre-1.0 |
+| `describeIssues` | function | yes | pre-1.0 |
+| `deserializeVideo` | function | yes | pre-1.0 |
+| `formatMicros` | function | yes | pre-1.0 |
+| `frameToMicros` | function | yes | pre-1.0 |
+| `isDuration` | function | yes | pre-1.0 |
+| `isMicros` | function | yes | pre-1.0 |
+| `isValidProject` | function | yes | pre-1.0 |
+| `layout` | function | yes | pre-1.0 |
+| `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
+| `MediaMetadata` | interface | yes | pre-1.0 |
+| `MediaSource` | type | yes | pre-1.0 |
+| `Micros` | type | yes | pre-1.0 |
+| `MICROS_PER_MILLISECOND` | const | yes | pre-1.0 |
+| `MICROS_PER_SECOND` | const | yes | pre-1.0 |
+| `microsToFrame` | function | yes | pre-1.0 |
+| `microsToSeconds` | function | yes | pre-1.0 |
+| `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
+| `PlaybackClock` | interface | yes | pre-1.0 |
+| `PlaybackState` | type | yes | pre-1.0 |
+| `PlayheadClip` | interface | yes | pre-1.0 |
+| `projectDuration` | function | yes | pre-1.0 |
+| `reduceVideo` | function | yes | pre-1.0 |
+| `runVideoMigrations` | function | yes | pre-1.0 |
+| `secondsToMicros` | function | yes | pre-1.0 |
+| `sequenceDuration` | function | yes | pre-1.0 |
+| `serializeVideo` | function | yes | pre-1.0 |
+| `Size` | interface | yes | pre-1.0 |
+| `sourceDuration` | function | yes | pre-1.0 |
+| `sourceToTimeline` | function | yes | pre-1.0 |
+| `splitPoint` | function | yes | pre-1.0 |
+| `timelineToSource` | function | yes | pre-1.0 |
+| `validateProject` | function | yes | pre-1.0 |
+| `ValidationIssue` | interface | yes | experimental |
+| `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
+| `VIDEO_IDENTITY` | const | yes | pre-1.0 |
+| `VIDEO_SCHEMA_VERSION` | const | yes | pre-1.0 |
+| `VideoClip` | interface | yes | pre-1.0 |
+| `VideoCommand` | type | yes | pre-1.0 |
+| `VideoDecoder` | interface | yes | pre-1.0 |
+| `VideoDeserializeError` | class | yes | pre-1.0 |
+| `VideoDispatch` | type | yes | pre-1.0 |
+| `VideoExporter` | interface | yes | pre-1.0 |
+| `VideoExportProgress` | interface | yes | pre-1.0 |
+| `VideoExportSpec` | interface | yes | pre-1.0 |
+| `VideoHistory` | interface | yes | pre-1.0 |
+| `VideoMigration` | interface | yes | pre-1.0 |
+| `VideoOverlay` | interface | yes | pre-1.0 |
+| `VideoProject` | interface | yes | pre-1.0 |
+| `VideoRuntime` | interface | yes | pre-1.0 |
+| `VideoTransform` | interface | yes | pre-1.0 |
+
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 366 | 366 | 0 | 322 | 44 | 0 |
+| 433 | 433 | 0 | 388 | 45 | 0 |

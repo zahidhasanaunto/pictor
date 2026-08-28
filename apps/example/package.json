@@ -22,7 +22,8 @@
     "react-native": "^0.81.0",
     "react-native-gesture-handler": "~2.28.0",
     "react-native-reanimated": "~4.1.1",
-    "react-native-worklets": "0.5.1"
+    "react-native-worklets": "0.5.1",
+    "@pictor/video-core": "workspace:*"
   },
   "devDependencies": {
     "@babel/core": "^7.26.0",

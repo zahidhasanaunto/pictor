@@ -1,0 +1,137 @@
+import { type Micros } from './time'
+import { type MediaMetadata, type MediaSource, type Size, type VideoProject } from './types'
+
+/**
+ * What this package needs from the outside, declared and never implemented.
+ *
+ * Decoding a video frame, keeping a playback clock and encoding a file all
+ * require platform code. `@pictor/video-core` has none and must keep none — so
+ * it states the shape of each capability and takes it as an argument.
+ *
+ * That is what lets the timeline be tested in plain Node against fakes, and
+ * what keeps native code confined to separately installable adapter packages
+ * that core, Skia and UI never depend on.
+ *
+ * @experimental
+ */
+
+// ─────────────────────────────────────────────────────────────
+// Decoding
+// ─────────────────────────────────────────────────────────────
+
+/** One decoded frame, however the adapter represents it. */
+export interface DecodedFrame {
+  /**
+   * The adapter's own handle — a texture, a bitmap, a pointer.
+   *
+   * Opaque here for the same reason `MediaSource` is: this package must not
+   * know what a frame is made of, only when one is wanted.
+   */
+  image: unknown
+  /** The source time actually decoded, which may differ from the request. */
+  sourceTime: Micros
+  size: Size
+}
+
+/**
+ * Reads frames and metadata from sources.
+ *
+ * Implemented by an adapter package. Every method is asynchronous because every
+ * real implementation is.
+ */
+export interface VideoDecoder {
+  /** What the source is: duration, size, frame rate, whether it has audio. */
+  probe(source: MediaSource): Promise<MediaMetadata>
+  /**
+   * The frame at a source time.
+   *
+   * Adapters seek to the nearest decodable frame at or before the request, and
+   * report what they actually got in `sourceTime` — a caller that needs to know
+   * whether it got the exact frame can compare.
+   */
+  frameAt(source: MediaSource, sourceTime: Micros): Promise<DecodedFrame | null>
+  /** Release anything held for a source. */
+  release(source: MediaSource): void
+}
+
+// ─────────────────────────────────────────────────────────────
+// Playback
+// ─────────────────────────────────────────────────────────────
+
+/** Whether a clock is running, and why it is not. */
+export type PlaybackState = 'idle' | 'playing' | 'paused' | 'ended'
+
+/**
+ * A clock the player drives the timeline from.
+ *
+ * Deliberately not `Date.now()` or a frame loop: on a device the audible clock
+ * is the audio device, and video that follows a wall clock instead drifts out
+ * of sync with its own sound. An adapter that plays audio implements this over
+ * that clock; one that does not can implement it over anything monotonic.
+ */
+export interface PlaybackClock {
+  /** Current position on the timeline. */
+  now(): Micros
+  /** Begin advancing from the current position. */
+  play(): void
+  pause(): void
+  /** Jump to a position, playing or not. */
+  seek(time: Micros): void
+  readonly state: PlaybackState
+  /** Notified when the position or state changes. Returns an unsubscribe. */
+  subscribe(listener: () => void): () => void
+}
+
+// ─────────────────────────────────────────────────────────────
+// Export
+// ─────────────────────────────────────────────────────────────
+
+/** What an exporter is being asked to produce. */
+export interface VideoExportSpec {
+  /** Multiplier on `project.size`. 1 is native. */
+  scale?: number
+  /** Frames per second to encode. Defaults to the project's. */
+  fps?: number
+  /** Container/codec hint; adapters decide what they support. */
+  format?: 'mp4' | 'webm' | (string & {})
+  /** Target bitrate in bits per second. */
+  bitrate?: number
+}
+
+/** How far an export has got, for a progress indicator. */
+export interface VideoExportProgress {
+  /** 0..1. */
+  progress: number
+  /** The timeline position being encoded. */
+  time: Micros
+}
+
+/**
+ * Encodes a project to a file.
+ *
+ * Takes the whole project rather than a stream of frames, so an adapter is free
+ * to encode however it can — frame by frame, or by handing the work to a
+ * platform compositor — while still going through the one time-aware
+ * composition path that preview uses.
+ */
+export interface VideoExporter {
+  export(
+    project: VideoProject,
+    spec: VideoExportSpec,
+    onProgress?: (progress: VideoExportProgress) => void,
+  ): Promise<{ uri: string }>
+  /** Ask a running export to stop. */
+  cancel(): void
+}
+
+/**
+ * Everything a player or renderer needs injected.
+ *
+ * One object so a host wires its adapters once, and so a test can pass fakes
+ * for all three without threading three arguments everywhere.
+ */
+export interface VideoRuntime {
+  decoder: VideoDecoder
+  clock: PlaybackClock
+  exporter?: VideoExporter
+}

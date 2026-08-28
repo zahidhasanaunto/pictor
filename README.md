@@ -11,7 +11,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 ## Implementation status
 
 Pre-release. Every phase of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) is code-complete,
-with **724 tests** across the workspace and `pnpm verify` green. Work
+with **964 tests** across the workspace and `pnpm verify` green. Work
 now proceeds as numbered milestones; the tracker below is the durable record of what
 exists, how it is built, and what was actually verified.
 
@@ -29,7 +29,8 @@ exists, how it is built, and what was actually verified.
 | 8 | Public customization & library-boundary audit | ✅ Complete |
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
-| 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
+| V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete |
+| V2 | Skia video playback & timeline UI | Planned |
 
 ### 1. Foundation & Post editor — complete
 
@@ -1202,10 +1203,62 @@ history, gestures and rendering. Enforced: the boundary test fails if any
 example file mentions `createImageLayer`, `insertImageCommands`,
 `history/beginBatch`, `layer/add`, a transform or a gesture.
 
-### 10–11. Planned
+### 10. Planned
 
-Production hardening and package release; then video architecture as optional
-packages.
+Production hardening and package release.
+
+### V1. Video timeline core — complete
+
+**Capabilities.** A headless video project: clips in sequence with trim, split,
+reorder and speed; timed overlays; audio items with gain and fades; undo/redo;
+validation; and JSON serialization with a migration path. Nothing plays or draws
+yet — that is V2.
+
+**Implementation.** `@pictor/video-core` is pure TypeScript with **no dependencies
+and no peer dependencies at all** — not even `@pictor/core`. Two document models
+stay separate so a video project does not drag in the image editor and neither
+package's schema sits on the other's release schedule. It runs and is fully
+tested in plain Node.
+
+**Key decisions.**
+
+- **Time is integer microseconds.** Frame boundaries are exact at 24, 25, 30, 50
+  and 60 fps, a 12-hour timeline stays well inside `Number.MAX_SAFE_INTEGER`, and
+  no accumulated float error can drift a clip off a seam. Spatial values stay
+  normalized `0..1`, as everywhere else in Pictor.
+- **The same closed-command discipline as the image editor.** One `VideoCommand`
+  union, one total pure `reduceVideo`, and history over whole projects. A command
+  that changes nothing returns the *same project reference*, which is how history
+  distinguishes a real edit from a no-op — the identity comparison the image
+  editor's batching also relies on.
+- **Runtime contracts are declared, never implemented.** `VideoDecoder`,
+  `PlaybackClock` and `VideoExporter` are interfaces in `contracts.ts`. Decoding
+  and encoding need native code, so they belong to separately installed adapter
+  packages; `video-core`, and the planned `video-skia` and `video-ui`, stay
+  zero-native. This is what keeps the "one time-aware composition path" decision
+  in the core rather than in whichever adapter a host happens to install.
+- **Half-open clip boundaries** (`[start, end)`), with the timeline's final
+  instant as the single exception so seeking to the end shows the last frame
+  rather than nothing. Without the exception, two adjacent clips would both
+  answer — or neither would — at their seam.
+
+**Verified.** 106 tests in plain Node, and the workspace invariant suite now
+enforces for `video-core` what it already enforced for `core`: no React Native or
+Skia import, no `@pictor/*` import at all, no runtime or peer dependencies, and a
+command set that is closed in both directions — every declared command handled,
+and no command handled that is not declared. Each of those was confirmed by
+deliberately breaking it and watching the suite fail.
+
+The example app's **Headless Video** screen builds two sequential clips, a timed
+text overlay and an audio item from public APIs alone, then scrubs the playhead
+and reads back the layout, the active items and the serialized size. It imports
+`@pictor/video-core` and nothing else — asserted in the invariant suite, because
+the day that screen needs a renderer to say where a clip lands is the day the
+model has stopped being headless.
+
+**Not done, deliberately.** No playback, no decoding, no export, no timeline UI,
+no Skia composition. `MediaSource` is `unknown` to the timeline, which never
+opens it. The demo screen's clips are synthetic for that reason.
 
 
 ## Why
@@ -1381,6 +1434,7 @@ pixels and any part of the UI can be replaced without forking.
 - **0.1** Post profile: LUT filters, 13 adjustments, crop/rotate/straighten, full-res export, headless hooks, default UI — *implemented and hardened on Android*
 - **0.2** Story canvas: text (fonts, fill, stroke, shadow), drawing brushes, stickers, layouts, drafts — *implemented and hardened on Android*
 - **0.3** Plugin API stabilization, theming polish, docs site, publish to npm
+- **Video** `@pictor/video-core` — the headless timeline — is implemented; playback, composition and timeline UI follow, with decoding and encoding confined to separately installed native adapter packages
 - **Later / separate packages:** cutout stickers (native), video overlays, web renderer (CanvasKit) — `@pictor/core` already runs in any React app today; the full editor can run on web via react-native-web + CanvasKit
 
 Not planned in core: AR effects, music, anything requiring native code.

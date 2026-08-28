@@ -1,0 +1,100 @@
+/**
+ * `@pictor/video-core` — the headless video timeline.
+ *
+ * Pure TypeScript: no React Native, no Skia, no native code, and no dependency
+ * on `@pictor/core`. It runs and is fully testable in plain Node.
+ *
+ * @experimental Every export here may change before 1.0.
+ */
+export {
+  clampMicros,
+  formatMicros,
+  frameToMicros,
+  isDuration,
+  isMicros,
+  microsToFrame,
+  microsToSeconds,
+  secondsToMicros,
+  MAX_TIMELINE_MICROS,
+  MICROS_PER_MILLISECOND,
+  MICROS_PER_SECOND,
+  type Micros,
+} from './time'
+
+export {
+  VIDEO_IDENTITY,
+  type AudioItem,
+  type MediaMetadata,
+  type MediaSource,
+  type Size,
+  type VideoClip,
+  type VideoCommand,
+  type VideoDispatch,
+  type VideoOverlay,
+  type VideoProject,
+  type VideoTransform,
+} from './types'
+
+export { createVideoId } from './id'
+
+export {
+  createAudioItem,
+  createVideoClip,
+  createVideoOverlay,
+  createVideoProject,
+  DEFAULT_PHOTO_MICROS,
+  VIDEO_SCHEMA_VERSION,
+} from './project'
+
+export {
+  activeAt,
+  audioDuration,
+  clampTrim,
+  clipAt,
+  clipDuration,
+  layout,
+  projectDuration,
+  sequenceDuration,
+  sourceDuration,
+  sourceToTimeline,
+  splitPoint,
+  timelineToSource,
+  MIN_CLIP_MICROS,
+  type ActiveItems,
+  type ClipPlacement,
+  type PlayheadClip,
+} from './timeline'
+
+export { reduceVideo } from './reducer'
+
+export {
+  createVideoHistory,
+  VIDEO_HISTORY_CAP,
+  type VideoHistory,
+} from './history'
+
+export {
+  deserializeVideo,
+  runVideoMigrations,
+  serializeVideo,
+  VideoDeserializeError,
+  type VideoMigration,
+} from './serialize'
+
+export {
+  describeIssues,
+  isValidProject,
+  validateProject,
+  type ValidationIssue,
+} from './validate'
+
+export {
+  type DecodedFrame,
+  type PlaybackClock,
+  type PlaybackState,
+  type VideoDecoder,
+  type VideoExporter,
+  type VideoExportProgress,
+  type VideoExportSpec,
+  type VideoRuntime,
+} from './contracts'
