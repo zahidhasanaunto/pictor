@@ -185,3 +185,13 @@ export {
   MAX_PERSPECTIVE_DEGREES,
   type Matrix3,
 } from './perspective'
+export {
+  createImageLayer,
+  createImageLayers,
+  insertImageCommands,
+  sanitizeIntrinsic,
+  DEFAULT_INSERT_IMAGE,
+  type InsertableImage,
+  type InsertImageOptions,
+  type InsertImageTransaction,
+} from './insertImage'

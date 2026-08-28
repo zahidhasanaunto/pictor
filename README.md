@@ -27,7 +27,7 @@ exists, how it is built, and what was actually verified.
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
 | 8 | Public customization & library-boundary audit | ✅ Complete |
-| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slice 1 of 6](#9-story-multi-photo--extended-zoom-out) complete |
+| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slices 1–3 of 6](#9-story-multi-photo--extended-zoom-out) complete |
 | 10 | Production hardening & package release | Planned |
 | 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
@@ -976,6 +976,55 @@ presentation.
 
 Masks are deferred to a follow-up; multiple rectangular photos are the required
 capability.
+
+**Slice 2 — the zoom floor.** One number: the Story profile's `minScaleFactor`
+is now `0.3`, so the base photo may shrink to 30% of its fitted size. The knob
+and its profile plumbing already existed, and the gesture machinery — focal
+pinch, resistance, settling, pointer-count rebasing — was device-verified in
+milestone 5 and is untouched. The general default stays `1`, so the Post profile
+and any host that says nothing are unchanged.
+
+*The tests corrected the specification.* It flagged a risk that the floor would
+move as the photo rotates. It does not: `mediaFitScale` returns exactly `1` for
+a width fit whatever the aspect or rotation, because the renderer normalizes a
+layer's natural width to one document-width unit. The Story floor is a constant,
+not a computation. The risk is real for `cover` and `contain` fits, where
+`composeMediaGesture` already recomputes the limits from the live rotation each
+frame — asserted, so a profile that switches fit is covered before one exists.
+
+Also covered: the floor on portrait, landscape and square sources; resistance
+below it and settling exactly onto it; the focal point staying under the fingers
+while zooming out, stated as the property a user perceives rather than as a
+formula; free repositioning at the floor; and double-tap still cycling as a
+two-state toggle.
+
+**Slice 3 — insertion.** `createImageLayer`, `createImageLayers` and
+`insertImageCommands` in `@pictor/core`: pure, store-free, and building ordinary
+image layers, because an image layer above the base is already a first-class
+direct-manipulation layer.
+
+Presentation is library configuration rather than a constant inside a panel —
+`DEFAULT_INSERT_IMAGE` gives `width: 0.62` and a cascade, both overridable, and
+an optional `transform` replaces the placement wholesale for a host with its own
+presentation. Aspect needs no arithmetic: a layer's natural width is one
+document-width unit and its height comes from the intrinsic size, so setting the
+width fraction preserves the source proportions by construction — a portrait and
+a landscape photo inserted together read as the same size.
+
+`sanitizeIntrinsic` clamps pathological metadata: zero, negative, `NaN` and
+infinite dimensions fall back to a square, and a ratio beyond 100:1 is bounded.
+The cascade wraps rather than marching off-canvas, so a thirty-photo selection
+does not pile the last ones into a corner.
+
+A picker result is one undo entry by default and configurable to one per photo.
+Cancel adds *nothing* — the document never holds the layers and no history entry
+is left behind, asserted rather than assumed. Selection is deliberately not part
+of it: it is ephemeral store state, outside history so undo never surprises you
+by re-selecting, so the caller selects from the ids it already holds.
+
+The API-surface gate did its job here — the eight new exports failed
+`pnpm api:check` until they were reviewed, documented and tagged
+`@experimental`.
 
 ### 10–11. Planned
 

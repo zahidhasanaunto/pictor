@@ -21,7 +21,7 @@ only when someone deliberately marks it.
 
 ## @pictor/core
 
-222 exported names.
+230 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -52,6 +52,8 @@ only when someone deliberately marks it.
 | `CreateEditorStoreOptions` | interface | yes | pre-1.0 |
 | `createHistory` | function | yes | pre-1.0 |
 | `createId` | function | yes | pre-1.0 |
+| `createImageLayer` | function | yes | experimental |
+| `createImageLayers` | function | yes | experimental |
 | `createRegistry` | function | yes | pre-1.0 |
 | `createTextDraft` | function | yes | pre-1.0 |
 | `createTiltShift` | function | yes | pre-1.0 |
@@ -61,6 +63,7 @@ only when someone deliberately marks it.
 | `CropTransformBounds` | interface | yes | pre-1.0 |
 | `CubicSegment` | interface | yes | pre-1.0 |
 | `DEFAULT_DELETE_TARGET` | const | yes | pre-1.0 |
+| `DEFAULT_INSERT_IMAGE` | const | yes | experimental |
 | `DEFAULT_LAYER_GESTURE_CONFIG` | const | yes | pre-1.0 |
 | `DEFAULT_MEDIA_BACKGROUND` | const | yes | pre-1.0 |
 | `DEFAULT_MEDIA_CONFIG` | const | yes | pre-1.0 |
@@ -111,6 +114,10 @@ only when someone deliberately marks it.
 | `ImageLayerData` | interface | yes | pre-1.0 |
 | `ImageStatistics` | interface | yes | pre-1.0 |
 | `initialMediaTransform` | function | yes | pre-1.0 |
+| `InsertableImage` | interface | yes | experimental |
+| `insertImageCommands` | function | yes | experimental |
+| `InsertImageOptions` | interface | yes | experimental |
+| `InsertImageTransaction` | interface | yes | experimental |
 | `invert3` | function | yes | pre-1.0 |
 | `isBaseImageLayer` | function | yes | pre-1.0 |
 | `isBlankText` | function | yes | pre-1.0 |
@@ -200,6 +207,7 @@ only when someone deliberately marks it.
 | `ROTATION_SNAP_THRESHOLD` | const | yes | pre-1.0 |
 | `rotationMatrix` | function | yes | pre-1.0 |
 | `runMigrations` | function | yes | pre-1.0 |
+| `sanitizeIntrinsic` | function | yes | experimental |
 | `scaleMatrix` | function | yes | pre-1.0 |
 | `scaleTiltRadius` | function | yes | pre-1.0 |
 | `SCHEMA_VERSION` | const | yes | pre-1.0 |
@@ -396,4 +404,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 345 | 345 | 0 | 322 | 23 | 0 |
+| 353 | 353 | 0 | 322 | 31 | 0 |
