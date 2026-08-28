@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { straightenCoverScale } from '../src/math/straighten'
+import { coverScale, rotationMatrix } from '@pictor/core'
 
 describe('straighten cover scale', () => {
   it('no rotation → no zoom', () => {
@@ -39,6 +40,27 @@ describe('straighten cover scale', () => {
         const ry = -x * sin + y * cos
         expect(Math.abs(rx)).toBeLessThanOrEqual((scale * w) / 2 + 1e-9)
         expect(Math.abs(ry)).toBeLessThanOrEqual((scale * h) / 2 + 1e-9)
+      }
+    }
+  })
+})
+
+describe('the unified cover generalizes the straighten one', () => {
+  it('reproduces straightenCoverScale exactly for pure rotation', () => {
+    // Slice 6 replaced `straightenCoverScale` in the render path with one
+    // calculation over the whole geometric family. That is only safe if it
+    // agrees with the old formula where the old formula applied — otherwise
+    // every already-straightened document would render differently.
+    for (const [width, height] of [
+      [1080, 1350],
+      [1080, 1080],
+      [1920, 1080],
+      [640, 800],
+    ]) {
+      for (const degrees of [0, 1, 3, 5, 10, 15, -7]) {
+        const rad = (degrees * Math.PI) / 180
+        const unified = coverScale(rotationMatrix(rad), width!, height!)
+        expect(unified).toBeCloseTo(straightenCoverScale(width!, height!, rad), 10)
       }
     }
   })

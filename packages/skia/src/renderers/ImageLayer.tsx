@@ -1,8 +1,12 @@
-import { type ImageLayerData, type LutDefinition } from '@pictor/core'
+import {
+  geometryMatrix,
+  IDENTITY_3,
+  type ImageLayerData,
+  type LutDefinition,
+} from '@pictor/core'
 import { Group, Image as SkiaImage, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'
-import { straightenCoverScale } from '../math/straighten'
 import { buildColorPipelineFilter, pipelinePaint } from '../pipeline'
 import { type SkiaRenderContext } from './types'
 
@@ -79,28 +83,42 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
     tiltShift: data.tiltShift,
   })
 
+  // Straighten and both perspective axes are one geometric family with one
+  // cover calculation — the decision the research pass supported, after
+  // measuring that the reference drives all three from a single control. For a
+  // pure rotation this reproduces `straightenCoverScale` exactly (asserted in
+  // straighten.test.ts), so no already-straightened document renders
+  // differently.
+  const geometry = geometryMatrix(data.perspective, data.straighten, p.width, p.height)
+  const source = (
+    <Group transform={[{ scale: fit }, { translateX: -srcX }, { translateY: -srcY }]}>
+      <SkiaImage
+        image={image}
+        x={0}
+        y={0}
+        width={intrinsic.width}
+        height={intrinsic.height}
+        fit="fill"
+      />
+    </Group>
+  )
+
   const content = (
     <Group clip={{ x: 0, y: 0, width: p.width, height: p.height }}>
-      {/* straighten about the crop-window centre (zoomed to keep the window
-          covered, like IG), then map src→layer px */}
-      <Group
-        transform={[
-          { scale: straightenCoverScale(p.width, p.height, data.straighten ?? 0) },
-          { rotate: data.straighten ?? 0 },
-        ]}
-        origin={{ x: p.width / 2, y: p.height / 2 }}
-      >
-        <Group transform={[{ scale: fit }, { translateX: -srcX }, { translateY: -srcY }]}>
-          <SkiaImage
-            image={image}
-            x={0}
-            y={0}
-            width={intrinsic.width}
-            height={intrinsic.height}
-            fit="fill"
-          />
+      {geometry === IDENTITY_3 ? (
+        // Untouched geometry adds no group at all, so "zero is a no-op" holds
+        // in the scene graph and not only in the arithmetic.
+        source
+      ) : (
+        <Group
+          // Row-major, which is what Skia's own SkMatrix layout is; `origin`
+          // makes Skia apply it about the layer centre.
+          matrix={geometry as unknown as number[]}
+          origin={{ x: p.width / 2, y: p.height / 2 }}
+        >
+          {source}
         </Group>
-      </Group>
+      )}
     </Group>
   )
 
