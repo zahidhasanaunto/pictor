@@ -270,7 +270,90 @@ is made. Three new packages, none of which touches `@pictor/video-core`.
 | Using `useVideo` directly in `video-skia` | It owns a clock, a loop and a looping policy, and assumes one video. A timeline needs frames from the clip under the playhead and a seam handover; `Skia.Video` is the right level to build on |
 | Frame cache in the example | The brief forbids it, and rightly: the example is a host |
 
-## What still needs a device spike
+## Spike results — Pixel 7, release APK, 2026-08-29
+
+Run on `35041FDH200554` (Android 17, API 37) from a bundled ARM64 release
+build. Fixtures generated with ffmpeg: 1080×1920 30fps, burned-in frame
+counters, second-boundary beeps, and a long-GOP variant. No personal media.
+
+| ID | Question | Result |
+| --- | --- | --- |
+| **S6** | Does a native-buffer pointer round-trip? | **PASS.** Type is `bigint`; `MakeImageFromNativeBuffer` returned a valid 64×64 `SkImage` and the process stayed up |
+| S1 | 1080p decode pace | **Not measurable** — see below |
+| S2 | `seek()` cost vs GOP | **Not measurable** |
+| S3 | Wall-clock drift over 5 min | **Not measurable** |
+| S5 | Two decoders live at once | **Not measurable** |
+| S7 | Bad and remote sources | **Not measurable** |
+
+### S6 passed, and it is the one that mattered
+
+The seam Option C depends on is real on device. A Pictor-owned decoder can
+produce a buffer natively, pass its address as a `BigInt`, and get an `SkImage`
+that draws through the ordinary composition path — no Skia fork, no patch. [OBS]
+
+### `Skia.Video` is unusable on Android in the pinned version
+
+Every Video-based measurement is blocked by an **unconditional process abort**.
+Tombstone, `/data/tombstones/tombstone_02`: [OBS]
+
+```
+Abort message: 'terminating due to uncaught exception of type std::runtime_error:
+                Unable to retrieve jni environment. Is the thread attached?'
+pid: 17412, tid: 17472, name: hades
+  #04 std::terminate()
+  #05 librnskia.so
+  #06 RNSkia::RNSkAndroidVideo::~RNSkAndroidVideo()+76
+  #07 RNSkia::JsiSkWrappingHostObject<shared_ptr<RNSkVideo>>::~JsiSkWrappingHostObject()+68
+  #08 libhermes.so   ← GC finalizer
+```
+
+`~RNSkAndroidVideo` calls JNI. Hermes' **concurrent GC thread — `hades` —**
+finalizes the host object, that thread is not JNI-attached, the destructor
+throws, and a throwing destructor terminates the process. Video decoding does
+start first (`mediaserver`/`mediaswcodec` appear in the log), so this is not a
+decode failure; it is a lifetime bug in the binding, and it fires whenever the
+GC collects a `Video` rather than at a moment the caller controls.
+
+> **[OBS] This turns the M2 decision from a preference into a necessity.** The
+> fallback option in this document — build on `Skia.Video` and accept
+> wall-clock sync — is not available on Android at all. A Pictor-owned decoder
+> is now the only route, which is the option already chosen for other reasons.
+
+It also hands the adapter a hard design rule: **nothing that touches JNI may run
+in a destructor reachable from Hermes' GC thread.** Release has to be explicit,
+on a thread we attach, with the JS wrapper holding no JNI-touching finalizer.
+
+### `minSdk` must be at least 26
+
+`NativeBuffer.MakeFromImage` first failed with "HardwareBuffers are only
+supported on Android API 26 or higher! Set your minSdk to 26 (or higher)". [OBS]
+Skia compiles its `AHardwareBuffer` path out below API 26 and Expo SDK 54
+defaults `minSdkVersion` to 24, so the device's own API level is irrelevant —
+what matters is what the app was compiled against. S6 passes only with
+`android.minSdkVersion=26`.
+
+**This is a constraint Pictor must publish**, not a spike detail: any host using
+Pictor video needs minSdk 26, and the adapter should fail with that sentence
+rather than a null image.
+
+### One trap, recorded so the lab does not repeat it
+
+Fixtures pushed with `adb push` to `/sdcard/Android/data/<pkg>/files` are owned
+by `shell`, and `MediaExtractor` failed on **every** source — valid, missing and
+malformed alike — with `Permission denied`. That is indistinguishable from
+"Skia cannot open this file" at the JS boundary, and it cost a build cycle. The
+fixtures now ride in the APK as raw resources and are read through the app's own
+`ContentResolver`.
+
+## What a spike still cannot answer
+
+Decode pace, seek cost, drift and cache memory are **still open**, and are now
+questions about *our* decoder rather than Skia's — they cannot be measured until
+it exists. The spike answered the one that gates the design (S6) and removed the
+option that would have avoided the work (`Skia.Video`), which is what a spike is
+for.
+
+## Superseded — what still needed a device spike
 
 None of these can be settled by reading source, and each is [UNVERIFIED]:
 

@@ -17,10 +17,19 @@ import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-n
 /** RN provides `performance` at runtime; its types are not in this tsconfig's lib. */
 declare const performance: { now(): number }
 
-const DIR = 'file:///sdcard/Android/data/dev.pictor.example/files'
-const CLIP_A = `${DIR}/clipA.mp4`
-const CLIP_B = `${DIR}/clipB.mp4`
-const CLIP_LONG_GOP = `${DIR}/clipA_gop300.mp4`
+/**
+ * Fixtures ride in the APK as raw resources.
+ *
+ * The first attempt pushed them to the app's external files directory with
+ * `adb push`, which creates them owned by `shell` — `MediaExtractor` then failed
+ * with `Permission denied` on every source, valid or not, and the failure looked
+ * exactly like "Skia cannot open this file". A resource URI is read through the
+ * app's own ContentResolver, so it cannot be a permissions question.
+ */
+const RES = 'android.resource://dev.pictor.example/raw'
+const CLIP_A = `${RES}/clipa`
+const CLIP_B = `${RES}/clipb`
+const CLIP_LONG_GOP = `${RES}/clipa_gop300`
 
 type Line = { label: string; value: string }
 
@@ -193,8 +202,8 @@ export function VideoSpike() {
   const s7 = () =>
     guard('S7 bad sources', async () => {
       for (const [name, url] of [
-        ['missing', `${DIR}/nope.mp4`],
-        ['not a video', `${DIR}/photo.png`],
+        ['missing', `${RES}/nope`],
+        ['not a video', `${RES}/photo`],
         ['remote', 'https://example.invalid/x.mp4'],
       ] as const) {
         try {

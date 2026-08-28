@@ -30,7 +30,7 @@ exists, how it is built, and what was actually verified.
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
-| V2 | Video playback foundation | Researched; decision taken, spike in progress |
+| V2 | Video playback foundation | Researched and spiked; native adapter not yet built |
 | V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1236,7 +1236,17 @@ seam handover, no stale frame after a seek) is easier against.
 It needs no Skia fork: `Skia.Image.MakeImageFromNativeBuffer` takes a raw
 pointer as a JS `BigInt`, so a native decoder can hand across an
 `AHardwareBuffer*` and get an `SkImage` that draws through the ordinary
-composition path.
+composition path. **Verified on the Pixel 7**, in a release build.
+
+**The spike also made that decision compulsory rather than preferred.**
+`Skia.Video` aborts the process on Android in the pinned version:
+`~RNSkAndroidVideo` calls JNI from a destructor, Hermes' concurrent GC thread
+finalizes it while unattached, and a throwing destructor terminates the process.
+The fallback of building on Skia's own decoder is therefore not available at
+all. Two constraints fall out of the same run: **`minSdk` must be ≥ 26** (Expo
+SDK 54 defaults to 24, and Skia compiles its `AHardwareBuffer` path out below
+26), and the adapter must never touch JNI in a destructor reachable from the GC
+thread.
 
 ### V1. Video timeline core — complete
 
