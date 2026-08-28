@@ -3,6 +3,7 @@ import React, { useEffect, useRef, type ComponentType } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useTheme } from './theme'
 import { AdjustPanel } from './panels/AdjustPanel'
+import { ColorPanel } from './panels/ColorPanel'
 import { CropPanel } from './panels/CropPanel'
 import { DrawPanel } from './panels/DrawPanel'
 import { FilterStrip } from './panels/FilterStrip'
@@ -35,6 +36,7 @@ export const BUILTIN_PANELS: Record<string, ComponentType> = {
   filter: FilterStrip,
   adjust: AdjustPanel,
   lux: LuxPanel,
+  color: ColorPanel,
   crop: CropPanel,
   draw: DrawPanel,
   sticker: StickerPanel,
