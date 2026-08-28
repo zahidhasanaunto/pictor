@@ -193,7 +193,7 @@ device verification where applicable, and all five checks green.
 | 2 | Reset and flip UI | No |
 | 3 | Lux | Additive `ColorPipeline.lux` — **no version bump**, see below |
 | 4 | Shadow/highlight tinting | Additive `ColorPipeline.tinting` — **no version bump** |
-| 5 | Tilt shift | Yes — `ImageLayerData.tiltShift` |
+| 5 | Tilt shift | Additive `ImageLayerData.tiltShift` — **no version bump** |
 | 6 | Perspective — spike, then implementation | Yes — `ImageLayerData.perspective` |
 
 **Schema-version policy** (per the reviewer's direction): a `SCHEMA_VERSION` bump

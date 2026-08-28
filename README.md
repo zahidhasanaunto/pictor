@@ -445,7 +445,7 @@ Instagram measurements in
 | 2 | Reset and flip UI | ✅ Complete |
 | 3 | Lux | ✅ Complete |
 | 4 | Shadow/highlight tinting | ✅ Complete |
-| 5 | Tilt shift | Planned |
+| 5 | Tilt shift | ✅ Complete |
 | 6 | Perspective | Planned |
 
 **Slice 1 — research.** Measured Instagram's post editor on a Pixel 7 with two
@@ -683,6 +683,90 @@ pipeline sets and guards each cast separately.
 `matrix + both tints`. Its flat samples now compare **per channel** rather than
 by mean: a tint is close to luminance-neutral by design, and averaging hid a
 plainly teal sample behind a 3/255 change in the mean.
+
+**Slice 5 — tilt shift.** Selective focus: sharp inside a region, blurred
+outside it, in two shapes — a radial circle and a linear band.
+
+*Resolution-independent by construction.* `ImageLayerData.tiltShift` stores
+`{ mode, x, y, radius, feather, rotation, blur }`, all normalized — `x`/`y` as
+fractions of the document, everything else as fractions of the document
+**width**, so an aspect change cannot stretch a circle into an ellipse. Nothing
+in the chain knows its own pixel size, which is why preview and export cannot
+disagree. **No `SCHEMA_VERSION` bump**: additive and optional.
+
+*One blur, crossfaded — which is what makes the guarantee exact.* A true
+variable-radius blur needs a different kernel per pixel; this blurs once at the
+maximum and mixes by the mask. The shader returns `image.eval(xy)` **unchanged**
+where the mask is zero, rather than `mix(a, b, 0)`, so the focus region is
+bit-identical to the unblurred render rather than merely arithmetically equal.
+`blur: 0` skips the pass entirely.
+
+*The mask exists twice* — in core for controls and hit-testing, in SkSL for
+rendering — because core cannot import shader source. A parity test holds them
+equal across a grid of points, for seven geometries, **and at two scales**,
+which is the property that makes preview equal export.
+
+*Gestures follow the media surface's rules.* `Simultaneous(pan, pinch, rotate)`,
+never `Exclusive` against a tap — that gate is what made the story surface feel
+laggy. The origin is captured once when the first recogniser activates, so a
+second finger landing mid-gesture cannot re-base the interaction on a value it
+is itself changing, and each recogniser reports its own running total so they
+combine without accumulating.
+
+*Why the blur does not follow the finger.* The geometry lives in the document
+and the shader reads it from there, so a live blur would mean dispatching per
+frame — the React-state-per-frame rule this codebase forbids. Instead the
+gesture drives a transient indicator computed **entirely on the UI thread** (no
+dispatch, no re-render, no JS hop per frame) and commits one value on release
+inside the tool's batch. That also matches what the research pass measured: the
+reference draws no persistent focus ring, only a transient one during
+interaction. The indicator is a React Native view, never inside
+`renderDocument()`, so no editing chrome can reach an export.
+
+*Verified on device* (Pixel 7, release build, generated probe). Local contrast
+in a central column, radial focus versus off — the same measurement the research
+pass ran on the reference:
+
+| rows from centre | off | radial | ratio |
+| --- | --- | --- | --- |
+| 900–1020 | 8.52 | 8.52 | **1.00** |
+| 1030–1150 | 8.52 | 8.52 | **1.00** |
+| 1160–1280 | 8.51 | 7.74 | 0.91 |
+| 1290–1410 | 8.51 | 0.74 | 0.09 |
+| 1400–1500 | 6.80 | 0.01 | 0.00 |
+
+Centre exactly 1.00, monotonic outward, fully blurred at the frame. Linear mode
+gives a full-width sharp band and **keeps the region where the user put it**
+when the mode changes. Dragging 300 px down moved the band by 300 px — rows
+1300–1400 went from `0.70` to `10.16` and rows 760–860 the reverse. Cancel and
+one undo after Done each restored the uniform `10.01`.
+
+*Tests.* 33 new (662 total). Clamping and idempotence; that the focus centre and
+the whole sharp region are exactly 0; monotonic falloff; a hard edge at zero
+feather; that a radial region stays a circle on a 4:5 document — stated in
+document *pixels*, plus a companion test asserting the inverted aspect
+convention would be detected, because the first version of that test was
+self-fulfilling and passed under either convention. Then the gesture arithmetic:
+that transforms apply from the captured origin, that the feather stays in
+proportion under a pinch, that a nonsensical scale is ignored rather than
+collapsing the region, and that only a band rotates.
+
+*Pipeline Check* grew to 14 cases. Its tilt-shift cases record a property worth
+knowing: **a blur cannot move a flat sample on that fixture at all.** The wedge
+is a linear ramp, and convolving a linear ramp with a symmetric kernel returns
+the same ramp — measured, with stripes fully outside the focus band still coming
+back byte-identical. So the flat samples assert the half they can see (the focus
+region is bit-identical) and the black|white edge span carries the rest, with a
+new `edgeDiffersFrom` check proving the radial and linear geometries differ
+rather than merely blurring.
+
+*A measured limitation.* The tilt-shift mask is provably scale-invariant, but
+Skia's Gaussian is approximated with box passes whose count depends on sigma, so
+a blurred pixel at the extreme frame corner reads **5/255** apart between a
+0.25× preview and a 1× export. The two tilt cases carry an explicit
+`scaleTolerance` for that, with the measured number recorded rather than the
+global tolerance quietly loosened. Absolute blur radius remains uncalibrated —
+6% of document width is a chosen ceiling, not a fitted one.
 
 ### 8–10. Planned
 
