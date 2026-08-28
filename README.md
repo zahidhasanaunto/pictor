@@ -446,7 +446,7 @@ Instagram measurements in
 | 3 | Lux | ✅ Complete |
 | 4 | Shadow/highlight tinting | ✅ Complete |
 | 5 | Tilt shift | ✅ Complete |
-| 6 | Perspective | Planned |
+| 6 | Perspective | ✅ Complete |
 
 **Slice 1 — research.** Measured Instagram's post editor on a Pixel 7 with two
 generated probes, one a full-range step wedge and one deliberately dark and
@@ -767,6 +767,64 @@ a blurred pixel at the extreme frame corner reads **5/255** apart between a
 `scaleTolerance` for that, with the measured number recorded rather than the
 global tolerance quietly loosened. Absolute blur radius remains uncalibrated —
 6% of document width is a chosen ceiling, not a fitted one.
+
+**Slice 6 — perspective.** Keystone correction on two axes, as a homography
+over the image quad, with straighten folded into the same geometric family.
+
+*The spike earned its keep on the first run.* With the perspective divide as a
+fixed pixel constant, the same correction came out **stronger at export scale
+than at preview scale** — and at 4× it went degenerate outright. Making the
+viewer distance relative to the document width fixed it; the two now agree to 12
+decimal places, and a test pins it. That would have shipped as a broken export.
+
+The spike also found there is **no degeneracy to guard against**: the
+homography's minimum `w` never approaches zero even at 89°. The ±15° range is a
+*quality* ceiling — past it the auto-cover eats more of the frame than the
+correction is worth — not a numerical one. And the inverse round-trips the whole
+document to **2.5 × 10⁻¹³ px**, so hit-testing can invert the render matrix
+directly rather than approximating it.
+
+*One cover for the whole family.* Straighten and both perspective axes are
+corrected by a single calculation over the composed transform, as the research
+pass supported after finding the reference drives all three from one control.
+Two consequences worth stating: the composed cover is strictly less than the
+product of the separate zooms, and it reproduces the existing
+`straightenCoverScale` **exactly** for pure rotation — asserted across four
+aspect ratios and seven angles — so replacing it in the render path changes no
+already-straightened document.
+
+*Zero is an exact no-op,* structurally: `geometryMatrix` returns the identity
+*object* when nothing is set, the renderer then adds no transform group at all,
+and the cover returns exactly `1` rather than the `1.0000000000000002` the
+general path produces.
+
+*Verified on device* (Pixel 7, release build). The Pipeline Check grew to 17
+cases with three geometric ones — vertical, horizontal, and perspective +
+straighten together. Each asserts **alpha at all four frame corners**, which is
+how "no background exposed" is checked unambiguously: background is transparent,
+whereas its colour would be indistinguishable from the fixture's own black. All
+three report `frame α [255, 255, 255, 255]`, and preview equals export exactly.
+Through the UI: the panel reads out in degrees with a per-mode inline ✕ that
+clears only that mode, and Cancel rolls the session back.
+
+*Tests.* 24 new (686 total). Identity-by-reference at rest; clamping; that the
+cover is dimensionless across document sizes and that the same normalized point
+maps to the same normalized place at any scale; inverse round-trip over a grid;
+that no document-boundary point escapes the quad at any extreme with any
+straighten; that the composed cover is less than the product of separate zooms
+yet at least as large as either alone; and that the already-covered composite
+needs no further zoom.
+
+*Harness.* The example's post editor gained a **Use test fixture** entry point.
+Device verification kept stalling on the system photo picker, which enters a
+state where it silently refuses to open; the generated fixture is deterministic
+and always available, for the same reason the Pipeline Check builds its own
+image.
+
+*Not built.* The reference drives the geometric family from a ruler dial; this
+ships the same three modes on one centred slider with the same degree readout
+and per-mode reset. A dial is a presentation refinement, not a capability gap.
+Perspective has no canvas gesture — the panel is the only way to set it.
 
 ### 8–10. Planned
 

@@ -170,6 +170,49 @@ near degeneracy; the inverse mapping used by hit-testing; preview↔export parit
 at 1× and 4×; and interaction with an existing crop. This is the riskiest part of
 the milestone, and the per-line text fill spike is the precedent.
 
+#### Spike results
+
+Run as plain arithmetic in Node, so the answers do not depend on Skia being
+reachable. It earned its keep immediately: **the first version failed the parity
+check.**
+
+*Parity — the finding that mattered.* With the perspective divide as a fixed
+pixel constant, the same correction came out *stronger at export scale than at
+preview scale* — the cover scale differed at 1× and 4×, and at 4× it went
+degenerate outright. Making the viewer distance relative to the document width
+fixed it: the two now agree to 12 decimal places. This would have shipped as a
+broken export and been very hard to attribute after the fact.
+
+*Range.* Cover zoom by correction angle on a 4:5 document:
+
+| degrees | vertical | horizontal | both |
+| --- | --- | --- | --- |
+| 5 | 1.05 | 1.04 | 1.09 |
+| 10 | 1.11 | 1.09 | 1.19 |
+| **15** | **1.18** | **1.15** | **1.30** |
+| 20 | 1.26 | 1.22 | 1.42 |
+| 30 | 1.47 | 1.41 | 1.72 |
+
+±15° chosen: past it the auto-cover eats more of the frame than the correction
+is worth. The one dial reading measured on the reference was 4.9°, well inside.
+
+*Degeneracy — there isn't any.* The homography's minimum `w` never approaches
+zero, even at 89° (0.4566). The quad stays well-conditioned far beyond anything
+usable, so **the range limit is a quality choice, not a numerical one** — worth
+knowing, because it means the clamp exists for taste and can be retuned freely.
+
+*Inverse.* Worst round-trip error over the whole document, at 5°, 15° and 30°:
+**2.5 × 10⁻¹³ px**. Hit-testing can invert the render matrix directly.
+
+*Cover holds.* Sampling 200 points along each document edge, at every
+combination of extreme perspective and straighten tested, no point fell outside
+the transformed quad.
+
+*Composition.* One cover calculation over the composed transform is strictly
+cheaper than multiplying separate zooms, and — checked afterwards — reproduces
+the existing `straightenCoverScale` **exactly** for pure rotation, so replacing
+it changes no already-straightened document.
+
 ## Schema and compatibility
 
 Every addition is an **optional field or an added union member**, so existing
@@ -194,7 +237,7 @@ device verification where applicable, and all five checks green.
 | 3 | Lux | Additive `ColorPipeline.lux` — **no version bump**, see below |
 | 4 | Shadow/highlight tinting | Additive `ColorPipeline.tinting` — **no version bump** |
 | 5 | Tilt shift | Additive `ImageLayerData.tiltShift` — **no version bump** |
-| 6 | Perspective — spike, then implementation | Yes — `ImageLayerData.perspective` |
+| 6 | Perspective — spike, then implementation | Additive `ImageLayerData.perspective` — **no version bump** |
 
 **Schema-version policy** (per the reviewer's direction): a `SCHEMA_VERSION` bump
 lands only where the serialized shape or its *interpretation* actually changes —
