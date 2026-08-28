@@ -1,4 +1,5 @@
 import { createVideoId } from './id'
+import { type JsonValue } from './json'
 import { MICROS_PER_SECOND, type Micros } from './time'
 import { VIDEO_IDENTITY, type AudioItem, type MediaMetadata, type MediaSource, type VideoClip, type VideoOverlay, type VideoProject } from './types'
 
@@ -29,6 +30,7 @@ export function createVideoProject(init: Partial<VideoProject> = {}): VideoProje
     overlays: init.overlays ?? [],
     audio: init.audio ?? [],
     schemaVersion: init.schemaVersion ?? VIDEO_SCHEMA_VERSION,
+    ...(init.durationPolicy !== undefined ? { durationPolicy: init.durationPolicy } : {}),
     ...(init.meta !== undefined ? { meta: init.meta } : {}),
   }
 }
@@ -66,7 +68,7 @@ export function createVideoOverlay(
   type: VideoOverlay['type'],
   start: Micros,
   duration: Micros,
-  data: unknown,
+  data: JsonValue,
   init: Partial<Omit<VideoOverlay, 'type' | 'start' | 'duration' | 'data'>> = {},
 ): VideoOverlay {
   return {

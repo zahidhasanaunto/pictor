@@ -55,20 +55,32 @@ describe('speed changes duration without touching the window', () => {
   })
 })
 
-describe('projectDuration counts whatever runs longest', () => {
+describe('projectDuration follows the project duration policy', () => {
   it('is the sequence when nothing outlasts it', () => {
     expect(projectDuration(twoClips())).toBe(10 * SEC)
   })
 
-  it('extends for an overlay that outlasts the last clip', () => {
+  it('is still the sequence when an overlay outlasts the last clip', () => {
+    // The default is the Reels rule: the picture decides where the piece ends.
+    // These two cases previously asserted the opposite, which made "add music"
+    // silently lengthen the video with black.
     const p = project({ clips: [clip('a', 4)], overlays: [overlay('o', 3 * SEC, 5 * SEC)] })
-    expect(projectDuration(p)).toBe(8 * SEC)
+    expect(projectDuration(p)).toBe(4 * SEC)
   })
 
-  it('extends for a sound that outlasts the picture', () => {
-    // A voice-over running past the last clip is part of the piece; an export
-    // that cut it off would be wrong.
+  it('is still the sequence when a sound outlasts the picture', () => {
     const p = project({ clips: [clip('a', 4)], audio: [audio('m', 0, 30)] })
+    expect(projectDuration(p)).toBe(4 * SEC)
+  })
+
+  it('extends past the picture only when the project asks it to', () => {
+    // A voice-over running past the last clip is part of the piece when the
+    // host says so — which it now has to say.
+    const p = project({
+      durationPolicy: 'extend',
+      clips: [clip('a', 4)],
+      audio: [audio('m', 0, 30)],
+    })
     expect(projectDuration(p)).toBe(30 * SEC)
   })
 })

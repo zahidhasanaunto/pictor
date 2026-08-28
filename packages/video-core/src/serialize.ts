@@ -1,3 +1,4 @@
+import { isJsonValue } from './json'
 import { VIDEO_SCHEMA_VERSION } from './project'
 import { describeIssues, validateProject } from './validate'
 import { type VideoProject } from './types'
@@ -5,8 +6,14 @@ import { type VideoProject } from './types'
 /**
  * Serializing projects, and bringing older ones up to date.
  *
- * A project is plain JSON by construction — that is why `MediaSource` is
- * `unknown` and not a class, and why time is a number rather than a Date.
+ * A project is plain JSON by construction — that is why `MediaSource` is a
+ * serializable descriptor rather than a decoder handle, why an overlay's `data`
+ * is `JsonValue`, and why time is an integer rather than a `Date`.
+ *
+ * "By construction" is now checked. `JSON.stringify` **throws** on a `BigInt`
+ * and **silently discards** a function, a `Symbol` or an `undefined` — taking
+ * the key with it — so an unchecked save could report success having lost a
+ * field. Both outcomes are refused here instead.
  *
  * @experimental
  */
@@ -18,6 +25,14 @@ export interface VideoMigration {
   up(project: any): any
 }
 
+/** The project in hand cannot be written without losing or corrupting data. */
+export class VideoSerializeError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'VideoSerializeError'
+  }
+}
+
 /** The stored project was not a project, or could not be migrated. */
 export class VideoDeserializeError extends Error {
   constructor(message: string) {
@@ -27,11 +42,23 @@ export class VideoDeserializeError extends Error {
 }
 
 /**
- * A project as JSON. Plain `JSON.stringify`, deliberately: the project is
- * already a serializable value, so anything cleverer here would be a second
- * schema to keep in step with the first.
+ * A project as JSON.
+ *
+ * Plain `JSON.stringify` once the value has been checked — the project is
+ * already a serializable shape, so anything cleverer would be a second schema to
+ * keep in step with the first. What is *not* optional is the check: throwing
+ * {@link VideoSerializeError} on a payload that cannot round-trip is the only
+ * way a host learns that its draft would come back different from how it went in.
  */
 export function serializeVideo(project: VideoProject): string {
+  if (!isJsonValue(project)) {
+    const issues = validateProject(project)
+    throw new VideoSerializeError(
+      issues.length > 0
+        ? `project cannot be serialized — ${describeIssues(issues)}`
+        : 'project holds a value JSON cannot represent',
+    )
+  }
   return JSON.stringify(project)
 }
 

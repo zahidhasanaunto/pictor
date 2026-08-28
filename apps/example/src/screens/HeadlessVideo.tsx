@@ -16,11 +16,13 @@ import {
   createVideoHistory,
   createVideoOverlay,
   createVideoProject,
+  durationPolicyOf,
   formatMicros,
   layout,
   MICROS_PER_SECOND,
   projectDuration,
   secondsToMicros,
+  sequenceDuration,
   serializeVideo,
   type Micros,
   type VideoCommand,
@@ -33,9 +35,10 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 /**
  * Two sequential clips, one timed text overlay, one audio item.
  *
- * The sources are synthetic: `MediaSource` is `unknown` to the timeline, which
- * never opens it. A real host would pass a URI here and hand the same value to
- * a decoder adapter.
+ * The sources are synthetic descriptors: `MediaSource` is opaque to the
+ * timeline, which never opens it — only serializable, so a draft round-trips.
+ * A real host would pass a URI here and hand the same value to a decoder
+ * adapter, keeping any native handle in its own table keyed by it.
  */
 function buildProject(): VideoProject {
   const first = createVideoClip(
@@ -114,9 +117,17 @@ export function HeadlessVideo() {
         </View>
       ))}
       <View style={styles.row}>
-        <Text style={styles.rowLabel}>duration</Text>
+        <Text style={styles.rowLabel}>sequence</Text>
+        <Text style={styles.rowValue}>{formatMicros(sequenceDuration(project))}</Text>
+      </View>
+      <View style={styles.row}>
+        <Text style={styles.rowLabel}>duration ({durationPolicyOf(project)})</Text>
         <Text style={styles.rowValue}>{formatMicros(total)}</Text>
       </View>
+      <Text style={styles.note}>
+        The music runs 12s over a 10s cut. Under the default Reels policy the
+        project still ends with the picture.
+      </Text>
 
       <Text style={styles.h2}>Playhead {formatMicros(time)}</Text>
       <View style={styles.buttons}>

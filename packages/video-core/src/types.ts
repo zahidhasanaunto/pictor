@@ -10,6 +10,7 @@
  * renders identically at preview scale and at export scale. **Time is integer
  * microseconds**, never seconds — see `./time`.
  */
+import { type JsonObject, type JsonValue } from './json'
 import { type Micros } from './time'
 
 /** Width and height in pixels. Only the canvas has these. */
@@ -42,13 +43,18 @@ export interface VideoTransform {
 export const VIDEO_IDENTITY: VideoTransform = { x: 0.5, y: 0.5, scale: 1, rotation: 0 }
 
 /**
- * A source the host can decode. Opaque to this package.
+ * A **serializable descriptor** for something the host can decode.
  *
- * `unknown` for the same reason `ImageLayerData.source` is: a URI, a `{ uri }`,
- * an asset id and a platform handle are all valid, and which of them is
- * meaningful is the host's business, not the timeline's.
+ * Opaque to this package — a URI, a `{ uri }`, an asset id and a content
+ * identifier are all valid, and which of them is meaningful is the host's
+ * business, not the timeline's. But it must round-trip: a project is persisted
+ * by `JSON.stringify`, and a native decoder handle put here would be silently
+ * replaced by `{}` on save and be a dead reference on load.
+ *
+ * A host holding platform handles keeps them in its own table keyed by this
+ * descriptor. See `./json` for the reasoning.
  */
-export type MediaSource = unknown
+export type MediaSource = JsonValue
 
 /**
  * What the host learned by decoding a source.
@@ -105,8 +111,8 @@ export interface VideoClip {
   opacity: number
   /** Whether this clip's own audio is heard. */
   muted?: boolean
-  /** Free-form, for a host or a plugin. Never interpreted here. */
-  meta?: Record<string, unknown>
+  /** Free-form, for a host or a plugin. Never interpreted here, but persisted. */
+  meta?: JsonObject
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -135,7 +141,7 @@ export interface VideoOverlay {
   transform: VideoTransform
   opacity: number
   /** Opaque payload, interpreted by whatever renders this overlay type. */
-  data: unknown
+  data: JsonValue
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -193,9 +199,28 @@ export interface VideoProject {
   overlays: VideoOverlay[]
   /** Timed sounds. */
   audio: AudioItem[]
+  /**
+   * What decides where the project ends. Absent means {@link DEFAULT_DURATION_POLICY}.
+   */
+  durationPolicy?: DurationPolicy
   schemaVersion: number
-  meta?: Record<string, unknown>
+  meta?: JsonObject
 }
+
+/**
+ * What the end of a project means when a sound or an overlay outlasts the clips.
+ *
+ * - `'sequence'` — the primary clip sequence is authoritative, and anything
+ *   timed past its end is trimmed to it. This is how a Reels-style composer
+ *   behaves: adding a three-minute song to a ten-second cut does not produce
+ *   two minutes and fifty seconds of black.
+ * - `'extend'` — the project runs until the last item of any kind ends, so a
+ *   voice-over that outlasts the footage is preserved.
+ *
+ * Modelled explicitly rather than baked into the duration function, because
+ * both behaviours are wanted and neither is a bug.
+ */
+export type DurationPolicy = 'sequence' | 'extend'
 
 // ─────────────────────────────────────────────────────────────
 // Commands — the only way to mutate a project
@@ -231,7 +256,7 @@ export type VideoCommand =
   | { type: 'audio/trim'; id: string; sourceIn?: Micros; sourceOut?: Micros }
   | { type: 'audio/patch'; id: string; patch: Partial<Omit<AudioItem, 'id' | 'kind'>> }
   // project
-  | { type: 'project/patch'; patch: Partial<Pick<VideoProject, 'size' | 'fps' | 'background' | 'meta'>> }
+  | { type: 'project/patch'; patch: Partial<Pick<VideoProject, 'size' | 'fps' | 'background' | 'durationPolicy' | 'meta'>> }
   // history
   | { type: 'history/undo' }
   | { type: 'history/redo' }

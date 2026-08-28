@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-67 exported names.
+77 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -423,6 +423,7 @@ only when someone deliberately marks it.
 | `ActiveItems` | interface | yes | pre-1.0 |
 | `audioDuration` | function | yes | pre-1.0 |
 | `AudioItem` | interface | yes | pre-1.0 |
+| `canHoldClip` | function | yes | pre-1.0 |
 | `clampMicros` | function | yes | pre-1.0 |
 | `clampTrim` | function | yes | pre-1.0 |
 | `clipAt` | function | yes | pre-1.0 |
@@ -435,14 +436,22 @@ only when someone deliberately marks it.
 | `createVideoOverlay` | function | yes | pre-1.0 |
 | `createVideoProject` | function | yes | pre-1.0 |
 | `DecodedFrame` | interface | yes | pre-1.0 |
+| `DEFAULT_DURATION_POLICY` | const | yes | pre-1.0 |
 | `DEFAULT_PHOTO_MICROS` | const | yes | pre-1.0 |
 | `describeIssues` | function | yes | pre-1.0 |
 | `deserializeVideo` | function | yes | pre-1.0 |
+| `DurationPolicy` | type | yes | pre-1.0 |
+| `durationPolicyOf` | function | yes | pre-1.0 |
+| `equalValue` | function | yes | pre-1.0 |
 | `formatMicros` | function | yes | pre-1.0 |
 | `frameToMicros` | function | yes | pre-1.0 |
 | `isDuration` | function | yes | pre-1.0 |
+| `isJsonValue` | function | yes | pre-1.0 |
 | `isMicros` | function | yes | pre-1.0 |
 | `isValidProject` | function | yes | pre-1.0 |
+| `JsonObject` | type | yes | pre-1.0 |
+| `JsonValue` | type | yes | pre-1.0 |
+| `LAST_FRAME_FALLBACK_MICROS` | const | yes | pre-1.0 |
 | `layout` | function | yes | pre-1.0 |
 | `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
 | `MediaMetadata` | interface | yes | pre-1.0 |
@@ -485,10 +494,11 @@ only when someone deliberately marks it.
 | `VideoOverlay` | interface | yes | pre-1.0 |
 | `VideoProject` | interface | yes | pre-1.0 |
 | `VideoRuntime` | interface | yes | pre-1.0 |
+| `VideoSerializeError` | class | yes | pre-1.0 |
 | `VideoTransform` | interface | yes | pre-1.0 |
 
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 433 | 433 | 0 | 388 | 45 | 0 |
+| 443 | 443 | 0 | 398 | 45 | 0 |

@@ -11,7 +11,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 ## Implementation status
 
 Pre-release. Every phase of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) is code-complete,
-with **964 tests** across the workspace and `pnpm verify` green. Work
+with **1006 tests** across the workspace and `pnpm verify` green. Work
 now proceeds as numbered milestones; the tracker below is the durable record of what
 exists, how it is built, and what was actually verified.
 
@@ -29,7 +29,7 @@ exists, how it is built, and what was actually verified.
 | 8 | Public customization & library-boundary audit | ✅ Complete |
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
-| V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete |
+| V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Skia video playback & timeline UI | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1242,7 +1242,25 @@ tested in plain Node.
   rather than nothing. Without the exception, two adjacent clips would both
   answer — or neither would — at their seam.
 
-**Verified.** 106 tests in plain Node, and the workspace invariant suite now
+**Hardening.** Review found five contract gaps, each of which came down to the
+same thing: a property the code *happened* to have on the paths that had been
+tried, described in a doc comment as though it were guaranteed. Each is now
+enforced and pinned by a regression test written before the fix.
+
+| Gap | Fix |
+| --- | --- |
+| The reducer could build invalid projects — `overlay/patch` merged whatever it was handed, `project/patch` accepted `fps: 0`, adds accepted duplicate ids, and replacing a trimmed clip with a shorter source produced a zero-duration clip | Branches clamp or reject what they can name, and a `guard` post-condition rejects any result that turns a valid project invalid. Enforced at one place rather than remembered at eighteen |
+| "Plain JSON by construction" was only a comment; `MediaSource`, overlay `data` and `meta` were `unknown`, so `JSON.stringify` could throw on a `BigInt` or silently drop a function-valued key | Those fields are `JsonValue`. A native handle is not a source: the contract is a serializable **descriptor**, and a host keeps its handles in a side table keyed by it. `serializeVideo` refuses rather than losing data |
+| Seeking to the final instant returned exactly `sourceOut`, an exclusive bound — asking a decoder for a frame the trim excludes | Resolves to the last frame that exists, one source frame back when `metadata.fps` is known and a sub-frame fallback when it is not, never past `sourceIn` |
+| Same-value patches allocated, so history recorded edits that changed nothing | Sameness is compared **structurally**. A composer rebuilding an equal `{ text, style }` payload each keystroke is not an edit |
+| `projectDuration` let music outlast the clips, so attaching a three-minute song to a ten-second cut added two minutes fifty of black | Duration is an explicit `DurationPolicy`. The default `'sequence'` makes the picture authoritative, as a Reels composer does; `'extend'` is opt-in for outlasting voice-over |
+
+Validation was widened at the same time: normalized-coordinate bounds, metadata
+duration/fps/size, audio trimmed past its source, fades longer together than
+their sound, schema version, background shape, and a sequence that overflows the
+timeline **in aggregate** — which no per-item check can see.
+
+**Verified.** 148 tests in plain Node, and the workspace invariant suite now
 enforces for `video-core` what it already enforced for `core`: no React Native or
 Skia import, no `@pictor/*` import at all, no runtime or peer dependencies, and a
 command set that is closed in both directions — every declared command handled,
@@ -1257,8 +1275,16 @@ the day that screen needs a renderer to say where a clip lands is the day the
 model has stopped being headless.
 
 **Not done, deliberately.** No playback, no decoding, no export, no timeline UI,
-no Skia composition. `MediaSource` is `unknown` to the timeline, which never
-opens it. The demo screen's clips are synthetic for that reason.
+no Skia composition. `MediaSource` is opaque to the timeline, which never opens
+it. The demo screen's clips are synthetic descriptors for that reason.
+
+**Two judgement calls worth knowing about.** Normalized coordinates are bounded
+at ±3 rather than a strict `0..1`, because an item dragged half off the edge is a
+normal composition and the bound exists to catch the mistake that actually
+happens — storing pixels where normalized units belong. And `VIDEO_SCHEMA_VERSION`
+stays at 1 despite the duration-policy change altering interpretation: nothing has
+been published and no v1 document exists outside this repository, so a migration
+would be permanent complexity serving no real document.
 
 
 ## Why

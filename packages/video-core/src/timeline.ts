@@ -1,6 +1,7 @@
-import { clampMicros, isDuration, type Micros } from './time'
+import { clampMicros, isDuration, MICROS_PER_SECOND, type Micros } from './time'
 import {
   type AudioItem,
+  type DurationPolicy,
   type VideoClip,
   type VideoOverlay,
   type VideoProject,
@@ -68,15 +69,32 @@ export function sequenceDuration(project: VideoProject): Micros {
   return project.clips.reduce((total, clip) => total + clipDuration(clip), 0)
 }
 
+/** What a project without a stated policy means. The Reels behaviour. */
+export const DEFAULT_DURATION_POLICY: DurationPolicy = 'sequence'
+
+/** The policy in force for a project, resolving the default. */
+export function durationPolicyOf(project: VideoProject): DurationPolicy {
+  return project.durationPolicy === 'extend' || project.durationPolicy === 'sequence'
+    ? project.durationPolicy
+    : DEFAULT_DURATION_POLICY
+}
+
 /**
- * How long the whole project runs.
+ * How long the whole project runs, under its {@link DurationPolicy}.
  *
- * The sequence, or a later overlay or sound if one extends past it — a
- * voice-over that outlasts the last clip is part of the piece, and an export
- * that cut it off would be wrong.
+ * Under the default `'sequence'` policy the visual sequence is authoritative and
+ * this is exactly {@link sequenceDuration}: attaching a three-minute song to a
+ * ten-second cut gives a ten-second video, not a long black tail. That is what a
+ * Reels-style composer does, and the previous behaviour — max over everything —
+ * quietly made "add music" a destructive edit to the length of the piece.
+ *
+ * Under `'extend'`, a voice-over or an end card that outlasts the footage is
+ * part of the piece and the project runs to the last item of any kind.
  */
 export function projectDuration(project: VideoProject): Micros {
-  let end = sequenceDuration(project)
+  const sequence = sequenceDuration(project)
+  if (durationPolicyOf(project) === 'sequence') return sequence
+  let end = sequence
   for (const overlay of project.overlays) end = Math.max(end, overlay.start + overlay.duration)
   for (const item of project.audio) end = Math.max(end, item.start + audioDuration(item))
   return end
@@ -101,6 +119,31 @@ export interface PlayheadClip {
   sourceTime: Micros
 }
 
+/**
+ * How far back from `sourceOut` the final instant reads, when the source does
+ * not say its frame rate. Shorter than one frame at any plausible rate, so it
+ * cannot skip a frame, and coarse enough to survive integer rounding.
+ */
+export const LAST_FRAME_FALLBACK_MICROS = 1_000
+
+/**
+ * The last source timestamp that is actually inside a clip's window.
+ *
+ * `sourceOut` is an **exclusive** bound everywhere else in this package, so
+ * handing it to a decoder asks for a frame the trim excludes — which returns
+ * either nothing or a frame the user trimmed away. One frame back is the last
+ * one the clip really contains.
+ */
+function lastFrameOf(clip: VideoClip): Micros {
+  const fps = clip.metadata.fps
+  const step =
+    typeof fps === 'number' && Number.isFinite(fps) && fps > 0
+      ? Math.round(MICROS_PER_SECOND / fps)
+      : LAST_FRAME_FALLBACK_MICROS
+  // A clip shorter than one frame still has a first frame; never step past it.
+  return Math.max(clip.sourceIn, clip.sourceOut - Math.max(1, step))
+}
+
 /** The clip under the playhead, or null when the timeline is empty. */
 export function clipAt(project: VideoProject, time: Micros): PlayheadClip | null {
   const placements = layout(project)
@@ -110,9 +153,14 @@ export function clipAt(project: VideoProject, time: Micros): PlayheadClip | null
 
   for (const placement of placements) {
     const isLast = placement === placements[placements.length - 1]
-    const within = t >= placement.start && (t < placement.end || (isLast && t === placement.end))
+    const atFinalInstant = isLast && t === placement.end
+    const within = t >= placement.start && (t < placement.end || atFinalInstant)
     if (!within) continue
-    return { placement, sourceTime: timelineToSource(placement, t) }
+    // The final instant is the one exception to the half-open rule, so that
+    // seeking to the end shows the last frame rather than nothing. It must
+    // resolve to a frame that exists — see `lastFrameOf`.
+    const sourceTime = atFinalInstant ? lastFrameOf(placement.clip) : timelineToSource(placement, t)
+    return { placement, sourceTime }
   }
   return null
 }
@@ -197,8 +245,21 @@ export function clampTrim(
     } else {
       sourceOut = Math.min(hardMax, Math.max(sourceOut, sourceIn + MIN_CLIP_MICROS))
     }
+    // Extending `out` can hit the end of the source — a clip trimmed to 5s..8s
+    // whose source is replaced by a 2s one has both edges clamped to 2s, and
+    // there is no room ahead. Give way at the other edge instead, and report
+    // failure when the source cannot hold a clip at all.
+    if (sourceOut - sourceIn < MIN_CLIP_MICROS) {
+      sourceIn = Math.max(0, sourceOut - MIN_CLIP_MICROS)
+    }
   }
   return { sourceIn, sourceOut }
+}
+
+/** Whether a source is long enough to hold a clip at all. */
+export function canHoldClip(metadata: { duration?: Micros }): boolean {
+  const limit = metadata.duration
+  return !isDuration(limit) || limit >= MIN_CLIP_MICROS
 }
 
 /**

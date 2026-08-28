@@ -22,8 +22,16 @@ export {
 } from './time'
 
 export {
+  equalValue,
+  isJsonValue,
+  type JsonObject,
+  type JsonValue,
+} from './json'
+
+export {
   VIDEO_IDENTITY,
   type AudioItem,
+  type DurationPolicy,
   type MediaMetadata,
   type MediaSource,
   type Size,
@@ -49,9 +57,11 @@ export {
 export {
   activeAt,
   audioDuration,
+  canHoldClip,
   clampTrim,
   clipAt,
   clipDuration,
+  durationPolicyOf,
   layout,
   projectDuration,
   sequenceDuration,
@@ -59,6 +69,8 @@ export {
   sourceToTimeline,
   splitPoint,
   timelineToSource,
+  DEFAULT_DURATION_POLICY,
+  LAST_FRAME_FALLBACK_MICROS,
   MIN_CLIP_MICROS,
   type ActiveItems,
   type ClipPlacement,
@@ -78,6 +90,7 @@ export {
   runVideoMigrations,
   serializeVideo,
   VideoDeserializeError,
+  VideoSerializeError,
   type VideoMigration,
 } from './serialize'
 
