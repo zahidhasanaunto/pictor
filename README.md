@@ -27,8 +27,9 @@ exists, how it is built, and what was actually verified.
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
 | 8 | Public customization & library-boundary audit | ✅ Complete |
-| 9 | Production hardening & package release | Planned |
-| 10 | Video architecture & optional packages | Planned, after the image/Story milestones |
+| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slice 1 of 6](#9-story-multi-photo--extended-zoom-out) complete |
+| 10 | Production hardening & package release | Planned |
+| 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
 ### 1. Foundation & Post editor — complete
 
@@ -938,7 +939,45 @@ undocumented source, an unresolvable package, a local declaration winning over a
 same-named re-export, and a refusal to emit an empty surface when nothing is
 built.
 
-### 9–10. Planned
+### 9. Story multi-photo & extended zoom-out
+
+**Slice 1 — research and specification.** Full specification in
+[`story-multiphoto.md`](./docs/research/story-multiphoto.md). Implementation has
+not started; this slice is the plan, for review.
+
+The finding that changes the shape of the work: **most of the milestone's
+manipulation requirements are already satisfied.** The Story profile's
+`movableTypes` already includes `'image'`, and the base photo is excluded from
+overlay manipulation by *index 0 + type*, not by type — so an image layer above
+the base is already a first-class direct-manipulation layer, with pan, pinch,
+rotate, snapping and selection working today. Hit-testing already resolves
+top-down, reorder/duplicate/delete are already commands, and the derived
+backdrop is already a canvas-cover fill drawn outside the layer transform, so it
+already covers in preview, animation and export.
+
+That leaves four real gaps: the base photo's floor is its fitted scale
+(`minScaleFactor: 1`); there is no insertion API; the colour panels always target
+the *first* image layer rather than the selected one; and there is no host
+callback for requesting images.
+
+**One of those is a behaviour change, not an addition.** Today, selecting an
+overlay and opening Adjust edits the base photo. Per-photo colour state requires
+the panels to follow the selection — almost certainly what a user expects, but it
+alters a shipped path, so it is isolated in its own slice to be rejected on its
+own if wanted.
+
+*A measurement pass was attempted and abandoned.* Two routes into the
+reference's Story composer both landed on the personal feed, showing contacts'
+photos. Rather than keep navigating a private account for marginal gain, the pass
+was stopped and both captures deleted — the same call made in milestone 7 slice
+4, for the same reason. Two figures are therefore first-principles rather than
+measured, and are flagged in the spec: the zoom-out floor and the added photo's
+presentation.
+
+Masks are deferred to a follow-up; multiple rectangular photos are the required
+capability.
+
+### 10–11. Planned
 
 Production hardening and package release; then video architecture as optional
 packages.
