@@ -100,6 +100,12 @@ describe('gesture routing by active tool', () => {
     expect(resolveGestureSurface('crop')).toBe('crop')
   })
 
+  it('tilt shift takes the whole canvas rather than overlay hit-testing', () => {
+    // Overlay hit-testing would hand the drag to whatever layer sits under the
+    // finger, so placing the focus region would move a sticker instead.
+    expect(resolveGestureSurface('tilt')).toBe('tilt')
+  })
+
   it('the text composer owns the screen, so no canvas surface is mounted', () => {
     // not mounting is the strongest form of "disabled": no recogniser exists to
     // arbitrate with, so a tap meant for the caret cannot start a canvas
@@ -109,7 +115,7 @@ describe('gesture routing by active tool', () => {
 
   it('every canvas surface is disabled while composing', () => {
     const surface = resolveGestureSurface('text')
-    for (const other of ['overlay', 'media', 'draw', 'crop']) expect(surface).not.toBe(other)
+    for (const other of ['overlay', 'media', 'draw', 'crop', 'tilt']) expect(surface).not.toBe(other)
   })
 
   it('everything else falls through to overlay hit-testing', () => {

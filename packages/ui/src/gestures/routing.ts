@@ -5,7 +5,7 @@
  * function that can be tested without mounting anything — and so the rule is
  * stated in one place rather than implied by JSX nesting.
  */
-export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'text' | 'overlay'
+export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'tilt' | 'text' | 'overlay'
 
 /**
  * Resolve the surface for the active tool.
@@ -19,6 +19,8 @@ export type GestureSurfaceKind = 'media' | 'draw' | 'crop' | 'text' | 'overlay'
  * - `draw` — drawing owns the surface, so strokes are never interpreted as
  *   layer drags.
  * - `crop` — the Post crop surface.
+ * - `tilt` — placing the selective-focus region, which needs the whole canvas;
+ *   overlay hit-testing would steal the drag to whatever sits under the finger.
  * - anything else (including no active tool) — overlay hit-testing, which
  *   excludes the base photo, so dragging text or a sticker cannot move it.
  */
@@ -32,6 +34,8 @@ export function resolveGestureSurface(activeTool: string | null | undefined): Ge
       return 'draw'
     case 'crop':
       return 'crop'
+    case 'tilt':
+      return 'tilt'
     default:
       return 'overlay'
   }

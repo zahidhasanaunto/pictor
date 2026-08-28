@@ -14,6 +14,7 @@ import { View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { DrawingSurface } from './gestures/DrawingSurface'
 import { CropGestureSurface } from './gestures/CropGestureSurface'
+import { TiltShiftGestureSurface } from './gestures/TiltShiftGestureSurface'
 import { CropGrid } from './gestures/CropGrid'
 import { InteractionProvider, useInteractionState } from './gestures/interactionState'
 import { LayerGestureSurface } from './gestures/LayerGestureSurface'
@@ -75,6 +76,8 @@ export function CanvasStage({ children, onError }: CanvasStageProps) {
           <CropGestureSurface />
           <CropGrid />
         </>
+      ) : surface === 'tilt' ? (
+        <TiltShiftGestureSurface />
       ) : surface === 'media' ? (
         <StoryMediaGestureSurface />
       ) : (

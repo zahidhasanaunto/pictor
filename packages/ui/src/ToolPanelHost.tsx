@@ -12,6 +12,7 @@ import { LuxPanel } from './panels/LuxPanel'
 import { MediaPanel } from './panels/MediaPanel'
 import { LayersPanel } from './panels/LayersPanel'
 import { StickerPanel } from './panels/StickerPanel'
+import { TiltShiftPanel } from './panels/TiltShiftPanel'
 
 /**
  * Built-in panels for the built-in tool ids. Pure — unit tested.
@@ -37,6 +38,7 @@ export const BUILTIN_PANELS: Record<string, ComponentType> = {
   adjust: AdjustPanel,
   lux: LuxPanel,
   color: ColorPanel,
+  tilt: TiltShiftPanel,
   crop: CropPanel,
   draw: DrawPanel,
   sticker: StickerPanel,
