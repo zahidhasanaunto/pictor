@@ -168,3 +168,20 @@ export {
   TILT_SHIFT_MODES,
   type TiltShiftUniforms,
 } from './tiltShift'
+export {
+  coverScale,
+  geometryMatrix,
+  invert3,
+  mapPoint3,
+  multiply3,
+  needsPerspective,
+  normalizePerspective,
+  perspectiveMatrix,
+  perspectivePatch,
+  rotationMatrix,
+  scaleMatrix,
+  transformedQuad,
+  IDENTITY_3,
+  MAX_PERSPECTIVE_DEGREES,
+  type Matrix3,
+} from './perspective'

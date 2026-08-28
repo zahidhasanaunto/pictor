@@ -226,6 +226,14 @@ export interface ImageLayerData {
   straighten?: number // radians, applied before crop
   color: ColorPipeline
   /**
+   * Keystone correction, -1..1 per axis. Applied before crop.
+   *
+   * Additive and optional. See `./perspective`.
+   *
+   * @experimental
+   */
+  perspective?: Perspective
+  /**
    * Selective focus: sharp inside a region, blurred outside it.
    *
    * Additive and optional — a document without it renders exactly as before.
@@ -234,6 +242,22 @@ export interface ImageLayerData {
    * @experimental
    */
   tiltShift?: TiltShift
+}
+
+/**
+ * Keystone correction — leaning the image plane away from the viewer.
+ *
+ * Normalized `-1..1` per axis rather than degrees, so the stored value keeps
+ * its meaning if the supported range is ever retuned; the degree range lives in
+ * `./perspective` as one constant.
+ *
+ * @experimental
+ */
+export interface Perspective {
+  /** Lean about the horizontal axis: corrects a camera tilted up or down. */
+  vertical: number
+  /** Lean about the vertical axis: corrects a camera turned left or right. */
+  horizontal: number
 }
 
 /**
@@ -561,7 +585,7 @@ export const POST_PROFILE: EditorProfile = {
   id: 'post',
   canvas: { width: 1080, height: 1350 },
   aspects: [4 / 5, 1, 16 / 9, 'free'],
-  tools: ['filter', 'lux', 'adjust', 'color', 'tilt', 'crop'],
+  tools: ['filter', 'lux', 'adjust', 'color', 'tilt', 'perspective', 'crop'],
   export: { format: 'jpeg', quality: 0.92 },
   interaction: {
     crop: {
