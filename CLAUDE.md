@@ -4,17 +4,17 @@
 
 ## What this is
 
-An open-source (MIT), Instagram-grade photo editor **library** for React Native, built on `@shopify/react-native-skia`. Not an app. Consumers embed it as their post / story / reel editor and can replace any part of the UI. Ships **zero native code** — pure TS/TSX over peer dependencies.
+An open-source (MIT), Instagram-grade photo and video editor **library** for React Native, built around `@shopify/react-native-skia`. Not an app. Consumers embed it as their post / story / reel editor and can replace any part of the UI. The image editor and all core/timeline/UI packages ship as pure TS/TSX over peer dependencies; production video decoding and encoding live only in separately installable native adapter packages.
 
 ## Non-negotiable invariants
 
 Violating any of these requires stopping and asking the user first.
 
-1. **Single render path.** Preview and export both call `renderDocument()`. There is never a second drawing implementation. Differences are only `scale` and `isExport`.
-2. **Normalized coordinates.** The document stores 0..1 units relative to document size. Pixels exist only inside the renderer and gesture translation, never in `EditorDocument`.
-3. **Closed command set.** All mutations go through the `Command` union and one reducer. Plugins never add reducer branches; they patch their layer's `data` via `layer/patchData`.
-4. **Zero native code.** No podspec, no gradle, no config plugin, no native module — in any package, ever. Capabilities needing native (cutout, AR, video) are out of scope or future optional packages.
-5. **`@pictor/core` imports nothing from react-native or Skia.** It must run and be fully testable in plain Node.
+1. **Single render path.** Image preview and export both call `renderDocument()`. Video preview and export must likewise call the same time-aware composition function; there is never a preview-only or export-only drawing implementation. Differences are output scale/format and preview-vs-export mode, never scene meaning.
+2. **Normalized spatial coordinates; integer media time.** Documents store spatial values in 0..1 units relative to document size. Pixels exist only inside renderers and gesture translation. Video timelines store integer microseconds or rational frame time — never floating-point seconds.
+3. **Closed command sets.** All image mutations go through the image `Command` union and reducer; all video mutations go through the video command union and reducer. Plugins never add reducer branches; they patch data through declared generic patch commands.
+4. **Native code is adapter-only.** `@pictor/core`, `@pictor/skia`, `@pictor/ui`, `@pictor/video-core`, `@pictor/video-skia` and `@pictor/video-ui` contain no podspec, Gradle code, config plugin or native module. Native decoding/encoding is permitted only in separately installable `@pictor/video-*` adapter packages. The existing image packages must never acquire a native dependency, and video-native adapters must never become mandatory dependencies of core, Skia or UI packages.
+5. **Core packages import nothing from React Native or Skia.** `@pictor/core` and `@pictor/video-core` must run and be fully testable in plain Node.
 6. **Skia, Reanimated, Gesture Handler are peerDependencies** everywhere. Never dependencies.
 7. **The types contract.** `packages/core/src/types.ts` is the source of truth (seeded from `editor-core.types.ts`). Additive changes are fine; changing or removing existing shapes requires explicit user approval in the session.
 8. **No IG trademarks.** No "instagram" in package names or exports; no Meta filter names (Clarendon, Juno, etc.) for LUTs. Invent our own names.
@@ -26,6 +26,10 @@ packages/core          pure TS: types, reducer, history, serialize, migrations, 
 packages/skia          renderer: <EditorCanvas/>, layer renderers, LUT shader, adjustments, export, thumbnails
 packages/ui            default UI built ONLY on public hooks/slots from core
 packages/luts-classic  optional LUT pack (assets + definitions)
+packages/video-core    pure TS: timeline, commands, history, serialization, playback arithmetic
+packages/video-skia    optional time-aware video preview/compositor over public video-core contracts
+packages/video-ui      optional Reels-style timeline and controls over public contracts
+packages/video-*       separately installable decoder/export adapters; only adapter packages may be native
 apps/example           Expo app: demo, manual test bed, GIF source
 ```
 
@@ -66,7 +70,7 @@ deliberately; the default before 1.0 is `pre-1.0`.
 
 ## Out of scope for v1 (do not build, even if easy)
 
-Video/timeline playback, AR/face effects, cutout/segmentation stickers, music, `customShader` execution, collaboration, web renderer. Type fields for these may exist — leave them inert.
+AR/face effects, cutout/segmentation stickers, `customShader` execution, collaboration, and the web renderer. Licensed music catalogs, transcription and text-to-speech services are host integrations: Pictor provides the timeline and injectable contracts, not proprietary services or content.
 
 ## Definition of done (v0.1)
 
