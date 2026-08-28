@@ -1,4 +1,4 @@
-import { effectiveAdjustments, type ColorPipeline } from '@pictor/core'
+import { effectiveAdjustments, tintingUniforms, type ColorPipeline } from '@pictor/core'
 import { Skia, type SkImage, type SkImageFilter, type SkPaint } from '@shopify/react-native-skia'
 import { composeAdjustmentMatrix } from './math/colorMatrix'
 import { lutShaderSource } from './math/lut'
@@ -80,12 +80,15 @@ export function buildColorPipelineFilter(
     filter = Skia.ImageFilter.MakeColorFilter(Skia.ColorFilter.MakeMatrix(matrix), filter)
   }
 
-  // 3 — highlights / shadows / vignette / grain
+  // 3 — highlights / shadows / split toning / vignette / grain
+  const tints = tintingUniforms(pipeline.tinting)
   const effectsUniforms = {
     highlights: adjustments.highlights ?? 0,
     shadows: adjustments.shadows ?? 0,
     vignette: adjustments.vignette ?? 0,
     grain: adjustments.grain ?? 0,
+    shadowTintMix: tints.shadows.mix,
+    highlightTintMix: tints.highlights.mix,
   }
   if (needsEffectsPass(effectsUniforms)) {
     const effect = getEffect('effects', EFFECTS_SHADER_SOURCE)
@@ -95,6 +98,10 @@ export function buildColorPipelineFilter(
     builder.setUniform('vignette', [effectsUniforms.vignette])
     builder.setUniform('grain', [effectsUniforms.grain])
     builder.setUniform('resolution', [opts.width, opts.height])
+    builder.setUniform('shadowTint', tints.shadows.color)
+    builder.setUniform('shadowTintMix', [effectsUniforms.shadowTintMix])
+    builder.setUniform('highlightTint', tints.highlights.color)
+    builder.setUniform('highlightTintMix', [effectsUniforms.highlightTintMix])
     // Chained through the multi-child entry point like the LUT and convolution
     // stages. The single-child `MakeRuntimeShader` variant silently produced an
     // *unfiltered* image whenever this pass had an input filter to chain from —
