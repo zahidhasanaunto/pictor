@@ -42,6 +42,9 @@ export function AddPhotoPanel() {
   // after the user has closed the tool.
   useEffect(() => () => controller.dispose(), [controller])
 
+  // Session-scoped, like the panel's image target: whether a picker exists is
+  // decided at mount. A host that wires `requestImages` while this is open sees
+  // it on the next open.
   const available = controller.isAvailable()
 
   const press = async () => {

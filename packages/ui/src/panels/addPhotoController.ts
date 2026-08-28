@@ -47,7 +47,16 @@ export interface AddPhotoController {
   request: () => Promise<void>
   /** True while a request is in flight; a second press is ignored. */
   isPending: () => boolean
-  /** Whether the host supplied a way to ask at all. */
+  /**
+   * Whether the host supplied a way to ask at all.
+   *
+   * **Session-scoped.** Captured when the controller is created, which for the
+   * bundled panel means when it mounts. A host that adds `requestImages` while
+   * the panel is open sees it unavailable until the tool is reopened — the
+   * mount is the session boundary everywhere else in this panel too, and a
+   * control that becomes live mid-session is a stranger surprise than one that
+   * waits for the next open.
+   */
   isAvailable: () => boolean
   /** Called when the panel unmounts: a late result is then discarded. */
   dispose: () => void
@@ -61,6 +70,39 @@ function isInsertable(value: unknown): value is InsertableImage {
   // `{ uri }`, a Metro asset id — so the only thing worth asserting is that the
   // host gave us *something* to resolve.
   return source !== undefined && source !== null && source !== ''
+}
+
+/**
+ * A dense list of insertable images, or `null` if the result is unusable.
+ *
+ * Every index is checked with `in` rather than by iterating, because a sparse
+ * array **skips its holes**: `new Array(3).every(fn)` is `true`, so a host
+ * returning one would pass validation and go on to produce sparse layers and a
+ * command list with `undefined` in it — dispatching `history/beginBatch` and
+ * then failing part-way, leaving a batch open.
+ *
+ * Copied into a dense array before anything is constructed, so nothing
+ * downstream has to think about holes again.
+ */
+function toDenseImages(value: unknown): InsertableImage[] | null {
+  if (!Array.isArray(value)) return null
+  const dense: InsertableImage[] = []
+  for (let index = 0; index < value.length; index++) {
+    if (!(index in value)) return null
+    const entry = value[index]
+    if (!isInsertable(entry)) return null
+    dense.push(entry)
+  }
+  return dense
+}
+
+/** A command the reducer could actually accept. */
+function isDispatchable(command: unknown): boolean {
+  return (
+    typeof command === 'object' &&
+    command !== null &&
+    typeof (command as { type?: unknown }).type === 'string'
+  )
 }
 
 /**
@@ -110,30 +152,40 @@ export function createAddPhotoController({
       pending = true
       try {
         const result = await requestImages()
+        // Disposal is checked *first*, before the result is even looked at.
+        // Once the panel is gone the user has moved on, so nothing that comes
+        // back matters — not a success, not a malformed result, and not an
+        // error worth interrupting them about.
+        if (disposed) return
         // Cancellation. Not an error, and nothing to do.
         if (result === null || result === undefined) return
-        if (!Array.isArray(result)) {
-          onError?.(new InvalidImageResultError())
-          return
-        }
-        if (result.length === 0) return
-        if (!result.every(isInsertable)) {
-          onError?.(new InvalidImageResultError())
-          return
-        }
-        // The panel is gone; the user has moved on, so mutating the document
-        // now would be a surprise arriving out of nowhere.
-        if (disposed) return
 
-        const layers = createImageLayers(result, insert)
-        for (const command of insertImageCommands(layers, insert)) dispatch(command)
+        const images = toDenseImages(result)
+        if (!images) {
+          onError?.(new InvalidImageResultError())
+          return
+        }
+        if (images.length === 0) return
+
+        // Everything is built and checked before the *first* dispatch, so a
+        // problem discovered late cannot leave a `beginBatch` open with no
+        // matching end.
+        const layers = createImageLayers(images, insert)
+        const commands = insertImageCommands(layers, insert)
+        if (!commands.every(isDispatchable)) {
+          onError?.(new InvalidImageResultError())
+          return
+        }
+
+        for (const command of commands) dispatch(command)
         // Only the last — the topmost photo, and the one the user ends up
         // looking at. Selecting all of them would invite a bulk edit that is
         // not designed.
         const last = layers[layers.length - 1]
         if (last) select([last.id])
       } catch (error) {
-        onError?.(error)
+        // Same rule as a late success: after disposal, silence.
+        if (!disposed) onError?.(error)
       } finally {
         // Cleared even after a failure, so reopening — or simply pressing
         // again — can try once more.

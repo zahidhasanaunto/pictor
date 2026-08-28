@@ -1085,6 +1085,27 @@ not designed.
 arrow recreated every render; in state that would notify on every render and
 re-render forever.
 
+*Two lifecycle gaps found in review.* The disposal check sat *after* validation,
+so a rejected or malformed result arriving once the panel was gone still reached
+`onError` — an alert raised at a user who had already moved on. Disposal is now
+checked immediately after the `await`, and the catch stays silent once disposed.
+
+And a sparse array passed validation: `new Array(3).every(fn)` is `true` because
+`every` **skips holes**, so a host returning one produced sparse layers and a
+command list containing `undefined`. Every index is now checked with `in` and
+copied into a dense array, and the whole command list is validated before the
+*first* dispatch — so a problem found late cannot leave a `beginBatch` open with
+no matching end.
+
+Both fixes were confirmed by reverting them: the four disposal tests and the four
+sparse tests each fail against the old code. Reverting only *part* of the sparse
+fix left the tests passing, because the command-list check caught it — defence in
+depth working, and worth knowing rather than assuming.
+
+Availability is **session-scoped** and documented as such: whether a picker
+exists is decided at mount, matching the panel's image target, and reopening
+picks up a callback added since.
+
 *The example stays a host.* It maps picker results into `InsertableImage` and
 nothing else — the boundary test now fails if example code mentions
 `createImageLayer`, `insertImageCommands`, `history/beginBatch`, `layer/add`, a

@@ -202,3 +202,130 @@ describe('registration', () => {
     expect(withoutIt.tools).not.toContain('addPhoto')
   })
 })
+
+describe('after disposal, nothing is reported either', () => {
+  /** A request that stays pending until the test releases it. */
+  function deferred() {
+    let settle: {
+      resolve: (v: unknown) => void
+      reject: (e: unknown) => void
+    } = { resolve: () => {}, reject: () => {} }
+    const request = () =>
+      new Promise<readonly InsertableImage[] | null>((resolve, reject) => {
+        settle = { resolve: resolve as (v: unknown) => void, reject }
+      })
+    return { request, settle: () => settle }
+  }
+
+  it.each([
+    ['a success', (s: { resolve: (v: unknown) => void }) => s.resolve([photo(1)])],
+    ['a cancellation', (s: { resolve: (v: unknown) => void }) => s.resolve(null)],
+    ['a malformed result', (s: { resolve: (v: unknown) => void }) => s.resolve({ nope: true })],
+  ])('discards %s that lands after unmount', async (_label, release) => {
+    const { request, settle } = deferred()
+    const { controller, commands, select, onError } = harness(request)
+    const inFlight = controller.request()
+    controller.dispose()
+    release(settle())
+    await inFlight
+    expect(commands).toEqual([])
+    expect(select).not.toHaveBeenCalled()
+    expect(onError).not.toHaveBeenCalled()
+  })
+
+  it('discards a rejection that lands after unmount', async () => {
+    // The gap this closes: the catch reported regardless of disposal, so a
+    // picker failing after the user moved on still raised an alert at them.
+    const { request, settle } = deferred()
+    const { controller, commands, onError } = harness(request)
+    const inFlight = controller.request()
+    controller.dispose()
+    settle().reject(new Error('picker failed late'))
+    await inFlight
+    expect(onError).not.toHaveBeenCalled()
+    expect(commands).toEqual([])
+  })
+
+  it('still reports a rejection that lands while the panel is open', () => {
+    // The suppression must be about disposal, not about rejections generally.
+    return (async () => {
+      const boom = new Error('picker failed')
+      const { controller, onError } = harness(async () => {
+        throw boom
+      })
+      await controller.request()
+      expect(onError).toHaveBeenCalledWith(boom)
+    })()
+  })
+})
+
+describe('sparse results cannot corrupt the transaction', () => {
+  const sparse = () => new Array(3) as unknown as readonly InsertableImage[]
+
+  it('rejects a sparse array, which `every` would have waved through', async () => {
+    // `new Array(3).every(fn)` is true — it skips its holes — so this passed
+    // validation and went on to build sparse layers and a command list with
+    // `undefined` in it.
+    const { controller, commands, select, onError } = harness(async () => sparse())
+    await controller.request()
+    expect(onError).toHaveBeenCalledTimes(1)
+    expect(onError).toHaveBeenCalledWith(expect.any(InvalidImageResultError))
+    expect(commands).toEqual([])
+    expect(select).not.toHaveBeenCalled()
+  })
+
+  it('dispatches nothing at all, so no batch is left open', async () => {
+    // The real damage: `history/beginBatch` going out before the failure was
+    // discovered would leave history mid-transaction with no matching end.
+    const { controller, commands } = harness(async () => sparse())
+    await controller.request()
+    expect(commands.filter((c) => c.type === 'history/beginBatch')).toEqual([])
+    expect(commands.filter((c) => c.type === 'history/endBatch')).toEqual([])
+  })
+
+  it('rejects a partially sparse array too', async () => {
+    // Built rather than written as a sparse literal — those are usually
+    // accidents, which is why lint rejects them, but the hole is the point here.
+    const partial = new Array(3)
+    partial[0] = photo(1)
+    partial[2] = photo(3)
+    const { controller, commands, onError } = harness(
+      async () => partial as readonly InsertableImage[],
+    )
+    await controller.request()
+    expect(onError).toHaveBeenCalledWith(expect.any(InvalidImageResultError))
+    expect(commands).toEqual([])
+  })
+
+  it('recovers — the next valid request succeeds normally', async () => {
+    let attempt = 0
+    const { controller, commands, select } = harness(async () => {
+      attempt += 1
+      return attempt === 1 ? sparse() : [photo(1), photo(2)]
+    })
+    await controller.request()
+    await controller.request()
+    expect(added(commands)).toHaveLength(2)
+    expect(commands[0]).toMatchObject({ type: 'history/beginBatch' })
+    expect(commands[commands.length - 1]).toMatchObject({ type: 'history/endBatch' })
+    expect(select).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('availability is session-scoped', () => {
+  it('is captured when the controller is created', () => {
+    // Documented rather than made dynamic: a mount is the session boundary
+    // everywhere else in this panel, and a control that becomes live
+    // mid-session is a stranger surprise than one that waits.
+    expect(harness(undefined).controller.isAvailable()).toBe(false)
+  })
+
+  it('a reopened panel picks up a callback added since', () => {
+    // Reopening builds a new controller, which is what makes the session-scoped
+    // capture acceptable rather than a dead end.
+    const before = harness(undefined).controller
+    const after = harness(async () => [photo(1)]).controller
+    expect(before.isAvailable()).toBe(false)
+    expect(after.isAvailable()).toBe(true)
+  })
+})
