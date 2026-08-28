@@ -23,11 +23,11 @@ exists, how it is built, and what was actually verified.
 | 2 | Android & photo hardening | ✅ Complete |
 | 3 | Story overlay direct manipulation | ✅ Complete |
 | 4 | Robust image ingestion & asset errors | ✅ Complete |
-| 5 | Story base-media interaction | ✅ Implementation complete · [verification gates open](#5-story-base-media-interaction--implementation-complete-verification-gates-open) |
+| 5 | Story base-media interaction | ✅ Complete |
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
 | 8 | Public customization & library-boundary audit | ✅ Complete |
-| 9 | Story multi-photo & extended zoom-out | ✅ Complete · [one gate carried](#9-story-multi-photo--extended-zoom-out) |
+| 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
 | 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
@@ -141,7 +141,7 @@ real status code worth honouring — a `fetch` pre-flight, or a host-supplied by
 gives both without guessing. Not blocking: a host that needs this today can validate the
 source before handing it to the editor.
 
-### 5. Story base-media interaction — implementation complete, verification gates open
+### 5. Story base-media interaction — complete
 
 **Capabilities.** The bottom Story photo is independently editable: it is placed
 fitted to the canvas width, and one-finger reposition, focal pinch, rotation and
@@ -232,15 +232,15 @@ now one chain with a test at each link: `selectionChromeEnabled(profile)` in
 core answers "does this editor use chrome at all", and `selectionForChrome` in
 the renderer adds "and never on export".
 
-**Outstanding verification gates.** These were Milestone 2 acceptance cases and
-are *not* closed. They are tracked here as gates rather than as limitations,
-because the implementation is not considered fully verified until each is done:
+**Verification gates.** These were Milestone 2 acceptance cases. All three are
+now closed; they are kept here as the record of what each one actually
+established:
 
 | Gate | Status |
 | --- | --- |
 | Deterministic remote image over the network | **Closed.** The example's Story picker now takes a URL, and a host loading one declares `0 × 0` because it cannot know the size. Fetched over HTTP on device, the fit, the media-tool baseline and the double-tap toggle all land on coordinates identical to the same image loaded from a file, and export matches preview to 0.063° / 0.060%. TLS itself was not exercised — that is Skia and platform code, not ours. See the `onError` caveat below. |
 | Fixture with a real EXIF orientation tag | **Closed.** A generated orientation-6 JPEG (landscape 2000×1200 tagged rotate-90-CW) decodes orientation-corrected: the four corner landmarks land exactly one quarter-turn around and the drawn aspect is 1.66666 against a predicted 1.66667. Gestures agree — the double-tap holds the tapped point to 0.6 px on the free axis and clamps on the bounded one, and a second double-tap returns to a pixel-identical fit. Export matches preview to 0.035° and 0.010%. |
-| Real-finger gain calibration for pinch and rotation | **Open.** Requires a human. Synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied, and pinch shows the same shortfall — so injection can confirm that a gesture is applied, settles, commits and survives into the export, but not its gain. A first real-finger session found two defects injection had missed (see below), so this gate is worth closing properly. |
+| Real-finger gain calibration for pinch and rotation | **Closed by a user-run pass**, which is the only way it could be: synthetic pointers systematically under-deliver cumulative rotation and scale — 56° injected reads as 21° applied — so injection can confirm a gesture is applied, settles, commits and survives into the export, but never its gain. The user confirmed pinch, zoom-out and zoom-in, rotation while scaling, and one-finger continuation after a pointer transition all behave correctly by hand. **This is a qualitative confirmation. No gain figure is recorded, because none was measured** — quoting one from injected input would be quoting a harness artifact. |
 
 **Real-finger findings.** Two hands-on sessions reported the interaction was not
 smooth. Tracing the recordings found four causes, none of which synthetic
@@ -370,7 +370,7 @@ committed text works immediately; and the export contains the styled text with
 **no editing chrome** — no dim overlay, no controls. No app-scoped fatal log
 lines.
 
-**Open gates.** Not yet verified, and honestly so:
+**Verification gates.** All closed; kept as the record of what each established:
 
 | Gate | Status |
 | --- | --- |
@@ -379,8 +379,9 @@ lines.
 | Stroke and shadow controls | **Closed.** Outline (off / hairline / bold) and shadow (off / soft / hard), both driven through the public session API so a replacement composer can offer the same. |
 | Unicode entry — Bengali and emoji | **Closed.** See below. |
 
-Nothing is outstanding for this milestone. Real-finger pinch/rotation gain
-calibration remains open against **Milestone 5**, not this one.
+Nothing is outstanding for this milestone. The real-finger pinch and rotation
+gate that once sat against **Milestone 5** is now closed too, by a user-run
+pass — see that milestone.
 
 **Unicode verification.** Pixel 7 (`35041FDH200554`), Android 16, bundled ARM64
 release APK — not Metro — installed from
@@ -1154,24 +1155,46 @@ milestone 5 reached, now confirmed with multi-photo compositions. No app-scoped
 fatal lines or asset errors for the whole session. A deliberately invalid remote
 source rendered the documented placeholder and left the editor usable.
 
+#### Real-finger pass — user-run, qualitative
+
+Everything above is **adb-measured**: numbers read out of screenshots and
+`dumpsys`. The things injection cannot judge were confirmed by the user on the
+device, by hand. Recorded as confirmations rather than measurements, and kept
+visibly separate, because that is exactly what they are:
+
+| Confirmed by hand | |
+| --- | --- |
+| Base photo pinch — zoom-out and zoom-in | ✅ |
+| Rotation while scaling | ✅ |
+| One-finger continuation after a pointer transition | ✅ |
+| Gestures on inserted photos | ✅ |
+| Reorder, duplicate, delete | ✅ |
+| Per-photo editing | ✅ |
+
+**No gain figures are recorded**, and none should be inferred. Injected
+multitouch under-delivers cumulative scale and rotation — 56° injected reads as
+21° applied — so the only honest quantitative statement about gain is that it
+was not measured. What the user establishes here is that the gestures behave
+correctly in the hand, which is the thing injection provably cannot tell us and
+the reason the milestone-5 gate existed at all. That gate is now **closed**.
+
 #### What this pass did **not** establish
 
-- **The milestone-5 real-finger pinch/rotation gain gate stays open.** It cannot
-  be closed from here: this device is driven over adb, and injected multitouch
-  was already measured to under-deliver gain — a synthetic number would be a
-  harness artifact, not the app's behaviour. It needs a human on the device.
 - **HEIF and EXIF-rotated media were not exercised in this pass.** Only generated
   probes were used, deliberately, to avoid opening personal photos. That
-  coverage remains the milestone-2 and milestone-5 gates.
+  coverage remains the milestone-2 EXIF gate, which is closed on a generated
+  orientation-6 fixture.
 - **Preview↔export parity for this specific composition** was measured only to
   ~2% by landmark ratios between screenshots, which is the precision of that
   method rather than of the renderer. The rigorous instrument is the Pipeline
   Check — 17/17, exact pixels, preview scale against export scale.
-- **Reorder, duplicate and delete were not exercised on device this pass**; they
-  are covered by unit tests and by existing commands.
-- **Panel targeting was verified on device through Adjust.** Filter, Lux, Color,
-  Tilt Shift, Perspective and Crop share the same pinned-target hook, asserted by
-  test rather than tapped through here.
+- **Panel targeting was verified over adb through Adjust,** with the pinning
+  measured numerically. Filter, Lux, Color, Tilt Shift, Perspective and Crop
+  share the same pinned-target hook, asserted by test; the user's pass confirms
+  per-photo editing works by hand across the tools.
+
+Reorder, duplicate and delete were not exercised over adb, but are confirmed in
+the user's real-finger pass above and covered by unit tests.
 
 *Ownership boundary.* The host owns acquisition — permissions, the picker, and
 HEIC/HEIF normalization. The library owns layer construction, placement,
