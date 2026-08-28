@@ -65,6 +65,36 @@ export type AdjustmentKey =
 export type Adjustments = Partial<Record<AdjustmentKey, number>>
 
 /**
+ * A colour cast applied to one end of the tonal range.
+ *
+ * `tint` (the adjustment) is a green↔magenta white-balance shift; this is a
+ * different thing — an arbitrary colour, which a single -1..1 number cannot
+ * express, which is why tinting is not an `AdjustmentKey`.
+ *
+ * @experimental
+ */
+export interface ColorTint {
+  /** `#rgb` or `#rrggbb`. */
+  color: string
+  /** 0..1. Zero is an exact no-op. */
+  strength: number
+}
+
+/**
+ * Split toning: independent colour casts for the dark and bright ends.
+ *
+ * Each is confined to its own tonal range by the same luminance masks the
+ * effects pass already uses for the `shadows` and `highlights` adjustments, so
+ * tinting the shadows provably cannot touch the highlights, or the reverse.
+ *
+ * @experimental
+ */
+export interface Tinting {
+  shadows?: ColorTint
+  highlights?: ColorTint
+}
+
+/**
  * A correction proposed by a Lux analyzer, normalized and serializable.
  *
  * Stored in the document rather than recomputed, so a later analyzer version,
@@ -115,6 +145,15 @@ export interface ColorPipeline {
    * @experimental
    */
   lux?: LuxState
+  /**
+   * Split toning — a colour cast on each end of the tonal range.
+   *
+   * Additive and optional, like `lux`: a document without it renders exactly as
+   * before, so no schema bump is implied. See `./tinting`.
+   *
+   * @experimental
+   */
+  tinting?: Tinting
   /** Escape hatch: raw SkSL appended after the built-in chain. */
   customShader?: { source: string; uniforms: Record<string, number | number[]> }
 }
@@ -486,7 +525,7 @@ export const POST_PROFILE: EditorProfile = {
   id: 'post',
   canvas: { width: 1080, height: 1350 },
   aspects: [4 / 5, 1, 16 / 9, 'free'],
-  tools: ['filter', 'lux', 'adjust', 'crop'],
+  tools: ['filter', 'lux', 'adjust', 'color', 'crop'],
   export: { format: 'jpeg', quality: 0.92 },
   interaction: {
     crop: {
@@ -504,7 +543,7 @@ export const STORY_PROFILE: EditorProfile = {
   id: 'story',
   canvas: { width: 1080, height: 1920 },
   aspects: [9 / 16],
-  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'layout', 'layers'],
+  tools: ['media', 'sticker', 'text', 'draw', 'filter', 'lux', 'adjust', 'color', 'layout', 'layers'],
   export: { format: 'jpeg', quality: 0.9 },
   interaction: {
     media: {

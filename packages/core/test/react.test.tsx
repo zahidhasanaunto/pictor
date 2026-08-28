@@ -65,7 +65,7 @@ describe('react bindings', () => {
 
   it('useTools / useLuts read from the registry', () => {
     const { result } = renderHook(() => ({ tools: useTools(), luts: useLuts() }), { wrapper })
-    expect(result.current.tools.map((t) => t.id)).toEqual(['filter', 'lux', 'adjust', 'crop'])
+    expect(result.current.tools.map((t) => t.id)).toEqual(['filter', 'lux', 'adjust', 'color', 'crop'])
     expect(result.current.luts.map((l) => l.id)).toEqual(['aurora'])
   })
 

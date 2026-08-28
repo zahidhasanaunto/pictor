@@ -140,3 +140,15 @@ export {
   type LuxAnalyzer,
   type LuxControlState,
 } from './lux'
+export {
+  isInertTint,
+  needsTinting,
+  NO_TINT,
+  parseHexColor,
+  tintPatch,
+  tintUniform,
+  tintingUniforms,
+  TINT_MAX_MIX,
+  type Rgb,
+  type TintUniform,
+} from './tinting'
