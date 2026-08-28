@@ -1,0 +1,267 @@
+# Video playback research — Video M2
+
+What the **pinned** stack can actually do, established by reading the installed
+source rather than the documentation. Companion to
+[`ARCHITECTURE.md`](../../ARCHITECTURE.md); the timeline model it plays is
+`@pictor/video-core`, closed in Video M1.
+
+**Purpose.** Decide the adapter architecture before writing it, and record what
+was rejected and why. One finding changes what M2 can promise, so it is stated
+first rather than buried.
+
+## Method
+
+| | |
+| --- | --- |
+| Date | 2026-08-29 |
+| Evidence | Source of the installed packages under `node_modules`, not release notes |
+| Device | Pixel 7 (`35041FDH200554`), attached — used for the later gates, not for these findings |
+| Constraint | No pinned version changed, and none proposed |
+
+Labels: **[OBS]** verified by reading installed source, with the file named.
+**[INF]** inference. **[UNVERIFIED]** needs a device spike to confirm.
+
+### Versions in force
+
+Read from `apps/example/package.json` and the resolved store. [OBS]
+
+| Package | Pinned | Resolved for the example |
+| --- | --- | --- |
+| `@shopify/react-native-skia` | `2.2.12` | 2.2.12 |
+| `expo` | `~54.0.0` | SDK 54 |
+| `react-native` | `^0.81.0` | 0.81 |
+| `react-native-reanimated` | `~4.1.1` | 4.1.7 |
+| `react-native-worklets` | `0.5.1` | 0.5.1 |
+
+`packages/skia` and `packages/ui` carry `^2.0.0` as a *dev* dependency, which
+resolves to 2.11.1 in the store. That copy is used for type-checking and unit
+tests only — **the example, and therefore the device, runs 2.2.12.** Anything
+below is checked against 2.2.12. [OBS]
+
+## The decisive finding: Skia already ships a native decoder
+
+`@shopify/react-native-skia@2.2.12` exposes a video decoder that yields
+`SkImage` frames directly. [OBS]
+
+```ts
+// skia/types/Video/Video.d.ts
+export interface Video extends SkJSIInstance<"Video"> {
+  duration(): number
+  framerate(): number
+  nextImage(): SkImage | null
+  seek(time: number): void          // milliseconds
+  rotation(): VideoRotation
+  size(): { width: number; height: number }
+  play(): void
+  pause(): void
+  setVolume(volume: number): void
+}
+// skia/types/Skia.d.ts
+Video: (url: string) => Promise<Video> | Video
+```
+
+This matters more than any other fact in this document:
+
+- Decoding happens in **native code we do not own and do not ship**. Skia is
+  already a peer dependency, so this needs no podspec, no Gradle, no config
+  plugin, and no Expo prebuild step of Pictor's own. Invariant 4 is satisfied
+  without a Pictor-owned native module existing at all.
+- Frames arrive as `SkImage`, so they enter the **same composition path** as
+  every other layer. There is no bridge, no texture copy we manage, and no
+  second drawing implementation — which is what invariant 1 requires.
+- Decoding is **off the JS thread**: `useVideo` drives it from a Reanimated
+  frame callback on the UI thread, and the decode itself is native.
+
+That removes the largest risk M2 appeared to carry. It also introduces the
+constraint below, which is the real subject of this document.
+
+## The blocking constraint: audio cannot be the master clock on Android
+
+The brief requires "audio as the authoritative clock; video follows it." The
+pinned API cannot express that on Android, and the two platforms do not even
+share a sync model.
+
+**Android** — `android/…/RNSkVideo.java`. Two independent pipelines inside one
+object: [OBS]
+
+- Video: `MediaExtractor` + `MediaCodec` → `ImageReader.acquireLatestImage()` →
+  `HardwareBuffer`. `nextImage()` takes **no timestamp** — it returns whatever
+  frame has been decoded next.
+- Audio: a **separate `MediaPlayer`**. `play()`, `pause()`, `seek()` and
+  `setVolume()` each delegate to it.
+
+**iOS** — `apple/RNSkAppleVideo.mm`. A single `AVPlayer` with an
+`AVPlayerItemVideoOutput`, and `nextImage()` is
+`copyPixelBufferForItemTime:[_player currentTime]`. [OBS]
+
+| | Android | iOS |
+| --- | --- | --- |
+| Frame source | `MediaCodec`, sequential pull | `AVPlayerItemVideoOutput` at the player's time |
+| Audio | separate `MediaPlayer` | same `AVPlayer` |
+| Frames follow the audio clock | **No** | **Yes**, inherently |
+| Audio position readable | **No** | Not exposed through JS |
+
+`RNSkVideo` has exactly these public methods — `getDuration`, `getFrameRate`,
+`getRotationDegrees`, `nextImage`, `seek`, `getSize`, `play`, `pause`,
+`setVolume`, `release`. **There is no `getCurrentPosition`.** [OBS]
+
+So on Android the audio clock exists, drives nothing, and cannot be read.
+
+What `useVideo` does instead: it accumulates wall-clock deltas from
+`useFrameCallback` and pulls a frame when `delta >= 1000/framerate`. [OBS]
+
+```ts
+const delta = currentTimestamp - lastTimestamp.value
+if (delta >= currentFrameDuration && !isOver) {
+  setFrame(video, currentFrame)
+  currentTime.value += delta          // wall clock, not the audio clock
+}
+```
+
+> **[OBS] Video time is wall-clock-derived on Android, and audio runs free.**
+> Nothing corrects one against the other, and the correction cannot be written
+> in JS because the audio position is not exposed. Drift over the brief's
+> five-minute A/V gate is therefore unbounded — a dropped frame, a slow decode
+> or a scheduling stall accumulates and never recovers.
+
+This is not a bug to work around in Pictor. It is a missing capability in the
+pinned dependency.
+
+### Three further Android constraints, from the same file
+
+1. **`seek()` blocks the calling thread.** After `extractor.seekTo(…,
+   SEEK_TO_CLOSEST_SYNC)` it runs `while (isSeeking) { decodeFrame(); … }` until
+   it reaches the requested time. [OBS] Called from `useVideo`, that loop runs
+   **on the UI thread**. Seeking deep into a long GOP will stall the frame the
+   user is scrubbing. This bears directly on the "forward and backward
+   scrubbing" gate.
+2. **Seeking is keyframe-anchored, then decoded forward.** The extractor seeks
+   to the closest sync sample and the loop decodes to the target. [OBS] Accurate,
+   but the cost is proportional to GOP length — so scrub cost is content
+   dependent, not constant. [INF]
+3. **`acquireLatestImage()` discards queued frames.** [OBS] The decoder is not a
+   random-access "frame at time T" API; it is a stream you pull from. Any
+   frame-accurate stepping has to be built on `seek()` + `nextImage()`. [INF]
+
+Also: on Android each frame must be copied off the texture before it is
+invalidated (`makeNonTextureImage()`, then `dispose()` the original). [OBS] Any
+frame cache we keep must hold copies, and must dispose them — a cache of live
+textures would be a use-after-free, not merely a leak.
+
+## Options for the clock
+
+None of these is free, and the choice is the user's because two of them need
+something CLAUDE.md says to ask about first.
+
+### A. Wall-clock master, audio free-running — build within the pinned stack
+
+Take `useVideo`'s model: a monotonic clock drives timeline time; each clip's
+frames are pulled to follow it; clip audio plays through Skia's `MediaPlayer`
+uncorrected.
+
+- **Costs nothing new.** No dependency, no native code, no version change.
+- **Fails the A/V gate as written.** Drift is unbounded on Android, and the
+  brief's five-minute sync check is exactly the test it would fail. iOS would
+  pass, because `AVPlayer` masters itself.
+- Honest framing: M2 ships playback with *documented* sync limits on Android,
+  and the audio-master requirement moves to M3 behind a decoder contract that
+  already exists (`PlaybackClock`, `VideoDecoder` in `video-core/contracts.ts`).
+
+### B. `expo-audio` as the master clock, Skia for frames
+
+Play timeline `AudioItem`s through `expo-audio` (SDK 54 line, `1.x`), read its
+position each frame as the master clock, and pull video frames to follow it.
+Clip audio is muted via `setVolume(0)`.
+
+- Satisfies "audio is authoritative" for the case that matters most in a Reels
+  editor — a music bed over muted clips — which is also the common one.
+- **Needs a new runtime dependency** (`expo-audio`), which CLAUDE.md requires
+  asking about. It is an Expo-first package, so a bare React Native host gains a
+  constraint; keeping it inside a separately installed adapter contains that.
+- Does not fix sync for a clip's *own* audio. [INF]
+- Position-polling granularity is [UNVERIFIED] and decides whether this is
+  genuinely better than A or merely differently wrong.
+
+### C. A Pictor-owned native adapter
+
+Write `@pictor/video-decoder-android` (and an Apple twin) exposing
+`frameAt(sourceTime)` and a readable audio clock — `MediaCodec` plus `AudioTrack`
+on Android, `AVPlayer` on iOS.
+
+- The only option that satisfies the brief exactly on both platforms, and the
+  only one that gives true random-access frame lookup rather than a stream pull.
+- Permitted: CLAUDE.md allows native code in separately installed video adapter
+  packages, and only there.
+- **Much the largest.** Two native implementations, a prebuild step for the
+  example, and a body of code with no unit-testable surface in Node — against a
+  milestone whose other four sections are all buildable now.
+
+## Proposed package architecture
+
+Independent of the clock decision, so it does not have to be revisited when that
+is made. Three new packages, none of which touches `@pictor/video-core`.
+
+```
+@pictor/video-skia        time-aware composition. Zero native. Peer: Skia.
+                          renderVideoFrame(project, time, frames) — the ONE
+                          function preview and export both call.
+@pictor/video-playback    decoder, clock, lifecycle, frame cache. Optional,
+                          separately installed. Native only via its own peers.
+@pictor/video-ui          controls. Public APIs only. (M3 — not this milestone.)
+```
+
+- **`renderVideoFrame` is the single render path.** It takes a project, a time,
+  and a map of already-decoded frames, and draws. It never decodes and never
+  waits, so export can call it with frames fetched at whatever pace it likes and
+  preview can call it with whatever arrived this vsync. Preview-vs-export differs
+  only in scale and source of frames, never in scene meaning — invariant 1.
+- **The adapter implements `video-core`'s existing contracts** — `VideoDecoder`,
+  `PlaybackClock`, `VideoRuntime` — which were declared in M1 for this. The
+  clock decision above changes only which `PlaybackClock` ships, so A can be
+  built now and B or C added later as a second implementation without touching
+  the renderer or the core.
+- **Frame cache**: bounded, keyed by `(sourceDescriptor, generation)`. A seek or
+  a source change bumps the generation, so in-flight frames from before it are
+  dropped on arrival rather than drawn. That is the mechanism for "no old frame
+  flash", and it belongs in the adapter, not the example.
+- **Nothing per-frame goes through React or history.** Frames land in a
+  Reanimated shared value read by the Skia render loop; the document is never
+  written during playback. Consistent with what Milestone 2 established for
+  gestures.
+
+### Rejected alternatives
+
+| Rejected | Why |
+| --- | --- |
+| `expo-video`'s `VideoView` for preview | It renders into its own native view. Frames cannot reach the Skia canvas, so overlays could not composite over video and preview would stop being export — invariant 1. Usable only as a clock, and `expo-audio` is the smaller dependency for that |
+| Decoding in JS (WASM/`mp4box`) | Rules out hardware decode, puts frame work on the JS thread, and contradicts the brief |
+| Making `@pictor/video-core` aware of frames | It must run in plain Node. Frames are `SkImage`; the contracts already keep them the adapter's business |
+| Extending `@pictor/skia`'s `renderDocument` to video | Two document models with different time semantics behind one function. `video-skia` keeps the split the packages already have |
+| Using `useVideo` directly in `video-skia` | It owns a clock, a loop and a looping policy, and assumes one video. A timeline needs frames from the clip under the playhead and a seam handover; `Skia.Video` is the right level to build on |
+| Frame cache in the example | The brief forbids it, and rightly: the example is a host |
+
+## What still needs a device spike
+
+None of these can be settled by reading source, and each is [UNVERIFIED]:
+
+- Cost of `seek()` on the UI thread for a typical GOP, which decides whether
+  scrubbing needs a coarser preview path.
+- Whether `nextImage()` keeps pace with a 1080p clip inside one vsync.
+- Actual A/V drift over five minutes on Android under option A — the number that
+  decides whether A is shippable with documented limits or not shippable.
+- Memory ceiling for a bounded cache of `makeNonTextureImage()` copies.
+- Behaviour of a second `Skia.Video` opened at a clip seam: whether both can be
+  live briefly, which the seam handover depends on.
+
+## Open question for the user
+
+Options B and C each need a decision that is not mine: B adds a runtime
+dependency, C commits to Pictor-owned native code. A needs neither but cannot
+meet the A/V sync gate on Android as written.
+
+The recommendation is **A now, structured so B or C drops in later** — the
+`PlaybackClock` contract already exists, so the clock is the one thing that can
+be replaced without disturbing the renderer, the cache or the core. That gets
+play, pause, seek, frame-step, seam handover, overlays and the device gates
+built and measured, and turns the sync question from an argument into a
+measurement.

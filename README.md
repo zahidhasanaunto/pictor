@@ -30,7 +30,8 @@ exists, how it is built, and what was actually verified.
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
-| V2 | Skia video playback & timeline UI | Planned |
+| V2 | Video playback foundation | Research complete, awaiting a clock decision |
+| V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
 
@@ -1206,6 +1207,28 @@ example file mentions `createImageLayer`, `insertImageCommands`,
 ### 10. Planned
 
 Production hardening and package release.
+
+### V2. Video playback foundation — research complete
+
+**Findings.** See [`docs/research/video-playback.md`](./docs/research/video-playback.md),
+established by reading the installed source of the pinned versions.
+
+The good news first: `@shopify/react-native-skia@2.2.12` already ships a native
+video decoder that yields `SkImage` frames. Skia is already a peer dependency,
+so decoding needs **no Pictor-owned native module, no podspec, no Gradle and no
+config plugin**, and frames enter the same composition path as every other
+layer. That removes the largest risk the milestone appeared to carry.
+
+The constraint: on Android, Skia's video object runs two independent pipelines —
+`MediaCodec` for frames and a *separate* `MediaPlayer` for audio — and exposes
+no way to read the audio position. iOS uses one `AVPlayer` and is inherently
+synchronised. So "audio is the authoritative clock" is not expressible on
+Android with the pinned API, and video time is derived from wall-clock deltas
+instead. The research documents three options, their costs, and what still needs
+a device spike to settle.
+
+Implementation is paused on that decision, since two of the three options need
+approval this milestone cannot grant itself.
 
 ### V1. Video timeline core — complete
 
