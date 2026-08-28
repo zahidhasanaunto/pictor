@@ -1,4 +1,4 @@
-import { execSync } from 'node:child_process'
+import { spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -198,19 +198,52 @@ describe('the working tree matches the committed API surface', () => {
   it.skipIf(!built)('has no undeclared public API drift', () => {
     // The generated inventory is the compatibility contract. Regenerate with
     // `pnpm api` and review the diff — an accidental export is a promise.
-    let output: string
-    try {
-      output = execSync('node scripts/api-surface.mjs --check', {
-        cwd: ROOT,
-        encoding: 'utf8',
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-    } catch (error) {
-      const e = error as { stdout?: string; stderr?: string }
-      throw new Error(`public API surface drifted:\n${e.stdout ?? ''}${e.stderr ?? ''}`, {
-        cause: error,
-      })
+    // spawnSync rather than execSync: a non-zero exit is the *expected* way this
+    // reports drift, and execSync signals that by throwing, which would need a
+    // catch just to rethrow with a cause.
+    const result = spawnSync('node', ['scripts/api-surface.mjs', '--check'], {
+      cwd: ROOT,
+      encoding: 'utf8',
+    })
+    expect(`${result.stdout ?? ''}${result.stderr ?? ''}`).toContain('up to date')
+  })
+})
+
+describe('@pictor/ui is optional, and provably so', () => {
+  const HEADLESS = join(ROOT, 'apps/example/src/screens/Headless.tsx')
+
+  it('the headless screen builds an editor without importing @pictor/ui', () => {
+    // CLAUDE.md's definition of done for v0.1: one screen rebuilds a minimal
+    // editor from core hooks plus <EditorCanvas/> alone. Asserted here rather
+    // than believed, because the day it quietly imports a panel is the day the
+    // "replace any part of the UI" claim stops being true.
+    //
+    // Checked against the imports rather than the raw text — the file mentions
+    // @pictor/ui in a comment saying it does not import it.
+    expect(imports(HEADLESS)).not.toContain('@pictor/ui')
+  })
+
+  it('and does it with the public entry points only', () => {
+    const specifiers = imports(HEADLESS)
+    expect(specifiers).toContain('@pictor/core')
+    expect(specifiers).toContain('@pictor/skia')
+    expect(specifiers.filter((s) => s.startsWith('@pictor/'))).toEqual([
+      '@pictor/core',
+      '@pictor/luts-classic',
+      '@pictor/skia',
+    ])
+  })
+
+  it('every editor slot can be replaced or removed', () => {
+    // The customization contract: each slot takes a component *or* null, so a
+    // host can swap one piece, or drop it and build its own.
+    const editor = readFileSync(join(ROOT, 'packages/ui/src/Editor.tsx'), 'utf8')
+    const slots = editor.slice(editor.indexOf('export interface EditorSlots'))
+    const body = slots.slice(0, slots.indexOf('\n}'))
+    const members = [...body.matchAll(/^\s{2}(\w+):\s*(.+)$/gm)]
+    expect(members.length).toBeGreaterThanOrEqual(5)
+    for (const [, name, type] of members) {
+      expect(`${name}: ${type}`).toContain('| null')
     }
-    expect(output).toContain('up to date')
   })
 })

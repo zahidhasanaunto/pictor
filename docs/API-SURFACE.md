@@ -240,51 +240,28 @@ whole plugin API is experimental until 1.0 (CLAUDE.md).
 
 ## @pictor/skia
 
-71 exported names.
+42 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `analyzeLux` | function | yes | stable |
-| `applyColorMatrix` | function | yes | stable |
 | `AssetCache` | interface | yes | stable |
 | `AssetLoadError` | class | yes | stable |
-| `brightnessMatrix` | function | — | stable |
 | `buildColorPipelineFilter` | function | yes | stable |
 | `CanvasMetrics` | interface | — | stable |
-| `clampFillRadius` | function | yes | stable |
-| `ColorMatrix` | type | yes | stable |
-| `composeAdjustmentMatrix` | function | yes | stable |
-| `contrastMatrix` | function | — | stable |
-| `CONVOLUTION_SHADER_SOURCE` | const | yes | stable |
 | `createAssetCache` | function | — | stable |
 | `createFontStore` | function | — | stable |
 | `createRenderer` | function | — | stable |
 | `createTextMeasureStore` | function | — | stable |
 | `EditorCanvas` | function | yes | stable |
 | `EditorCanvasProps` | interface | — | stable |
-| `EFFECTS_SHADER_SOURCE` | const | yes | stable |
-| `exposureMatrix` | function | — | stable |
-| `fadeMatrix` | function | yes | stable |
-| `FillLine` | interface | — | stable |
 | `fontFamiliesFor` | function | yes | stable |
 | `FontStore` | interface | yes | stable |
-| `hasVisibleText` | function | yes | stable |
-| `IDENTITY_MATRIX` | const | — | stable |
 | `imageStatistics` | function | yes | stable |
 | `layerPixelSize` | function | yes | stable |
 | `LayerPlacement` | interface | — | stable |
-| `luminanceHistogram` | function | yes | stable |
 | `LutInput` | interface | — | stable |
-| `lutLayout` | function | — | stable |
-| `LutLayout` | interface | yes | stable |
-| `lutShaderSource` | function | yes | stable |
-| `lutTexel` | function | yes | stable |
-| `LUX_HISTOGRAM_BUCKETS` | const | yes | stable |
 | `LUX_SAMPLE_SIZE` | const | yes | stable |
-| `multiplyColorMatrices` | function | yes | stable |
-| `needsConvolutionPass` | function | — | stable |
-| `needsEffectsPass` | function | — | stable |
-| `perLineBoxes` | function | yes | stable |
 | `PipelineOptions` | interface | — | stable |
 | `pipelinePaint` | function | yes | stable |
 | `placeLayer` | function | — | stable |
@@ -301,40 +278,28 @@ whole plugin API is experimental until 1.0 (CLAUDE.md).
 | `ResolvedExportSize` | interface | — | stable |
 | `resolveExportSize` | function | yes | stable |
 | `samplePixelColor` | function | yes | stable |
-| `saturationMatrix` | function | — | stable |
 | `SkiaRenderer` | interface | — | stable |
 | `sourceToUri` | function | — | stable |
 | `TextMeasureStore` | interface | yes | @experimental |
-| `TextMetrics` | interface | yes | stable |
-| `textMetricsFor` | function | yes | stable |
-| `TILT_SHIFT_SHADER_SOURCE` | const | yes | stable |
-| `tintMatrix` | function | — | stable |
 | `UnresolvedAssetsError` | class | — | stable |
 | `useCanvasMetrics` | function | yes | stable |
 | `useLuxAnalysis` | function | yes | @experimental |
 | `useRenderer` | function | yes | stable |
 | `useResolvedImageSize` | function | yes | stable |
-| `warmthMatrix` | function | — | stable |
 
 ## @pictor/ui
 
-92 exported names.
+79 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `AdjustPanel` | function | yes | stable |
-| `applyDetent` | function | yes | stable |
 | `BrushConfig` | interface | — | stable |
-| `BUILTIN_PANELS` | const | — | stable |
 | `canvasSizeForAspect` | function | yes | stable |
 | `CanvasStage` | function | — | stable |
 | `CanvasStageProps` | interface | — | stable |
 | `cellToTransformPatch` | function | — | stable |
 | `centeredCropForAspect` | function | yes | stable |
-| `composeLayerGestureUI` | function | — | stable |
-| `composerContentHeight` | function | yes | stable |
-| `composerInsets` | function | yes | stable |
-| `ComposerInsets` | interface | — | stable |
 | `createDrawController` | function | yes | stable |
 | `createGestureController` | function | yes | stable |
 | `createUiStateStore` | function | — | stable |
@@ -359,12 +324,9 @@ whole plugin API is experimental until 1.0 (CLAUDE.md).
 | `GestureMetrics` | interface | — | stable |
 | `GestureSnapEvent` | interface | — | stable |
 | `GestureSurfaceKind` | type | yes | stable |
-| `HIDDEN_KEYBOARD` | const | — | stable |
 | `InteractionGuides` | function | yes | stable |
 | `InteractionGuidesProps` | interface | — | stable |
 | `InteractionProvider` | function | — | stable |
-| `isCurrentSession` | function | yes | stable |
-| `KeyboardFrame` | interface | yes | @experimental |
 | `LayerGestureSurface` | function | yes | stable |
 | `LayerGestureSurfaceProps` | interface | — | stable |
 | `LayersPanel` | function | yes | stable |
@@ -410,10 +372,6 @@ whole plugin API is experimental until 1.0 (CLAUDE.md).
 | `UseTextSessionOptions` | interface | — | stable |
 | `useTheme` | function | — | stable |
 | `useUiState` | function | — | stable |
-| `WorkletBase` | interface | — | stable |
-| `WorkletInput` | interface | — | stable |
-| `WorkletPrevSnap` | interface | — | stable |
-| `WorkletTransform` | interface | yes | stable |
 
 ## @pictor/luts-classic
 
@@ -428,4 +386,4 @@ whole plugin API is experimental until 1.0 (CLAUDE.md).
 
 | exported names | documented | @experimental |
 | --- | --- | --- |
-| 387 | 237 | 23 |
+| 345 | 213 | 22 |

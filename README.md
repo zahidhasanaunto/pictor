@@ -858,6 +858,35 @@ confirmed against a deliberate violation: importing `react-native` into core, a
 runtime dependency added to a package, a `cmd.type` branch in `@pictor/ui`, and
 an undeclared export. All four were caught, and the tree restored clean.
 
+**Slice 2 — shrinking the surface.** 387 exported names became **345**, by
+removing 42 that describe *how* a stage computes rather than what the library
+offers: the colour-matrix maths, the SkSL sources, the per-pass gates, the LUT
+texel arithmetic, the text-layout internals, the histogram helpers, and in
+`@pictor/ui` the worklet twins, the slider's detent maths, the built-in panel
+registry and the composer's keyboard arithmetic. A consumer who wants the effect
+has `buildColorPipelineFilter`; every removed name's tests import it by path, so
+nothing was lost.
+
+`@pictor/ui` was pruned far more conservatively than `@pictor/skia`, and
+deliberately. Its panels, gesture surfaces and controls are exported **so they
+can be picked apart** — that is the package's entire purpose — so a broad surface
+there is a feature, not a leak. Only helpers that describe one component's
+internal wiring were withdrawn.
+
+*What the audit did not do.* "Unused outside the package" turned out to be a
+poor proxy for "internal" — `serialize`, `Command`, `SCHEMA_VERSION` and
+`EditorState` all look unused from inside this repo and are obviously public
+contract. Nothing was removed on usage evidence alone; every removal is
+justified by role.
+
+**Slice 3 — the customization claim, enforced.** The library promises any part
+of the UI can be replaced. Three tests now hold it to that: the example's
+headless screen must build a working editor **without importing `@pictor/ui`**
+(checked against its imports, since the file mentions the package in a comment
+saying it does not import it); it must use public entry points only; and every
+member of `EditorSlots` must accept `| null`, so a host can swap a slot or drop
+it entirely.
+
 ### 9–10. Planned
 
 Production hardening and package release; then video architecture as optional
