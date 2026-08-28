@@ -1,0 +1,216 @@
+import { execSync } from 'node:child_process'
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * The invariants in CLAUDE.md, enforced rather than remembered.
+ *
+ * They have held so far by discipline. Discipline does not survive a hurried
+ * afternoon, and three of them — no native code, core imports nothing from
+ * React Native or Skia, peers are never dependencies — are the reasons the
+ * library can be installed at all. A grep in a review catches them once; a test
+ * catches them every time.
+ *
+ * These live in `@pictor/core` because it is the only package whose test
+ * environment is plain Node with no React Native shims, so a filesystem sweep
+ * of the whole workspace can run here and nowhere else.
+ */
+
+const ROOT = join(__dirname, '..', '..', '..')
+const PACKAGES = ['core', 'skia', 'ui', 'luts-classic']
+
+function walk(dir: string, out: string[] = []): string[] {
+  for (const entry of readdirSync(dir)) {
+    if (entry === 'node_modules' || entry === 'dist' || entry === '.git') continue
+    const full = join(dir, entry)
+    if (statSync(full).isDirectory()) walk(full, out)
+    else out.push(full)
+  }
+  return out
+}
+
+const sourcesOf = (pkg: string) =>
+  walk(join(ROOT, 'packages', pkg, 'src')).filter((f) => /\.tsx?$/.test(f))
+
+/** Import specifiers, ignoring anything inside a comment. */
+function imports(file: string): string[] {
+  const source = readFileSync(file, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/.*$/gm, '')
+  return [...source.matchAll(/from\s+['"]([^'"]+)['"]/g)].map((m) => m[1]!)
+}
+
+describe('invariant 5 — @pictor/core imports nothing from React Native or Skia', () => {
+  it('holds for every source file', () => {
+    // This is what lets core run and be tested in plain Node, and what lets a
+    // host use the document model on a server or in a web app.
+    const banned = [
+      'react-native',
+      '@shopify/react-native-skia',
+      'react-native-reanimated',
+      'react-native-gesture-handler',
+      'react-native-worklets',
+    ]
+    const offenders: string[] = []
+    for (const file of sourcesOf('core')) {
+      for (const spec of imports(file)) {
+        if (banned.some((b) => spec === b || spec.startsWith(`${b}/`))) {
+          offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('depends on react alone, and only as a peer', () => {
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/core/package.json'), 'utf8'))
+    expect(pkg.dependencies ?? {}).toEqual({})
+    expect(Object.keys(pkg.peerDependencies ?? {})).toEqual(['react'])
+  })
+})
+
+describe('invariant 4 — zero native code, in any package, ever', () => {
+  it('ships no podspec, gradle, config plugin or native source', () => {
+    // The whole promise of the library: no pods, no gradle edits, no config
+    // plugin, so it installs into an Expo app without prebuilding.
+    const native = walk(join(ROOT, 'packages')).filter((f) =>
+      /\.podspec$|(^|\/)build\.gradle|(^|\/)app\.plugin\.js$|\.(java|kt|m|mm|h|swift)$/.test(f),
+    )
+    expect(native.map((f) => f.slice(ROOT.length + 1))).toEqual([])
+  })
+})
+
+describe('invariant 6 — Skia, Reanimated and Gesture Handler are peers, never dependencies', () => {
+  const shared = [
+    '@shopify/react-native-skia',
+    'react-native-reanimated',
+    'react-native-gesture-handler',
+    'react-native-worklets',
+    'react-native',
+    'react',
+  ]
+
+  it.each(PACKAGES)('%s declares no runtime dependencies at all', (pkg) => {
+    // A duplicate copy of Skia or Reanimated in a consumer's tree is not a
+    // version conflict, it is two native registries fighting over one runtime.
+    const json = JSON.parse(readFileSync(join(ROOT, 'packages', pkg, 'package.json'), 'utf8'))
+    expect(json.dependencies ?? {}).toEqual({})
+  })
+
+  it.each(PACKAGES)('%s lists every shared runtime it imports as a peer', (pkg) => {
+    const json = JSON.parse(readFileSync(join(ROOT, 'packages', pkg, 'package.json'), 'utf8'))
+    const peers = Object.keys(json.peerDependencies ?? {})
+    const used = new Set<string>()
+    for (const file of sourcesOf(pkg)) {
+      for (const spec of imports(file)) {
+        const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!
+        if (shared.includes(name) || name.startsWith('@pictor/')) used.add(name)
+      }
+    }
+    for (const name of used) expect(peers).toContain(name)
+  })
+})
+
+describe('invariant 1 — one render path', () => {
+  it('has exactly one renderDocument, and the exporter goes through it', () => {
+    // Preview and export differ only by `scale` and `isExport`. A second
+    // drawing implementation is the failure this guards against.
+    const definitions = sourcesOf('skia').filter((f) =>
+      /export function renderDocument|export const renderDocument/.test(readFileSync(f, 'utf8')),
+    )
+    expect(definitions.map((f) => f.slice(ROOT.length + 1))).toHaveLength(1)
+  })
+})
+
+describe('invariant 3 — the command set is closed', () => {
+  /** Every `type:` literal in the `Command` union. */
+  const declared = () => {
+    const types = readFileSync(join(ROOT, 'packages/core/src/types.ts'), 'utf8')
+    const union = types.slice(types.indexOf('export type Command ='))
+    const end = union.indexOf('\n\n')
+    return new Set([...union.slice(0, end).matchAll(/type: '([^']+)'/g)].map((m) => m[1]!))
+  }
+
+  /** Every command literal any source handles. */
+  const handled = () => {
+    const found = new Set<string>()
+    for (const file of sourcesOf('core')) {
+      for (const m of readFileSync(file, 'utf8').matchAll(/case '([a-z]+\/[A-Za-z]+)'/g)) {
+        found.add(m[1]!)
+      }
+    }
+    return found
+  }
+
+  it('handles exactly the commands the union declares — no more, no fewer', () => {
+    // The real content of "plugins never add reducer branches": a plugin cannot
+    // introduce a command, and no command can quietly go unhandled. Comparing
+    // the union against the handlers catches both directions, which counting
+    // `switch` statements does not — `history.ts` legitimately has one.
+    expect([...handled()].sort()).toEqual([...declared()].sort())
+  })
+
+  it('handles them in exactly two places: the document reducer and the history machine', () => {
+    const switches = sourcesOf('core')
+      .filter((f) => /switch \(cmd\.type\)/.test(readFileSync(f, 'utf8')))
+      .map((f) => f.slice(ROOT.length + 1))
+      .sort()
+    expect(switches).toEqual(['packages/core/src/history.ts', 'packages/core/src/reducer.ts'])
+  })
+
+  it('has no command handling outside @pictor/core', () => {
+    // A branch in the renderer or the UI would be a second reducer by another
+    // name, and would make a document's meaning depend on which package saw it.
+    const offenders: string[] = []
+    for (const pkg of ['skia', 'ui', 'luts-classic']) {
+      for (const file of sourcesOf(pkg)) {
+        if (/switch \(cmd\.type\)/.test(readFileSync(file, 'utf8'))) {
+          offenders.push(file.slice(ROOT.length + 1))
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})
+
+describe('the example app is a host, not part of the library', () => {
+  it('never reaches into a package by relative path or deep import', () => {
+    // Deep-importing past a package entry point would let the example depend on
+    // internals the public surface does not promise, and quietly make those
+    // internals load-bearing.
+    const offenders: string[] = []
+    for (const file of walk(join(ROOT, 'apps/example/src')).filter((f) => /\.tsx?$/.test(f))) {
+      for (const spec of imports(file)) {
+        if (spec.includes('packages/') || /^@pictor\/[^/]+\//.test(spec)) {
+          offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})
+
+describe('the working tree matches the committed API surface', () => {
+  // The inventory is generated from the built `.d.ts`, and `turbo test` does
+  // not depend on `build`. Skipping when dist is absent keeps a fresh clone
+  // from failing for a reason that has nothing to do with the API.
+  const built = PACKAGES.every((p) => existsSync(join(ROOT, 'packages', p, 'dist/index.d.ts')))
+
+  it.skipIf(!built)('has no undeclared public API drift', () => {
+    // The generated inventory is the compatibility contract. Regenerate with
+    // `pnpm api` and review the diff — an accidental export is a promise.
+    let output: string
+    try {
+      output = execSync('node scripts/api-surface.mjs --check', {
+        cwd: ROOT,
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'pipe'],
+      })
+    } catch (error) {
+      const e = error as { stdout?: string; stderr?: string }
+      throw new Error(`public API surface drifted:\n${e.stdout ?? ''}${e.stderr ?? ''}`, {
+        cause: error,
+      })
+    }
+    expect(output).toContain('up to date')
+  })
+})

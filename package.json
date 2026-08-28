@@ -11,7 +11,9 @@
     "typecheck": "turbo run typecheck",
     "lint": "eslint .",
     "example": "pnpm --filter example start",
-    "changeset": "changeset"
+    "changeset": "changeset",
+    "api": "node scripts/api-surface.mjs",
+    "api:check": "node scripts/api-surface.mjs --check"
   },
   "devDependencies": {
     "@changesets/cli": "^2.29.0",
