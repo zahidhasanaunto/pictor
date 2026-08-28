@@ -191,9 +191,23 @@ describe('the example app is a host, not part of the library', () => {
 
 describe('the working tree matches the committed API surface', () => {
   // The inventory is generated from the built `.d.ts`, and `turbo test` does
-  // not depend on `build`. Skipping when dist is absent keeps a fresh clone
-  // from failing for a reason that has nothing to do with the API.
+  // not depend on `build`, so on a fresh clone this check has nothing to read.
+  //
+  // It skips rather than fails there — a clone that has not been built has not
+  // done anything wrong — which means `pnpm test` **alone is not sufficient to
+  // enforce the surface**. `pnpm verify` builds first and runs `api:check` as
+  // its own gate, and that is what CI and a release must run.
   const built = PACKAGES.every((p) => existsSync(join(ROOT, 'packages', p, 'dist/index.d.ts')))
+
+  it('names the command that does enforce it, so the gap is not silent', () => {
+    const scripts = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8')).scripts
+    expect(scripts.verify).toContain('pnpm build')
+    expect(scripts.verify).toContain('pnpm api:check')
+    // Build before the check, or it verifies types from a previous run.
+    expect(scripts.verify.indexOf('pnpm build')).toBeLessThan(
+      scripts.verify.indexOf('pnpm api:check'),
+    )
+  })
 
   it.skipIf(!built)('has no undeclared public API drift', () => {
     // The generated inventory is the compatibility contract. Regenerate with

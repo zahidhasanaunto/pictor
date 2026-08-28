@@ -11,7 +11,7 @@ Pictor is a library, not an app. Drop in the default editor and get a polished p
 ## Implementation status
 
 Pre-release. Every phase of [`IMPLEMENTATION.md`](./IMPLEMENTATION.md) is code-complete,
-with **358 tests** across the workspace and `build · test · typecheck · lint` green. Work
+with **724 tests** across the workspace and `pnpm verify` green. Work
 now proceeds as numbered milestones; the tracker below is the durable record of what
 exists, how it is built, and what was actually verified.
 
@@ -907,6 +907,37 @@ useful than a comment duplicated in two packages.
 | exported names | 387 | **345** |
 | documented | 213 | **345** |
 
+**Slice 5 — three audit-tooling gaps.** Review found the tooling itself
+flattering the result, which is the worst way for an audit to fail.
+
+*Stability labels contradicted the policy.* The inventory called 322 names
+`stable` because they carried no `@experimental` tag, while the README says the
+API is experimental until 1.0. Absence of a tag now means **`pre-1.0`** — public
+and usable, no compatibility guarantee — and `stable` requires a deliberate
+`@stable`. Nothing carries one yet, so the count is honestly **0 stable, 322
+pre-1.0, 23 experimental**, and a fourth label `unknown` marks a re-export the
+tool could not resolve.
+
+*The drift check skipped silently on a fresh clone.* It reads the built `.d.ts`
+and `turbo test` does not depend on `build`, so `pnpm test` alone never enforced
+the surface despite the README implying it did. There is now **`pnpm verify`** —
+`build → api:check → test → typecheck → lint`, in that order so the surface is
+checked against types the same run produced. A test asserts the command exists
+and that `build` precedes `api:check`, so the gap cannot go quiet again.
+
+*Re-exports were credited without reading their source.* Every forwarded name
+counted as documented and stable. They are now **resolved through to the source
+declaration** — inheriting its documentation and its stability, following an
+`X as Y` alias to the right name — and a lookup that fails reports `unknown`
+rather than passing.
+
+*The generator is now tested.* Its parsing had already been wrong twice, both
+times over-reporting: a doc lookup that matched a comment from far earlier in the
+file, and this re-export credit. Fixtures pin both, plus the alias case, an
+undocumented source, an unresolvable package, a local declaration winning over a
+same-named re-export, and a refusal to emit an empty surface when nothing is
+built.
+
 ### 9–10. Planned
 
 Production hardening and package release; then video architecture as optional
@@ -1098,10 +1129,18 @@ pnpm build           # turbo build all packages
 pnpm test            # vitest — core is the bulk
 pnpm typecheck       # tsc --noEmit across the workspace
 pnpm lint            # eslint
+pnpm api             # regenerate docs/API-SURFACE.md
+pnpm verify          # build → api:check → test → typecheck → lint
 pnpm example         # Expo dev server for apps/example
 ```
 
-Keep all five green before every commit — CI runs the same five.
+Run **`pnpm verify`** before every commit — CI runs the same thing.
+
+It exists because `pnpm test` alone is *not* sufficient. The API-surface check
+reads the built `.d.ts`, and `turbo test` does not depend on `build`, so on a
+fresh clone that check has nothing to read and skips. `verify` builds first, then
+runs `api:check` as its own gate, so the sixth check cannot be omitted by
+running the other five individually.
 
 The example app needs a dev build (Skia/reanimated are native peers, so Expo Go won't
 work): `cd apps/example && npx expo run:android` (or `run:ios`). React and the native

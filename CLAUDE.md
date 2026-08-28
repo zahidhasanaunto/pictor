@@ -40,9 +40,20 @@ pnpm test              vitest (core is the bulk)
 pnpm typecheck         tsc --noEmit across workspace
 pnpm lint              eslint
 pnpm example           start the Expo example app
+pnpm api               regenerate docs/API-SURFACE.md
+pnpm verify            build → api:check → test → typecheck → lint
 ```
 
-Keep all five green before every commit. CI runs the same five.
+Run `pnpm verify` before every commit. CI runs the same thing.
+
+`pnpm test` alone is not sufficient: the API-surface check reads the built
+`.d.ts` and `turbo test` does not depend on `build`, so it skips on a fresh
+clone. `verify` builds first and runs `api:check` as its own gate.
+
+Every exported name is a compatibility promise recorded in `docs/API-SURFACE.md`.
+Adding or removing one is a reviewable change — regenerate with `pnpm api` and
+explain the diff. Nothing is labelled `stable` until it is tagged `@stable`
+deliberately; the default before 1.0 is `pre-1.0`.
 
 ## Workflow rules
 

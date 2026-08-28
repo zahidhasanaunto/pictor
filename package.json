@@ -13,7 +13,8 @@
     "example": "pnpm --filter example start",
     "changeset": "changeset",
     "api": "node scripts/api-surface.mjs",
-    "api:check": "node scripts/api-surface.mjs --check"
+    "api:check": "node scripts/api-surface.mjs --check",
+    "verify": "pnpm build && pnpm api:check && pnpm test && pnpm typecheck && pnpm lint"
   },
   "devDependencies": {
     "@changesets/cli": "^2.29.0",
