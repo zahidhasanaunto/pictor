@@ -27,7 +27,7 @@ exists, how it is built, and what was actually verified.
 | 6 | Full-screen Story text composer | ✅ Complete |
 | 7 | Core editing-tool completeness | ✅ Complete |
 | 8 | Public customization & library-boundary audit | ✅ Complete |
-| 9 | Story multi-photo & extended zoom-out | 🚧 In progress — [slices 1–5 of 6](#9-story-multi-photo--extended-zoom-out) complete |
+| 9 | Story multi-photo & extended zoom-out | ✅ Complete · [one gate carried](#9-story-multi-photo--extended-zoom-out) |
 | 10 | Production hardening & package release | Planned |
 | 11 | Video architecture & optional packages | Planned, after the image/Story milestones |
 
@@ -1112,6 +1112,72 @@ nothing else — the boundary test now fails if example code mentions
 transform or a gesture. Multi-select reuses the same `PHOTO_PICKER_OPTIONS` as
 the single picker, because duplicating the `quality: 0.99` normalization is how
 one of the two copies eventually stops transcoding HEIC.
+
+**Slice 6 — release-device verification.** Pixel 7 (`panther`), Android 16,
+ARM64 **release** APK — `apps/example/android/app/build/outputs/apk/release/app-release.apk`,
+35.7 MB, `versionName 0.1.0`. Driven over adb; no Metro. Fixtures are the
+generated probes already in the gallery, so no personal media was opened.
+
+*Extended zoom-out.* Fitted base measured **944 px** wide; pinched to the floor
+it measured **283 px** against **283.2 px** predicted by `0.3 × fit` — the floor
+holds exactly. At the floor the photo sits partly off-canvas (free
+repositioning) and **the derived background covers the entire canvas**. Double-
+tap from the floor returned it to **944 px exactly**; a second zoomed past
+cover. Cancel restored the pre-session fit (1064 px at full canvas width), and
+after Done a single undo restored it too — one entry for the whole session.
+
+*Multi-photo insertion.* Three photos selected in one picker session inserted as
+three overlays, cascaded so none hid another, each at the same width fraction
+with its own aspect preserved. **One undo removed all three; redo restored
+them.** The topmost is the last selected. No selection chrome anywhere.
+
+*Per-photo targeting, pinned.* With one overlay selected, raising brightness
+moved only that overlay — base `17→17`, overlay 1 `52→52`, overlay 2
+`136→185`, overlay 3 `255→255`. Then, **with the panel still open**, selecting a
+different overlay and moving the slider again changed the *original* target
+(`185→157`) and left the newly selected one at `52`. The session does not
+redirect.
+
+*Direct manipulation.* An overlay dragged and moved on the first touch, with no
+select-first tap.
+
+*Export.* The exported composition carries the base, the derived background, all
+three transformed overlays in the right z-order, and the per-photo brightness
+edit — with **no selection chrome, guides or interaction UI**.
+
+*Hardening.* Composed gestures over the four-image composition: 273 frames,
+**2.56% janky**, p50 **5 ms**, p90 **7 ms**, p95 **13 ms**, p99 **25 ms**. Across
+three add-then-undo cycles GPU memory rose 78.7 → 91.6 MB and PSS 660 → 767 MB;
+backgrounding returned **91.6 → 37.2 MB** GPU and **749 → 657 MB** PSS, so the
+growth is platform surface caching rather than a leak — the same conclusion
+milestone 5 reached, now confirmed with multi-photo compositions. No app-scoped
+fatal lines or asset errors for the whole session. A deliberately invalid remote
+source rendered the documented placeholder and left the editor usable.
+
+#### What this pass did **not** establish
+
+- **The milestone-5 real-finger pinch/rotation gain gate stays open.** It cannot
+  be closed from here: this device is driven over adb, and injected multitouch
+  was already measured to under-deliver gain — a synthetic number would be a
+  harness artifact, not the app's behaviour. It needs a human on the device.
+- **HEIF and EXIF-rotated media were not exercised in this pass.** Only generated
+  probes were used, deliberately, to avoid opening personal photos. That
+  coverage remains the milestone-2 and milestone-5 gates.
+- **Preview↔export parity for this specific composition** was measured only to
+  ~2% by landmark ratios between screenshots, which is the precision of that
+  method rather than of the renderer. The rigorous instrument is the Pipeline
+  Check — 17/17, exact pixels, preview scale against export scale.
+- **Reorder, duplicate and delete were not exercised on device this pass**; they
+  are covered by unit tests and by existing commands.
+- **Panel targeting was verified on device through Adjust.** Filter, Lux, Color,
+  Tilt Shift, Perspective and Crop share the same pinned-target hook, asserted by
+  test rather than tapped through here.
+
+*Ownership boundary.* The host owns acquisition — permissions, the picker, and
+HEIC/HEIF normalization. The library owns layer construction, placement,
+history, gestures and rendering. Enforced: the boundary test fails if any
+example file mentions `createImageLayer`, `insertImageCommands`,
+`history/beginBatch`, `layer/add`, a transform or a gesture.
 
 ### 10–11. Planned
 
