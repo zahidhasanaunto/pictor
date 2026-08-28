@@ -444,7 +444,7 @@ Instagram measurements in
 | 1 | Instagram photo-tool research and specification | ✅ Complete |
 | 2 | Reset and flip UI | ✅ Complete |
 | 3 | Lux | ✅ Complete |
-| 4 | Shadow/highlight tinting | Planned |
+| 4 | Shadow/highlight tinting | ✅ Complete |
 | 5 | Tilt shift | Planned |
 | 6 | Perspective | Planned |
 
@@ -619,6 +619,70 @@ corner, the effects shadow lift only below its `smoothstep(0, 0.55, luma)` mask.
 `flat samples identical to "source" — a stage was dropped` with every sample
 reading the raw source value. A check that cannot fail is worthless, so this
 was measured, not assumed.
+
+**Slice 4 — shadow/highlight tinting.** Split toning: an independent colour cast
+on each end of the tonal range. `tint` already existed but is a green↔magenta
+white-balance shift; a colour cast needs a colour *and* a strength, which one
+`-1..1` number cannot carry, so this is not an `AdjustmentKey`.
+
+*Specified from first principles, not measured* — which the plan allowed for
+this slice. Instagram's `Color` tool was never opened, and a second measurement
+pass would have meant navigating a personal feed again. Unlike Lux, where "is
+the correction image-dependent?" was a genuine architectural fork that
+measurement settled, tinting has no comparable unknown: a colour applied through
+a luminance mask is ordinary colour grading, and the one thing measurement would
+have added — the swatch palette — is exactly what the constraints forbid copying.
+Pictor's eight swatches are its own, muted rather than pure, because a fully
+saturated cast at any usable strength reads as a colour error.
+
+*Ownership.* `@pictor/core` owns the contract and all the meaning —
+`ColorTint`, `Tinting`, `parseHexColor`, `isInertTint`, `needsTinting`,
+`tintUniform`, `tintingUniforms`, `tintPatch`. The renderer only hands the
+resulting numbers to a shader.
+
+*No new render pass.* Each cast rides the luminance mask the effects pass
+already computes for the `shadows` and `highlights` adjustments, so tinting adds
+uniforms rather than a stage. **No `SCHEMA_VERSION` bump**: `tinting` is additive
+and optional, an existing document loads and renders exactly as before.
+
+*Provable no-ops.* An absent, zero-strength or unparseable tint collapses to an
+exact zero uniform, and the shader guards each cast on its own mix value — so
+zero strength is skipped rather than mixed by zero. An unparseable colour returns
+`null` rather than defaulting to black, which as a shadow tint would look like a
+plausible edit instead of a mistake.
+
+*The two ends cannot contaminate each other,* because `sMask` is exactly 0 above
+luma 0.55 and `hMask` exactly 0 below 0.45. Measured on device at strength 1, per
+channel, on the step wedge:
+
+| | step 2 | step 5 | step 10 | step 13 |
+| --- | --- | --- | --- | --- |
+| shadows tinted teal | `33/78/78` | `76/94/94` | **`170/170/170`** | **`221/221/221`** |
+| highlights tinted amber | **`34/34/34`** | **`85/85/85`** | `178/165/150` | `219/188/151` |
+
+Each tint is *byte-identical to the source* outside its own range — not merely
+close. The Pipeline Check asserts this as an exact-equality criterion.
+
+*Also verified on device* through the real UI: the strength slider is disabled
+until a colour is picked; each end keeps its own colour, strength and set-marker
+independently; both tints active at once leave the crossover patch neutral
+(`137/136/135`); Cancel and one undo after Done each return the wedge to its
+exact baseline; and the **export matches the preview** — patches 11 and 14 read
+exactly `187/187/187` and `238/238/238` in the exported image, one patch differing
+by 1/255 elsewhere.
+
+*Tests.* 22 new (632 total). Hex parsing including the null-on-typo rule; inert
+detection; monotonicity and clamping of strength; that setting one end produces
+byte-identical uniforms to setting it alone; serialization round-trip; that
+clearing one end deletes its key and leaves the other intact. In `@pictor/skia`,
+that the effects pass runs for a tint even when every adjustment is at rest, that
+it still skips for an inert one, and that the shader declares every uniform the
+pipeline sets and guards each cast separately.
+
+*Pipeline Check* grew to 12 cases — `tint shadows`, `tint highlights` and
+`matrix + both tints`. Its flat samples now compare **per channel** rather than
+by mean: a tint is close to luminance-neutral by design, and averaging hid a
+plainly teal sample behind a 3/255 change in the mean.
 
 ### 8–10. Planned
 

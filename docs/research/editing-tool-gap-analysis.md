@@ -192,7 +192,7 @@ device verification where applicable, and all five checks green.
 | 1 | Instagram photo-tool research and finalized specification | — *(this slice)* |
 | 2 | Reset and flip UI | No |
 | 3 | Lux | Additive `ColorPipeline.lux` — **no version bump**, see below |
-| 4 | Shadow/highlight tinting | Yes — `ColorPipeline.tinting` |
+| 4 | Shadow/highlight tinting | Additive `ColorPipeline.tinting` — **no version bump** |
 | 5 | Tilt shift | Yes — `ImageLayerData.tiltShift` |
 | 6 | Perspective — spike, then implementation | Yes — `ImageLayerData.perspective` |
 
@@ -285,6 +285,11 @@ the fixed code, FAIL 3/9 with the bug reintroduced.
   (`4.9°`). Slice 6's spike should establish a defensible range.
 - **Linear tilt-shift** gestures (band width, rotation, repositioning) were not
   exercised. Slice 5 needs either a follow-up pass or a first-principles spec.
-- The **`Color`** tool was not opened, so shadow/highlight tinting behaviour is
-  unmeasured. Slice 4 needs a follow-up pass or a first-principles spec — and
-  should say which it used.
+- The **`Color`** tool was never opened. **Resolved for slice 4 by specifying
+  from first principles instead**, which the plan allowed. Two reasons: a second
+  measurement pass meant navigating a personal Instagram feed again, and unlike
+  Lux — where "is the correction image-dependent?" was a real architectural fork
+  that measurement settled — tinting has no comparable unknown. A colour plus a
+  strength applied through a luminance mask is ordinary colour grading, and the
+  one thing a measurement would have added, the swatch palette, is exactly what
+  the constraints forbid copying.
