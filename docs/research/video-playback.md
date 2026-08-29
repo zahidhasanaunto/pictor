@@ -503,3 +503,84 @@ The remaining endurance gates — full seek matrix, 20 create/play/release,
 20 create/seek/release, background/resume, rate changes, ledgers to zero after
 release — were stopped when the process was killed mid-run. They should follow
 the leak fix, not precede it.
+
+## Factorial isolation of the heap slope — Pixel 7, 2026-08-29
+
+Three hypotheses had been refuted one at a time, each costing a rebuild. This
+runs the whole factorial from one build: nine conditions differing in exactly
+one thing, same mounted layout, same 45 s window, same prepared pipeline.
+`apps/example` → Video Isolation Lab. Results go to logcat under `[ISO]`.
+
+| Condition | dec/s | ticks/s | MB/s | KB/frame |
+| --- | ---: | ---: | ---: | ---: |
+| 1 static canvas, no frame callback | 0 | 0 | 0.020 | — |
+| 2 empty frame callback, no canvas | 0 | 61.9 | 0.006 | — |
+| 3 empty callback + static canvas | 0 | 60.0 | 0.032 | — |
+| 4 controller captured, never accessed | 0 | 60.2 | 0.030 | — |
+| 5 host-object property reads only | 0 | 60.1 | 0.058 | — |
+| 6 host-object methods called | 0 | 60.1 | 0.034 | — |
+| 7 one imported image held | 0 | 60.1 | 0.049 | — |
+| 6 with sustained decoding | 30.2 | 60.1 | 0.030 | **1.0** |
+| 8 full presentation, playing | 30.2 | 61.0 | **0.777** | **26.4** |
+| 9 as 8, imports cached per buffer | 30.2 | 31.0 | **0.288** | **9.6** |
+
+Canvas, frame callback, controller capture, property resolution, method
+invocation and image retention are all cleared. The entire slope is
+`MakeImageFromNativeBuffer` called once per frame.
+
+**This settles the HostObject question.** Conditions 5 and 6 measure the whole
+property-and-method surface — including sustained decoding — at ~1.0 KB/frame,
+against 26.4 for the image import. Redesigning `get()` to avoid manufacturing
+host functions would address about 4% of the problem, so it was not done.
+Caching `jsi::Function` values in the shared host object is separately unsafe:
+it was tried earlier, changed the slope by nothing, and crashed on Hermes'
+`hades` collector because the same object materialises in more than one runtime.
+
+### Allocation-site evidence
+
+`<profileable android:shell="true"/>` on the release build, then heapprofd via
+Perfetto and `trace_processor`. Net unfreed over 20 s of playback, 14 MB, with
+this stack dominating:
+
+```
+worklets AnimationFrameQueue.executeQueue → AnimationFrameCallback::onAnimationFrame
+  → worklets::runOnRuntimeGuarded → hermes (the worklet body)
+    → RNSkia::JsiSkImageFactory::MakeImageFromNativeBuffer
+      → RNSkia::OpenGLContext::MakeImageFromBuffer
+        → RNSkia::MakeGLBackendTexture(GrDirectContext*, AHardwareBuffer*, …)
+          → gles_texture_egl_image_target_texture_common
+            → gles_texturep_replica_set_egl_template
+              → gles_texturep_replica_create_surface_data   [libGLES_mali]
+```
+
+Every import wraps the *same* recycled buffer in a fresh GL texture, and the
+Mali driver's per-texture surface data accumulates. Bucketed by stack, per 20 s:
+
+| Bucket | Uncached | Imports cached |
+| --- | ---: | ---: |
+| `MakeGLBackendTexture` | 5 MB | 2 MB |
+| draw-time vertex copy (`gles_vertexp_copy_client_buffers`) | 7 MB | 2 MB |
+| other | 1 MB | 1 MB |
+
+Caching helps the draw bucket too: a stable texture per buffer is also what
+lets Skia keep per-texture state across draws.
+
+### The fix, and what it leaves
+
+`useVideoFrame` now imports one `SkImage` per native buffer, keyed by address,
+and reuses it. The reader recycles a fixed pool, so the cache held **nine**
+entries for a 1080p clip regardless of length, against one import per frame
+before.
+
+Reuse is correct, and was verified rather than assumed: a cached image whose
+buffer has been rewritten displays the new frame — the texture samples the
+buffer. The isolation harness drew a live, advancing frame throughout.
+
+Measured on the real playback path over 60 s: offset p50 18.6 / p95 34.0 /
+p99 35.9 / **max 36.1 ms** (was 42.7), 1920 frames in 63.7 s, nothing evicted,
+ownership ledgers balanced, no fatal logs. Sync is unaffected.
+
+**The plateau gate still fails.** Steady growth is ~0.35 MB/s, down from 1.07.
+The residue is the two smaller buckets above, both inside `librnskia` and the
+Mali driver rather than this repository. Per-frame allocation on our side is
+1.0 KB. No long soak has been run while growth remains unbounded.
