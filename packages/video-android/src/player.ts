@@ -15,6 +15,7 @@ import {
   counters,
   createRing,
   newestEligible,
+  DEFAULT_RING_CAPACITY,
   outstanding,
   present,
   retireAll,
@@ -116,6 +117,20 @@ export interface PlayerStats {
   /** SkImages the host reports creating and disposing. */
   skImagesCreated: number
   skImagesDisposed: number
+  /**
+   * Output buffers released while the input gate was shut.
+   *
+   * The decoupling proof. Under a polling loop that gates both together this is
+   * zero by construction; a healthy async pipeline shows a large share here.
+   */
+  outputWhilePaced: number
+  inputCallbacks: number
+  outputCallbacks: number
+  /** Input buffers held back by pacing right now. Should stay small. */
+  retainedInput: number
+  /** Feed lead, so it can be checked against the ring's capacity in time. */
+  leadBudgetUs: number
+  lastError: string
 }
 
 /** RN provides `performance` at runtime; its types are not in this lib. */
@@ -410,6 +425,19 @@ export class AndroidVideoPlayer {
     return driftReport(this.drift)
   }
 
+  /**
+   * Whether the feed lead and the ring can both be satisfied at once.
+   *
+   * The lead is measured in media time and the ring in frames; if the lead
+   * exceeds what the ring can hold, the ring evicts frames that have not been
+   * shown. That mismatch cost half of every decoded frame once, so it is
+   * checked rather than remembered.
+   */
+  leadFitsRing(leadUs: number): boolean {
+    const fps = Number.isFinite(this.info.fps) && this.info.fps > 0 ? this.info.fps : 30
+    return leadUs <= Math.round((DEFAULT_RING_CAPACITY / fps) * 1_000_000)
+  }
+
   /** Per-tick decomposition: which cause is responsible for a late picture. */
   syncReport(): SyncReport {
     return syncReport(this.trace)
@@ -448,6 +476,12 @@ export class AndroidVideoPlayer {
       nativeHeapBytes: raw.nativeHeapBytes ?? 0,
       skImagesCreated: this.skImagesCreated,
       skImagesDisposed: this.skImagesDisposed,
+      outputWhilePaced: raw.outputWhilePaced ?? 0,
+      inputCallbacks: raw.inputCallbacks ?? 0,
+      outputCallbacks: raw.outputCallbacks ?? 0,
+      retainedInput: raw.retainedInput ?? 0,
+      leadBudgetUs: raw.leadBudgetUs ?? 0,
+      lastError: String((raw as unknown as Record<string, unknown>).lastError ?? ''),
     }
   }
 

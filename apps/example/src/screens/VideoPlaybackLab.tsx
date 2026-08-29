@@ -75,6 +75,7 @@ interface Readout {
   skCreated: number
   skDisposed: number
   seek: string
+  decouple: string
   drift: DriftReport | null
   sync: SyncReport | null
 }
@@ -85,7 +86,7 @@ const EMPTY = {
   outstanding: 0, outstandingMax: 0, p50: 0, p90: 0, p95: 0, p99: 0, ticks: 0,
   paced: 0, decoderPositionUs: 0, lastQueuedPtsUs: 0, ptsSource: 'none', imagesAcquired: 0, imagesClosed: 0, buffersAcquired: 0,
   buffersReleased: 0, outputBuffersReleased: 0, heldCount: 0, nativeHeapBytes: 0,
-  skCreated: 0, skDisposed: 0, seek: '—', drift: null, sync: null,
+  skCreated: 0, skDisposed: 0, seek: '—', decouple: '—', drift: null, sync: null,
 } satisfies Readout
 
 export function VideoPlaybackLab() {
@@ -273,6 +274,7 @@ export function VideoPlaybackLab() {
         skCreated: skCreated.current,
         skDisposed: skDisposed.current,
         seek: `${(s.seekTargetUs / SEC).toFixed(2)}s applied=${s.seekApplied} fed=${s.seekInputFed} out=${(s.seekFirstOutputPtsUs / SEC).toFixed(2)}s`,
+        decouple: `${s.outputWhilePaced}/${s.outputCallbacks} out-while-paced · retained ${s.retainedInput} · lead ${(s.leadBudgetUs / 1000).toFixed(0)}ms ${p.leadFitsRing(s.leadBudgetUs) ? 'fits' : 'OVER RING'}${s.lastError ? ' · ' + s.lastError : ''}`,
         drift: p.driftReport(),
         sync: p.syncReport(),
       }))
@@ -533,6 +535,7 @@ export function VideoPlaybackLab() {
         }
       />
       <Row label="last seek" value={readout.seek} />
+      <Row label="decoupling" value={readout.decouple} />
       <Row
         label="offset p50/p95/p99/max"
         value={

@@ -1368,6 +1368,33 @@ measured separately:
 | Scheduler lateness | 0.0 ms | **0.0 ms** | Never fires. The right frame is always selected when present |
 | Clock correction | — | 0.6 ms | The audio clock is stable; not a timestamp-freshness problem |
 
+#### The decoder was rewritten in async callback mode, and it did not help
+
+The polling loop gated output delivery together with input pacing, which was a
+real defect. It was replaced with `MediaCodec.setCallback` on the decode thread:
+input is fed only inside the bounded lead and otherwise **retained**, while
+output is released to the ImageReader **unconditionally**. Seek, flush and
+release are posted to that same thread, so nothing else touches the codec.
+
+The decoupling is proven, not asserted:
+
+| Instrumentation | Result |
+| --- | --- |
+| Output delivered while the input gate was shut | **2 704 of 2 745 (98.5%)** — zero by construction under the old loop |
+| Input buffers retained by pacing | 2, steady |
+| Handler CPU | decode thread **4.0%**, audio thread **2.0%** — no spin |
+| Lead vs ring capacity | 320 ms against a ring of 12 at 30fps (400 ms) — consistent, checked at runtime |
+
+**And p95 did not improve: 56.0 ms, against 46.1 ms for the polling version.**
+Deepening the ImageReader from 16 to 24 slots — after the counters showed 2 775
+decoded against 2 436 acquired — changed nothing either.
+
+So input/output coupling is **ruled out by measurement** as the explanation for
+the one-frame miss. What remains is tick-to-frame aliasing: the presentation
+tick runs at ~70 Hz against 30fps frames, so a frame becomes due up to one tick
+(~14 ms) before the tick that first acquires it. That is acquisition latency,
+not decode latency, and it is not addressable by pacing at all.
+
 **p95 does not meet the one-frame bar, and the decomposition says why.** The
 offset is quantisation (≤ 1 frame, inherent) plus one frame of *delivery*
 latency on the ticks where the current frame has been decoded but has not yet
