@@ -95,8 +95,8 @@ export function TextureProofLab() {
           const warm = Skia.Surface.MakeOffscreen(SIZE, SIZE)
           warm?.getCanvas().clear(Skia.Color('black'))
           warm?.flush()
-        } catch (e) {
-          /* reported below through the proof's own fields */
+        } catch {
+          // Reported below through the proof's own fields.
         }
 
         let note = `frame ${variant}: `
