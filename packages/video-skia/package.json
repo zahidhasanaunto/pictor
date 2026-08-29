@@ -1,0 +1,37 @@
+{
+  "name": "@pictor/video-skia",
+  "version": "0.1.0",
+  "description": "Time-aware Skia presentation for Pictor video. Zero native code.",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "react-native": "./src/index.ts",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@pictor/video-android": "workspace:^",
+    "@shopify/react-native-skia": ">=2.0.0",
+    "react": ">=18.0.0",
+    "react-native": ">=0.76.0",
+    "react-native-reanimated": ">=3.0.0"
+  },
+  "devDependencies": {
+    "@pictor/video-android": "workspace:*",
+    "@shopify/react-native-skia": "^2.0.0",
+    "@types/react": "^19.0.0",
+    "react": "19.1.4",
+    "react-native": "^0.81.0",
+    "react-native-reanimated": "~4.1.1",
+    "tsup": "^8.0.0",
+    "typescript": "^5.8.3",
+    "vitest": "^2.0.0"
+  }
+}
