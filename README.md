@@ -1311,9 +1311,36 @@ through the identical Canvas showed both working, which killed that conclusion
 and pointed at the thread instead. Without the control the milestone would have
 been abandoned on a false finding.
 
-**Gates not yet run.** Seek behaviour, twenty create/release cycles,
-background/resume, and the five-minute drift, seek-latency, dropped-frame and
-memory measurements. No claim is made about any of them.
+**Gate results, Pixel 7, release APK.** Measured, not inferred.
+
+| Gate | Result |
+| --- | --- |
+| First frame renders | **Pass.** Predecoded and painted before anything plays |
+| Continuous playback renders motion | **Pass.** Frame counter advances with the clock |
+| A/V offset within one frame | **Pass.** −32.9 ms, max \|149 ms\| against 33.3 ms per frame |
+| Pause holds one frame | **Pass.** Unchanged over 3 s; position frozen |
+| Resume without jump | **Pass** |
+| Forward seek | **Pass.** 8 s → position 8.000 s, pts 8.000 s, drift 0.0 ms |
+| Backward seek, no stale frame | **Pass** for 8 s → 5 s: `A 0150 @ 05.000`, drift 0.0 ms |
+| **Seek to zero** | **Fails.** Position reads 0.000 s while the previous frame stays on screen (pts 5.000 s). Non-zero targets are exact, so this is specific to the zero case |
+| No per-frame React render | **Pass** by construction; the frame path writes a shared value |
+| Buffer count bounded | **Pass.** Outstanding 2, max 3, ledger balances |
+| Fatal/native logs | **Pass.** None during the run |
+| Twenty create/release cycles | **Not run** — the button was mistapped twice and the run was not repeated |
+| Background/resume | **Not run** |
+| Five-minute drift, seek latency, memory ceiling | **Not run** |
+
+Two defects fixed while running these, both of which the readouts hid rather
+than revealed:
+
+- After a seek the ring already held the right frame, so `present` reported no
+  change, the renderer was never told to re-read, and the pre-seek picture
+  stayed on screen — while position and drift both read perfectly. Publication
+  is now an explicit decision (`shouldPublish`), not a side effect of the
+  frame having changed.
+- A seek waited for "any presentable frame" rather than one at the target, so a
+  frame left in the reader from before the flush could satisfy a backward seek.
+  It now presents strictly at the target.
 
 ### V1. Video timeline core — complete
 

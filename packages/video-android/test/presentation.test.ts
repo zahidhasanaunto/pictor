@@ -7,6 +7,7 @@ import {
   outstanding,
   present,
   retireAll,
+  shouldPublish,
   supersede,
   RETIRE_LAG_TICKS,
   type NativeFrame,
@@ -110,8 +111,10 @@ describe('a presented frame is never freed because a newer one arrived', () => {
     ring = present(ring, 0, 0).ring
     ring = admit(ring, frame(33_000, 1, 2), sink.release, 1)
     ring = present(ring, 33_000, 1).ring
-    ring = collect(ring, 1, sink.release)
+    const early = collect(ring, 1, sink.release)
     expect(sink.released).toEqual([])
+    // Still leased: the lag has not elapsed, so the renderer may be mid-draw.
+    expect(outstanding(early)).toBe(2)
   })
 
   it('frees it only after the renderer has had a full lag to move on', () => {
@@ -253,6 +256,30 @@ describe('generations: a seek must not leave a stale frame on screen', () => {
       expect(seen.has(ring.generation)).toBe(false)
       seen.add(ring.generation)
     }
+  })
+})
+
+describe('the renderer is told to re-read when the screen is stale', () => {
+  it('publishes when a different frame was chosen', () => {
+    expect(shouldPublish(true, false, true)).toBe(true)
+  })
+
+  it('publishes after a seek even though nothing newly changed', () => {
+    // The seek defect exactly: the ring already holds the right frame, so
+    // `present` reports no change and the renderer keeps drawing the pre-seek
+    // picture while position and drift read perfectly.
+    expect(shouldPublish(false, true, true)).toBe(true)
+  })
+
+  it('does not publish when nothing changed and nothing is pending', () => {
+    expect(shouldPublish(false, false, true)).toBe(false)
+  })
+
+  it('never publishes without a frame to publish', () => {
+    // The pending flag must survive until there is something to show, or a seek
+    // that outruns the decoder would clear it against an empty ring.
+    expect(shouldPublish(false, true, false)).toBe(false)
+    expect(shouldPublish(true, true, false)).toBe(false)
   })
 })
 

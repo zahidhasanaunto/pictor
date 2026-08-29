@@ -17,6 +17,7 @@ import {
   outstanding,
   present,
   retireAll,
+  shouldPublish,
   supersede,
   type NativeFrame,
   type Ring,
@@ -106,6 +107,17 @@ export class AndroidVideoPlayer {
   private tickCount = 0
   private released = false
   private playing = false
+  /**
+   * Set when the frame on screen is no longer the frame that should be there.
+   *
+   * A seek presents its target inside {@link decodeUntilPresentable}, so by the
+   * time the next tick runs the ring's presented slot is *already* correct and
+   * `present` reports no change — the renderer is never told to re-read, and it
+   * keeps drawing the pre-seek picture. Reported position and drift look
+   * perfect throughout, which is what makes this one easy to miss: the model is
+   * right and only the screen is wrong.
+   */
+  private republish = false
   readonly info: VideoInfo
 
   private constructor(handle: number, info: VideoInfo) {
@@ -134,6 +146,7 @@ export class AndroidVideoPlayer {
     }
     const player = new AndroidVideoPlayer(handle, info)
     player.decodeUntilPresentable(0)
+    player.republish = true
     return player
   }
 
@@ -150,12 +163,13 @@ export class AndroidVideoPlayer {
     while (performance.now() < deadline) {
       const raw = native.acquireFrame(this.handle) as RawFrame | null
       if (!raw) continue
-      const frame = toFrame(raw)
-      this.ring = admit(this.ring, frame, this.releaseFrame, this.tickCount)
-      // Present against the frame's own time when it is the first one: at a
-      // fresh position the earliest decoded frame *is* the frame that is due.
-      const at = Math.max(targetUs, frame.ptsUs)
-      const shown = present(this.ring, at, this.tickCount)
+      this.ring = admit(this.ring, toFrame(raw), this.releaseFrame, this.tickCount)
+      // Present strictly at the target. An earlier version used
+      // `max(target, frame.pts)`, which let *any* frame satisfy the wait — so a
+      // frame left in the reader from before the flush would end a backward
+      // seek, and the screen kept showing the position the user had just left
+      // while the readout claimed the new one.
+      const shown = present(this.ring, targetUs, this.tickCount)
       this.ring = shown.ring
       if (shown.changed) return true
     }
@@ -198,6 +212,7 @@ export class AndroidVideoPlayer {
     this.clock = onSeek(this.clock, target, nowNanos())
 
     this.decodeUntilPresentable(target)
+    this.republish = true
 
     if (wasPlaying) this.play()
   }
@@ -239,9 +254,12 @@ export class AndroidVideoPlayer {
     const shown = present(this.ring, positionUs, this.tickCount)
     this.ring = collect(shown.ring, this.tickCount, this.releaseFrame)
 
+    const changed = shouldPublish(shown.changed, this.republish, shown.frame !== null)
+    if (shown.frame !== null) this.republish = false
+
     return {
       frame: shown.frame,
-      changed: shown.changed,
+      changed,
       positionUs,
       driftUs: shown.frame ? driftAgainst(shown.frame.ptsUs, positionUs) : 0,
     }

@@ -45,6 +45,7 @@ export {
   outstanding,
   present,
   retireAll,
+  shouldPublish,
   supersede,
   DEFAULT_RING_CAPACITY,
   RETIRE_LAG_TICKS,

@@ -256,6 +256,29 @@ export function supersede(ring: Ring, release: ReleaseFn): Ring {
   return { ...ring, slots: keep, generation: ring.generation + 1, dropped }
 }
 
+/**
+ * Whether the renderer must re-read the presented frame this tick.
+ *
+ * `present` reports a change only when it *chooses* a different frame. That is
+ * not the same question as "does the screen need updating", and the gap between
+ * them is a real defect: a seek presents its target while decoding it, so by the
+ * next tick the ring is already correct, `present` reports no change, and the
+ * renderer is never told — leaving the pre-seek picture on screen while position
+ * and drift both read perfectly. The model is right and only the screen is
+ * wrong, which is the hardest kind of bug to see in a diagnostic readout.
+ *
+ * So a seek or a fresh prepare raises `pending`, and it stays raised until there
+ * is actually a frame to publish.
+ */
+export function shouldPublish(
+  presentChanged: boolean,
+  pending: boolean,
+  hasFrame: boolean,
+): boolean {
+  if (!hasFrame) return false
+  return presentChanged || pending
+}
+
 /** Final teardown. Idempotent; refuses everything afterwards. */
 export function retireAll(ring: Ring, release: ReleaseFn): Ring {
   if (ring.disposed) return ring
