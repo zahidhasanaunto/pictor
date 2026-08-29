@@ -19,6 +19,18 @@ import {
 /** Distinguishes one player's buffers from the next player's recycled addresses. */
 let nextSession = 1
 
+/**
+ * Frames to let pass between clearing the image and disposing it.
+ *
+ * One is enough in principle — the canvas re-renders without the image — and
+ * two costs 33 ms of teardown against a class of bug that is invisible until a
+ * fifth session has stranded 130 MB.
+ */
+const DRAIN_FRAMES = 2
+
+/** How long to wait for those frames before disposing anyway. */
+const DRAIN_TIMEOUT_MS = 250
+
 /** @experimental */
 export interface VideoFrame {
   /** The image to draw. Read by Skia on the UI thread. */
@@ -98,8 +110,18 @@ export function useVideoFrame(
   const image = useSharedValue<SkImage | null>(null)
   /** Slot backing the displayed image, so it can be retired when replaced. */
   const slot = useSharedValue(-1)
-  /** Cleared first in teardown, so no tick can run once disposal starts. */
-  const active = useSharedValue(true)
+  /**
+   * Teardown state machine, run on the UI runtime.
+   *
+   * `0` running, `1` draining, `2` done. Disposal cannot happen in the same
+   * tick that clears the image: the canvas has not re-rendered yet, so Skia
+   * still references it and the GPU texture survives the `dispose`. Measured —
+   * every session stranded exactly its nine imported textures, 27 MB of EGL
+   * memory a session, growing without bound.
+   */
+  const phase = useSharedValue(0)
+  /** Frames observed since the image was cleared. */
+  const drained = useSharedValue(0)
   const cached = useSharedValue(0)
 
   // One per controller. Buffer addresses are recycled between players, so an
@@ -110,7 +132,22 @@ export function useVideoFrame(
   useFrameCallback(() => {
     'worklet'
     if (ticks) ticks.value += 1
-    if (!active.value || !enabled) return
+
+    if (phase.value === 1) {
+      // The canvas has now rendered at least once without the image, so
+      // nothing downstream is holding it.
+      drained.value += 1
+      if (drained.value >= DRAIN_FRAMES) {
+        disposeAll(cache.value)
+        const displayed = slot.value
+        if (displayed >= 0) controller.retire(displayed)
+        slot.value = -1
+        cached.value = 0
+        phase.value = 2
+      }
+      return
+    }
+    if (phase.value !== 0 || !enabled) return
     try {
       const picked = controller.select(controller.mediaTimeUs())
       if (picked < 0) return // nothing new is due; hold what is shown
@@ -146,19 +183,46 @@ export function useVideoFrame(
     if (done.current) return Promise.resolve()
     done.current = true
     return new Promise<void>((resolve) => {
+      const settle = () => {
+        if (settled) return
+        settled = true
+        resolve()
+      }
+      let settled = false
+
       runOnUI(() => {
         'worklet'
-        active.value = false // 1. no further frame work
+        phase.value = 1 // 1. no further frame work; begin draining
+        drained.value = 0
         image.value = null // 2. the canvas stops referencing it
-        disposeAll(cache.value) // 3. every imported image, exactly once
-        const displayed = slot.value // 4. hand the last buffer back
-        if (displayed >= 0) controller.retire(displayed)
-        slot.value = -1
-        cached.value = 0
-        runOnJS(resolve)()
       })()
+
+      // Steps 3 and 4 run from the frame callback once the canvas has let go.
+      const started = Date.now()
+      const poll = setInterval(() => {
+        if (phase.value === 2) {
+          clearInterval(poll)
+          settle()
+          return
+        }
+        // The frame callback stops when the screen does. Rather than hang the
+        // host's teardown, dispose from here and accept the ordering risk.
+        if (Date.now() - started > DRAIN_TIMEOUT_MS) {
+          clearInterval(poll)
+          runOnUI(() => {
+            'worklet'
+            disposeAll(cache.value)
+            const displayed = slot.value
+            if (displayed >= 0) controller.retire(displayed)
+            slot.value = -1
+            cached.value = 0
+            phase.value = 2
+          })()
+          setTimeout(settle, 32)
+        }
+      }, 8)
     })
-  }, [active, cache, cached, controller, image, slot])
+  }, [cache, cached, controller, drained, image, phase, slot])
 
   // A net, not the mechanism. If the host forgets to await `shutdown` this
   // still disposes, but it cannot promise to finish before the host releases
