@@ -8,6 +8,7 @@ import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
+import { VideoIsolationLab } from './src/screens/VideoIsolationLab'
 import { VideoPlaybackLab } from './src/screens/VideoPlaybackLab'
 
 const SCREENS = {
@@ -18,6 +19,7 @@ const SCREENS = {
   headlessVideo: { title: 'Headless Video (timeline only)', component: HeadlessVideo },
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
   videoLab: { title: 'Video Playback Lab', component: VideoPlaybackLab },
+  videoIso: { title: 'Video Isolation Lab', component: VideoIsolationLab },
 } as const
 
 type ScreenKey = keyof typeof SCREENS
