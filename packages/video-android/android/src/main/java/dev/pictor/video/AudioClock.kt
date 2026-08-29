@@ -31,6 +31,8 @@ import android.os.HandlerThread
 internal class AudioClock(
     private val extractor: MediaExtractor,
     format: MediaFormat,
+    /** The native session this clock publishes into, so the UI runtime can read it. */
+    private val session: Long,
 ) {
     val sampleRate: Int = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
     private val channelCount: Int = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
@@ -160,7 +162,22 @@ internal class AudioClock(
             }
             codec.releaseOutputBuffer(outputId, false)
         }
+        publishAnchor()
         return 0
+    }
+
+    /**
+     * Publish the device's own account of what has been played.
+     *
+     * Straight into native state, so the UI runtime reads the playhead without
+     * a bridge call and without JS running per frame. The extrapolation between
+     * reports happens there too — this only supplies the anchor.
+     */
+    private fun publishAnchor() {
+        if (released || !playing || session == 0L) return
+        if (!track.getTimestamp(stamp)) return
+        val frames = baseFrames + stamp.framePosition
+        nativeSetAudioAnchor(session, frames * 1_000_000 / sampleRate, stamp.nanoTime)
     }
 
     /**
@@ -179,12 +196,20 @@ internal class AudioClock(
         if (released || playing) return
         playing = true
         track.play()
+        if (session != 0L) nativeSetPaused(session, false, positionUs())
     }
+
+    /** Best current position, from the last device report. */
+    private fun positionUs(): Long =
+        if (track.getTimestamp(stamp)) (baseFrames + stamp.framePosition) * 1_000_000 / sampleRate
+        else baseFrames * 1_000_000 / sampleRate
 
     fun pause() {
         if (released || !playing) return
+        val at = positionUs()
         playing = false
         track.pause()
+        if (session != 0L) nativeSetPaused(session, true, at)
     }
 
     /**
@@ -201,6 +226,12 @@ internal class AudioClock(
         track.pause()
         track.flush()
         baseFrames = positionUs * sampleRate / 1_000_000
+        // The playhead moves the instant the caller asks, not when audio
+        // catches up: a scrub must not show the position it just left.
+        if (session != 0L) {
+            nativeSetPaused(session, true, positionUs)
+            if (wasPlaying) nativeSetPaused(session, false, positionUs)
+        }
         handler.post {
             if (released) return@post
             runCatching {
@@ -226,6 +257,7 @@ internal class AudioClock(
         if (released) return false
         return runCatching {
             track.playbackParams = track.playbackParams.setSpeed(rate)
+            if (session != 0L) nativeSetRate(session, rate.toDouble())
             true
         }.getOrDefault(false)
     }
@@ -252,6 +284,12 @@ internal class AudioClock(
     }
 
     private companion object {
+        init { System.loadLibrary("pictor_video") }
+
+        @JvmStatic external fun nativeSetAudioAnchor(id: Long, anchorUs: Long, anchorNanos: Long)
+        @JvmStatic external fun nativeSetPaused(id: Long, paused: Boolean, pausedAtUs: Long)
+        @JvmStatic external fun nativeSetRate(id: Long, rate: Double)
+
         const val DEQUEUE_TIMEOUT_US = 2_000L
         const val MIN_BUFFER_FLOOR = 8 * 1024
         /** Wait while paused, rather than spinning the looper. */

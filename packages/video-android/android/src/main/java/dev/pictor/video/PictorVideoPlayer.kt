@@ -60,6 +60,9 @@ internal class PictorVideoPlayer private constructor(
         rateSupported = audio?.setRate(rate) ?: true
     }
 
+    /** The native ready queue this session publishes into. */
+    fun sessionId(): Long = video.session
+
     /** Isolation stage. Debug-only; production always runs the full path. */
     fun setStage(stage: Int) {
         video.stage = stage
@@ -121,6 +124,11 @@ internal class PictorVideoPlayer private constructor(
             "outputCallbacks" to video.outputCallbacks.get(),
             "retainedInput" to video.retainedInputCount(),
             "leadBudgetUs" to video.leadBudgetUs(),
+            "sessionId" to video.session,
+            "acquireLatencyUs" to (
+                if (video.acquireLatencyCount.get() == 0L) 0L
+                else video.acquireLatencySumNs.get() / video.acquireLatencyCount.get() / 1000
+            ),
             "lastError" to video.lastError,
             "ptsSource" to video.ptsSource,
             "seekTargetUs" to video.seekTargetUs,
@@ -169,16 +177,11 @@ internal class PictorVideoPlayer private constructor(
                 durationUs = videoFormat.getLong(MediaFormat.KEY_DURATION)
             }
 
-            val audio = openAudio(context, uri)
+            // The decoder owns the session, so it is created before the clock.
+            val decoderTmp = VideoDecoder(videoExtractor, videoTrack, videoFormat)
+            val audio = openAudio(context, uri, decoderTmp.session)
 
-            val decoder = try {
-                VideoDecoder(videoExtractor, videoTrack, videoFormat)
-            } catch (error: Throwable) {
-                // Partial construction must not leak the pieces already made.
-                audio?.release()
-                videoExtractor.release()
-                throw error
-            }
+            val decoder = decoderTmp
             // Loops start here, after both objects are fully constructed.
             decoder.start()
             audio?.start()
@@ -186,7 +189,7 @@ internal class PictorVideoPlayer private constructor(
         }
 
         /** Audio is optional: a silent clip is a clip, not a failure. */
-        private fun openAudio(context: Context, uri: Uri): AudioClock? {
+        private fun openAudio(context: Context, uri: Uri, session: Long): AudioClock? {
             val extractor = MediaExtractor()
             return try {
                 extractor.setDataSource(context, uri, null)
@@ -196,7 +199,7 @@ internal class PictorVideoPlayer private constructor(
                     null
                 } else {
                     extractor.selectTrack(track)
-                    AudioClock(extractor, extractor.getTrackFormat(track))
+                    AudioClock(extractor, extractor.getTrackFormat(track), session)
                 }
             } catch (_: Throwable) {
                 runCatching { extractor.release() }

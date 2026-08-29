@@ -45,14 +45,13 @@ export interface Spec extends TurboModule {
   setStage(handle: number, stage: number): void
 
   /**
-   * Install the JSI probe object as `global.__pictorVideoProbe`.
+   * Install the worklet-safe controller as `global.__pictorVideoController`.
    *
-   * Step 1 of moving the frame path off the JS thread: before anything is
-   * refactored, prove a `jsi::HostObject` from this package can be installed
-   * and then reached from the Worklets UI runtime. Returns false if the runtime
-   * pointer is unavailable, rather than throwing.
+   * JS captures it in a worklet closure and Worklets carries the same C++
+   * object into the UI runtime. Returns false if the runtime pointer or the
+   * session is unavailable, rather than throwing.
    */
-  install(): boolean
+  installController(handle: number): boolean
   /** Explicit. Releases on the decode threads, never from a finalizer. */
   release(handle: number): void
 

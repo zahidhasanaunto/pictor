@@ -60,11 +60,12 @@ export {
   type TickSample,
 } from './syncTrace'
 
+export { getVideoController, type VideoController } from './controller'
+
 export { frameToImage, type SkiaImageFactory } from './skiaFrame'
 
 export {
   AndroidVideoPlayer,
-  installNativeBinding,
   type PlayerStats,
   type Tick,
   type VideoInfo,

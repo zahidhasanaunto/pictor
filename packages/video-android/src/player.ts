@@ -131,6 +131,8 @@ export interface PlayerStats {
   /** Feed lead, so it can be checked against the ring's capacity in time. */
   leadBudgetUs: number
   lastError: string
+  /** Codec output released → image acquired, mean microseconds. */
+  acquireLatencyUs: number
 }
 
 /** RN provides `performance` at runtime; its types are not in this lib. */
@@ -163,16 +165,7 @@ const PREDECODE_TIMEOUT_MS = 1_500
  * is then a bounded consequence rather than something to compensate away.
  */
 
-/**
- * Install the native JSI object, once per runtime.
- *
- * Separate from the player because it is a runtime-level concern and because
- * step 1 is only proving installation: nothing on the frame path depends on it
- * yet.
- */
-export function installNativeBinding(): boolean {
-  return requireNative().install()
-}
+
 
 export class AndroidVideoPlayer {
   private handle: number
@@ -425,6 +418,17 @@ export class AndroidVideoPlayer {
     requireNative().setStage(this.handle, stage)
   }
 
+  /**
+   * Install the worklet-safe controller for this session.
+   *
+   * After this the UI runtime reads the clock and selects frames directly; JS
+   * keeps only play/pause/seek/rate and throttled diagnostics.
+   */
+  installController(): boolean {
+    if (this.released) return false
+    return requireNative().installController(this.handle)
+  }
+
   /** Told by the host so the ledger covers Skia's side of the lifetime too. */
   countSkImage(created: number, disposed: number): void {
     this.skImagesCreated += created
@@ -493,6 +497,7 @@ export class AndroidVideoPlayer {
       retainedInput: raw.retainedInput ?? 0,
       leadBudgetUs: raw.leadBudgetUs ?? 0,
       lastError: String((raw as unknown as Record<string, unknown>).lastError ?? ''),
+      acquireLatencyUs: raw.acquireLatencyUs ?? 0,
     }
   }
 

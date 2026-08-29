@@ -75,11 +75,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * runtime pointer itself is not reachable, since `WorkletRuntimeRegistry`
      * exposes only `isRuntimeAlive`.
      */
-    override fun install(): Boolean {
+    override fun installController(handle: Double): Boolean {
+        val player = players[handle.toInt()] ?: return false
         val holder = reactApplicationContext.javaScriptContextHolder ?: return false
         val pointer = holder.get()
         if (pointer == 0L) return false
-        return runCatching { nativeInstall(pointer) }.getOrDefault(false)
+        return runCatching { nativeInstall(pointer, player.sessionId(), NAME) }
+            .getOrDefault(false)
     }
 
     override fun setStage(handle: Double, stage: Double) {
@@ -163,6 +165,6 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         init { System.loadLibrary("pictor_video") }
 
         /** Implemented in `cpp/pictor_video.cpp`. */
-        @JvmStatic external fun nativeInstall(runtimePtr: Long): Boolean
+        @JvmStatic external fun nativeInstall(runtimePtr: Long, sessionId: Long, tag: String): Boolean
     }
 }

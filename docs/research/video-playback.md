@@ -393,3 +393,113 @@ design rather than merely validating Skia's:
 | S4 | Memory for a bounded cache of frame copies | Same ceiling applies whoever decodes |
 | S5 | Two decoders live at once | A seam handover needs the next clip primed before the current one ends |
 | S7 | Missing, malformed and remote sources | The failure paths the lab must handle |
+
+## M2C results — UI-runtime playback, Pixel 7, release APK, 2026-08-29
+
+The frame path moved entirely onto the UI runtime: one `useFrameCallback`
+worklet reads the native media clock, selects the due frame, builds its
+`SkImage` and retires the previous slot. No `requestAnimationFrame`, no bridge
+call, no React render and no disposal on the JS thread.
+
+### Three defects that each stopped playback dead
+
+Each was silent — every control reported success while nothing worked.
+
+1. **`useFrameCallback(cb, enabled)` never re-arms.** The hook registers the
+   closure it is given once. Passing `enabled`, which was `false` until the
+   player was prepared, produced a callback that never ran; capturing
+   `controller` baked in the `undefined` from first render. Nothing was ever
+   drawn. Found by declaring the identical worklet in app code as a control:
+   it counted 1556 UI callbacks while the library's counted 0. Both hypotheses
+   that seemed more likely — a missing babel worklet transform, and two copies
+   of Reanimated — were checked against the bundle and refuted first: the
+   worklet was compiled (`__workletHash`, `__initData`, `__closure` all
+   present) and both call sites resolved to the same module id.
+
+2. **The input pacing gate latched shut.** It was reopened only by the
+   `positionUs` setter, which JS used to write per frame. With JS off the frame
+   path nothing re-evaluated it: holding an input buffer means no input is fed,
+   so no output arrives, so nothing wakes the decode thread to notice the
+   playhead has moved. Decoding stopped at 8 frames while audio ran on.
+
+3. **Retired buffers were never returned.** `drainRetired()` was called only
+   from the codec's output callback and the reader's image callback — both
+   downstream of the frames it was supposed to unblock. The renderer retires
+   slots on the UI runtime but only the decode thread may close an `Image`, so
+   the producer ran out of buffers and stopped.
+
+(2) and (3) are the same mistake: a wake-up that is downstream of what it
+unblocks. Both are now served by one self-rearming housekeeping tick on the
+decode thread, which re-posts only while input is retained or images are held.
+
+### Measurements
+
+| Gate | Result |
+| --- | --- |
+| Steady offset, 90 s, n=389 | p50 18.9 / **p95 33.5** / p99 35.4 / max 42.7 ms |
+| Steady offset, 5 min, n=1207 | p50 21.5 / **p95 34.9** / p99 37.1 / max 42.7 ms |
+| One frame at 30 fps | 33.3 ms |
+| Frames, 5 min clip | 9000 decoded / 9000 expected, 0 evicted, 0 gen-flushed |
+| Decode | p50 0.5 / p95 1.0 ms |
+| Acquire latency | 0.2 ms |
+| Acquire → visible | 0.1 ms |
+| Ownership ledgers | balanced throughout (`img 8996/8994` + 2 held) |
+| Fatal logs | none |
+
+**p95 is one frame.** The distribution is close to what pure frame
+quantisation predicts: presenting the newest frame whose pts has passed makes
+the shown frame on average half a frame old, giving p50 ≈ 16.7 and p95 ≈ 31.6.
+There is no systematic lateness left on top of that, so the remaining offset is
+not something presentation policy can improve without showing frames early.
+
+### Open failure: native heap grows ~1.07 MB/s and is not reclaimed
+
+This gate fails and the cause is **not identified**. Measured slopes:
+
+| Condition | Slope |
+| --- | --- |
+| Playing, images on | 1.07 MB/s (34 → 130 MB in 90 s) |
+| Playing, `SkImage` creation disabled | 0.36 MB/s |
+| Paused — decoder idle, `select()` returning −1 | 0.77 MB/s |
+| No controller mounted, so no Skia `<Canvas>` | flat |
+
+`release()` returns ~1 MB of 282 MB. EGL and GL mtrack are flat (77 / 86 MB),
+so it is malloc, not a GPU cache. The growth tracks UI ticks rather than
+decoding.
+
+Three hypotheses were tested and **all three refuted**:
+
+- *Per-frame host functions.* `SessionHostObject::get()` builds a fresh
+  `jsi::Function` per property read, four per frame. Caching them per runtime
+  changed the slope by nothing (1.07 before and after) and crashed on Hermes'
+  `hades` GC thread, because a cached `jsi::Function` outlives its runtime's
+  collection. Reverted.
+- *Per-tick host-object re-wrap.* Reading the controller out of a shared value
+  each tick was removed in favour of capturing it in a component mounted only
+  once the controller exists. No change. (An intermediate run appeared flat and
+  was not: the stage container collapsed without its canvas, the taps missed,
+  and the app was idle. A flat heap and a dead pipeline look identical.)
+- *Property reads.* Ten extra host-object property reads per tick did not raise
+  the slope (0.30 MB/s against a 0.77 MB/s baseline), so property access is not
+  the mechanism.
+
+The one condition that is genuinely flat is having no Skia `<Canvas>` mounted,
+which makes Skia's own per-frame render path the next place to look — outside
+these packages. `RNSkia: updateAndRelease() failed` logs continuously during
+playback at ~4.7/s, which is a failure path worth understanding but does not
+match the per-tick rate.
+
+**The leak drove Android to reclaim memory across the device twice**, killing
+the example process and other applications. The debug cutoff in
+`memoryGuard.ts` did not fire either time: it required 8 MB/s, calibrated
+against an earlier 1.5 GB/60 s failure, and was blind to 1.07 MB/s. It now
+trips on ~0.8 MB/s sustained over ten seconds with a 250 MB ceiling, with tests
+pinning both the sensitivity and the plateau cases. **Do not run long playback
+on a device until the leak is found.**
+
+### Not yet run
+
+The remaining endurance gates — full seek matrix, 20 create/play/release,
+20 create/seek/release, background/resume, rate changes, ledgers to zero after
+release — were stopped when the process was killed mid-run. They should follow
+the leak fix, not precede it.
