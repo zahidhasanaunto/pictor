@@ -18,10 +18,17 @@ import android.view.Surface
  * `AHardwareBuffer` addresses come back, the cached `SkImage`s stay valid, and
  * a session imports nothing at all after the first.
  *
- * A session still owns its `MediaExtractor`, `MediaCodec`, `AudioTrack` and
- * timeline, and still balances its own leases: every `Image` it acquires is
- * closed before it returns the lane. What stays resident is the pool, and only
- * the pool.
+ * **The codec belongs to the lane, not to the session**, and that is not a
+ * stylistic choice. The buffers belong to the `Surface`'s `BufferQueue`, whose
+ * slots are freed when the *producer* disconnects. Keeping the reader alive
+ * while each session built its own `MediaCodec` was measured and reused
+ * nothing: five sessions drew forty-five distinct buffer addresses from one
+ * never-closed reader. Holding the codec's connection open is what preserves
+ * the addresses.
+ *
+ * A session therefore owns its `MediaExtractor`, `AudioTrack`, native ring and
+ * timeline, and binds them to the lane's decoder. It still balances its own
+ * leases: every `Image` it acquires is closed before it unbinds.
  *
  * **Bounded at two lanes**, which is what seamless clip handoff needs — one
  * playing, one prewarmed — and no more. There is deliberately no lane per
@@ -52,6 +59,64 @@ internal class PresentationLane private constructor(
 
     fun reader(): ImageReader = reader
 
+    /**
+     * The decode half, created once and kept for the lane's life.
+     *
+     * Sessions bind and unbind; the codec's connection to [surface] is what
+     * keeps the buffer queue's slots, and therefore what makes an imported
+     * `SkImage` reusable rather than re-imported.
+     */
+    var decoder: VideoDecoder? = null
+
+    /**
+     * One retained reference per distinct buffer, for the lane's whole life.
+     *
+     * An address is not an identity unless something holds the allocation. We
+     * used to close our reference every frame; the `EGLImage` kept the memory
+     * alive, but the queue was still free to recycle the slot, so after a
+     * producer reconnect the *same address* could name a different allocation.
+     * A cached texture then sampled memory the codec was no longer writing —
+     * flat green frames, with timing metrics that looked perfect.
+     *
+     * Pinning one reference per address makes the address mean what the cache
+     * assumes it means. Bounded by [poolSize], which is the point.
+     */
+    private val pinned = HashMap<Long, HardwareBuffer>()
+
+    /**
+     * Retain [buffer] if this address is new, and say whether it was.
+     *
+     * The caller keeps ownership of its own reference either way.
+     */
+    @Synchronized
+    fun pin(address: Long, buffer: HardwareBuffer): Boolean {
+        if (pinned.containsKey(address)) return false
+        // A duplicate of the caller's handle, so its lifetime is ours.
+        pinned[address] = buffer
+        return true
+    }
+
+    @Synchronized
+    fun pinnedCount(): Int = pinned.size
+
+    /** Only when the lane itself goes. */
+    @Synchronized
+    private fun unpinAll() {
+        for (buffer in pinned.values) runCatching { buffer.close() }
+        pinned.clear()
+    }
+
+    /**
+     * Record that the buffers were reallocated under us.
+     *
+     * A format change forces the codec to reconnect, which frees the queue's
+     * slots. Everything imported from the old addresses is unreachable, so the
+     * generation moves and the renderer drops it.
+     */
+    fun noteReallocation() {
+        generation += 1
+    }
+
     fun surface(): Surface = reader.surface
 
     /** Does this lane already have the geometry a new session needs? */
@@ -67,6 +132,9 @@ internal class PresentationLane private constructor(
      * before they are rebuilt.
      */
     private fun rebuild(w: Int, h: Int, size: Int): PresentationLane {
+        decoder?.closeLane()
+        decoder = null
+        unpinAll()
         runCatching { reader.close() }
         generation += 1
         return PresentationLane(id, w, h, size).also { it.generation = generation }

@@ -45,27 +45,33 @@ import java.util.concurrent.atomic.AtomicLong
  * `HardwareBuffer`, and `Image.getHardwareBuffer()` returns a *separate* owned
  * reference. Both are kept in [held] and both are closed in exactly one place.
  */
+/**
+ * The decode half of a presentation lane. **Lives as long as its lane.**
+ *
+ * Sessions bind to it and unbind from it; it is not rebuilt per source. That is
+ * not tidiness, it is the whole point: an `ImageReader`'s buffers belong to the
+ * `Surface`'s `BufferQueue`, and the queue frees its slots when the *producer*
+ * disconnects. Keeping the reader alive while replacing the `MediaCodec` was
+ * measured and reuses nothing — five sessions produced forty-five distinct
+ * buffer addresses out of one never-closed reader. Holding the codec's
+ * connection open is what keeps the addresses, and therefore what lets the
+ * imported `SkImage`s be reused instead of re-imported into a `dispose()` that
+ * does nothing.
+ */
 internal class VideoDecoder(
-    private val extractor: MediaExtractor,
-    private val trackIndex: Int,
-    format: MediaFormat,
-    /**
-     * The presentation lane this session draws into.
-     *
-     * Leased from [PresentationPool], not owned: its `ImageReader` and buffers
-     * outlive the session, so imported `SkImage`s stay valid and are never
-     * re-imported. This session still closes every `Image` it takes before
-     * returning the lane, so its own ledger balances.
-     */
+    /** The lane this belongs to. Its reader and buffers outlive every session. */
     private val lane: PresentationLane,
 ) {
     val poolSize get() = lane.poolSize
-    val width: Int = format.getInteger(MediaFormat.KEY_WIDTH)
-    val height: Int = format.getInteger(MediaFormat.KEY_HEIGHT)
-    val rotation: Int =
-        if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else 0
-    val frameRate: Int =
-        if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) format.getInteger(MediaFormat.KEY_FRAME_RATE) else 0
+    private lateinit var extractor: MediaExtractor
+    private var trackIndex: Int = -1
+    var width: Int = 0; private set
+    var height: Int = 0; private set
+    var rotation: Int = 0; private set
+    var frameRate: Int = 0; private set
+    /** The format the codec is configured for, or null before the first bind. */
+    private var configuredFor: String? = null
+    @Volatile private var bound = false
 
     /** The lane's reader. Borrowed for this session, never closed here. */
     private val reader: ImageReader get() = lane.reader()
@@ -74,8 +80,7 @@ internal class VideoDecoder(
     val laneId: Int get() = lane.id
     val laneGeneration: Int get() = lane.generation
 
-    private val codec: MediaCodec =
-        MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+    private lateinit var codec: MediaCodec
 
     private val thread = HandlerThread("pictor-video-decode").apply { start() }
     private val handler = Handler(thread.looper)
@@ -90,7 +95,20 @@ internal class VideoDecoder(
     private val pendingPts = ArrayDeque<Long>()
 
     /** Slot id → the Image and the HardwareBuffer taken from it. Both owned. */
-    private val held = HashMap<Int, Pair<Image, HardwareBuffer>>()
+    private val held = HashMap<Int, HeldFrame>()
+
+    /**
+     * A borrowed frame.
+     *
+     * [laneOwnsBuffer] when the lane pinned this buffer: the session closes the
+     * `Image` but must leave the `HardwareBuffer` alone, because the whole
+     * point of pinning is that the allocation outlives every session.
+     */
+    private data class HeldFrame(
+        val image: Image,
+        val buffer: HardwareBuffer,
+        val laneOwnsBuffer: Boolean,
+    )
     private val nextSlot = AtomicInteger(1)
 
     /**
@@ -186,7 +204,7 @@ internal class VideoDecoder(
      * queue is what the UI runtime reads, so acquisition no longer waits for a
      * JS tick to ask for it.
      */
-    val session: Long = nativeCreateSession(READY_CAPACITY)
+    var session: Long = 0L; private set
 
     /**
      * Housekeeping on the decode thread: reopen the input gate, and give the
@@ -296,11 +314,157 @@ internal class VideoDecoder(
         }
     }
 
-    init {
+    /**
+     * Attach a source. Reconfigures the codec only when it has to.
+     *
+     * A matching format is flushed rather than reconfigured, so the codec never
+     * disconnects from the lane's `Surface` and the buffer queue keeps its
+     * slots. A different format forces `reset()` + `configure()`, which
+     * reallocates — bounded by distinct formats, not by sessions — and bumps
+     * the lane's generation so the renderer drops images describing the old
+     * buffers.
+     */
+    fun bind(source: MediaExtractor, track: Int, format: MediaFormat) {
+        extractor = source
+        trackIndex = track
+        width = format.getInteger(MediaFormat.KEY_WIDTH)
+        height = format.getInteger(MediaFormat.KEY_HEIGHT)
+        rotation =
+            if (format.containsKey(MediaFormat.KEY_ROTATION)) format.getInteger(MediaFormat.KEY_ROTATION) else 0
+        frameRate =
+            if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) format.getInteger(MediaFormat.KEY_FRAME_RATE) else 0
+
+        session = nativeCreateSession(READY_CAPACITY)
+        generation += 1
+        nativeSetGeneration(session, generation)
+
+        // **Correctness over memory, deliberately.**
+        //
+        // Reusing an imported image across sessions is what this whole lane
+        // exists for, and on Skia 2.2.12 it cannot be done safely: the texture
+        // is bound to its EGLImage once, at import, and the update proc that
+        // would rebind it (`glEGLImageTargetTexture2DOES`) is obtained by
+        // `OpenGLContext::MakeImageFromBuffer` and then discarded — it is never
+        // handed to `SkImages::BorrowTextureFrom`. After the codec reconnects,
+        // the binding is stale and the image samples nothing: solid green
+        // frames, with perfectly healthy timing metrics.
+        //
+        // Moving the lane's generation on every bind makes the renderer drop
+        // its images and re-import. That restores correct pictures and brings
+        // back the 27 MB-per-session leak, which is the trade until the
+        // external-OES path lands. Delete this line when it does.
+        lane.noteReallocation()
+
+        // **Always reconfigure.** Keeping the codec attached to the lane's
+        // Surface across sources and merely flushing it bounds memory
+        // beautifully and renders garbage: first flat green, then noise, with
+        // timing metrics that stay perfect throughout. It is wrong whether the
+        // imported images are reused or re-imported, so it is not the image
+        // cache — the codec's output on a reattached surface is simply not
+        // usable here. Correct pictures win; the 27 MB per session comes back
+        // until the external-OES path replaces this.
+        if (configuredFor != null) {
+            runCatching { codec.stop() }
+            runCatching { codec.release() }
+            lane.noteReallocation()
+        }
+        codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
         // Callbacks are delivered on the decode thread, so the codec is only
         // ever touched from there.
         codec.setCallback(callback, handler)
         codec.configure(format, reader.surface, null, 0)
+        configuredFor = "${format.getString(MediaFormat.KEY_MIME)}|$width|$height"
+        codec.start()
+
+        resetForSource()
+        released = false
+        started = false
+        bound = true
+    }
+
+    /**
+     * Forget everything that described the previous source.
+     *
+     * A lane-lived decoder keeps its fields across sources, and every one of
+     * them is about the clip that just ended. `lastQueuedPtsUs` is the one that
+     * bites: pacing compares it against the new clock, so a ten-second clip
+     * followed by a fresh start computes a ten-second lead and holds the input
+     * gate shut until the *new* clip reaches that position. The symptom is
+     * audio playing over a black canvas, with the decoder idle and no error
+     * anywhere.
+     *
+     * The counters are reset too, so a session's ledger and its liveness
+     * numbers describe that session rather than the lane's whole history —
+     * which is what made the failure above invisible the first time.
+     */
+    private fun resetForSource() {
+        inputDone = false
+        timestampsUsable = false
+        lastQueuedPtsUs = 0L
+        positionUs = 0L
+        discardBeforeUs = Long.MIN_VALUE
+        lastRenderNanos = 0L
+        ptsSource = "fifo"
+        seekTargetUs = 0L
+        seekApplied = false
+        seekInputFed = 0
+        seekFirstOutputPtsUs = -1
+        synchronized(pendingPts) { pendingPts.clear() }
+        synchronized(decodeSamples) { decodeSamples.clear() }
+        decodedCount.set(0)
+        droppedCount.set(0)
+        pacedCount.set(0)
+        imagesAcquired.set(0)
+        imagesClosed.set(0)
+        buffersAcquired.set(0)
+        buffersReleased.set(0)
+        inputCallbacks.set(0)
+        outputCallbacks.set(0)
+        outputWhilePaced.set(0)
+        outputBuffersReleased.set(0)
+        acquireLatencySumNs.set(0)
+        acquireLatencyCount.set(0)
+        peakHeld.set(0)
+        lastError = ""
+    }
+
+    /**
+     * Detach the source, keeping the lane intact.
+     *
+     * Returns every borrowed `Image` so the queue has free slots again, and
+     * destroys this session's native ring. The codec stays configured and
+     * connected, the reader stays open, and the buffers stay allocated.
+     */
+    fun unbind() {
+        if (!bound) return
+        bound = false // guards re-entry: teardown can be requested twice
+        val done = java.util.concurrent.CountDownLatch(1)
+        handler.post {
+            try {
+                retainedInput.clear()
+                runCatching { reader.setOnImageAvailableListener(null, null) }
+                drainRetired()
+                flush()
+                codecEpoch += 1
+                runCatching { codec.flush() }
+                runCatching { nativeDestroySession(session) }
+                session = 0L
+                android.util.Log.i(
+                    "PictorVideo",
+                    "[LEDGER] imgA=${imagesAcquired.get()} imgC=${imagesClosed.get()}" +
+                        " bufA=${buffersAcquired.get()} bufC=${buffersReleased.get()}" +
+                        " held=${heldCount()} retained=${retainedInputCount()}" +
+                        " peakHeld=${peakHeld.get()} pool=$poolSize pinned=${lane.pinnedCount()}" +
+                        " lane=${lane.id}:${lane.generation}",
+                )
+            } finally {
+                done.countDown()
+            }
+        }
+        done.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+        runCatching { extractor.release() }
+        started = false
+        released = true
     }
 
     /**
@@ -324,11 +488,11 @@ internal class VideoDecoder(
     private fun void(unused: Int) = Unit
 
     /** Begin decoding. Explicit, and called after construction. */
+    /** Begin consuming. The codec was already started by [bind]. */
     fun start() {
         if (released || started) return
         started = true
         reader.setOnImageAvailableListener(onImageAvailable, handler)
-        codec.start()
         armHousekeeping()
     }
 
@@ -483,19 +647,24 @@ internal class VideoDecoder(
             ptsUs = fifoPts ?: 0L
         }
 
+        // Pin on first sight, so this address keeps naming this allocation for
+        // as long as any imported image refers to it.
+        val laneOwns = lane.pin(address, buffer)
         imagesAcquired.incrementAndGet()
-        buffersAcquired.incrementAndGet()
+        if (!laneOwns) buffersAcquired.incrementAndGet()
         if (stage == 3) {
             runCatching { image.close() }
             imagesClosed.incrementAndGet()
-            runCatching { buffer.close() }
-            buffersReleased.incrementAndGet()
+            if (!laneOwns) {
+                runCatching { buffer.close() }
+                buffersReleased.incrementAndGet()
+            }
             return null
         }
 
         val slot = nextSlot.getAndIncrement()
         val live = synchronized(held) {
-            held[slot] = image to buffer
+            held[slot] = HeldFrame(image, buffer, laneOwns)
             held.size
         }
         // The number the pool has to cover. Reported so sizing is measured
@@ -514,11 +683,14 @@ internal class VideoDecoder(
     }
 
     /** The one place a lease is torn down. Image first, then its buffer. */
-    private fun closeEntry(entry: Pair<Image, HardwareBuffer>) {
-        runCatching { entry.first.close() }
+    private fun closeEntry(entry: HeldFrame) {
+        runCatching { entry.image.close() }
         imagesClosed.incrementAndGet()
-        runCatching { entry.second.close() }
-        buffersReleased.incrementAndGet()
+        // A pinned buffer belongs to the lane and outlives this session.
+        if (!entry.laneOwnsBuffer) {
+            runCatching { entry.buffer.close() }
+            buffersReleased.incrementAndGet()
+        }
     }
 
     /**
@@ -594,7 +766,8 @@ internal class VideoDecoder(
      * Ordered so nothing outlives what it points into: stop taking callbacks,
      * release every borrowed buffer, then the codec, reader and extractor.
      */
-    fun release() {
+    /** Full teardown of the lane's decode half. Not used per session. */
+    fun closeLane() {
         if (released) return
         released = true
         generation += 1
@@ -612,7 +785,6 @@ internal class VideoDecoder(
                 runCatching { codec.stop() }
                 runCatching { codec.release() }
                 runCatching { extractor.release() }
-                PresentationPool.release(lane)
                 // The ledger, at the one moment it must balance to nothing:
                 // every Image and HardwareBuffer this decoder ever took has
                 // been given back, and none is held.

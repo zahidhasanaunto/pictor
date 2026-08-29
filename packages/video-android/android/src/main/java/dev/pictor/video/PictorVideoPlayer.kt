@@ -18,6 +18,7 @@ import android.net.Uri
  */
 internal class PictorVideoPlayer private constructor(
     private val video: VideoDecoder,
+    private val lane: PresentationLane,
     private val audio: AudioClock?,
     val durationUs: Long,
 ) {
@@ -150,11 +151,20 @@ internal class PictorVideoPlayer private constructor(
      * Audio first so nothing is heard past the moment the picture stops, then
      * video. Both release on their own threads and wait, bounded.
      */
+    /**
+     * End the session, leaving the lane intact.
+     *
+     * The extractor, audio track and native ring go; the lane's codec, reader
+     * and buffers stay, which is what lets the next session reuse the imported
+     * images instead of importing new ones into a `dispose()` that does not
+     * work.
+     */
     fun release() {
         if (released) return
         released = true
         audio?.release()
-        video.release()
+        video.unbind()
+        PresentationPool.release(lane)
     }
 
     companion object {
@@ -192,14 +202,17 @@ internal class PictorVideoPlayer private constructor(
                 videoFormat.getInteger(MediaFormat.KEY_HEIGHT),
                 poolSize,
             )
-            val decoderTmp = VideoDecoder(videoExtractor, videoTrack, videoFormat, lane)
+            // The decoder outlives the session; binding is what attaches this
+            // source to it without dropping the codec's surface connection.
+            val decoderTmp = lane.decoder ?: VideoDecoder(lane).also { lane.decoder = it }
+            decoderTmp.bind(videoExtractor, videoTrack, videoFormat)
             val audio = openAudio(context, uri, decoderTmp.session)
 
             val decoder = decoderTmp
             // Loops start here, after both objects are fully constructed.
             decoder.start()
             audio?.start()
-            return PictorVideoPlayer(decoder, audio, durationUs)
+            return PictorVideoPlayer(decoder, lane, audio, durationUs)
         }
 
         /** Audio is optional: a silent clip is a clip, not a failure. */

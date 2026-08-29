@@ -249,3 +249,64 @@ and never re-imported regardless of producer churn.
 The pool itself is retained. Both remaining routes need lane ownership, bounded
 at two for clip-seam prewarming, and it is a prerequisite either way. What it
 does not do — on its own — is fix the leak.
+
+## Attempt 2: lane-owned codec — bounded memory, corrupt pictures
+
+The first attempt failed because the buffers belong to the `Surface`'s
+`BufferQueue` and its slots are freed when the *producer* disconnects. So the
+codec, its callback thread and the reader all moved into the lane, and sessions
+bind and unbind against a decoder that outlives them.
+
+**Memory: exactly what was wanted.** Five sequential sessions, one lane:
+
+| | s1 | s2 | s3 | s4 | s5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| peak EGL | 78.4 MB | 78.4 | 78.4 | 78.4 | 78.4 |
+| retained EGL | 37.9 MB | 37.9 | 37.9 | 37.9 | 37.9 |
+
+**+0.0 MB per session.** Imports capped at ten instead of nine more each time,
+ledgers balanced every session (`imgA=928 imgC=928 bufA=928 bufC=928 held=0`),
+one lane at generation 0 throughout, no fatals.
+
+**Pictures: wrong.** A second source on a reused lane renders **flat green**,
+then — after re-importing — **noise**. Timing stays perfect throughout: offset
+−66.6 ms, p95 34 ms, pts advancing, decode 0.5/1.0 ms. Nothing in the metrics
+says anything is wrong.
+
+Three things were tried and none of them fixed it:
+
+1. **Per-source state reset.** `lastQueuedPtsUs` survived `bind()`, so pacing
+   compared a ten-second-old value against a fresh clock and held the input gate
+   shut. Real bug, fixed — and it had also hidden the failure, because the
+   counters were cumulative and made dead sessions look alive. Not the cause of
+   the corruption.
+2. **Pinning buffers.** The lane now retains one `HardwareBuffer` reference per
+   address for its whole life, so an address always names the same allocation —
+   the invariant "never close a buffer while its cached `SkImage` can reference
+   it", which the old per-frame `close()` was breaking. Correct, kept, and the
+   picture stayed green.
+3. **Re-importing per session.** Bumping the lane generation so no image is
+   reused. Still corrupt, now noise instead of green.
+
+Since it is wrong whether images are reused *or* freshly imported, the image
+cache is not the problem: **a `MediaCodec` reattached to an existing
+`ImageReader` Surface does not produce usable output here.** `MakeImageFromBuffer`
+also obtains an `updateImageProc` — the `glEGLImageTargetTexture2DOES` rebind —
+and discards it rather than passing it to `SkImages::BorrowTextureFrom`, so
+there is no way to refresh a binding from outside the library either.
+
+### Where this leaves the branch
+
+`bind()` now reconfigures the codec unconditionally. Correct pictures win:
+source B on a reused lane renders properly (`L 00178`, offset −18.9 ms, p50/p95
+18.0/30.7 ms), and the 27 MB per session is back. The one-line change to try the
+flush path again is marked in `VideoDecoder.bind`.
+
+The lane, the pool, the pinned buffers, the per-source reset and the bind/unbind
+split are all kept: they are prerequisites for the external-OES path, and the
+pinning and reset fixed genuine bugs.
+
+**This is the failure that triggers the external-OES/`GrDirectContext` route.**
+A single `SurfaceTexture` imported once per process sidesteps both problems at
+once — no per-session import to strand, and no reattachment, because the
+producer target never changes.
