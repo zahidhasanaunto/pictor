@@ -2,7 +2,6 @@ import { type VideoController } from '@pictor/video-android'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
-  runOnJS,
   runOnUI,
   useFrameCallback,
   useSharedValue,

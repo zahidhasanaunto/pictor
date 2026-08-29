@@ -692,3 +692,82 @@ own measurement, rather than assuming.
 The three controls (cycling ordinary images, cycling cached native-buffer images
 without decoding, decoding while holding one image) were **not run**: they exist
 to explain continued linear growth, and growth after warm-up is not linear.
+
+## Post-release retention — Pixel 7, 2026-08-30
+
+Balanced ownership ledgers were never going to settle this: they cover Pictor's
+own references, and EGL, Skia and driver caches sit outside them. The question
+is whether what the process keeps after a session is reusable high-water memory
+or grows with every session.
+
+Five sessions, each: prepare → 30 s play → UI shutdown (canvas still mounted) →
+release (canvas unmounted) → navigate away → background → idle. Native heap,
+EGL, GL and total PSS at every step, each preceded by a liveness read.
+
+**Additive.** Retained EGL after each session: 34.9, 61.9, 88.8, 115.7,
+142.7 MB — **+26.9 MB per session, dead linear**. Peaks track it exactly
+(75.4 → 183.1 MB). Native heap drifts +1.5 MB a session; peaks stay flat at
+51–56 MB. Every ledger balanced: `imgA == imgC`, `bufA == bufC`, `held=0`.
+
+The size names the cause: 27 576 kB ÷ 9 cached images = 3 064 kB each, which is
+1088×1920 at 1.5 bytes per pixel — one YUV420 buffer per imported image. Each
+session strands exactly the textures it imported.
+
+### The control
+
+The same protocol with image import disabled and everything else identical:
+
+| | imports on | imports off |
+| --- | ---: | ---: |
+| retained EGL drift per session | **+26.9 MB** | **+0.0 MB** |
+| retained EGL | 34.9 → 142.7 MB | 8.0 MB, flat |
+| retained native drift per session | +1.5 MB | +2.1 MB |
+
+`Skia.Image.MakeImageFromNativeBuffer` strands its EGL memory permanently, and
+`dispose()` does not reclaim it. The native drift is the same with and without
+imports, so it is something else and is small.
+
+Deferring disposal until the canvas had re-rendered without the image — two
+frames, with a timeout — was tried on the theory that Skia still referenced it.
+It changed the figure by nothing: +26.9 MB per session either way. The ordering
+is still correct and was kept; it just is not the cause.
+
+### Pool sizing
+
+Measured at 12, 14, 16 and 24 against continuous 30 fps playback plus a seek
+burst:
+
+| pool | ready depth | max held | evicted | decoded | peak EGL | peak native |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 12 | 7 | 10 | 0 | 1353 | 80 304 kB | 62.0 MB |
+| 14 | 7 | 10 | 0 | 1353 | 80 304 kB | 62.2 MB |
+| 16 | 7 | 10 | 0 | 1348 | 80 304 kB | 62.2 MB |
+| 24 | 8 | 10 | 0 | 1354 | 80 304 kB | 62.3 MB |
+
+**Peak EGL is identical at every size**, because `ImageReader` allocates buffers
+as they are needed rather than up front. An earlier note here guessed that 24
+slots cost ~200 MB of buffers; that was wrong, and this replaces it. Pool size
+is a ceiling, not an allocation.
+
+The default is now **16**: six over the measured maximum ownership of ten, four
+over the ring's twelve. Not 24, which was only ever an unchecked number.
+`prepare(uri, { maxImages })` makes it explicit for hosts that want to tune it.
+
+(The p95 column from this sweep is not reported: the seek burst is part of the
+run, so those samples include seek discontinuities and are not a sync
+measurement.)
+
+### Consequence
+
+Per the decision rule, retained memory increasing per session is a leak, so the
+twenty-cycle and endurance gates are **not** run. The leak is upstream of this
+repository — inside `librnskia`'s native-buffer import and the Mali driver — and
+is bounded per session but unbounded across them: roughly 27 MB per prepared
+clip on this device.
+
+What is not yet tried, and is the next thing to try: a single persistent
+external texture. Decoding into one `SurfaceTexture` and sampling it, instead of
+importing an `SkImage` per `AHardwareBuffer`, would make the import count one
+per process rather than nine per session. It needs a way to hand Skia an
+external OES texture, which the pinned RN Skia API does not expose, so it is a
+real spike rather than a small change.
