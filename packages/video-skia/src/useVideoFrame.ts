@@ -1,6 +1,12 @@
 import { type VideoController } from '@pictor/video-android'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
-import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
+import { useEffect } from 'react'
+import {
+  runOnUI,
+  useFrameCallback,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated'
 
 /**
  * Drive presentation from the UI runtime.
@@ -16,9 +22,9 @@ import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native
  * - The `SkImage` must be created here. A GPU-backed image belongs to the
  *   context of the thread that created it; built on the JS thread it draws
  *   nothing at all — silently, with no error.
- * - The previous image is disposed and its slot retired *in that order*, and
- *   only from here. Retiring first would hand the buffer back while Skia may
- *   still be reading it.
+ * - Images are imported once per native buffer and reused, never rebuilt per
+ *   frame. Retirement happens only from here, and only for a slot that is no
+ *   longer the one being drawn.
  * - The callback is always registered active and gated inside itself, rather
  *   than passing `enabled` as `autostart`. The hook does not re-arm when that
  *   argument changes, so a callback created while disabled stays dead — which
@@ -59,6 +65,24 @@ export function useVideoFrame(
   const image = useSharedValue<SkImage | null>(null)
   /** Slot backing the displayed image, so it can be retired when replaced. */
   const slot = useSharedValue(-1)
+  /**
+   * One `SkImage` per native buffer, keyed by its address.
+   *
+   * The reader recycles a small fixed pool of `AHardwareBuffer`s, so this is
+   * bounded by the pool size — nine entries for a 1080p clip in practice —
+   * rather than growing with the frame count.
+   *
+   * Importing per frame instead cost ~26 KB a frame that was never returned.
+   * heapprofd put it in the Mali driver under
+   * `RNSkia::MakeGLBackendTexture` → `gles_texture_egl_image_target_texture_common`:
+   * every import builds a fresh GL texture around the same buffer, and the
+   * driver's per-texture surface data accumulates. Reuse is also what lets
+   * Skia keep its own per-texture state across draws.
+   *
+   * Reusing an image as its buffer is rewritten is correct here, and measured
+   * so: the texture samples the buffer, so a cached image shows the new frame.
+   */
+  const cache = useSharedValue<Record<string, SkImage>>({})
 
   useFrameCallback(() => {
     'worklet'
@@ -73,21 +97,42 @@ export function useVideoFrame(
         return
       }
 
-      const next = Skia.Image.MakeImageFromNativeBuffer(controller.selectedPointer())
-      const previousImage = image.value
+      const pointer = controller.selectedPointer()
+      const key = String(pointer)
+      const known = cache.value
+      let next = known[key]
+      if (!next) {
+        next = Skia.Image.MakeImageFromNativeBuffer(pointer)
+        known[key] = next
+      }
       const previousSlot = slot.value
 
       image.value = next
       slot.value = picked
 
-      // Same thread as the draw, so the previous frame's draw has completed.
-      // Image first, then the buffer it references.
-      if (previousImage) previousImage.dispose()
-      if (previousSlot >= 0) controller.retire(previousSlot)
+      // No dispose: the image is kept for the next time this buffer comes
+      // round. Retiring hands the buffer back to the decoder, which is safe
+      // because it is no longer the one being drawn.
+      if (previousSlot >= 0 && previousSlot !== picked) controller.retire(previousSlot)
     } catch (e) {
       if (error) error.value = String(e).slice(0, 120)
     }
   }, true)
+
+  useEffect(
+    () => () => {
+      // On the UI thread, because that is where they were created and where
+      // Skia may still be reading them.
+      const held = cache
+      runOnUI(() => {
+        'worklet'
+        const images = held.value
+        for (const key in images) images[key]!.dispose()
+        held.value = {}
+      })()
+    },
+    [cache],
+  )
 
   return image
 }
