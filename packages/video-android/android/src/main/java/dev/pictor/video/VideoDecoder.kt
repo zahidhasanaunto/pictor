@@ -50,14 +50,16 @@ internal class VideoDecoder(
     private val trackIndex: Int,
     format: MediaFormat,
     /**
-     * Pool size. Zero takes [DEFAULT_MAX_IMAGES].
+     * The presentation lane this session draws into.
      *
-     * Every slot is a full-resolution buffer, so this is graphics memory
-     * spent directly. It must still exceed the most images held at once.
+     * Leased from [PresentationPool], not owned: its `ImageReader` and buffers
+     * outlive the session, so imported `SkImage`s stay valid and are never
+     * re-imported. This session still closes every `Image` it takes before
+     * returning the lane, so its own ledger balances.
      */
-    maxImages: Int = 0,
+    private val lane: PresentationLane,
 ) {
-    val poolSize = if (maxImages > 0) maxImages else DEFAULT_MAX_IMAGES
+    val poolSize get() = lane.poolSize
     val width: Int = format.getInteger(MediaFormat.KEY_WIDTH)
     val height: Int = format.getInteger(MediaFormat.KEY_HEIGHT)
     val rotation: Int =
@@ -65,20 +67,12 @@ internal class VideoDecoder(
     val frameRate: Int =
         if (format.containsKey(MediaFormat.KEY_FRAME_RATE)) format.getInteger(MediaFormat.KEY_FRAME_RATE) else 0
 
-    /**
-     * Decoded frames waiting to be handed out.
-     *
-     * `USAGE_GPU_SAMPLED_IMAGE` is not optional: without it the buffer is
-     * allocated for the codec's own consumption and Skia cannot sample it. That
-     * overload is API 29, which is what sets this package's floor.
-     */
-    private val reader: ImageReader = ImageReader.newInstance(
-        width,
-        height,
-        ImageFormat.PRIVATE,
-        poolSize,
-        HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE,
-    )
+    /** The lane's reader. Borrowed for this session, never closed here. */
+    private val reader: ImageReader get() = lane.reader()
+
+    /** Which lane and which incarnation of it, so the renderer can key on it. */
+    val laneId: Int get() = lane.id
+    val laneGeneration: Int get() = lane.generation
 
     private val codec: MediaCodec =
         MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
@@ -610,12 +604,15 @@ internal class VideoDecoder(
                 retainedInput.clear()
                 runCatching { reader.setOnImageAvailableListener(null, null) }
                 drainRetired()
+                // Returns every borrowed Image to the reader. It does **not**
+                // close the reader: its buffers, and the SkImages imported from
+                // them, outlive this session on purpose.
                 flush()
                 runCatching { nativeDestroySession(session) }
                 runCatching { codec.stop() }
                 runCatching { codec.release() }
-                runCatching { reader.close() }
                 runCatching { extractor.release() }
+                PresentationPool.release(lane)
                 // The ledger, at the one moment it must balance to nothing:
                 // every Image and HardwareBuffer this decoder ever took has
                 // been given back, and none is held.
@@ -651,7 +648,7 @@ internal class VideoDecoder(
         val acquiredNanos: Long = 0,
     )
 
-    private companion object {
+    companion object {
         init { System.loadLibrary("pictor_video") }
 
         /** Implemented in `cpp/pictor_video.cpp`; Java cannot get this address. */

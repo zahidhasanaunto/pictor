@@ -7,16 +7,7 @@ import {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
-import {
-  cacheSize,
-  createFrameCache,
-  disposeAll,
-  imageFor,
-  type FrameCache,
-} from './frameCache'
-
-/** Distinguishes one player's buffers from the next player's recycled addresses. */
-let nextSession = 1
+import { cacheSize, dropOtherLanes, imageFor, laneCache } from './frameCache'
 
 /**
  * Frames to let pass between clearing the image and disposing it.
@@ -88,6 +79,16 @@ export function useVideoFrame(
    * re-wrap of the host object into JS.
    */
   controller: VideoController,
+  /**
+   * `laneId:laneGeneration` for the session's presentation lane, from
+   * `player.stats()`.
+   *
+   * Imported images belong to a lane, not to this component: the lane's buffers
+   * outlive the session, so the same addresses come back and nothing is
+   * imported twice. A rebuilt lane changes the key, and its predecessor's
+   * images are dropped rather than shown against buffers they do not describe.
+   */
+  laneKey: string,
   enabled = true,
   /**
    * Debug: keep selecting and retiring, but build no `SkImage`.
@@ -112,27 +113,27 @@ export function useVideoFrame(
   /**
    * Teardown state machine, run on the UI runtime.
    *
-   * `0` running, `1` draining, `2` done. Disposal cannot happen in the same
-   * tick that clears the image: the canvas has not re-rendered yet, so Skia
-   * still references it and the GPU texture survives the `dispose`. Measured —
-   * every session stranded exactly its nine imported textures, 27 MB of EGL
-   * memory a session, growing without bound.
+   * `0` running, `1` draining, `2` done. The image is cleared, the canvas is
+   * given a frame to stop referencing it, and only then is the slot handed
+   * back. The cached images are **not** disposed: they belong to the lane, not
+   * to this component, and the next session will want them.
    */
   const phase = useSharedValue(0)
   /** Frames observed since the image was cleared. */
   const drained = useSharedValue(0)
   const cached = useSharedValue(0)
 
-  // One per controller. Buffer addresses are recycled between players, so an
-  // image must never be handed to the session that inherited its address.
-  const session = useMemo(() => {
-    // The controller's identity is the whole point: a different one is a
-    // different player, whose buffers may sit at addresses this cache has
-    // already seen.
-    void controller
-    return nextSession++
-  }, [controller])
-  const cache = useSharedValue<FrameCache<SkImage>>(createFrameCache<SkImage>(session))
+  const generation = useMemo(() => Number(laneKey.split(':')[1] ?? 0), [laneKey])
+
+  useEffect(() => {
+    // Whatever a previous lane incarnation imported is unreachable now. On
+    // 2.2.12 letting go does not reclaim it, but it does stop a stale image
+    // being drawn against buffers it no longer describes.
+    runOnUI(() => {
+      'worklet'
+      dropOtherLanes<SkImage>(laneKey)
+    })()
+  }, [laneKey])
 
   useFrameCallback(() => {
     'worklet'
@@ -143,11 +144,9 @@ export function useVideoFrame(
       // nothing downstream is holding it.
       drained.value += 1
       if (drained.value >= DRAIN_FRAMES) {
-        disposeAll(cache.value)
         const displayed = slot.value
         if (displayed >= 0) controller.retire(displayed)
         slot.value = -1
-        cached.value = 0
         phase.value = 2
       }
       return
@@ -163,7 +162,8 @@ export function useVideoFrame(
       }
 
       const pointer = controller.selectedPointer()
-      const next = imageFor(cache.value, session, String(pointer), () =>
+      const cache = laneCache<SkImage>(laneKey, generation)
+      const next = imageFor(cache, generation, String(pointer), () =>
         Skia.Image.MakeImageFromNativeBuffer(pointer),
       )
       if (!next) return // torn down between the select and here
@@ -171,7 +171,7 @@ export function useVideoFrame(
       const previousSlot = slot.value
       image.value = next
       slot.value = picked
-      cached.value = cacheSize(cache.value)
+      cached.value = cacheSize(cache)
 
       // Not disposed: the image is kept for the next time this buffer comes
       // round. Retiring hands the buffer back to the decoder, which is safe
@@ -216,18 +216,16 @@ export function useVideoFrame(
           clearInterval(poll)
           runOnUI(() => {
             'worklet'
-            disposeAll(cache.value)
             const displayed = slot.value
             if (displayed >= 0) controller.retire(displayed)
             slot.value = -1
-            cached.value = 0
             phase.value = 2
           })()
           setTimeout(settle, 32)
         }
       }, 8)
     })
-  }, [cache, cached, controller, drained, image, phase, slot])
+  }, [controller, drained, image, phase, slot])
 
   // A net, not the mechanism. If the host forgets to await `shutdown` this
   // still disposes, but it cannot promise to finish before the host releases

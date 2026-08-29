@@ -98,3 +98,56 @@ export function disposeAll<T extends Disposable>(cache: FrameCache<T>): number {
   cache.closed = true
   return n
 }
+
+/**
+ * The UI runtime's caches, one per presentation lane incarnation.
+ *
+ * On the runtime's global rather than in a module, because a module value
+ * captured by a worklet is *copied* into the runtime per worklet — each mount
+ * would get its own cache and re-import every buffer, which is the entire cost
+ * this is here to avoid. The global is shared by every worklet on the runtime,
+ * so a cache outlives the component that first filled it.
+ *
+ * Keyed by `laneId:laneGeneration`. A rebuilt lane has different buffers at
+ * addresses the old images do not describe, so its images must never be shown.
+ */
+export function laneCache<T extends Disposable>(
+  laneKey: string,
+  generation: number,
+): FrameCache<T> {
+  'worklet'
+  const runtime = globalThis as unknown as {
+    __pictorFrameCaches?: Record<string, FrameCache<T>>
+  }
+  const store = runtime.__pictorFrameCaches ?? (runtime.__pictorFrameCaches = {})
+  const existing = store[laneKey]
+  if (existing) return existing
+  const created = createFrameCache<T>(generation)
+  store[laneKey] = created
+  return created
+}
+
+/**
+ * Forget every cache except the lane in use, disposing what it can.
+ *
+ * On Skia 2.2.12 the dispose is inert — see the compatibility note in
+ * `useVideoFrame` — so this bounds the *number* of stranded imports at one set
+ * per lane incarnation rather than reclaiming them. Dropping the reference is
+ * still right: it stops a stale image being handed to a rebuilt lane.
+ */
+export function dropOtherLanes<T extends Disposable>(keep: string): number {
+  'worklet'
+  const runtime = globalThis as unknown as {
+    __pictorFrameCaches?: Record<string, FrameCache<T>>
+  }
+  const store = runtime.__pictorFrameCaches
+  if (!store) return 0
+  let dropped = 0
+  for (const key in store) {
+    if (key === keep) continue
+    disposeAll(store[key]!)
+    delete store[key]
+    dropped += 1
+  }
+  return dropped
+}

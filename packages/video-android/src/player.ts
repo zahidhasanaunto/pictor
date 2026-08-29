@@ -131,6 +131,13 @@ export interface PlayerStats {
   peakHeld: number
   /** The pool size in force. */
   poolSize: number
+  /** Which presentation lane this session leased. */
+  laneId: number
+  /** Which incarnation of that lane; changes when its reader is rebuilt. */
+  laneGeneration: number
+  /** Lanes currently leased, and lanes open at all. At most two. */
+  lanesBusy: number
+  lanesOpen: number
   /** `Debug.getNativeHeapAllocatedSize()`, the number the cutoff watches. */
   nativeHeapBytes: number
   /** SkImages the host reports creating and disposing. */
@@ -509,6 +516,10 @@ export class AndroidVideoPlayer {
       heldCount: raw.heldCount ?? 0,
       peakHeld: raw.peakHeld ?? 0,
       poolSize: raw.poolSize ?? 0,
+      laneId: raw.laneId ?? 0,
+      laneGeneration: raw.laneGeneration ?? 0,
+      lanesBusy: raw.lanesBusy ?? 0,
+      lanesOpen: raw.lanesOpen ?? 0,
       nativeHeapBytes: raw.nativeHeapBytes ?? 0,
       skImagesCreated: this.skImagesCreated,
       skImagesDisposed: this.skImagesDisposed,

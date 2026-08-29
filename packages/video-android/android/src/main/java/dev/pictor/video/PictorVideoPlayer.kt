@@ -118,6 +118,10 @@ internal class PictorVideoPlayer private constructor(
             "buffersReleased" to video.buffersReleased.get(),
             "outputBuffersReleased" to video.outputBuffersReleased.get(),
             "heldCount" to video.heldCount(),
+            "laneId" to video.laneId,
+            "laneGeneration" to video.laneGeneration,
+            "lanesBusy" to PresentationPool.busyCount(),
+            "lanesOpen" to PresentationPool.laneCount(),
             "peakHeld" to video.peakHeld.get(),
             "poolSize" to video.poolSize,
             "nativeHeapBytes" to android.os.Debug.getNativeHeapAllocatedSize(),
@@ -180,7 +184,15 @@ internal class PictorVideoPlayer private constructor(
             }
 
             // The decoder owns the session, so it is created before the clock.
-            val decoderTmp = VideoDecoder(videoExtractor, videoTrack, videoFormat, maxImages)
+            // The lane is process-scoped: matched to this clip's geometry if one is
+            // already free with it, rebuilt only when nothing fits.
+            val poolSize = if (maxImages > 0) maxImages else VideoDecoder.DEFAULT_MAX_IMAGES
+            val lane = PresentationPool.acquire(
+                videoFormat.getInteger(MediaFormat.KEY_WIDTH),
+                videoFormat.getInteger(MediaFormat.KEY_HEIGHT),
+                poolSize,
+            )
+            val decoderTmp = VideoDecoder(videoExtractor, videoTrack, videoFormat, lane)
             val audio = openAudio(context, uri, decoderTmp.session)
 
             val decoder = decoderTmp

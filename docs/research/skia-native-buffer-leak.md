@@ -171,3 +171,81 @@ dimensions and context recreation are the parts most likely to sink it.
 
 These are not exclusive: B is worth having regardless for clip-seam prewarming
 across two lanes, and A removes the underlying defect.
+
+## Compatibility note (read this before simplifying anything below)
+
+- `SkImage.dispose()` is **inert on native** in the pinned Skia 2.2.12. Imported
+  textures are released only by a garbage collection that does not come on the
+  UI runtime.
+- The persistent presentation pool is the **Expo SDK 54 compatibility path**. It
+  exists to avoid needing `dispose()` at all, not because it is a better design.
+- **Skia 2.5+ fixes disposal** (`safeDispose()`), and later versions add
+  thread-correct GPU deletion. Neither is authorised on this pinned branch.
+- Revisit — and probably delete — the pool when Pictor targets an Expo SDK whose
+  supported Skia includes the fix. Leaving it in place afterwards would be
+  carrying a workaround for a bug that no longer exists.
+
+## Attempt: process-scoped presentation pool — and why it does not work
+
+Implemented as specified: `PresentationPool` owns at most two
+`PresentationLane`s, each holding an `ImageReader` and its `Surface` for the
+life of the process. A session owns only its `MediaExtractor`, `MediaCodec`,
+`AudioTrack` and timeline, closes every `Image` it borrows, and returns the lane
+without closing the reader. Imported `SkImage`s live on the UI runtime's global,
+keyed `laneId:laneGeneration`, so they outlive the component that made them.
+
+Five sequential sessions on the same source:
+
+| | session 1 | 2 | 3 | 4 | 5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| retained EGL | 34.9 MB | 61.9 | 88.8 | 115.7 | 142.7 |
+| imported images held | 9 | 18 | 27 | 36 | **45** |
+
+**+26.9 MB per session — unchanged.** The lane was genuinely reused: every one
+of 154 samples reports `lane=0:0 lanes=1/1`, so the reader was never rebuilt and
+the generation never moved. And yet the cache grew by exactly nine entries a
+session.
+
+**Nine new buffer addresses per session, out of the same never-closed
+`ImageReader`.** Persisting the reader object does not persist its buffers.
+
+The buffers belong to the `Surface`'s `BufferQueue`, and their lifetime is tied
+to the *producer* connection, not to the consumer object. Each session builds a
+new `MediaCodec` and calls `configure(format, lane.surface(), …)`, which
+connects a new producer; the previous disconnect freed the queue's slots. New
+producer, new allocations, new addresses — and, because `dispose()` is inert,
+the images imported from the old addresses are stranded exactly as before.
+
+### Why this blocks the specified architecture
+
+The brief assigns `MediaCodec` to the session and the pool to the process. That
+split cannot deliver buffer reuse, because **the `MediaCodec` is the thing whose
+connection owns the buffer allocations**. Keeping the consumer alive while
+replacing the producer keeps nothing that matters.
+
+This fails before the dimension matrix is even reached: it fails for five plays
+of one identical source. Testing 1080×1920 against 720p, square and 1088-aligned
+output would not change the outcome, so that matrix was not run.
+
+### The one variant that could work, and what it costs
+
+Give the **lane a long-lived `MediaCodec`** as well. For a source whose format
+matches the lane's, `flush()` and feed samples from a new extractor without
+reconfiguring — the producer connection never drops, so the queue keeps its
+slots and the addresses hold. A format that does not match forces
+`reset()`/`configure()`, which reallocates: bounded by *distinct formats*
+rather than by sessions.
+
+That contradicts the stated ownership split, and it is a materially larger
+change: codec lifecycle, format matching and error recovery all move into the
+lane. It is a decision to take deliberately, not a detail to slide in.
+
+Otherwise the remaining route is the persistent external-OES texture against
+`GrDirectContext`, where a single `SurfaceTexture` is imported once per process
+and never re-imported regardless of producer churn.
+
+### Kept regardless
+
+The pool itself is retained. Both remaining routes need lane ownership, bounded
+at two for clip-seam prewarming, and it is a prerequisite either way. What it
+does not do — on its own — is fix the leak.

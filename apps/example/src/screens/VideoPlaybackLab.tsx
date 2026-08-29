@@ -86,6 +86,7 @@ const EMPTY: Readout = {
  */
 function VideoStage({
   controller,
+  laneKey,
   noImage,
   ticks,
   error,
@@ -93,13 +94,21 @@ function VideoStage({
   onCached,
 }: {
   controller: VideoController
+  laneKey: string
   noImage: SharedValue<boolean>
   ticks: SharedValue<number>
   error: SharedValue<string>
   onShutdown: (fn: () => Promise<void>) => void
   onCached: (v: SharedValue<number>) => void
 }) {
-  const { image: frame, shutdown, cached } = useVideoFrame(controller, true, noImage, ticks, error)
+  const { image: frame, shutdown, cached } = useVideoFrame(
+    controller,
+    laneKey,
+    true,
+    noImage,
+    ticks,
+    error,
+  )
   // Hand the coordinated teardown up, so the host awaits UI cleanup before it
   // releases the native session.
   useEffect(() => {
@@ -126,6 +135,8 @@ export function VideoPlaybackLab() {
    */
   const offsets = useRef<number[]>([])
   const [controller, setController] = useState<VideoController | undefined>(undefined)
+  /** Which lane, and which incarnation of it, this session drew into. */
+  const [laneKey, setLaneKey] = useState('0:0')
   const [readout, setReadout] = useState<Readout>(EMPTY)
   const [status, setStatus] = useState('idle')
   const [info, setInfo] = useState('')
@@ -196,6 +207,8 @@ export function VideoPlaybackLab() {
           setStatus('installed but __pictorVideoController is missing')
           return
         }
+        const st = p.stats()
+        setLaneKey(`${st.laneId}:${st.laneGeneration}`)
         setController(c)
         setInfo(
           `${p.info.width}x${p.info.height} @${p.info.fps}fps · ${(p.info.durationUs / SEC).toFixed(2)}s · audio ${p.info.hasAudio ? `${p.info.sampleRate}Hz` : 'none'}`,
@@ -229,7 +242,8 @@ export function VideoPlaybackLab() {
         return
       }
       console.log(
-        `[SOAK] pool=${s.poolSize} peakHeld=${s.peakHeld} ready=${n.readyDepth}` +
+        `[SOAK] lane=${s.laneId}:${s.laneGeneration} lanes=${s.lanesBusy}/${s.lanesOpen}` +
+          ` pool=${s.poolSize} peakHeld=${s.peakHeld} ready=${n.readyDepth}` +
           ` evicted=${n.evicted} flushed=${n.flushedByGeneration} p95=${Math.round(dist.p95 / 1000)}` +
           ` heapKb=${Math.round(s.nativeHeapBytes / 1024)} decoded=${s.decoded}` +
           ` ticks=${uiTicks.value} cached=${cachedRef.current?.value ?? 0}` +
@@ -325,6 +339,7 @@ export function VideoPlaybackLab() {
         {controller ? (
           <VideoStage
             controller={controller}
+            laneKey={laneKey}
             noImage={noImage}
             ticks={uiTicks}
             error={uiError}
