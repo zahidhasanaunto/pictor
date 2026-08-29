@@ -66,6 +66,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         players[handle.toInt()]?.setRate(rate.toFloat())
     }
 
+    override fun setPosition(handle: Double, positionUs: Double) {
+        players[handle.toInt()]?.setPosition(positionUs.toLong())
+    }
+
     override fun release(handle: Double) {
         players.remove(handle.toInt())?.release()
     }

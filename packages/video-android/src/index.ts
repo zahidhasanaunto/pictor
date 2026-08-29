@@ -38,16 +38,18 @@ export {
 } from './player'
 
 export {
-  acquire,
-  chooseFrame,
-  createFrameQueue,
-  isStale,
-  nextGeneration,
-  release,
-  releaseAll,
-  releaseSuperseded,
-  DEFAULT_FRAME_CAPACITY,
-  type FrameQueue,
+  admit,
+  collect,
+  counters,
+  createRing,
+  outstanding,
+  present,
+  retireAll,
+  supersede,
+  DEFAULT_RING_CAPACITY,
+  RETIRE_LAG_TICKS,
   type NativeFrame,
+  type Presentation,
   type ReleaseFn,
-} from './frames'
+  type Ring,
+} from './presentation'

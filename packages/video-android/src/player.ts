@@ -10,27 +10,32 @@ import {
   type ClockState,
 } from './clock'
 import {
-  acquire,
-  chooseFrame,
-  createFrameQueue,
-  releaseAll,
-  releaseSuperseded,
-  type FrameQueue,
+  admit,
+  collect,
+  counters,
+  createRing,
+  outstanding,
+  present,
+  retireAll,
+  supersede,
   type NativeFrame,
-} from './frames'
+  type Ring,
+} from './presentation'
 import Native from './NativePictorVideo'
 
 /**
  * A single prepared clip, driven by its own audio.
  *
- * This is where the clock and the frame queue meet the native module, and it
- * exists so that **no host has to assemble them**. The brief for this milestone
- * is explicit that the example must not own clock, frame-selection or
- * synchronisation logic; the way to guarantee that is to leave nothing for it
- * to own. A host calls {@link tick} once per displayed frame and draws what it
- * is handed.
+ * Where the clock, the presentation ring and the native module meet — and the
+ * reason a host has none of that to assemble. A host calls {@link tick} once
+ * per displayed frame and draws what it is handed.
  *
- * Internal until the Pixel 7 measurements validate the surface.
+ * **Audio is authoritative and is never adjusted.** The clock is not slowed,
+ * offset or nudged to make video look synchronised; when video is late it drops
+ * frames until it catches up. Anything else hides latency instead of fixing it,
+ * and desynchronises against everything else on the timeline.
+ *
+ * Internal until the Pixel 7 gates pass.
  *
  * @experimental
  */
@@ -47,24 +52,35 @@ export interface VideoInfo {
 }
 
 export interface Tick {
-  /** The buffer to draw, or null before the first frame is ready. */
+  /** The frame to draw, or null before the first is due. */
   frame: NativeFrame | null
+  /** True only when it differs from last tick — the renderer re-reads then. */
+  changed: boolean
   /** Audio-authoritative playhead, microseconds. */
   positionUs: number
-  /** Frame time minus audio time. The five-minute gate reports this. */
+  /** Presented frame time minus audio time. Negative means video is late. */
   driftUs: number
 }
 
 export interface PlayerStats {
   decoded: number
+  nativeDropped: number
+  acquired: number
+  presented: number
   dropped: number
-  queued: number
-  queueDropped: number
-  late: number
+  retired: number
+  outstanding: number
   decodeP50Us: number
   decodeP90Us: number
   decodeP95Us: number
   decodeP99Us: number
+  /** Times the decoder's pacing gate held it. Diagnostic. */
+  paced: number
+  /** The playhead as the decoder sees it, and how far it has fed ahead. */
+  decoderPositionUs: number
+  lastQueuedPtsUs: number
+  /** `image` or `fifo` — which timestamp the decoder could use. */
+  ptsSource: string
 }
 
 /** RN provides `performance` at runtime; its types are not in this lib. */
@@ -77,21 +93,37 @@ function nowNanos(): number {
   return Math.round(performance.now() * NANOS_PER_MILLI)
 }
 
+/** Frames to take per tick. Enough to catch up, bounded so a tick stays cheap. */
+const MAX_DRAIN = 6
+
+/** How long a predecode waits for a frame before giving up. */
+const PREDECODE_TIMEOUT_MS = 1_500
+
 export class AndroidVideoPlayer {
   private handle: number
   private clock: ClockState
-  private queue: FrameQueue
+  private ring: Ring
+  private tickCount = 0
   private released = false
+  private playing = false
   readonly info: VideoInfo
 
   private constructor(handle: number, info: VideoInfo) {
     this.handle = handle
     this.info = info
     this.clock = createClockState(info.sampleRate)
-    this.queue = createFrameQueue()
+    this.ring = createRing()
   }
 
-  /** Open a local file. Throws with the native reason if it cannot be played. */
+  /**
+   * Open a local file and decode its first frame.
+   *
+   * The first frame is decoded **before** anything plays, so the canvas shows a
+   * picture from the moment it is prepared and audio never starts against an
+   * empty ring. Starting the track first would put the clock ahead of the very
+   * first frame, and the first thing the viewer would see is video already
+   * behind.
+   */
   static prepare(uri: string): AndroidVideoPlayer {
     const native = requireNative()
     const handle = native.prepare(uri)
@@ -100,39 +132,74 @@ export class AndroidVideoPlayer {
       native.release(handle)
       throw new Error(`prepared ${uri} but it reported no track information`)
     }
-    return new AndroidVideoPlayer(handle, info)
+    const player = new AndroidVideoPlayer(handle, info)
+    player.decodeUntilPresentable(0)
+    return player
+  }
+
+  /**
+   * Pull frames until one can be shown at `targetUs`.
+   *
+   * Used by prepare and seek, which both need a picture on screen before the
+   * clock starts moving again. Bounded by a deadline: a source that never
+   * yields a frame must not hang the caller.
+   */
+  private decodeUntilPresentable(targetUs: number): boolean {
+    const native = requireNative()
+    const deadline = performance.now() + PREDECODE_TIMEOUT_MS
+    while (performance.now() < deadline) {
+      const raw = native.acquireFrame(this.handle) as RawFrame | null
+      if (!raw) continue
+      const frame = toFrame(raw)
+      this.ring = admit(this.ring, frame, this.releaseFrame, this.tickCount)
+      // Present against the frame's own time when it is the first one: at a
+      // fresh position the earliest decoded frame *is* the frame that is due.
+      const at = Math.max(targetUs, frame.ptsUs)
+      const shown = present(this.ring, at, this.tickCount)
+      this.ring = shown.ring
+      if (shown.changed) return true
+    }
+    return false
   }
 
   play(): void {
-    if (this.released) return
+    if (this.released || this.playing) return
+    this.playing = true
     this.clock = onResume(this.clock, nowNanos())
     requireNative().play(this.handle)
   }
 
   pause(): void {
-    if (this.released) return
+    if (this.released || !this.playing) return
+    this.playing = false
     this.clock = onPause(this.clock, nowNanos())
     requireNative().pause(this.handle)
   }
 
   /**
-   * Seek, and make every frame already decoded unusable.
+   * Seek, in the order the pipeline requires.
    *
-   * The queue's generation is bumped here as well as natively. Both are needed:
-   * native stops *producing* frames for the old position, and the queue stops
-   * *drawing* the ones it has already taken. Bumping only one leaves a window
-   * in which a pre-seek frame is still the newest thing available — which is
-   * the stale-frame flash the gate looks for.
+   * Pause, bump the generation, flush both streams, decode the target, present
+   * it, re-base the clock, resume if it was playing. Bumping before the flush
+   * is what makes frames already in flight unusable when they land; doing it
+   * afterwards would leave a window in which a pre-seek frame is the newest
+   * thing available, which is the stale flash the gate looks for.
    */
   seek(positionUs: number): void {
     if (this.released) return
+    const native = requireNative()
+    const wasPlaying = this.playing
+    if (wasPlaying) this.pause()
+
     const target = Math.max(0, Math.round(positionUs))
-    this.queue = releaseSuperseded(this.queue, this.releaseFrame)
+    this.ring = supersede(this.ring, this.releaseFrame)
+    native.seek(this.handle, target)
+    this.ring.generation = this.nativeGeneration()
     this.clock = onSeek(this.clock, target, nowNanos())
-    requireNative().seek(this.handle, target)
-    // Native bumped its own generation during `seek`; adopt it so frames
-    // decoded after this point are recognised as current.
-    this.queue.generation = this.nativeGeneration()
+
+    this.decodeUntilPresentable(target)
+
+    if (wasPlaying) this.play()
   }
 
   setRate(rate: number): void {
@@ -144,72 +211,78 @@ export class AndroidVideoPlayer {
   /**
    * Advance one displayed frame.
    *
-   * Reads the audio device, drains whatever the decoder has ready, and returns
-   * the newest frame at or before the audio position. Called once per vsync;
-   * everything in it is bounded.
+   * Read the audio device, drain what the decoder has ready, present the newest
+   * frame whose time has come, then collect the leases the renderer has
+   * finished with. Bounded throughout; called once per vsync.
    */
   tick(): Tick {
-    if (this.released) return { frame: null, positionUs: 0, driftUs: 0 }
+    if (this.released) return { frame: null, changed: false, positionUs: 0, driftUs: 0 }
     const native = requireNative()
-    const now = nowNanos()
+    this.tickCount++
 
     const stamp = native.audioTimestamp(this.handle) as
       | { framePosition: number; nanoTime: number }
       | null
     if (stamp) this.clock = onAudioTimestamp(this.clock, stamp)
 
-    const positionUs = clockPosition(this.clock, now)
+    const positionUs = clockPosition(this.clock, nowNanos())
+    // The decoder paces itself against this; without it, it runs the file to
+    // the end and every frame but the last few is lost in the buffer queue.
+    native.setPosition(this.handle, positionUs)
 
-    // Drain what is ready, bounded so a backlog cannot stall a frame.
     for (let i = 0; i < MAX_DRAIN; i++) {
       const raw = native.acquireFrame(this.handle) as RawFrame | null
       if (!raw) break
-      this.queue = acquire(this.queue, toFrame(raw), this.releaseFrame, positionUs)
+      this.ring = admit(this.ring, toFrame(raw), this.releaseFrame, this.tickCount)
     }
 
-    const frame = chooseFrame(this.queue, positionUs)
+    const shown = present(this.ring, positionUs, this.tickCount)
+    this.ring = collect(shown.ring, this.tickCount, this.releaseFrame)
+
     return {
-      frame,
+      frame: shown.frame,
+      changed: shown.changed,
       positionUs,
-      driftUs: frame ? driftAgainst(frame.ptsUs, positionUs) : 0,
+      driftUs: shown.frame ? driftAgainst(shown.frame.ptsUs, positionUs) : 0,
     }
   }
 
   stats(): PlayerStats {
-    const native = requireNative()
-    const raw = (native.stats(this.handle) ?? {}) as Record<string, number>
+    const raw = (requireNative().stats(this.handle) ?? {}) as Record<string, number>
+    const c = counters(this.ring)
     return {
       decoded: raw.decoded ?? 0,
-      dropped: raw.dropped ?? 0,
-      queued: this.queue.frames.length,
-      queueDropped: this.queue.dropped,
-      late: this.queue.late,
+      nativeDropped: raw.dropped ?? 0,
+      acquired: c.acquired,
+      presented: c.presented,
+      dropped: c.dropped,
+      retired: c.retired,
+      outstanding: outstanding(this.ring),
       decodeP50Us: raw.decodeP50Us ?? 0,
       decodeP90Us: raw.decodeP90Us ?? 0,
       decodeP95Us: raw.decodeP95Us ?? 0,
       decodeP99Us: raw.decodeP99Us ?? 0,
+      paced: raw.paced ?? 0,
+      decoderPositionUs: raw.decoderPositionUs ?? 0,
+      lastQueuedPtsUs: raw.lastQueuedPtsUs ?? 0,
+      ptsSource: String((raw as unknown as Record<string, unknown>).ptsSource ?? 'none'),
     }
   }
 
-  /**
-   * Explicit teardown. Idempotent.
-   *
-   * Every borrowed buffer goes back before the native player does, because
-   * releasing the player first would free the reader those slots point into.
-   */
+  /** Explicit teardown. Idempotent. Every lease goes back before the player. */
   release(): void {
     if (this.released) return
-    this.queue = releaseAll(this.queue, this.releaseFrame)
+    this.ring = retireAll(this.ring, this.releaseFrame)
     this.released = true
+    this.playing = false
     requireNative().release(this.handle)
   }
 
   private nativeGeneration(): number {
     const raw = requireNative().stats(this.handle) as { generation?: number } | null
-    return raw?.generation ?? this.queue.generation
+    return raw?.generation ?? this.ring.generation
   }
 
-  /** Bound to the instance so the queue can call it without knowing the handle. */
   private releaseFrame = (id: number): void => {
     requireNative().releaseFrame(this.handle, id)
   }
@@ -239,9 +312,6 @@ function toFrame(raw: RawFrame): NativeFrame {
     height: raw.height,
   }
 }
-
-/** How many decoded frames to take in one tick before drawing. */
-const MAX_DRAIN = 4
 
 function requireNative() {
   if (!Native) {

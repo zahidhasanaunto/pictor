@@ -87,12 +87,25 @@ internal class VideoDecoder(
     /** Bumped by seek and release; frames from an older one are discarded. */
     @Volatile var generation: Int = 1; private set
 
+    /**
+     * The authoritative playhead, written by the audio clock through JS.
+     *
+     * Decoding is paced against this. Without it MediaCodec decodes the whole
+     * file in a fraction of a second; the ImageReader holds [MAX_IMAGES]
+     * buffers, so every frame but the last few is overwritten in the queue
+     * before it can be taken, and playback shows the end of the clip while
+     * audio is still near the start.
+     */
+    @Volatile var positionUs: Long = 0
+
     @Volatile private var inputDone = false
     @Volatile private var released = false
     @Volatile private var pendingSeekUs: Long = -1
 
     val decodedCount = AtomicLong(0)
     val droppedCount = AtomicLong(0)
+    /** Times the pacing gate held the decoder, for diagnosing a stall. */
+    val pacedCount = AtomicLong(0)
     /** Decode durations in microseconds, for the percentile report. */
     private val decodeSamples = ArrayList<Long>(4096)
 
@@ -117,11 +130,31 @@ internal class VideoDecoder(
         }
     }
 
+    /**
+     * How far ahead of the playhead to decode.
+     *
+     * Deep enough to absorb a decode stall and fill the ring, shallow enough
+     * that the reader never overflows: at 30fps this is six frames against
+     * [MAX_IMAGES] buffers. A deeper lead overruns the queue, and the frames it
+     * discards are what desynchronised the pts pairing above.
+     */
+    private val maxLeadUs = 200_000L
+
     private fun step() {
         val seek = pendingSeekUs
         if (seek >= 0) {
             pendingSeekUs = -1
+            positionUs = seek
+            lastQueuedPtsUs = seek
             applySeek(seek)
+            return
+        }
+
+        // Pace against the clock. `lastQueuedPtsUs` is what has been *fed in*,
+        // which leads what has been rendered, so this bounds the whole pipeline.
+        if (lastQueuedPtsUs - positionUs > maxLeadUs) {
+            pacedCount.incrementAndGet()
+            Thread.sleep(PACING_SLEEP_MS)
             return
         }
 
@@ -134,7 +167,9 @@ internal class VideoDecoder(
                     codec.queueInputBuffer(inputId, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     inputDone = true
                 } else {
-                    codec.queueInputBuffer(inputId, 0, size, extractor.sampleTime, 0)
+                    val sampleTime = extractor.sampleTime
+                    codec.queueInputBuffer(inputId, 0, size, sampleTime, 0)
+                    lastQueuedPtsUs = sampleTime
                     extractor.advance()
                 }
             }
@@ -190,9 +225,37 @@ internal class VideoDecoder(
         }
         val slot = nextSlot.getAndIncrement()
         synchronized(held) { held[slot] = image }
-        val ptsUs = synchronized(pendingPts) { pendingPts.removeFirstOrNull() } ?: 0L
+        // Prefer the image's own timestamp. MediaCodec stamps the surface with
+        // the buffer's presentationTimeUs on render, so this is exact and — unlike
+        // the FIFO — cannot drift when the reader discards a frame. The FIFO
+        // remains as a fallback for sources where it comes back zero.
+        val stamped = image.timestamp
+        if (stamped > 0) {
+            synchronized(pendingPts) { pendingPts.removeFirstOrNull() }
+            val slotId = nextSlot.getAndIncrement()
+            synchronized(held) { held[slotId] = image }
+            ptsSource = "image"
+            return Frame(slotId, address, stamped / 1_000, generation, width, height)
+        }
+        ptsSource = "fifo"
+        val ptsUs = synchronized(pendingPts) {
+            // Re-align before pairing. The FIFO gains an entry per *rendered*
+            // frame, but the reader silently discards frames when its queue is
+            // full, so the two drift apart and old timestamps get paired with
+            // new images — video that looks correct while reporting a
+            // three-second lag, and a drift metric that measures nothing.
+            //
+            // The reader can hold at most MAX_IMAGES undelivered images, so any
+            // excess beyond that belongs to frames that no longer exist.
+            while (pendingPts.size > MAX_IMAGES) pendingPts.removeFirst()
+            pendingPts.removeFirstOrNull()
+        } ?: 0L
         return Frame(slot, address, ptsUs, generation, width, height)
     }
+
+    @Volatile var lastQueuedPtsUs: Long = 0; private set
+    /** Which timestamp source the last frame used, for the diagnostics row. */
+    @Volatile var ptsSource: String = "none"; private set
 
     /** Hand one frame back. Idempotent: an unknown slot is not an error. */
     fun releaseFrame(slot: Int) {
@@ -333,5 +396,7 @@ internal class VideoDecoder(
         const val MAX_SEEK_FRAMES = 600
         const val MAX_SAMPLES = 20_000
         const val RELEASE_TIMEOUT_MS = 1_500L
+        /** Idle wait when the decoder is far enough ahead. One frame at 60fps. */
+        const val PACING_SLEEP_MS = 16L
     }
 }

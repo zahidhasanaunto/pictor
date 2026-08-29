@@ -31,7 +31,7 @@ exists, how it is built, and what was actually verified.
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
-| V2B | Android native playback adapter | In progress — decode and audio clock working on device, display not yet correct |
+| V2B | Android native playback adapter | Draws and synchronises on device; remaining gates not yet run |
 | V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1287,13 +1287,33 @@ p95 2.2 ms, p99 2.7 ms** for 1080×1920 H.264 — comfortably inside a 16.7 ms
 vsync. All 300 frames of the fixture decode. The audio clock advances and
 frames now carry true presentation times.
 
-**Not yet working, and not claimed to be.** The canvas is still black: an
-`SkImage` is created from each buffer but nothing appears, and the most likely
-cause is the example disposing the previous image before React has drawn the
-new one. Video also lags audio by ~1.2 s, so the pipeline is not yet filling
-fast enough to keep up with the clock. Until both are fixed, none of the gates —
-five-minute drift, seek latency, stale-frame checks, twenty create/release
-cycles — has been run, and no claim is made about them.
+**It draws, and it synchronises.** Measured on the Pixel 7 in a release APK,
+six seconds into playback: **A/V drift −32.9 ms, max |149 ms|** — inside one
+frame at 30fps — with the displayed frame's burned-in timestamp matching the
+reported presentation time exactly. Decode **p50 0.6 ms, p90 1.3 ms, p95 1.6 ms,
+p99 2.5 ms**. Outstanding buffers **2, max 3**, and the ownership ledger
+balances: `retired + dropped + outstanding = acquired`.
+
+Four defects stood between the previous state and this one, and each looked like
+something else:
+
+| Symptom | Cause |
+| --- | --- |
+| Black canvas | The `SkImage` was built on the **JS thread**. A GPU-backed image belongs to the context of the thread that created it; built there it draws **nothing at all** — no error, no warning. It is now built in a UI-thread worklet, which is why Skia's own `useVideo` does the same |
+| Video 1.2 s behind audio | `setState` on every tick re-rendered the whole screen 30–60×/s, starving the JS thread and throttling the rate frames could be drained. The frame path no longer touches React |
+| Video jumping to the end of the clip | Decoding was unpaced: MediaCodec ran the whole file in a fraction of a second and the `ImageReader`'s eight buffers meant all but the last few frames were overwritten before they could be taken. The decoder now paces against the authoritative clock with a bounded 200 ms lead |
+| Reported drift of −3 s while the picture looked right | Presentation times came from a FIFO that gained an entry per rendered frame but lost nothing when the reader discarded one, so old timestamps were paired with new images. They now come from the image's own timestamp |
+
+**Diagnosis note.** Two image probes failed in a row and the obvious reading was
+"`MakeImageFromNativeBuffer` cannot draw on this device" — a native limitation,
+and grounds to stop. A control that drew a plain `<Rect>` and a CPU raster image
+through the identical Canvas showed both working, which killed that conclusion
+and pointed at the thread instead. Without the control the milestone would have
+been abandoned on a false finding.
+
+**Gates not yet run.** Seek behaviour, twenty create/release cycles,
+background/resume, and the five-minute drift, seek-latency, dropped-frame and
+memory measurements. No claim is made about any of them.
 
 ### V1. Video timeline core — complete
 

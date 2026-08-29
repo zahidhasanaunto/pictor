@@ -27,6 +27,15 @@ export interface Spec extends TurboModule {
   /** Target in microseconds. Bumps the generation before returning. */
   seek(handle: number, positionUs: number): void
   setRate(handle: number, rate: number): void
+  /**
+   * Tell the decoder where the playhead is.
+   *
+   * Decoding is otherwise unpaced: MediaCodec will run a ten-second file to the
+   * end in a fraction of a second, and the ImageReader holds only a handful of
+   * buffers, so all but the last few frames are overwritten before JS can take
+   * them. The decoder needs the authoritative clock to know when to wait.
+   */
+  setPosition(handle: number, positionUs: number): void
   /** Explicit. Releases on the decode threads, never from a finalizer. */
   release(handle: number): void
 

@@ -60,6 +60,11 @@ internal class PictorVideoPlayer private constructor(
         rateSupported = audio?.setRate(rate) ?: true
     }
 
+    /** Where the authoritative clock is, so the decoder can pace itself. */
+    fun setPosition(positionUs: Long) {
+        if (!released) video.positionUs = positionUs
+    }
+
     fun acquireFrame(): VideoDecoder.Frame? = if (released) null else video.acquireFrame()
 
     fun releaseFrame(slot: Int) {
@@ -80,6 +85,10 @@ internal class PictorVideoPlayer private constructor(
             "decodeP95Us" to p[2],
             "decodeP99Us" to p[3],
             "generation" to video.generation,
+            "paced" to video.pacedCount.get(),
+            "decoderPositionUs" to video.positionUs,
+            "lastQueuedPtsUs" to video.lastQueuedPtsUs,
+            "ptsSource" to video.ptsSource,
         )
     }
 
