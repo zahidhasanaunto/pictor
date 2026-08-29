@@ -95,6 +95,19 @@ export interface PlayerStats {
   seekApplied: boolean
   seekInputFed: number
   seekFirstOutputPtsUs: number
+  /** Ownership ledgers. Each pair must be equal once the session is released. */
+  imagesAcquired: number
+  imagesClosed: number
+  buffersAcquired: number
+  buffersReleased: number
+  outputBuffersReleased: number
+  /** Live handle-map size. A lease never returned shows here. */
+  heldCount: number
+  /** `Debug.getNativeHeapAllocatedSize()`, the number the cutoff watches. */
+  nativeHeapBytes: number
+  /** SkImages the host reports creating and disposing. */
+  skImagesCreated: number
+  skImagesDisposed: number
 }
 
 /** RN provides `performance` at runtime; its types are not in this lib. */
@@ -150,6 +163,9 @@ export class AndroidVideoPlayer {
    */
   private republish = false
   private drift: DriftMonitor
+  /** Reported by the host, which is the only place SkImages are made. */
+  private skImagesCreated = 0
+  private skImagesDisposed = 0
   readonly info: VideoInfo
 
   private constructor(handle: number, info: VideoInfo) {
@@ -273,10 +289,15 @@ export class AndroidVideoPlayer {
     const native = requireNative()
     this.tickCount++
 
-    const stamp = native.audioTimestamp(this.handle) as
-      | { framePosition: number; nanoTime: number }
-      | null
-    if (stamp) this.clock = onAudioTimestamp(this.clock, stamp)
+    // Two numeric reads, no per-tick allocation. -1 means the device has no
+    // valid timestamp yet, which is a state and not a position.
+    const framePosition = native.audioFramePosition(this.handle)
+    if (framePosition >= 0) {
+      const nanoTime = native.audioNanoTime(this.handle)
+      if (nanoTime >= 0) {
+        this.clock = onAudioTimestamp(this.clock, { framePosition, nanoTime })
+      }
+    }
 
     const positionUs = clockPosition(this.clock, nowNanos())
     // The decoder paces itself against this; without it, it runs the file to
@@ -328,6 +349,25 @@ export class AndroidVideoPlayer {
     return Math.round(1_000_000 / fps)
   }
 
+  /**
+   * The isolation stage. Debug-only.
+   *
+   * 1 audio only · 2 decode without rendering · 3 acquire and close natively ·
+   * 4 import to Skia and dispose without displaying · 5 present through the
+   * ring · 6 pause on one frame. Stages 1–3 are enforced natively; 4 and 6 are
+   * the host's to honour.
+   */
+  setStage(stage: number): void {
+    if (this.released) return
+    requireNative().setStage(this.handle, stage)
+  }
+
+  /** Told by the host so the ledger covers Skia's side of the lifetime too. */
+  countSkImage(created: number, disposed: number): void {
+    this.skImagesCreated += created
+    this.skImagesDisposed += disposed
+  }
+
   /** Steady-state offset, reported apart from startup, seek and resume. */
   driftReport(): DriftReport {
     return driftReport(this.drift)
@@ -356,6 +396,15 @@ export class AndroidVideoPlayer {
       seekApplied: Boolean((raw as unknown as Record<string, unknown>).seekApplied),
       seekInputFed: raw.seekInputFed ?? 0,
       seekFirstOutputPtsUs: raw.seekFirstOutputPtsUs ?? -1,
+      imagesAcquired: raw.imagesAcquired ?? 0,
+      imagesClosed: raw.imagesClosed ?? 0,
+      buffersAcquired: raw.buffersAcquired ?? 0,
+      buffersReleased: raw.buffersReleased ?? 0,
+      outputBuffersReleased: raw.outputBuffersReleased ?? 0,
+      heldCount: raw.heldCount ?? 0,
+      nativeHeapBytes: raw.nativeHeapBytes ?? 0,
+      skImagesCreated: this.skImagesCreated,
+      skImagesDisposed: this.skImagesDisposed,
     }
   }
 

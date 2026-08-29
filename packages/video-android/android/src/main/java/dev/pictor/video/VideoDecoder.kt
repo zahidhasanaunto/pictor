@@ -80,8 +80,19 @@ internal class VideoDecoder(
      */
     private val pendingPts = ArrayDeque<Long>()
 
-    /** Slot id → the Image whose buffer JS is currently borrowing. */
-    private val held = HashMap<Int, Image>()
+    /**
+     * Slot id → the Image and the HardwareBuffer taken from it.
+     *
+     * **Both are owned.** `Image.getHardwareBuffer()` does not return a view; it
+     * returns a new `HardwareBuffer` holding its own native reference, and the
+     * caller must close it. Only the Image was being closed, so every frame
+     * leaked one AHardwareBuffer reference — reclaimed eventually by the
+     * finalizer, which is why the heap climbed steadily instead of exploding.
+     *
+     * The buffer is closed **after** the image, and only once JS has released
+     * the lease, because Skia's imported SkImage references it until then.
+     */
+    private val held = HashMap<Int, Pair<Image, HardwareBuffer>>()
     private val nextSlot = AtomicInteger(1)
 
     /** Bumped by seek and release; frames from an older one are discarded. */
@@ -107,6 +118,23 @@ internal class VideoDecoder(
     /** Times the pacing gate held the decoder, for diagnosing a stall. */
     val pacedCount = AtomicLong(0)
 
+    /** Ownership ledgers. Each pair must be equal once a session is released. */
+    val imagesAcquired = AtomicLong(0)
+    val imagesClosed = AtomicLong(0)
+    val buffersAcquired = AtomicLong(0)
+    val buffersReleased = AtomicLong(0)
+    val outputBuffersReleased = AtomicLong(0)
+
+    /**
+     * Isolation stage, for attributing memory growth to one layer at a time.
+     *
+     * 1 audio only — no video decode
+     * 2 decode, release output without rendering — no ImageReader traffic
+     * 3 acquire the Image and its buffer, close both immediately in native
+     * 4+ hand frames to JS as normal; what JS does with them is its own stage
+     */
+    @Volatile var stage: Int = 5
+
     /**
      * Stages of the last seek, so a seek that shows nothing says where it
      * stopped instead of only that it failed.
@@ -124,19 +152,31 @@ internal class VideoDecoder(
         pump()
     }
 
-    /** Keep the decoder fed. Re-posts itself; never blocks a caller. */
-    private fun pump() {
-        if (released) return
-        handler.post {
-            if (released) return@post
+    /**
+     * Keep the decoder fed. One Runnable, re-posted; never blocks a caller.
+     *
+     * Deliberately not the recursive `handler.post { … }` form, which allocates
+     * a fresh closure and Message on every pass — hundreds of times a second
+     * when the decoder is paced and doing nothing else.
+     */
+    private val loop = object : Runnable {
+        override fun run() {
+            if (released) return
+            var delay = 0L
             try {
-                step()
+                delay = step()
             } catch (_: IllegalStateException) {
                 // Codec flushed underneath us by a concurrent seek. The seek
                 // re-primes the pipeline, so dropping this step is correct.
             }
-            pump()
+            // Scheduled rather than spun. With nothing to do this loop ran flat
+            // out and the Message traffic alone was measurable native growth.
+            if (delay > 0) handler.postDelayed(this, delay) else handler.post(this)
         }
+    }
+
+    private fun pump() {
+        if (!released) handler.post(loop)
     }
 
     /**
@@ -161,22 +201,24 @@ internal class VideoDecoder(
      */
     private val maxLeadUs = 200_000L
 
-    private fun step() {
+    /** Returns how long to wait before the next pass. Zero means immediately. */
+    private fun step(): Long {
+        // Stage 1: audio only. Nothing is fed, decoded or rendered.
+        if (stage <= 1) return IDLE_SLEEP_MS
         val seek = pendingSeekUs
         if (seek >= 0) {
             pendingSeekUs = -1
             positionUs = seek
             lastQueuedPtsUs = seek
             applySeek(seek)
-            return
+            return 0
         }
 
         // Pace against the clock. `lastQueuedPtsUs` is what has been *fed in*,
         // which leads what has been rendered, so this bounds the whole pipeline.
         if (lastQueuedPtsUs - positionUs > maxLeadUs) {
             pacedCount.incrementAndGet()
-            Thread.sleep(PACING_SLEEP_MS)
-            return
+            return PACING_SLEEP_MS
         }
 
         if (!inputDone) {
@@ -205,7 +247,9 @@ internal class VideoDecoder(
             // so it is recorded before the buffer is released to the surface.
             synchronized(pendingPts) { pendingPts.addLast(info.presentationTimeUs) }
             if (seekFirstOutputPtsUs < 0) seekFirstOutputPtsUs = info.presentationTimeUs
-            codec.releaseOutputBuffer(outputId, true)
+            // Stage 2 renders nothing, so the ImageReader never sees traffic.
+            codec.releaseOutputBuffer(outputId, stage >= 3)
+            outputBuffersReleased.incrementAndGet()
             decodedCount.incrementAndGet()
             synchronized(decodeSamples) {
                 if (decodeSamples.size < MAX_SAMPLES) {
@@ -213,6 +257,7 @@ internal class VideoDecoder(
                 }
             }
         }
+        return 0
     }
 
     /**
@@ -223,7 +268,7 @@ internal class VideoDecoder(
      * ownership question answerable in one place — this class.
      */
     fun acquireFrame(): Frame? {
-        if (released) return null
+        if (released || stage <= 2) return null
         val image: Image = try {
             reader.acquireNextImage() ?: return null
         } catch (_: IllegalStateException) {
@@ -283,8 +328,19 @@ internal class VideoDecoder(
         // second slot on the fast path and inserted the same image under both,
         // returning only one — leaking a full-resolution buffer per frame and
         // starving the reader.
+        imagesAcquired.incrementAndGet()
+        buffersAcquired.incrementAndGet()
+        if (stage == 3) {
+            // Stage 3: prove the acquire/close pair alone is balanced, without
+            // Skia ever seeing the buffer.
+            runCatching { image.close() }
+            imagesClosed.incrementAndGet()
+            runCatching { buffer.close() }
+            buffersReleased.incrementAndGet()
+            return null
+        }
         val slot = nextSlot.getAndIncrement()
-        synchronized(held) { held[slot] = image }
+        synchronized(held) { held[slot] = image to buffer }
         return Frame(slot, address, ptsUs, generation, width, height)
     }
 
@@ -296,8 +352,16 @@ internal class VideoDecoder(
 
     /** Hand one frame back. Idempotent: an unknown slot is not an error. */
     fun releaseFrame(slot: Int) {
-        val image = synchronized(held) { held.remove(slot) } ?: return
-        image.close()
+        val entry = synchronized(held) { held.remove(slot) } ?: return
+        closeEntry(entry)
+    }
+
+    /** The one place a lease is torn down. Image first, then its buffer. */
+    private fun closeEntry(entry: Pair<Image, HardwareBuffer>) {
+        runCatching { entry.first.close() }
+        imagesClosed.incrementAndGet()
+        runCatching { entry.second.close() }
+        buffersReleased.incrementAndGet()
     }
 
     /**
@@ -356,18 +420,25 @@ internal class VideoDecoder(
     /** Drop everything currently held. Callers must have bumped the generation. */
     fun flush() {
         synchronized(pendingPts) { pendingPts.clear() }
-        val images = synchronized(held) {
+        val entries = synchronized(held) {
             val all = held.values.toList()
             held.clear()
             all
         }
-        for (image in images) image.close()
-        droppedCount.addAndGet(images.size.toLong())
+        for (entry in entries) closeEntry(entry)
+        droppedCount.addAndGet(entries.size.toLong())
+        // Drain whatever the reader still holds. These were never handed out,
+        // so they own no separate buffer reference.
         while (true) {
             val image = try { reader.acquireNextImage() } catch (_: IllegalStateException) { null } ?: break
             image.close()
+            imagesAcquired.incrementAndGet()
+            imagesClosed.incrementAndGet()
         }
     }
+
+    /** Live size of the handle map — a leak here is a lease never returned. */
+    fun heldCount(): Int = synchronized(held) { held.size }
 
     fun decodePercentiles(): LongArray {
         val copy = synchronized(decodeSamples) { decodeSamples.toLongArray() }
@@ -441,13 +512,16 @@ internal class VideoDecoder(
         const val MAX_SAMPLES = 20_000
         const val RELEASE_TIMEOUT_MS = 1_500L
         /**
-         * Idle wait when the decoder is far enough ahead.
+         * Wait when the decoder is far enough ahead.
          *
-         * Short on purpose. A 16 ms sleep made frames arrive in clumps — the
-         * decoder woke, burst several frames, and slept again — so the ring saw
-         * two or three at once and the offset oscillated by a frame either way.
-         * Waking more often costs a little idle CPU and delivers frames evenly.
+         * Short on purpose. A 16 ms wait made frames arrive in clumps — the
+         * decoder woke, burst several frames, and waited again — so the ring
+         * saw two or three at once and the offset oscillated by a frame either
+         * way. Waking more often delivers frames evenly.
          */
         const val PACING_SLEEP_MS = 4L
+
+        /** Wait when there is nothing to do at all, as in stage 1. */
+        const val IDLE_SLEEP_MS = 16L
     }
 }

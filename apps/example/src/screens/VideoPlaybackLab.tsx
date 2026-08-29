@@ -14,7 +14,15 @@
  *
  * Diagnostics are sampled at 4 Hz, deliberately off the frame path.
  */
-import { AndroidVideoPlayer, RETIRE_LAG_TICKS, type DriftReport } from '@pictor/video-android'
+import {
+  AndroidVideoPlayer,
+  createMemoryGuard,
+  describeTrip,
+  observeMemory,
+  RETIRE_LAG_TICKS,
+  type DriftReport,
+  type MemoryGuard,
+} from '@pictor/video-android'
 import {
   AlphaType,
   Canvas,
@@ -56,6 +64,15 @@ interface Readout {
   decoderPositionUs: number
   lastQueuedPtsUs: number
   ptsSource: string
+  imagesAcquired: number
+  imagesClosed: number
+  buffersAcquired: number
+  buffersReleased: number
+  outputBuffersReleased: number
+  heldCount: number
+  nativeHeapBytes: number
+  skCreated: number
+  skDisposed: number
   seek: string
   drift: DriftReport | null
 }
@@ -64,7 +81,9 @@ const EMPTY = {
   positionUs: 0, driftUs: 0, driftMaxUs: 0, shownPtsUs: 0, hasFrame: false,
   decoded: 0, acquired: 0, presented: 0, dropped: 0, retired: 0,
   outstanding: 0, outstandingMax: 0, p50: 0, p90: 0, p95: 0, p99: 0, ticks: 0,
-  paced: 0, decoderPositionUs: 0, lastQueuedPtsUs: 0, ptsSource: 'none', seek: '—', drift: null,
+  paced: 0, decoderPositionUs: 0, lastQueuedPtsUs: 0, ptsSource: 'none', imagesAcquired: 0, imagesClosed: 0, buffersAcquired: 0,
+  buffersReleased: 0, outputBuffersReleased: 0, heldCount: 0, nativeHeapBytes: 0,
+  skCreated: 0, skDisposed: 0, seek: '—', drift: null,
 } satisfies Readout
 
 export function VideoPlaybackLab() {
@@ -100,6 +119,10 @@ export function VideoPlaybackLab() {
    * that package exists; it sits here only because it does not yet.
    */
   const pendingPointer = useSharedValue<string | null>(null)
+  /** Stage and SkImage ledgers, readable from the worklet. */
+  const displayStage = useSharedValue(5)
+  const created = useSharedValue(0)
+  const disposed = useSharedValue(0)
 
   useFrameCallback(() => {
     'worklet'
@@ -111,11 +134,22 @@ export function VideoPlaybackLab() {
     // cost ~8 MB per frame and killed the process on native heap inside a
     // minute. The image references the buffer, which the ring keeps leased.
     const image = Skia.Image.MakeImageFromNativeBuffer(BigInt(pointer))
+    created.value += 1
+    if (displayStage.value < 5) {
+      // Stage 4: import and dispose without ever displaying, so Skia's import
+      // path is exercised with nothing retained by the scene graph.
+      image.dispose()
+      disposed.value += 1
+      return
+    }
     const previous = currentFrame.value
     currentFrame.value = image
     // Safe here and only here: this is the thread that draws, so nothing can
     // be mid-draw with the image we are replacing.
-    previous?.dispose()
+    if (previous) {
+      previous.dispose()
+      disposed.value += 1
+    }
   })
 
   /**
@@ -129,6 +163,18 @@ export function VideoPlaybackLab() {
    * the image is fine and propagation is the problem.
    */
   const [probeImage, setProbeImage] = useState<SkImage | null>(null)
+
+  /**
+   * Isolation stage. Debug-only.
+   *
+   * 1 audio · 2 decode without render · 3 acquire+close natively · 4 import to
+   * Skia and dispose without displaying · 5 present through the ring · 6 pause
+   * on one frame. Stages 4 and 6 are honoured here; 1–3 natively.
+   */
+  const stage = useRef(5)
+  const guard = useRef<MemoryGuard>(createMemoryGuard())
+  const skCreated = useRef(0)
+  const skDisposed = useRef(0)
 
   const [readout, setReadout] = useState<Readout>(EMPTY)
   const [status, setStatus] = useState('idle')
@@ -181,6 +227,20 @@ export function VideoPlaybackLab() {
       if (!p) return
       const s = p.stats()
       outstandingMax.current = Math.max(outstandingMax.current, s.outstanding)
+      skCreated.current = created.value
+      skDisposed.current = disposed.value
+      p.countSkImage(0, 0)
+
+      // The cutoff. Debug-only, and deliberately ahead of anything that would
+      // put the device under pressure — an earlier revision let the low-memory
+      // killer reclaim from other applications before this existed.
+      guard.current = observeMemory(guard.current, s.nativeHeapBytes)
+      const trip = describeTrip(guard.current)
+      if (trip) {
+        teardown()
+        setStatus(`STOPPED: ${trip}`)
+        return
+      }
       setReadout((prev) => ({
         ...prev,
         decoded: s.decoded,
@@ -201,11 +261,25 @@ export function VideoPlaybackLab() {
         decoderPositionUs: s.decoderPositionUs,
         lastQueuedPtsUs: s.lastQueuedPtsUs,
         ptsSource: s.ptsSource,
+        imagesAcquired: s.imagesAcquired,
+        imagesClosed: s.imagesClosed,
+        buffersAcquired: s.buffersAcquired,
+        buffersReleased: s.buffersReleased,
+        outputBuffersReleased: s.outputBuffersReleased,
+        heldCount: s.heldCount,
+        nativeHeapBytes: s.nativeHeapBytes,
+        skCreated: skCreated.current,
+        skDisposed: skDisposed.current,
         seek: `${(s.seekTargetUs / SEC).toFixed(2)}s applied=${s.seekApplied} fed=${s.seekInputFed} out=${(s.seekFirstOutputPtsUs / SEC).toFixed(2)}s`,
         drift: p.driftReport(),
       }))
     }, 250)
     return () => clearInterval(id)
+    // Deliberately once. `created`/`disposed` are shared values read through a
+    // stable box, and `teardown` is stable for the component's life; listing
+    // them would restart the sampler on every render, which is the one thing a
+    // diagnostic that must not perturb its subject cannot do.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const teardown = useCallback(() => {
@@ -413,6 +487,20 @@ export function VideoPlaybackLab() {
         <Btn label="8s" onPress={act('seek 8s', () => player.current?.seek(8 * SEC))} />
       </View>
       <View style={styles.buttons}>
+        {[1, 2, 3, 4, 5, 6].map((n) => (
+          <Btn
+            key={n}
+            label={`S${n}`}
+            onPress={act(`stage ${n}`, () => {
+              stage.current = n
+              displayStage.value = n
+              player.current?.setStage(n)
+              if (n === 6) player.current?.pause()
+            })}
+          />
+        ))}
+      </View>
+      <View style={styles.buttons}>
         <Btn label="1x" onPress={act('rate 1', () => player.current?.setRate(1))} />
         <Btn label="0.5x" onPress={act('rate 0.5', () => player.current?.setRate(0.5))} />
         <Btn label="2x" onPress={act('rate 2', () => player.current?.setRate(2))} />
@@ -451,6 +539,17 @@ export function VideoPlaybackLab() {
         label="decoder sees / fed to"
         value={`${(readout.decoderPositionUs / SEC).toFixed(3)}s / ${(readout.lastQueuedPtsUs / SEC).toFixed(3)}s · paced ${readout.paced} · pts ${readout.ptsSource}`}
       />
+      <Row
+        label="images acq/closed"
+        value={`${readout.imagesAcquired} / ${readout.imagesClosed}${readout.imagesAcquired === readout.imagesClosed + readout.heldCount ? ' OK' : ' MISMATCH'}`}
+      />
+      <Row
+        label="buffers acq/released"
+        value={`${readout.buffersAcquired} / ${readout.buffersReleased}${readout.buffersAcquired === readout.buffersReleased + readout.heldCount ? ' OK' : ' MISMATCH'}`}
+      />
+      <Row label="SkImages made/disposed" value={`${readout.skCreated} / ${readout.skDisposed}`} />
+      <Row label="held / output released" value={`${readout.heldCount} / ${readout.outputBuffersReleased}`} />
+      <Row label="native heap" value={`${(readout.nativeHeapBytes / (1024 * 1024)).toFixed(0)} MB · stage ${stage.current}`} />
       <Row label="outstanding" value={`${readout.outstanding} (max ${readout.outstandingMax})`} />
       <Row
         label="ownership balances"

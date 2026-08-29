@@ -36,6 +36,13 @@ export interface Spec extends TurboModule {
    * them. The decoder needs the authoritative clock to know when to wait.
    */
   setPosition(handle: number, positionUs: number): void
+  /**
+   * Isolation stage, for attributing memory growth to one layer.
+   *
+   * Debug-only. Production always runs the full path; this exists so a leak can
+   * be located by bisecting the pipeline rather than guessed at.
+   */
+  setStage(handle: number, stage: number): void
   /** Explicit. Releases on the decode threads, never from a finalizer. */
   release(handle: number): void
 
@@ -49,8 +56,21 @@ export interface Spec extends TurboModule {
   acquireFrame(handle: number): Object | null
   releaseFrame(handle: number, id: number): void
 
-  /** `{ framePosition, nanoTime }` from AudioTrack, or null if not yet valid. */
-  audioTimestamp(handle: number): Object | null
+  /**
+   * Sample the audio clock and return the frame position, or -1 if not valid.
+   *
+   * Two numeric calls rather than one object, deliberately. This is read once
+   * per displayed frame — 60–80 times a second — and returning a `WritableMap`
+   * allocated a native-backed object each time, freed only when the JS wrapper
+   * was collected. Native heap climbed steadily under a fast tick loop and the
+   * growth tracked tick rate, not decode work.
+   *
+   * This call takes the snapshot; {@link audioNanoTime} reads the same one.
+   * Call them in that order, in the same tick.
+   */
+  audioFramePosition(handle: number): number
+  /** The nanoTime of the snapshot taken by {@link audioFramePosition}. */
+  audioNanoTime(handle: number): number
 
   /** `{ decoded, dropped, late, queued, decodeP50Us, decodeP90Us, … }`. */
   stats(handle: number): Object

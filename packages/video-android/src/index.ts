@@ -38,6 +38,16 @@ export {
   type DriftReport,
 } from './drift'
 
+export {
+  createMemoryGuard,
+  describeTrip,
+  observeMemory,
+  DEFAULT_CEILING_BYTES,
+  DEFAULT_RISE_BYTES,
+  DEFAULT_WINDOW_SAMPLES,
+  type MemoryGuard,
+} from './memoryGuard'
+
 export { frameToImage, type SkiaImageFactory } from './skiaFrame'
 
 export {

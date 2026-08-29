@@ -244,8 +244,9 @@ describe('generations: a seek must not leave a stale frame on screen', () => {
     ring = admit(ring, frame(5_000_000, ring.generation, 9), sink.release, 1)
     const shown = present(ring, 5_000_000, 1)
     expect(shown.frame?.id).toBe(9)
-    ring = collect(shown.ring, 1 + RETIRE_LAG_TICKS, sink.release)
+    const settled = collect(shown.ring, 1 + RETIRE_LAG_TICKS, sink.release)
     expect(sink.released).toEqual([1])
+    expect(outstanding(settled)).toBe(1)
   })
 
   it('bumps to a generation that was never current before', () => {

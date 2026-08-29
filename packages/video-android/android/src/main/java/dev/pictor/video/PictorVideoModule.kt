@@ -66,6 +66,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         players[handle.toInt()]?.setRate(rate.toFloat())
     }
 
+    override fun setStage(handle: Double, stage: Double) {
+        players[handle.toInt()]?.setStage(stage.toInt())
+    }
+
     override fun setPosition(handle: Double, positionUs: Double) {
         players[handle.toInt()]?.setPosition(positionUs.toLong())
     }
@@ -103,13 +107,11 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         players[handle.toInt()]?.releaseFrame(id.toInt())
     }
 
-    override fun audioTimestamp(handle: Double): WritableMap? {
-        val stamp = players[handle.toInt()]?.audioTimestamp() ?: return null
-        return Arguments.createMap().apply {
-            putDouble("framePosition", stamp[0].toDouble())
-            putDouble("nanoTime", stamp[1].toDouble())
-        }
-    }
+    override fun audioFramePosition(handle: Double): Double =
+        (players[handle.toInt()]?.sampleAudioFramePosition() ?: -1L).toDouble()
+
+    override fun audioNanoTime(handle: Double): Double =
+        (players[handle.toInt()]?.lastAudioNanoTime() ?: -1L).toDouble()
 
     override fun stats(handle: Double): WritableMap? {
         val stats = players[handle.toInt()]?.stats() ?: return null

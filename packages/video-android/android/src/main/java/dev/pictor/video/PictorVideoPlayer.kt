@@ -60,6 +60,11 @@ internal class PictorVideoPlayer private constructor(
         rateSupported = audio?.setRate(rate) ?: true
     }
 
+    /** Isolation stage. Debug-only; production always runs the full path. */
+    fun setStage(stage: Int) {
+        video.stage = stage
+    }
+
     /** Where the authoritative clock is, so the decoder can pace itself. */
     fun setPosition(positionUs: Long) {
         if (!released) video.positionUs = positionUs
@@ -71,7 +76,23 @@ internal class PictorVideoPlayer private constructor(
         if (!released) video.releaseFrame(slot)
     }
 
-    fun audioTimestamp(): LongArray? = if (released) null else audio?.timestamp()
+    /**
+     * Snapshot of the audio clock, cached so the two numeric reads agree.
+     *
+     * `LongArray` rather than a bridge object: this is polled once per frame,
+     * and allocating a native-backed map at that rate was the dominant source
+     * of native-heap growth.
+     */
+    @Volatile private var lastStamp: LongArray? = null
+
+    fun sampleAudioFramePosition(): Long {
+        if (released) return -1
+        val stamp = audio?.timestamp()
+        lastStamp = stamp
+        return stamp?.get(0) ?: -1
+    }
+
+    fun lastAudioNanoTime(): Long = lastStamp?.get(1) ?: -1
 
     fun generation(): Int = video.generation
 
@@ -88,6 +109,13 @@ internal class PictorVideoPlayer private constructor(
             "paced" to video.pacedCount.get(),
             "decoderPositionUs" to video.positionUs,
             "lastQueuedPtsUs" to video.lastQueuedPtsUs,
+            "imagesAcquired" to video.imagesAcquired.get(),
+            "imagesClosed" to video.imagesClosed.get(),
+            "buffersAcquired" to video.buffersAcquired.get(),
+            "buffersReleased" to video.buffersReleased.get(),
+            "outputBuffersReleased" to video.outputBuffersReleased.get(),
+            "heldCount" to video.heldCount(),
+            "nativeHeapBytes" to android.os.Debug.getNativeHeapAllocatedSize(),
             "ptsSource" to video.ptsSource,
             "seekTargetUs" to video.seekTargetUs,
             "seekApplied" to video.seekApplied,

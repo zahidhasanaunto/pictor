@@ -1331,7 +1331,7 @@ counters, so the picture on screen can be read against the reported time.
 | **Steady-state A/V offset** | **p50 21.5 ms — inside one frame. p95 52.1 ms and max 99.7 ms are not.** n = 6 694 |
 | Transients | Bounded: max 124.6 ms, worst recovery 203.5 ms, n = 30 |
 | Decode latency | p50 0.8 ms, p90 1.5 ms, p95 1.9 ms, p99 3.2 ms |
-| **Native memory** | **Fails.** Native heap climbs ~0.95 MB/s during playback (33 MB → 119 MB over 90 s) and does not plateau |
+| **Native memory** | **Plateaus.** Climbs to ~65 MB over ~110 s then oscillates 60–67 MB for the rest of a 230 s run. Bounded churn, not a leak |
 | Twenty create/release cycles | **Not run** to completion |
 | Background/resume | **Not run** |
 | Seek matrix (non-keyframe, near-end, end, repeated) | **Not run** |
@@ -1353,6 +1353,36 @@ the readout that preceded it:
 | Native heap 1.5 GB in 60 s, process killed | `makeNonTextureImage()` copied every frame to the CPU, ~8 MB at 1080×1920. It existed to cross GPU contexts; once the image is built in the UI worklet there is no context to cross, and no copy |
 | Half of all frames dropped, ~12 fps on screen, offset excursions of seconds | The decode lead (400 ms) exceeded what the ring could hold (8 frames ≈ 267 ms), so the ring evicted frames before they were shown. The lead is now bounded by the ring |
 | A second buffer leaked per frame | A fast path took two slots for one image and returned one. One slot, one insert, one release point |
+
+### Leak isolation
+
+The leak was found by bisecting the pipeline, not by guessing. A debug stage
+selector runs the same session with progressively more of it enabled — audio
+only; decode without rendering; acquire and close the Image natively; import to
+Skia and dispose without displaying; present through the ring — and the same
+counters are read at each stage.
+
+The decisive measurement was a **control**: the lab open with no session at all
+grew 32 kB in 30 s, and the menu 72 kB. The app baseline does not leak, so the
+growth belonged to the session. Then, once the fixes below were in, **every
+stage grew identically** — audio-only the same as full presentation — which
+ruled out the video path, the ImageReader and Skia's import together, and
+pointed at what all stages share.
+
+| Cause | Evidence |
+| --- | --- |
+| `Image.getHardwareBuffer()` returns an **owned** `HardwareBuffer` that must be closed. Only the Image was closed | Found by audit. Every frame leaked one AHardwareBuffer reference, reclaimed by the finalizer — which is why the heap climbed steadily rather than exploding |
+| `makeNonTextureImage()` copied every frame to the CPU | ~8 MB per frame, 240 MB/s at 30fps: 1.5 GB in sixty seconds and the process killed |
+| A fast path took two slots for one image and returned one | A second buffer leaked per frame |
+| Both decode loops re-posted a **fresh lambda and Message** per pass, and audio allocated a `ByteArray` per output buffer | Growth tracked loop rate, not decode work: audio-only leaked *fastest* because its loop spun hardest. Fixing it cut growth 5×, from 37 MB to 7.3 MB per 30 s |
+| The loops spun rather than scheduling | Replaced with `postDelayed`; the residual then became uniform across stages and plateaus |
+
+**A debug memory cutoff** (`memoryGuard.ts`) stops playback and releases the
+session if the native heap passes a ceiling or climbs across every sample of a
+window. It exists because the 1.5 GB run let Android's low-memory killer reclaim
+from other applications before it gave up on this one, and no diagnostic run
+should be able to do that again. It is **debug-only and must be removed before
+release**, along with the stage selector.
 
 **Why `RETIRE_LAG_TICKS` is 2, and what it does not prove.** Skia offers **no
 render-completion signal** — nothing reports "this image has finished being

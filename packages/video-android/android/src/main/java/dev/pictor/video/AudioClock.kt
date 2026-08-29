@@ -68,6 +68,8 @@ internal class AudioClock(
     private val thread = HandlerThread("pictor-audio").apply { start() }
     private val handler = Handler(thread.looper)
     private val stamp = AudioTimestamp()
+    /** Scratch for codec→track transfer. Grown on demand, never per buffer. */
+    private var transfer = ByteArray(0)
 
     @Volatile private var released = false
     @Volatile private var playing = false
@@ -88,21 +90,34 @@ internal class AudioClock(
         pump()
     }
 
-    private fun pump() {
-        if (released) return
-        handler.post {
-            if (released) return@post
+    /**
+     * One Runnable, re-posted. Not a fresh lambda per iteration.
+     *
+     * The recursive `handler.post { … }` form allocated a new closure and a new
+     * Message for every pass, hundreds of times a second on each of two
+     * threads. Memory growth tracked loop rate rather than decode work.
+     */
+    private val loop = object : Runnable {
+        override fun run() {
+            if (released) return
+            var delay = 0L
             try {
-                step()
+                delay = step()
             } catch (_: IllegalStateException) {
                 // Flushed by a concurrent seek; the seek re-primes the pipeline.
             }
-            pump()
+            if (delay > 0) handler.postDelayed(this, delay) else handler.post(this)
         }
     }
 
-    private fun step() {
-        if (!playing) return
+    private fun pump() {
+        if (!released) handler.post(loop)
+    }
+
+    /** Returns how long to wait before the next pass. Zero means immediately. */
+    private fun step(): Long {
+        // Paused: nothing to feed. Waiting beats spinning on an idle looper.
+        if (!playing) return IDLE_SLEEP_MS
 
         if (!inputDone) {
             val inputId = codec.dequeueInputBuffer(0)
@@ -124,16 +139,20 @@ internal class AudioClock(
         if (outputId >= 0) {
             val out = codec.getOutputBuffer(outputId)
             if (out != null && info.size > 0) {
-                val bytes = ByteArray(info.size)
+                // Reused, not allocated per buffer. At ~43 buffers a second a
+                // fresh array each time is pure churn on a hot path.
+                if (transfer.size < info.size) transfer = ByteArray(info.size)
+                val bytes = transfer
                 out.position(info.offset)
                 out.get(bytes, 0, info.size)
                 // Blocking write, on our own thread. Back-pressure from the
                 // audio device is what paces the whole pipeline, and it is the
                 // reason this must never run on the UI thread.
-                track.write(bytes, 0, bytes.size, AudioTrack.WRITE_BLOCKING)
+                track.write(bytes, 0, info.size, AudioTrack.WRITE_BLOCKING)
             }
             codec.releaseOutputBuffer(outputId, false)
         }
+        return 0
     }
 
     /**
@@ -227,6 +246,8 @@ internal class AudioClock(
     private companion object {
         const val DEQUEUE_TIMEOUT_US = 2_000L
         const val MIN_BUFFER_FLOOR = 8 * 1024
+        /** Wait while paused, rather than spinning the looper. */
+        const val IDLE_SLEEP_MS = 16L
         /** Enough slack that a scheduling hiccup does not underrun the track. */
         const val BUFFER_MULTIPLIER = 4
         const val RELEASE_TIMEOUT_MS = 1_500L
