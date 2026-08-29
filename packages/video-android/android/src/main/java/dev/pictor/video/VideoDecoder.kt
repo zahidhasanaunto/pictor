@@ -98,7 +98,15 @@ internal class VideoDecoder(
      * queued, and discarding it would starve the codec. Drained as soon as the
      * clock advances past the gate. Touched only on [thread].
      */
-    private val retainedInput = ArrayDeque<Int>()
+    private val retainedInput = ArrayDeque<Long>()
+
+    /**
+     * Bumped whenever the codec is flushed.
+     *
+     * An input index belongs to the codec generation that issued it; after a
+     * flush the codec has taken it back, and queueing it is fatal.
+     */
+    @Volatile private var codecEpoch = 0
 
     /** Bumped by seek and release; frames from an older one are discarded. */
     @Volatile var generation: Int = 1; private set
@@ -224,7 +232,9 @@ internal class VideoDecoder(
             if (stage <= 1 || inputDone) return
             if (isPaced()) {
                 pacedCount.incrementAndGet()
-                retainedInput.addLast(index)
+                // Tagged with the epoch, so a flush in between discards it
+                // rather than queueing an index the codec has taken back.
+                retainedInput.addLast(pack(codecEpoch, index))
                 armHousekeeping()
                 return
             }
@@ -335,9 +345,18 @@ internal class VideoDecoder(
 
     private fun isPaced(): Boolean = lastQueuedPtsUs - clockUs() > maxLeadUs
 
-    /** Queue one input buffer from the extractor. Runs on [thread]. */
+    /**
+     * Queue one input buffer from the extractor. Runs on [thread].
+     *
+     * The index is treated as a claim, not a fact. `MediaCodec.flush()`
+     * invalidates every index the client holds, and in asynchronous mode a
+     * callback carrying a pre-flush index can still be dispatched afterwards —
+     * `getInputBuffer` then throws `IllegalStateException: index N is not owned
+     * by client` on the decode thread, which is fatal. Five seeks in a row was
+     * enough to hit it. A stale index is simply dropped.
+     */
     private fun feed(index: Int) {
-        val buffer = codec.getInputBuffer(index) ?: return
+        val buffer = runCatching { codec.getInputBuffer(index) }.getOrNull() ?: return
         val size = extractor.readSampleData(buffer, 0)
         if (size < 0) {
             runCatching {
@@ -347,7 +366,7 @@ internal class VideoDecoder(
             return
         }
         val sampleTime = extractor.sampleTime
-        runCatching { codec.queueInputBuffer(index, 0, size, sampleTime, 0) }
+        if (runCatching { codec.queueInputBuffer(index, 0, size, sampleTime, 0) }.isFailure) return
         lastQueuedPtsUs = sampleTime
         seekInputFed += 1
         extractor.advance()
@@ -357,9 +376,19 @@ internal class VideoDecoder(
     private fun drainRetainedInput() {
         if (released || !started) return
         while (retainedInput.isNotEmpty() && !isPaced() && !inputDone) {
-            feed(retainedInput.removeFirst())
+            val packed = retainedInput.removeFirst()
+            if (epochOf(packed) != codecEpoch) continue // flushed since; not ours
+            feed(indexOf(packed))
         }
     }
+
+    /** Input indices carry the codec generation that issued them. */
+    private fun pack(epoch: Int, index: Int): Long =
+        (epoch.toLong() shl 32) or (index.toLong() and 0xffffffffL)
+
+    private fun epochOf(packed: Long): Int = (packed ushr 32).toInt()
+
+    private fun indexOf(packed: Long): Int = packed.toInt()
 
     /** How many input buffers are being held back right now. */
     fun retainedInputCount(): Int = retainedInput.size
@@ -498,6 +527,7 @@ internal class VideoDecoder(
         handler.post {
             if (released) return@post
             runCatching {
+                codecEpoch += 1
                 retainedInput.clear()
                 // Frames between the preceding sync sample and the target are
                 // decoded but not rendered, so the first frame shown is the one
@@ -566,6 +596,15 @@ internal class VideoDecoder(
                 runCatching { codec.release() }
                 runCatching { reader.close() }
                 runCatching { extractor.release() }
+                // The ledger, at the one moment it must balance to nothing:
+                // every Image and HardwareBuffer this decoder ever took has
+                // been given back, and none is held.
+                android.util.Log.i(
+                    "PictorVideo",
+                    "[LEDGER] imgA=${imagesAcquired.get()} imgC=${imagesClosed.get()}" +
+                        " bufA=${buffersAcquired.get()} bufC=${buffersReleased.get()}" +
+                        " held=${heldCount()} retained=${retainedInputCount()}",
+                )
             } finally {
                 done.countDown()
             }
