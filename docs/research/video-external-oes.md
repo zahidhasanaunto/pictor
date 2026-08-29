@@ -97,3 +97,51 @@ attach a `SurfaceTexture`, and hand `{glTarget: 0x8D65, glID, glFormat}` to
 
 Gates 1–3 pass on the source. Gate 4 needs the device probe above, and is the
 next step. No native code written, no dependency touched.
+
+## Gate 4 result: the context is shared, and external OES is accepted
+
+Probe run on the Pixel 7, release build, from a worklet on the UI runtime
+immediately after a Skia GPU operation (`Skia.Surface.MakeOffscreen` + `flush`).
+Two targets through the identical route, so "external target unsupported" and
+"wrong context" could not be confused:
+
+```
+external-oes  hasContext=true  ctxBefore=0xb40000736230ad80  display=0xb4000073c224db90
+              thread=501255680072  texId=2  isTexture=true  glError=0x0
+              wrapped=true  error=""
+              ctxAfter=0xb40000736230ad80  threadAfter=501255680072
+              stillATexture=true  deleted=true
+
+texture-2d    ... identical, texId=4, wrapped=true, error=""
+```
+
+Zero fatal or native errors.
+
+What this establishes:
+
+- **An EGL context is current on the UI thread** after a Skia GPU call —
+  `hasContext=true`, a real context and display. This is observed, not assumed:
+  the probe reports `EGL_NO_CONTEXT` plainly when there is none.
+- **It is Skia's context.** The context handle is *identical before and after*
+  the factory call, on the same thread. Skia's `makeCurrent()` therefore selects
+  the context our texture was created in, so `glIsTexture` passes and the
+  adapter is inside the share group without touching `OpenGLSharedContext`.
+- **`GL_TEXTURE_EXTERNAL_OES` is accepted.** `MakeImageFromNativeTextureUnstable`
+  returned an image for the external target, not just for `GL_TEXTURE_2D`.
+- The texture survives wrapping, and explicit deletion on the creating thread
+  succeeds.
+
+One dead end worth keeping, because the error text is misleading: passing
+`glProtected: false` throws `Exception in HostFunction: Value is false, expected
+a number` **before Skia sees the texture at all**. `JsiTextureInfo::fromValue`
+reads that field with `asNumber()`. It must be `0` or `1`. Read quickly, it
+looks like a rejection of the texture; it is a JS argument type error.
+
+### Verdict
+
+Gate 4 passes, so the outcome is *"external OES returns an SkImage: continue
+M2D through SurfaceTexture and one decoded fixture"* — with the caveat that this
+proves the image is **returned**, not yet that it **draws**. The colour-frame
+proof is what settles drawability, and it comes before any MediaCodec work.
+
+The probe's UI and native surface are removed; this record is what remains.
