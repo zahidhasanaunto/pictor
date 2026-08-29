@@ -539,7 +539,22 @@ it was tried earlier, changed the slope by nothing, and crashed on Hermes'
 ### Allocation-site evidence
 
 `<profileable android:shell="true"/>` on the release build, then heapprofd via
-Perfetto and `trace_processor`. Net unfreed over 20 s of playback, 14 MB, with
+Perfetto and `trace_processor`.
+
+`apps/example/android` is generated and gitignored, so that manifest line is
+not committed and a prebuild drops it. To profile again, add it inside
+`<application>` in `apps/example/android/app/src/main/AndroidManifest.xml`,
+then:
+
+```
+adb push heap.cfg /data/misc/perfetto-configs/heap.cfg   # not /data/local/tmp: traced cannot read it
+adb shell perfetto --txt -c /data/misc/perfetto-configs/heap.cfg \
+  -o /data/misc/perfetto-traces/heap.pftrace
+adb pull /data/misc/perfetto-traces/heap.pftrace
+curl -LO https://get.perfetto.dev/trace_processor && chmod +x trace_processor
+```
+
+with a `heapprofd_config` naming `process_cmdline: "dev.pictor.example"`. Net unfreed over 20 s of playback, 14 MB, with
 this stack dominating:
 
 ```
