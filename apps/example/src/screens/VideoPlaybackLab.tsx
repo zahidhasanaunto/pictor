@@ -89,13 +89,23 @@ function VideoStage({
   noImage,
   ticks,
   error,
+  onShutdown,
+  onCached,
 }: {
   controller: VideoController
   noImage: SharedValue<boolean>
   ticks: SharedValue<number>
   error: SharedValue<string>
+  onShutdown: (fn: () => Promise<void>) => void
+  onCached: (v: SharedValue<number>) => void
 }) {
-  const frame = useVideoFrame(controller, true, noImage, ticks, error)
+  const { image: frame, shutdown, cached } = useVideoFrame(controller, true, noImage, ticks, error)
+  // Hand the coordinated teardown up, so the host awaits UI cleanup before it
+  // releases the native session.
+  useEffect(() => {
+    onShutdown(shutdown)
+    onCached(cached)
+  }, [onShutdown, onCached, shutdown, cached])
   return (
     <Canvas style={styles.canvas}>
       <SkiaImage image={frame} x={0} y={0} width={STAGE.width} height={STAGE.height} fit="contain" />
@@ -134,18 +144,32 @@ export function VideoPlaybackLab() {
   const uiTicks = useSharedValue(0)
   const uiError = useSharedValue('')
 
-  const teardown = useCallback(() => {
+  const shutdownRef = useRef<(() => Promise<void>) | null>(null)
+  const cachedRef = useRef<SharedValue<number> | null>(null)
+
+  /**
+   * Coordinated teardown: UI cleanup completes before the native session goes.
+   *
+   * Not React effect ordering — the stage unmounting and the player releasing
+   * are siblings, and the disposal happens on another thread. Awaiting the
+   * hook's own acknowledgement is the only ordering that holds.
+   */
+  const teardown = useCallback(async () => {
+    const stop = shutdownRef.current
+    shutdownRef.current = null
+    if (stop) await stop()
     setController(undefined)
     player.current?.release()
     player.current = null
+    cachedRef.current = null
   }, [])
 
-  useEffect(() => teardown, [teardown])
+  useEffect(() => () => void teardown(), [teardown])
 
   const prepare = useCallback(
-    (uri: string) => {
+    async (uri: string) => {
       try {
-        teardown()
+        await teardown()
         guard.current = createMemoryGuard()
         offsets.current = []
         const p = AndroidVideoPlayer.prepare(uri)
@@ -187,10 +211,16 @@ export function VideoPlaybackLab() {
       guard.current = observeMemory(guard.current, s.nativeHeapBytes)
       const trip = describeTrip(guard.current)
       if (trip) {
-        teardown()
+        void teardown()
         setStatus(`STOPPED: ${trip}`)
         return
       }
+      console.log(
+        `[SOAK] heapKb=${Math.round(s.nativeHeapBytes / 1024)} decoded=${s.decoded}` +
+          ` ticks=${uiTicks.value} cached=${cachedRef.current?.value ?? 0}` +
+          ` held=${s.heldCount} imgA=${s.imagesAcquired} imgC=${s.imagesClosed}` +
+          ` bufA=${s.buffersAcquired} bufC=${s.buffersReleased} pos=${c.mediaTimeUs()}`,
+      )
       setReadout({
         positionUs: c.mediaTimeUs(),
         shownPtsUs: c.selectedPtsUs(),
@@ -283,6 +313,12 @@ export function VideoPlaybackLab() {
             noImage={noImage}
             ticks={uiTicks}
             error={uiError}
+            onShutdown={(fn) => {
+              shutdownRef.current = fn
+            }}
+            onCached={(v) => {
+              cachedRef.current = v
+            }}
           />
         ) : null}
       </View>

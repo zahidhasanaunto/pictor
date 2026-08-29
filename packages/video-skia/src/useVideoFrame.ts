@@ -1,19 +1,54 @@
 import { type VideoController } from '@pictor/video-android'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
-import { useEffect } from 'react'
+import { useCallback, useEffect, useMemo, useRef } from 'react'
 import {
+  runOnJS,
   runOnUI,
   useFrameCallback,
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
+import {
+  cacheSize,
+  createFrameCache,
+  disposeAll,
+  imageFor,
+  type FrameCache,
+} from './frameCache'
+
+/** Distinguishes one player's buffers from the next player's recycled addresses. */
+let nextSession = 1
+
+/** @experimental */
+export interface VideoFrame {
+  /** The image to draw. Read by Skia on the UI thread. */
+  image: SharedValue<SkImage | null>
+  /**
+   * Release everything this hook owns, then resolve.
+   *
+   * **The host must await this before releasing the native session.** In order,
+   * on the UI runtime: stop the frame callback, clear the displayed image,
+   * dispose every cached image, and retire the displayed slot. Only then may
+   * the decoder drain retirements and free its reader, codec and audio track.
+   *
+   * Doing it the other way round frees an `Image` and its `HardwareBuffer`
+   * while Skia still holds textures onto them. React's effect-cleanup order
+   * cannot express this: it is not a parent/child relationship, and the
+   * disposal has to happen on a different thread from the release.
+   *
+   * Safe to call more than once; the second call does nothing.
+   */
+  shutdown: () => Promise<void>
+  /** How many images are held. Bounded by the buffer pool. Diagnostics only. */
+  cached: SharedValue<number>
+}
 
 /**
  * Drive presentation from the UI runtime.
  *
  * Everything on the frame path happens inside one worklet on the render
  * thread: read the authoritative media time, select the frame that is due,
- * build its `SkImage`, publish it, and release the one it replaced. **No JS
+ * take its `SkImage`, publish it, and retire the slot it replaced. **No JS
  * runs per frame** — no `requestAnimationFrame`, no bridge call, no React
  * render, no disposal scheduled back onto the JS thread.
  *
@@ -23,8 +58,7 @@ import {
  *   context of the thread that created it; built on the JS thread it draws
  *   nothing at all — silently, with no error.
  * - Images are imported once per native buffer and reused, never rebuilt per
- *   frame. Retirement happens only from here, and only for a slot that is no
- *   longer the one being drawn.
+ *   frame. Importing per frame leaked ~26 KB a frame inside the GL driver.
  * - The callback is always registered active and gated inside itself, rather
  *   than passing `enabled` as `autostart`. The hook does not re-arm when that
  *   argument changes, so a callback created while disabled stays dead — which
@@ -48,8 +82,7 @@ export function useVideoFrame(
    * Debug: keep selecting and retiring, but build no `SkImage`.
    *
    * Splits the frame path in two so a memory slope can be attributed to image
-   * creation or to the pipeline behind it, without rebuilding between the two
-   * conditions. Temporary; not part of the intended surface.
+   * creation or to the pipeline behind it. Temporary; not part of the surface.
    */
   debugNoImage?: SharedValue<boolean>,
   /**
@@ -61,33 +94,23 @@ export function useVideoFrame(
    */
   ticks?: SharedValue<number>,
   error?: SharedValue<string>,
-): SharedValue<SkImage | null> {
+): VideoFrame {
   const image = useSharedValue<SkImage | null>(null)
   /** Slot backing the displayed image, so it can be retired when replaced. */
   const slot = useSharedValue(-1)
-  /**
-   * One `SkImage` per native buffer, keyed by its address.
-   *
-   * The reader recycles a small fixed pool of `AHardwareBuffer`s, so this is
-   * bounded by the pool size — nine entries for a 1080p clip in practice —
-   * rather than growing with the frame count.
-   *
-   * Importing per frame instead cost ~26 KB a frame that was never returned.
-   * heapprofd put it in the Mali driver under
-   * `RNSkia::MakeGLBackendTexture` → `gles_texture_egl_image_target_texture_common`:
-   * every import builds a fresh GL texture around the same buffer, and the
-   * driver's per-texture surface data accumulates. Reuse is also what lets
-   * Skia keep its own per-texture state across draws.
-   *
-   * Reusing an image as its buffer is rewritten is correct here, and measured
-   * so: the texture samples the buffer, so a cached image shows the new frame.
-   */
-  const cache = useSharedValue<Record<string, SkImage>>({})
+  /** Cleared first in teardown, so no tick can run once disposal starts. */
+  const active = useSharedValue(true)
+  const cached = useSharedValue(0)
+
+  // One per controller. Buffer addresses are recycled between players, so an
+  // image must never be handed to the session that inherited its address.
+  const session = useMemo(() => nextSession++, [controller])
+  const cache = useSharedValue<FrameCache<SkImage>>(createFrameCache<SkImage>(session))
 
   useFrameCallback(() => {
     'worklet'
     if (ticks) ticks.value += 1
-    if (!enabled) return
+    if (!active.value || !enabled) return
     try {
       const picked = controller.select(controller.mediaTimeUs())
       if (picked < 0) return // nothing new is due; hold what is shown
@@ -98,19 +121,17 @@ export function useVideoFrame(
       }
 
       const pointer = controller.selectedPointer()
-      const key = String(pointer)
-      const known = cache.value
-      let next = known[key]
-      if (!next) {
-        next = Skia.Image.MakeImageFromNativeBuffer(pointer)
-        known[key] = next
-      }
-      const previousSlot = slot.value
+      const next = imageFor(cache.value, session, String(pointer), () =>
+        Skia.Image.MakeImageFromNativeBuffer(pointer),
+      )
+      if (!next) return // torn down between the select and here
 
+      const previousSlot = slot.value
       image.value = next
       slot.value = picked
+      cached.value = cacheSize(cache.value)
 
-      // No dispose: the image is kept for the next time this buffer comes
+      // Not disposed: the image is kept for the next time this buffer comes
       // round. Retiring hands the buffer back to the decoder, which is safe
       // because it is no longer the one being drawn.
       if (previousSlot >= 0 && previousSlot !== picked) controller.retire(previousSlot)
@@ -119,20 +140,30 @@ export function useVideoFrame(
     }
   }, true)
 
-  useEffect(
-    () => () => {
-      // On the UI thread, because that is where they were created and where
-      // Skia may still be reading them.
-      const held = cache
+  const done = useRef(false)
+
+  const shutdown = useCallback(() => {
+    if (done.current) return Promise.resolve()
+    done.current = true
+    return new Promise<void>((resolve) => {
       runOnUI(() => {
         'worklet'
-        const images = held.value
-        for (const key in images) images[key]!.dispose()
-        held.value = {}
+        active.value = false // 1. no further frame work
+        image.value = null // 2. the canvas stops referencing it
+        disposeAll(cache.value) // 3. every imported image, exactly once
+        const displayed = slot.value // 4. hand the last buffer back
+        if (displayed >= 0) controller.retire(displayed)
+        slot.value = -1
+        cached.value = 0
+        runOnJS(resolve)()
       })()
-    },
-    [cache],
-  )
+    })
+  }, [active, cache, cached, controller, image, slot])
 
-  return image
+  // A net, not the mechanism. If the host forgets to await `shutdown` this
+  // still disposes, but it cannot promise to finish before the host releases
+  // the native session — which is exactly why `shutdown` exists.
+  useEffect(() => () => void shutdown(), [shutdown])
+
+  return { image, shutdown, cached }
 }
