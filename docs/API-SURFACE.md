@@ -565,18 +565,25 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-5 exported names.
+12 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `cacheSize` | function | yes | pre-1.0 |
+| `createFrameCache` | function | yes | pre-1.0 |
 | `Displayed` | interface | yes | experimental |
+| `Disposable` | interface | yes | pre-1.0 |
+| `disposeAll` | function | yes | pre-1.0 |
+| `FrameCache` | interface | yes | pre-1.0 |
+| `imageFor` | function | yes | pre-1.0 |
 | `releaseDisplayed` | function | yes | pre-1.0 |
 | `replaceDisplayed` | function | yes | pre-1.0 |
 | `Replacement` | interface | — | pre-1.0 |
 | `useVideoFrame` | function | yes | experimental |
+| `VideoFrame` | interface | yes | experimental |
 
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 507 | 484 | 0 | 455 | 51 | 1 |
+| 514 | 491 | 0 | 461 | 52 | 1 |

@@ -599,3 +599,96 @@ ownership ledgers balanced, no fatal logs. Sync is unaffected.
 The residue is the two smaller buckets above, both inside `librnskia` and the
 Mali driver rather than this repository. Per-frame allocation on our side is
 1.0 KB. No long soak has been run while growth remains unbounded.
+
+## Cache lifetime and the plateau gate — Pixel 7, 2026-08-30
+
+### Coordinated teardown
+
+`useVideoFrame` returns `shutdown(): Promise<void>`. The host awaits it before
+releasing the player, because React effect cleanup cannot express this ordering:
+the stage and the player are siblings, not parent and child, and the disposal
+happens on a different thread from the release. Order, UI runtime first:
+
+1. stop the frame callback (`active`), so no tick can run during teardown
+2. clear the displayed `SkImage`, so the canvas stops referencing it
+3. dispose every cached image, exactly once
+4. retire the displayed slot
+
+then, on the decode thread, `VideoDecoder.release()` drains retirements,
+flushes every held `Image` and `HardwareBuffer`, and frees the reader, codec,
+extractor and session.
+
+The cache rules live in `frameCache.ts` — pure, and tested in Node rather than
+inferred from a device: bounded by unique addresses, one import per address,
+a session change disposes the previous session's images so a recycled address
+can never return another source's buffer, and `disposeAll` is idempotent so an
+unmount racing an explicit shutdown cannot dispose anything twice. A closed
+cache refuses to import, so a tick arriving mid-teardown leaks nothing.
+
+### A seek crash the gate caught
+
+Five seeks in a row killed the process:
+`java.lang.IllegalStateException: index 3 is not owned by client`, thrown by
+`getInputBuffer` on the decode thread. `MediaCodec.flush()` reclaims every input
+index the client holds, and in asynchronous mode a callback carrying a pre-flush
+index can still be dispatched afterwards. Retained indices now carry the codec
+epoch and are dropped when it moves on, and `feed` treats an index as a claim
+rather than a fact. Unrelated to the image cache; exposed by testing it.
+
+### Lifetime gates
+
+| Gate | Result |
+| --- | --- |
+| Unmount while playing | passes, no fatal |
+| Unmount while paused | passes, no fatal |
+| Seek matrix with a cached buffer displayed | passes, content correct at the target |
+| Repeated mount/unmount ×8 | passes, ledger balanced every time |
+| Cache bounded by live buffer addresses | 9–10 entries, whatever the clip length |
+| Every cached image disposed exactly once | pinned by unit test |
+| Address reuse across sessions | pinned by unit test |
+
+Every `[LEDGER]` line at release: `imgA == imgC`, `bufA == bufC`, `held=0`,
+`retained=0` — including after a five-minute soak at `imgA=imgC=8990`.
+
+### Five-minute guarded soak
+
+Sampled every 10 s with liveness alongside, so a stopped pipeline cannot pass
+as a plateau. Decoded climbed ~30/s and ticks ~90/s throughout; cache stayed 9.
+
+**Native heap plateaus, and the shape is a sawtooth rather than a line** — it
+rises for ~100 s, drops sharply (109 → 89 MB at t=150, again at t=280), and
+repeats. Post-warm-up (t ≥ 120 s): min 87.2 MB, max 106.7 MB, range 19.5 MB,
+**overall slope −0.064 MB/s**. Peak 106.7 MB, well under the 250 MB cutoff.
+Rolling 30 s slopes swing between +0.31 and −0.58 MB/s and average out.
+
+This corrects the earlier "~0.35 MB/s residue": that was a 60-second window
+that happened to sit on a rising phase. A sawtooth needs a window longer than
+its period, and 60 s was not.
+
+EGL (398 960 kB) and GL (~22 400 kB) were **flat for the whole five minutes**.
+
+### What still does not come back
+
+Bounded during a session is not the same as returned after one. After
+coordinated release and a short idle, against a fresh launch:
+
+| | fresh | after release + idle |
+| --- | ---: | ---: |
+| Native Heap PSS | 13.8 MB | 90.7 MB |
+| Native Heap Alloc | 17.1 MB | 69.6 MB |
+| EGL mtrack | 20.7 MB | 357.5 MB |
+| GL mtrack | 8.5 MB | 11.0 MB |
+
+The ownership ledgers are exactly balanced, so this is not a lost `Image` or
+`HardwareBuffer`. Two candidates, neither yet measured: Skia's `GrDirectContext`
+resource cache holding the textures the disposed images used, and the allocator
+retaining freed pages.
+
+The EGL figure also suggests the pool is simply oversized: `MAX_IMAGES = 24` at
+1088×1920 RGBA is ~200 MB of `ImageReader` buffers on its own, and the
+presentation ring only uses about twelve. Worth sizing deliberately, with its
+own measurement, rather than assuming.
+
+The three controls (cycling ordinary images, cycling cached native-buffer images
+without decoding, decoding while holding one image) were **not run**: they exist
+to explain continued linear growth, and growth after warm-up is not linear.
