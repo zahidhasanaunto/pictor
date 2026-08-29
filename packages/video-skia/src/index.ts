@@ -8,7 +8,16 @@
  *
  * @experimental Every export here may change before 1.0.
  */
-export { useVideoFrame } from './useVideoFrame'
+export { useVideoFrame, type VideoFrame } from './useVideoFrame'
+
+export {
+  cacheSize,
+  createFrameCache,
+  disposeAll,
+  imageFor,
+  type Disposable,
+  type FrameCache,
+} from './frameCache'
 
 export {
   releaseDisplayed,
