@@ -28,6 +28,16 @@ export {
   type ClockState,
 } from './clock'
 
+export {
+  createDriftMonitor,
+  driftReport,
+  markDiscontinuity,
+  recordDrift,
+  SETTLE_US,
+  type DriftMonitor,
+  type DriftReport,
+} from './drift'
+
 export { frameToImage, type SkiaImageFactory } from './skiaFrame'
 
 export {

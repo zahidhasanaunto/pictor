@@ -74,10 +74,19 @@ export const RETIRE_LAG_TICKS = 2
 /**
  * Slots to hold.
  *
- * Small deliberately: each is a full-resolution buffer, ~8 MB at 1080×1920. Big
- * enough for a decoded frame, one on screen, one retiring, and one spare.
+ * Sized from what the states actually occupy, not from a guess. One slot is
+ * `presented`, and up to {@link RETIRE_LAG_TICKS} more are `retiring` and
+ * cannot be reused yet — so a capacity of 4 left frequently a *single* free
+ * `decoded` slot, the scheduler could never look more than one frame ahead of
+ * the playhead, and steady-state offset sat around two frames behind audio no
+ * matter how far ahead the decoder ran.
+ *
+ * Eight gives four to six genuinely free decoded slots — a couple of frames of
+ * lookahead at 30fps — while staying a bounded, auditable number. Each is a
+ * full-resolution buffer, so this is a memory ceiling as much as a latency
+ * budget: at 1080×1920 NV12 roughly 3 MB each, about 24 MB held.
  */
-export const DEFAULT_RING_CAPACITY = 4
+export const DEFAULT_RING_CAPACITY = 8
 
 export function createRing(capacity = DEFAULT_RING_CAPACITY, generation = 1): Ring {
   return {

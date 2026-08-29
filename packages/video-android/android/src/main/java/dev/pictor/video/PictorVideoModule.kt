@@ -118,6 +118,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                 when (value) {
                     is Long -> putDouble(key, value.toDouble())
                     is Int -> putInt(key, value)
+                    is Boolean -> putBoolean(key, value)
                     else -> putString(key, value.toString())
                 }
             }

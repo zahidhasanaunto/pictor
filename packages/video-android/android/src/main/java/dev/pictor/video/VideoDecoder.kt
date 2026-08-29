@@ -106,6 +106,15 @@ internal class VideoDecoder(
     val droppedCount = AtomicLong(0)
     /** Times the pacing gate held the decoder, for diagnosing a stall. */
     val pacedCount = AtomicLong(0)
+
+    /**
+     * Stages of the last seek, so a seek that shows nothing says where it
+     * stopped instead of only that it failed.
+     */
+    @Volatile var seekTargetUs: Long = -1; private set
+    @Volatile var seekApplied = false; private set
+    @Volatile var seekInputFed = 0; private set
+    @Volatile var seekFirstOutputPtsUs: Long = -1; private set
     /** Decode durations in microseconds, for the percentile report. */
     private val decodeSamples = ArrayList<Long>(4096)
 
@@ -133,10 +142,22 @@ internal class VideoDecoder(
     /**
      * How far ahead of the playhead to decode.
      *
-     * Deep enough to absorb a decode stall and fill the ring, shallow enough
-     * that the reader never overflows: at 30fps this is six frames against
-     * [MAX_IMAGES] buffers. A deeper lead overruns the queue, and the frames it
-     * discards are what desynchronised the pts pairing above.
+     * Measured against what the ring actually holds, not against what is fed.
+     * Input is queued ahead of the playhead, but a frame then has to decode,
+     * render into the reader, and be acquired — so the newest frame *available
+     * to schedule* trails the fed position substantially. A 200 ms lead left
+     * the ring with nothing newer than ~45 ms ahead of the clock, and no amount
+     * of ring capacity helped because the frames did not exist yet.
+     *
+     * **The lead must not exceed what the ring can hold.** At 400 ms the
+     * decoder ran twelve frames ahead of a ring holding eight, so the ring
+     * evicted frames that had not been shown yet: half of everything decoded
+     * was dropped, only ~12 distinct frames a second reached the screen out of
+     * 30, and the offset showed excursions of seconds. Six frames at 30fps
+     * against a ring of eight leaves room for the frames in flight.
+     *
+     * Since presentation times now come from the image itself, a reader
+     * overflow no longer desynchronises the pairing — it only wastes work.
      */
     private val maxLeadUs = 200_000L
 
@@ -183,6 +204,7 @@ internal class VideoDecoder(
             // Its presentation time is carried on the BufferInfo, not the Image,
             // so it is recorded before the buffer is released to the surface.
             synchronized(pendingPts) { pendingPts.addLast(info.presentationTimeUs) }
+            if (seekFirstOutputPtsUs < 0) seekFirstOutputPtsUs = info.presentationTimeUs
             codec.releaseOutputBuffer(outputId, true)
             decodedCount.incrementAndGet()
             synchronized(decodeSamples) {
@@ -223,39 +245,54 @@ internal class VideoDecoder(
             droppedCount.incrementAndGet()
             return null
         }
-        val slot = nextSlot.getAndIncrement()
-        synchronized(held) { held[slot] = image }
-        // Prefer the image's own timestamp. MediaCodec stamps the surface with
-        // the buffer's presentationTimeUs on render, so this is exact and — unlike
-        // the FIFO — cannot drift when the reader discards a frame. The FIFO
-        // remains as a fallback for sources where it comes back zero.
+        // Presentation time, with **zero treated as a value and not as
+        // "missing"**. `Image.timestamp` is 0 for a frame at media time zero,
+        // which is exactly the frame a seek-to-start must show — an earlier
+        // `if (stamped > 0)` sent that one frame down the fallback path and a
+        // seek to 0 kept the previous picture on screen while every readout
+        // claimed success.
+        //
+        // Availability is therefore decided once, explicitly: until this
+        // decoder has seen a non-zero stamp it cannot know whether the source
+        // provides them, so it uses the FIFO — which is exact at stream start,
+        // where the queue was just flushed and nothing has been discarded. From
+        // the first non-zero stamp onwards the stamps are authoritative,
+        // including when they are legitimately zero.
         val stamped = image.timestamp
-        if (stamped > 0) {
-            synchronized(pendingPts) { pendingPts.removeFirstOrNull() }
-            val slotId = nextSlot.getAndIncrement()
-            synchronized(held) { held[slotId] = image }
-            ptsSource = "image"
-            return Frame(slotId, address, stamped / 1_000, generation, width, height)
-        }
-        ptsSource = "fifo"
-        val ptsUs = synchronized(pendingPts) {
+        if (stamped != 0L) timestampsUsable = true
+
+        val fifoPts = synchronized(pendingPts) {
             // Re-align before pairing. The FIFO gains an entry per *rendered*
             // frame, but the reader silently discards frames when its queue is
             // full, so the two drift apart and old timestamps get paired with
-            // new images — video that looks correct while reporting a
-            // three-second lag, and a drift metric that measures nothing.
-            //
-            // The reader can hold at most MAX_IMAGES undelivered images, so any
-            // excess beyond that belongs to frames that no longer exist.
+            // new images.
             while (pendingPts.size > MAX_IMAGES) pendingPts.removeFirst()
             pendingPts.removeFirstOrNull()
-        } ?: 0L
+        }
+
+        val ptsUs: Long
+        if (timestampsUsable) {
+            ptsSource = "image"
+            ptsUs = stamped / 1_000
+        } else {
+            ptsSource = "fifo"
+            ptsUs = fifoPts ?: 0L
+        }
+
+        // One slot, one insert, one release point. A previous revision took a
+        // second slot on the fast path and inserted the same image under both,
+        // returning only one — leaking a full-resolution buffer per frame and
+        // starving the reader.
+        val slot = nextSlot.getAndIncrement()
+        synchronized(held) { held[slot] = image }
         return Frame(slot, address, ptsUs, generation, width, height)
     }
 
     @Volatile var lastQueuedPtsUs: Long = 0; private set
     /** Which timestamp source the last frame used, for the diagnostics row. */
     @Volatile var ptsSource: String = "none"; private set
+    /** Whether this source provides image timestamps at all. Zero is a value. */
+    @Volatile private var timestampsUsable = false
 
     /** Hand one frame back. Idempotent: an unknown slot is not an error. */
     fun releaseFrame(slot: Int) {
@@ -271,6 +308,10 @@ internal class VideoDecoder(
      * before any of them can be drawn. The decode work happens on [thread].
      */
     fun seekTo(positionUs: Long) {
+        seekTargetUs = positionUs
+        seekApplied = false
+        seekInputFed = 0
+        seekFirstOutputPtsUs = -1
         generation += 1
         flush()
         pendingSeekUs = positionUs
@@ -281,6 +322,7 @@ internal class VideoDecoder(
         codec.flush()
         codec.start()
         inputDone = false
+        seekApplied = true
         // Decode forward to the target without rendering, so the first frame
         // shown after a seek is the requested one rather than the keyframe
         // before it. Bounded so a corrupt file cannot spin here forever.
@@ -298,6 +340,8 @@ internal class VideoDecoder(
                 }
                 val sampleTime = extractor.sampleTime
                 codec.queueInputBuffer(inputId, 0, size, sampleTime, 0)
+                lastQueuedPtsUs = sampleTime
+                seekInputFed += 1
                 extractor.advance()
                 if (sampleTime >= positionUs) break
             }
@@ -386,17 +430,24 @@ internal class VideoDecoder(
         /**
          * Deeper than everything JS can hold at once.
          *
-         * The JS queue keeps 3 and drains 2 per tick, so a reader of 4 left the
-         * codec one slot and `acquireNextImage` failed with "tried to acquire
-         * more than maxImages buffers" — decoding stalled and nothing drew.
-         * This must stay comfortably above `DEFAULT_FRAME_CAPACITY + MAX_DRAIN`.
+         * Must stay comfortably above the JS ring's capacity plus what a single
+         * tick can drain, or `acquireNextImage` fails with "tried to acquire
+         * more than maxImages buffers", decoding stalls and nothing draws.
+         * Twelve against a ring of eight.
          */
-        const val MAX_IMAGES = 8
+        const val MAX_IMAGES = 12
         const val DEQUEUE_TIMEOUT_US = 2_000L
         const val MAX_SEEK_FRAMES = 600
         const val MAX_SAMPLES = 20_000
         const val RELEASE_TIMEOUT_MS = 1_500L
-        /** Idle wait when the decoder is far enough ahead. One frame at 60fps. */
-        const val PACING_SLEEP_MS = 16L
+        /**
+         * Idle wait when the decoder is far enough ahead.
+         *
+         * Short on purpose. A 16 ms sleep made frames arrive in clumps — the
+         * decoder woke, burst several frames, and slept again — so the ring saw
+         * two or three at once and the offset oscillated by a frame either way.
+         * Waking more often costs a little idle CPU and delivers frames evenly.
+         */
+        const val PACING_SLEEP_MS = 4L
     }
 }

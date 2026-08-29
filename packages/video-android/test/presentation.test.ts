@@ -224,8 +224,9 @@ describe('generations: a seek must not leave a stale frame on screen', () => {
     let ring: Ring = createRing(4)
     ring = admit(ring, frame(0, 1, 1), sink.release, 0)
     ring = admit(ring, frame(33_000, 1, 2), sink.release, 0)
-    ring = supersede(ring, sink.release)
+    const superseded = supersede(ring, sink.release)
     expect(sink.released.sort()).toEqual([1, 2])
+    expect(outstanding(superseded)).toBe(0)
   })
 
   it('keeps the presented frame through a seek until its replacement is drawn', () => {
@@ -341,5 +342,71 @@ describe('counters make ownership auditable at steady state', () => {
     const c = counters(ring)
     expect(c.retired + c.dropped + outstanding(ring)).toBe(c.acquired)
     expect(new Set(sink.released).size).toBe(sink.released.length)
+  })
+})
+
+describe('zero is a media timestamp, not a sentinel', () => {
+  it('presents a frame whose presentation time is exactly zero', () => {
+    // A seek to the start of a clip asks for pts 0. Anything that reads zero as
+    // "no value" — `if (pts)`, `pts > 0`, `pts || fallback` — drops exactly the
+    // frame the seek exists to show, and does it silently: the position readout
+    // says 0.000s while the previous picture stays on screen.
+    const sink = recorder()
+    let ring: Ring = createRing(4)
+    ring = admit(ring, frame(0, 1, 7), sink.release, 0)
+    const shown = present(ring, 0, 0)
+    expect(shown.frame?.id).toBe(7)
+    expect(shown.frame?.ptsUs).toBe(0)
+    expect(shown.changed).toBe(true)
+  })
+
+  it('treats a zero playhead as a real position, not "unset"', () => {
+    const sink = recorder()
+    let ring: Ring = createRing(4)
+    ring = admit(ring, frame(0, 1, 1), sink.release, 0)
+    ring = admit(ring, frame(33_000, 1, 2), sink.release, 0)
+    // At exactly zero, only the zero frame is due — not the next one.
+    expect(present(ring, 0, 0).frame?.id).toBe(1)
+  })
+
+  it('publishes a zero-pts frame after a seek back to the start', () => {
+    // The whole seek-to-zero path in one: supersede, admit the target, and the
+    // renderer must be told even though the ring never "changed" its mind.
+    const sink = recorder()
+    let ring: Ring = createRing(4)
+    ring = admit(ring, frame(5_000_000, 1, 1), sink.release, 0)
+    ring = present(ring, 5_000_000, 0).ring
+    ring = supersede(ring, sink.release)
+    ring = admit(ring, frame(0, ring.generation, 2), sink.release, 1)
+    const shown = present(ring, 0, 1)
+    expect(shown.frame?.id).toBe(2)
+    expect(shouldPublish(shown.changed, true, shown.frame !== null)).toBe(true)
+  })
+})
+
+describe('a paused seek shows its target without the clock moving', () => {
+  it('presents the target while the playhead is held', () => {
+    // Nothing may require AudioTrack to have started: a paused scrub has no
+    // audio timestamps at all, and the target frame must still appear.
+    const sink = recorder()
+    let ring: Ring = createRing(4)
+    ring = admit(ring, frame(8_000_000, 1, 1), sink.release, 0)
+    ring = present(ring, 8_000_000, 0).ring
+    ring = supersede(ring, sink.release)
+    ring = admit(ring, frame(5_000_000, ring.generation, 2), sink.release, 1)
+    const shown = present(ring, 5_000_000, 1)
+    expect(shown.frame?.ptsUs).toBe(5_000_000)
+    expect(shouldPublish(shown.changed, true, true)).toBe(true)
+  })
+
+  it('does not let a pre-flush frame satisfy a backward seek', () => {
+    // A frame left in the reader from before the flush carries the *new*
+    // generation, because generation is stamped on acquire. Selection at the
+    // target is what keeps it off screen.
+    const sink = recorder()
+    let ring: Ring = createRing(4)
+    ring = supersede(ring, sink.release)
+    ring = admit(ring, frame(8_000_000, ring.generation, 9), sink.release, 0)
+    expect(present(ring, 2_000_000, 0).frame).toBeNull()
   })
 })

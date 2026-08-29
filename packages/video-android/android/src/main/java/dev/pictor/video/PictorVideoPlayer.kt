@@ -89,6 +89,10 @@ internal class PictorVideoPlayer private constructor(
             "decoderPositionUs" to video.positionUs,
             "lastQueuedPtsUs" to video.lastQueuedPtsUs,
             "ptsSource" to video.ptsSource,
+            "seekTargetUs" to video.seekTargetUs,
+            "seekApplied" to video.seekApplied,
+            "seekInputFed" to video.seekInputFed,
+            "seekFirstOutputPtsUs" to video.seekFirstOutputPtsUs,
         )
     }
 

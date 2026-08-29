@@ -35,27 +35,26 @@ export interface CrossContextImage {
 /**
  * Borrowed buffer → drawable `SkImage`.
  *
- * The `makeNonTextureImage()` step is **not** an optimisation to be removed.
- * `MakeImageFromNativeBuffer` returns a GPU-backed image bound to the context
- * of the thread that created it; called from JS, that is not the context the
- * display Canvas renders in, and the result draws **nothing at all** — no
- * error, no warning, an entirely black canvas. Skia's own `useVideo` does the
- * same conversion on Android for the same reason.
+ * **Must be called on the render thread.** `MakeImageFromNativeBuffer` returns
+ * a GPU-backed image bound to the context of the thread that created it; called
+ * from the JS thread it draws **nothing at all** — no error, no warning, an
+ * entirely black canvas. Isolated on a Pixel 7 by elimination: a `<Rect>` drew,
+ * a CPU raster image drew, and both GPU-backed images did not.
  *
- * Isolated on a Pixel 7 by elimination: a `<Rect>` drew, a CPU raster image
- * drew, and both GPU-backed images — this one and an offscreen-surface
- * snapshot — did not.
+ * An earlier revision worked around that with `makeNonTextureImage()`, copying
+ * every frame out to the CPU. That is a full-resolution allocation per frame —
+ * roughly 8 MB at 1080×1920, 240 MB/s at 30fps — and it drove the native heap
+ * to 1.5 GB in sixty seconds until the process was killed. Called on the render
+ * thread the copy is unnecessary, so there is none.
  *
- * The copy is a real per-frame cost. It is also what makes the returned image
- * independent of the frame's lease, so a caller may release the buffer as soon
- * as this returns.
+ * **Lifetime.** The returned image references the frame's buffer directly.
+ * Dispose the image *before* the frame's lease is released, and never release
+ * the lease while the image may still be drawn — which is what the presentation
+ * ring's retirement lag exists to guarantee.
  */
 export function frameToImage<T extends CrossContextImage>(
   skia: SkiaImageFactory<T>,
   frame: NativeFrame,
 ): T {
-  const texture = skia.Image.MakeImageFromNativeBuffer(frame.pointer)
-  const drawable = texture.makeNonTextureImage()
-  texture.dispose()
-  return drawable
+  return skia.Image.MakeImageFromNativeBuffer(frame.pointer)
 }

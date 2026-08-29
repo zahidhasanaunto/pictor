@@ -14,7 +14,7 @@
  *
  * Diagnostics are sampled at 4 Hz, deliberately off the frame path.
  */
-import { AndroidVideoPlayer, RETIRE_LAG_TICKS } from '@pictor/video-android'
+import { AndroidVideoPlayer, RETIRE_LAG_TICKS, type DriftReport } from '@pictor/video-android'
 import {
   AlphaType,
   Canvas,
@@ -29,6 +29,8 @@ import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { useFrameCallback, useSharedValue } from 'react-native-reanimated'
 
 const SOURCE = 'android.resource://dev.pictor.example/raw/clipa'
+/** Five minutes, for the endurance gates. Ten seconds is not enough data. */
+const SOURCE_LONG = 'android.resource://dev.pictor.example/raw/cliplong'
 const SEC = 1_000_000
 const STAGE = { width: 236, height: 420 }
 
@@ -54,13 +56,15 @@ interface Readout {
   decoderPositionUs: number
   lastQueuedPtsUs: number
   ptsSource: string
+  seek: string
+  drift: DriftReport | null
 }
 
 const EMPTY = {
   positionUs: 0, driftUs: 0, driftMaxUs: 0, shownPtsUs: 0, hasFrame: false,
   decoded: 0, acquired: 0, presented: 0, dropped: 0, retired: 0,
   outstanding: 0, outstandingMax: 0, p50: 0, p90: 0, p95: 0, p99: 0, ticks: 0,
-  paced: 0, decoderPositionUs: 0, lastQueuedPtsUs: 0, ptsSource: 'none',
+  paced: 0, decoderPositionUs: 0, lastQueuedPtsUs: 0, ptsSource: 'none', seek: '—', drift: null,
 } satisfies Readout
 
 export function VideoPlaybackLab() {
@@ -102,13 +106,13 @@ export function VideoPlaybackLab() {
     const pointer = pendingPointer.value
     if (pointer === null) return
     pendingPointer.value = null
-    const texture = Skia.Image.MakeImageFromNativeBuffer(BigInt(pointer))
-    // Copy out of the texture so the image outlives the buffer's lease and is
-    // independent of any one context.
-    const drawable = texture.makeNonTextureImage()
-    texture.dispose()
+    // No copy. This runs on the render thread, so the GPU-backed image is
+    // already in the right context — and copying every frame out to the CPU
+    // cost ~8 MB per frame and killed the process on native heap inside a
+    // minute. The image references the buffer, which the ring keeps leased.
+    const image = Skia.Image.MakeImageFromNativeBuffer(BigInt(pointer))
     const previous = currentFrame.value
-    currentFrame.value = drawable
+    currentFrame.value = image
     // Safe here and only here: this is the thread that draws, so nothing can
     // be mid-draw with the image we are replacing.
     previous?.dispose()
@@ -197,6 +201,8 @@ export function VideoPlaybackLab() {
         decoderPositionUs: s.decoderPositionUs,
         lastQueuedPtsUs: s.lastQueuedPtsUs,
         ptsSource: s.ptsSource,
+        seek: `${(s.seekTargetUs / SEC).toFixed(2)}s applied=${s.seekApplied} fed=${s.seekInputFed} out=${(s.seekFirstOutputPtsUs / SEC).toFixed(2)}s`,
+        drift: p.driftReport(),
       }))
     }, 250)
     return () => clearInterval(id)
@@ -217,13 +223,13 @@ export function VideoPlaybackLab() {
 
   useEffect(() => teardown, [teardown])
 
-  const prepare = useCallback(() => {
+  const prepare = useCallback((uri: string = SOURCE) => {
     try {
       teardown()
       driftMax.current = 0
       outstandingMax.current = 0
       ticks.current = 0
-      const p = AndroidVideoPlayer.prepare(SOURCE)
+      const p = AndroidVideoPlayer.prepare(uri)
       player.current = p
       setInfo(
         `${p.info.width}x${p.info.height} @${p.info.fps}fps · ${(p.info.durationUs / SEC).toFixed(2)}s · audio ${p.info.hasAudio ? `${p.info.sampleRate}Hz` : 'none'}`,
@@ -389,7 +395,8 @@ export function VideoPlaybackLab() {
       </View>
 
       <View style={styles.buttons}>
-        <Btn label="prepare" onPress={prepare} />
+        <Btn label="prepare" onPress={() => prepare(SOURCE)} />
+        <Btn label="5min" onPress={() => prepare(SOURCE_LONG)} />
         <Btn label="play" onPress={act('playing', () => player.current?.play())} />
         <Btn label="pause" onPress={act('paused', () => player.current?.pause())} />
         <Btn label="release" onPress={act('released', teardown)} />
@@ -417,7 +424,24 @@ export function VideoPlaybackLab() {
 
       <Row label="position" value={`${(readout.positionUs / SEC).toFixed(3)}s`} />
       <Row label="frame pts" value={readout.hasFrame ? `${(readout.shownPtsUs / SEC).toFixed(3)}s` : 'no frame'} />
-      <Row label="drift" value={`${ms(readout.driftUs)} ms (max |${ms(readout.driftMaxUs)}|)`} />
+      <Row label="drift now" value={`${ms(readout.driftUs)} ms`} />
+      <Row
+        label="steady p50/p95/max"
+        value={
+          readout.drift
+            ? `${ms(readout.drift.p50Us)}/${ms(readout.drift.p95Us)}/${ms(readout.drift.maxUs)} ms · n=${readout.drift.samples} · ${readout.drift.withinOneFrame ? 'WITHIN 1 FRAME' : 'OVER'}`
+            : '—'
+        }
+      />
+      <Row
+        label="transient max / recovery"
+        value={
+          readout.drift
+            ? `${ms(readout.drift.transientMaxUs)} ms / ${ms(readout.drift.worstRecoveryUs)} ms · n=${readout.drift.transientCount}`
+            : '—'
+        }
+      />
+      <Row label="last seek" value={readout.seek} />
       <Row label="decode p50/p90/p95/p99" value={`${ms(readout.p50)}/${ms(readout.p90)}/${ms(readout.p95)}/${ms(readout.p99)} ms`} />
       <Row label="ticks" value={`${readout.ticks}`} />
       <Row label="decoded (native)" value={`${readout.decoded}`} />

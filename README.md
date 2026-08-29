@@ -31,7 +31,7 @@ exists, how it is built, and what was actually verified.
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
-| V2B | Android native playback adapter | Draws and synchronises on device; remaining gates not yet run |
+| V2B | Android native playback adapter | Draws, seeks and synchronises; steady p50 inside one frame; native memory growth unresolved |
 | V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1311,36 +1311,59 @@ through the identical Canvas showed both working, which killed that conclusion
 and pointed at the thread instead. Without the control the milestone would have
 been abandoned on a false finding.
 
-**Gate results, Pixel 7, release APK.** Measured, not inferred.
+**Gate results, Pixel 7, release APK.** Measured, not inferred. Fixture is a
+generated five-minute 1080×1920 30fps H.264/AAC clip with burned-in frame
+counters, so the picture on screen can be read against the reported time.
 
 | Gate | Result |
 | --- | --- |
 | First frame renders | **Pass.** Predecoded and painted before anything plays |
-| Continuous playback renders motion | **Pass.** Frame counter advances with the clock |
-| A/V offset within one frame | **Pass.** −32.9 ms, max \|149 ms\| against 33.3 ms per frame |
+| Continuous playback renders motion | **Pass.** 30.4 decoded/s, 25.3 distinct frames presented/s, 0 dropped |
+| **Seek to zero** | **Pass.** `A 0000 @ 00:00:00.000`, position 0.000 s, pts 0.000 s, drift 0.0 ms |
+| Forward seek | **Pass.** 8 s → position 8.000 s, pts 8.000 s, drift 0.0 ms |
+| Backward seek, no stale frame | **Pass.** 8 s → 5 s → `A 0150 @ 05.000`, drift 0.0 ms |
 | Pause holds one frame | **Pass.** Unchanged over 3 s; position frozen |
 | Resume without jump | **Pass** |
-| Forward seek | **Pass.** 8 s → position 8.000 s, pts 8.000 s, drift 0.0 ms |
-| Backward seek, no stale frame | **Pass** for 8 s → 5 s: `A 0150 @ 05.000`, drift 0.0 ms |
-| **Seek to zero** | **Fails.** Position reads 0.000 s while the previous frame stays on screen (pts 5.000 s). Non-zero targets are exact, so this is specific to the zero case |
-| No per-frame React render | **Pass** by construction; the frame path writes a shared value |
-| Buffer count bounded | **Pass.** Outstanding 2, max 3, ledger balances |
-| Fatal/native logs | **Pass.** None during the run |
-| Twenty create/release cycles | **Not run** — the button was mistapped twice and the run was not repeated |
+| No per-frame React render | **Pass** by construction |
+| Outstanding buffers bounded | **Pass.** 4–5, max 5, over 2 517 leases |
+| Ownership ledger | **Pass.** `retired + dropped + outstanding = acquired`, 2 517 vs 2 517 |
+| Fatal/native logs | **Pass.** None in the 90 s run |
+| **Steady-state A/V offset** | **p50 21.5 ms — inside one frame. p95 52.1 ms and max 99.7 ms are not.** n = 6 694 |
+| Transients | Bounded: max 124.6 ms, worst recovery 203.5 ms, n = 30 |
+| Decode latency | p50 0.8 ms, p90 1.5 ms, p95 1.9 ms, p99 3.2 ms |
+| **Native memory** | **Fails.** Native heap climbs ~0.95 MB/s during playback (33 MB → 119 MB over 90 s) and does not plateau |
+| Twenty create/release cycles | **Not run** to completion |
 | Background/resume | **Not run** |
-| Five-minute drift, seek latency, memory ceiling | **Not run** |
+| Seek matrix (non-keyframe, near-end, end, repeated) | **Not run** |
 
-Two defects fixed while running these, both of which the readouts hid rather
-than revealed:
+**On "within one frame".** The earlier claim of −32.9 ms was a single sample and
+should not have been offered as evidence; a max of 149 ms was reported alongside
+it without saying which it was. Steady state and transients are now separated by
+construction — a transient closes only after ten consecutive in-frame samples,
+so a lucky sample cannot end one — and post-EOS samples are excluded, because a
+held last frame drifts against a running clock and means nothing. On that basis
+p50 is inside a frame and p95 is not, and the table says so.
 
-- After a seek the ring already held the right frame, so `present` reported no
-  change, the renderer was never told to re-read, and the pre-seek picture
-  stayed on screen — while position and drift both read perfectly. Publication
-  is now an explicit decision (`shouldPublish`), not a side effect of the
-  frame having changed.
-- A seek waited for "any presentable frame" rather than one at the target, so a
-  frame left in the reader from before the flush could satisfy a backward seek.
-  It now presents strictly at the target.
+**Four causes found and fixed while measuring**, none of which was visible in
+the readout that preceded it:
+
+| Symptom | Cause |
+| --- | --- |
+| Seek to zero showed the previous frame | `if (stamped > 0)` treated a presentation time of zero as "unavailable" — and zero is exactly the frame a seek-to-start must show. Availability is now decided once, explicitly, and zero is a value |
+| Native heap 1.5 GB in 60 s, process killed | `makeNonTextureImage()` copied every frame to the CPU, ~8 MB at 1080×1920. It existed to cross GPU contexts; once the image is built in the UI worklet there is no context to cross, and no copy |
+| Half of all frames dropped, ~12 fps on screen, offset excursions of seconds | The decode lead (400 ms) exceeded what the ring could hold (8 frames ≈ 267 ms), so the ring evicted frames before they were shown. The lead is now bounded by the ring |
+| A second buffer leaked per frame | A fast path took two slots for one image and returned one. One slot, one insert, one release point |
+
+**Why `RETIRE_LAG_TICKS` is 2, and what it does not prove.** Skia offers **no
+render-completion signal** — nothing reports "this image has finished being
+drawn". The lag is therefore a conservative delay, not a guarantee: a frame stays
+leased for two further ticks after it leaves the screen, by which time the
+renderer has been handed its replacement at least twice. The evidence that it is
+sufficient is negative and bounded — over 2 517 leases in a 90 s run the ledger
+balanced exactly, outstanding never exceeded 5, and no fatal or native log line
+appeared — which is consistent with safety but does not establish it. If a
+render-completion signal becomes available it should replace this. Until then
+the lag is the smallest value for which that evidence holds.
 
 ### V1. Video timeline core — complete
 

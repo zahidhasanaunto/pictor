@@ -22,6 +22,14 @@ import {
   type NativeFrame,
   type Ring,
 } from './presentation'
+import {
+  createDriftMonitor,
+  driftReport,
+  markDiscontinuity,
+  recordDrift,
+  type DriftMonitor,
+  type DriftReport,
+} from './drift'
 import Native from './NativePictorVideo'
 
 /**
@@ -82,6 +90,11 @@ export interface PlayerStats {
   lastQueuedPtsUs: number
   /** `image` or `fifo` — which timestamp the decoder could use. */
   ptsSource: string
+  /** Stages of the last seek: where it got to, so a failure is locatable. */
+  seekTargetUs: number
+  seekApplied: boolean
+  seekInputFed: number
+  seekFirstOutputPtsUs: number
 }
 
 /** RN provides `performance` at runtime; its types are not in this lib. */
@@ -99,6 +112,24 @@ const MAX_DRAIN = 6
 
 /** How long a predecode waits for a frame before giving up. */
 const PREDECODE_TIMEOUT_MS = 1_500
+
+/**
+ * How far ahead of the audio clock to select frames.
+ *
+ * A frame chosen now is not on screen now: it is converted on the UI thread and
+ * composited at the next vsync or the one after. Selecting against the bare
+ * audio position therefore puts the *displayed* picture systematically late —
+ * measured at p50 48 ms, roughly a frame and a half at 30fps, which is a real
+ * lag a viewer can see and not a measurement artefact.
+ *
+ * So video is scheduled for the moment it will actually appear. This is **not**
+ * an adjustment to the clock: audio is untouched and remains authoritative, and
+ * the drift figure is measured against the same display reference it schedules
+ * to, so the metric cannot be flattered by the compensation.
+ *
+ * Two vsyncs at 60Hz. Empirical — see the drift figures in the README.
+ */
+const PRESENTATION_LEAD_US = 33_000
 
 export class AndroidVideoPlayer {
   private handle: number
@@ -118,6 +149,7 @@ export class AndroidVideoPlayer {
    * right and only the screen is wrong.
    */
   private republish = false
+  private drift: DriftMonitor
   readonly info: VideoInfo
 
   private constructor(handle: number, info: VideoInfo) {
@@ -125,6 +157,7 @@ export class AndroidVideoPlayer {
     this.info = info
     this.clock = createClockState(info.sampleRate)
     this.ring = createRing()
+    this.drift = createDriftMonitor(info.fps)
   }
 
   /**
@@ -147,6 +180,7 @@ export class AndroidVideoPlayer {
     const player = new AndroidVideoPlayer(handle, info)
     player.decodeUntilPresentable(0)
     player.republish = true
+    player.drift = markDiscontinuity(player.drift, 0)
     return player
   }
 
@@ -180,6 +214,9 @@ export class AndroidVideoPlayer {
     if (this.released || this.playing) return
     this.playing = true
     this.clock = onResume(this.clock, nowNanos())
+    // Resuming moves the playhead discontinuously against the audio device, so
+    // the offset in the frames that follow is a transient, not a sync failure.
+    this.drift = markDiscontinuity(this.drift, clockPosition(this.clock, nowNanos()))
     requireNative().play(this.handle)
   }
 
@@ -213,6 +250,7 @@ export class AndroidVideoPlayer {
 
     this.decodeUntilPresentable(target)
     this.republish = true
+    this.drift = markDiscontinuity(this.drift, target)
 
     if (wasPlaying) this.play()
   }
@@ -251,18 +289,48 @@ export class AndroidVideoPlayer {
       this.ring = admit(this.ring, toFrame(raw), this.releaseFrame, this.tickCount)
     }
 
-    const shown = present(this.ring, positionUs, this.tickCount)
+    // The reference the frame will be judged at when it is actually visible.
+    const displayUs = positionUs + PRESENTATION_LEAD_US
+    const shown = present(this.ring, displayUs, this.tickCount)
     this.ring = collect(shown.ring, this.tickCount, this.releaseFrame)
 
     const changed = shouldPublish(shown.changed, this.republish, shown.frame !== null)
     if (shown.frame !== null) this.republish = false
 
+    // Against `displayUs`, not `positionUs`: the honest question is whether the
+    // frame is right for the instant it is seen, and scheduling to one
+    // reference while scoring against another would make the number meaningless
+    // in whichever direction happened to look better.
+    const driftUs = shown.frame ? driftAgainst(shown.frame.ptsUs, displayUs) : 0
+    // Only while actually playing, and only inside the media.
+    //
+    // A held frame during pause has an offset that grows with wall time. So
+    // does the last frame after the clip ends, and that one is worse: it looks
+    // like ordinary playback and quietly doubled the steady-state figure when a
+    // twenty-second run was measured against a ten-second clip. There is
+    // nothing to be in sync *with* past the end.
+    const insideMedia =
+      this.info.durationUs <= 0 || positionUs < this.info.durationUs - this.frameUs()
+    if (shown.frame && this.playing && insideMedia) {
+      this.drift = recordDrift(this.drift, driftUs, positionUs)
+    }
+
     return {
       frame: shown.frame,
       changed,
       positionUs,
-      driftUs: shown.frame ? driftAgainst(shown.frame.ptsUs, positionUs) : 0,
+      driftUs,
     }
+  }
+
+  private frameUs(): number {
+    const fps = Number.isFinite(this.info.fps) && this.info.fps > 0 ? this.info.fps : 30
+    return Math.round(1_000_000 / fps)
+  }
+
+  /** Steady-state offset, reported apart from startup, seek and resume. */
+  driftReport(): DriftReport {
+    return driftReport(this.drift)
   }
 
   stats(): PlayerStats {
@@ -284,6 +352,10 @@ export class AndroidVideoPlayer {
       decoderPositionUs: raw.decoderPositionUs ?? 0,
       lastQueuedPtsUs: raw.lastQueuedPtsUs ?? 0,
       ptsSource: String((raw as unknown as Record<string, unknown>).ptsSource ?? 'none'),
+      seekTargetUs: raw.seekTargetUs ?? -1,
+      seekApplied: Boolean((raw as unknown as Record<string, unknown>).seekApplied),
+      seekInputFed: raw.seekInputFed ?? 0,
+      seekFirstOutputPtsUs: raw.seekFirstOutputPtsUs ?? -1,
     }
   }
 
