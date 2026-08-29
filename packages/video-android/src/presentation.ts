@@ -81,12 +81,16 @@ export const RETIRE_LAG_TICKS = 2
  * the playhead, and steady-state offset sat around two frames behind audio no
  * matter how far ahead the decoder ran.
  *
- * Eight gives four to six genuinely free decoded slots — a couple of frames of
- * lookahead at 30fps — while staying a bounded, auditable number. Each is a
- * full-resolution buffer, so this is a memory ceiling as much as a latency
- * budget: at 1080×1920 NV12 roughly 3 MB each, about 24 MB held.
+ * Twelve, sized from measurement rather than taste. At eight the per-tick trace
+ * attributed 19% of ticks to **decoder lateness** — the frame that should have
+ * been showing was not decoded yet — with scheduler lateness at exactly zero
+ * and clock correction under a millisecond. More lookahead was the indicated
+ * fix, and the lead can only grow as far as the ring can hold.
+ *
+ * Each slot is a full-resolution buffer, so this is a memory ceiling as much as
+ * a latency budget: at 1080×1920 NV12 roughly 3 MB each, about 36 MB held.
  */
-export const DEFAULT_RING_CAPACITY = 8
+export const DEFAULT_RING_CAPACITY = 12
 
 export function createRing(capacity = DEFAULT_RING_CAPACITY, generation = 1): Ring {
   return {
@@ -99,6 +103,25 @@ export function createRing(capacity = DEFAULT_RING_CAPACITY, generation = 1): Ri
     dropped: 0,
     retired: 0,
   }
+}
+
+/**
+ * The newest decoded frame at or before `positionUs`, without selecting it.
+ *
+ * The diagnostic counterpart to {@link present}: it answers "was the right
+ * frame available", which is what separates a decoder that is behind from a
+ * scheduler that missed its tick. Those need opposite fixes, so the question
+ * has to be asked without side effects.
+ */
+export function newestEligible(ring: Ring, positionUs: number): NativeFrame | null {
+  let best: NativeFrame | null = null
+  for (const slot of ring.slots) {
+    if (slot.state === 'retiring') continue
+    if (isStale(slot.frame, ring.generation)) continue
+    if (slot.frame.ptsUs > positionUs) continue
+    if (!best || slot.frame.ptsUs > best.ptsUs) best = slot.frame
+  }
+  return best
 }
 
 /** Buffers currently leased from native. Must stay bounded at steady state. */

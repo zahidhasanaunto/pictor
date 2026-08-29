@@ -149,7 +149,6 @@ internal class VideoDecoder(
     init {
         codec.configure(format, reader.surface, null, 0)
         codec.start()
-        pump()
     }
 
     /**
@@ -175,7 +174,16 @@ internal class VideoDecoder(
         }
     }
 
-    private fun pump() {
+    /**
+     * Begin the loop. **Explicit, and called after construction.**
+     *
+     * Not from `init`. Kotlin initialises properties in declaration order, and
+     * an `init` block that ran before `loop` was assigned posted a null
+     * Runnable — the whole pipeline silently did nothing while every control
+     * still reported success. Making the start a call the factory has to make
+     * puts the ordering where it can be seen.
+     */
+    fun start() {
         if (!released) handler.post(loop)
     }
 
@@ -189,17 +197,17 @@ internal class VideoDecoder(
      * the ring with nothing newer than ~45 ms ahead of the clock, and no amount
      * of ring capacity helped because the frames did not exist yet.
      *
-     * **The lead must not exceed what the ring can hold.** At 400 ms the
-     * decoder ran twelve frames ahead of a ring holding eight, so the ring
-     * evicted frames that had not been shown yet: half of everything decoded
-     * was dropped, only ~12 distinct frames a second reached the screen out of
-     * 30, and the offset showed excursions of seconds. Six frames at 30fps
-     * against a ring of eight leaves room for the frames in flight.
+     * **The lead must not exceed what the ring can hold.** At 400 ms against a
+     * ring of eight the ring evicted frames that had not been shown yet: half
+     * of everything decoded was dropped and only ~12 distinct frames a second
+     * reached the screen. Ten frames at 30fps against a ring of twelve leaves
+     * room for the frames in flight, and was raised from six only after the
+     * trace attributed lateness to the decoder rather than the scheduler.
      *
      * Since presentation times now come from the image itself, a reader
      * overflow no longer desynchronises the pairing — it only wastes work.
      */
-    private val maxLeadUs = 200_000L
+    private val maxLeadUs = 320_000L
 
     /** Returns how long to wait before the next pass. Zero means immediately. */
     private fun step(): Long {
@@ -214,8 +222,14 @@ internal class VideoDecoder(
             return 0
         }
 
-        // Pace against the clock. `lastQueuedPtsUs` is what has been *fed in*,
+        // Pace against the clock. `lastQueuedPtsUs` is what has been fed in,
         // which leads what has been rendered, so this bounds the whole pipeline.
+        //
+        // Draining output while paced was tried and measured worse: p95 offset
+        // 46 ms → 56 ms and max 125 ms → 306 ms, because the loop then spins at
+        // full rate competing with the render thread. Gating both together is
+        // the better of the two, and the remaining one frame of delivery
+        // latency is accepted rather than traded for jitter.
         if (lastQueuedPtsUs - positionUs > maxLeadUs) {
             pacedCount.incrementAndGet()
             return PACING_SLEEP_MS
@@ -506,7 +520,7 @@ internal class VideoDecoder(
          * more than maxImages buffers", decoding stalls and nothing draws.
          * Twelve against a ring of eight.
          */
-        const val MAX_IMAGES = 12
+        const val MAX_IMAGES = 16
         const val DEQUEUE_TIMEOUT_US = 2_000L
         const val MAX_SEEK_FRAMES = 600
         const val MAX_SAMPLES = 20_000

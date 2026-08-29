@@ -302,8 +302,9 @@ describe('teardown releases everything exactly once', () => {
     let ring: Ring = createRing(4)
     ring = admit(ring, frame(0, 1, 1), sink.release, 0)
     ring = retireAll(ring, sink.release)
-    ring = retireAll(ring, sink.release)
+    const twice = retireAll(ring, sink.release)
     expect(sink.released).toEqual([1])
+    expect(twice).toBe(ring)
   })
 
   it('refuses new frames afterwards and releases them', () => {

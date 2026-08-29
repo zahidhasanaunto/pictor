@@ -14,6 +14,7 @@ import {
   collect,
   counters,
   createRing,
+  newestEligible,
   outstanding,
   present,
   retireAll,
@@ -22,6 +23,13 @@ import {
   type NativeFrame,
   type Ring,
 } from './presentation'
+import {
+  createSyncTrace,
+  record as recordTick,
+  syncReport,
+  type SyncReport,
+  type SyncTrace,
+} from './syncTrace'
 import {
   createDriftMonitor,
   driftReport,
@@ -127,22 +135,18 @@ const MAX_DRAIN = 6
 const PREDECODE_TIMEOUT_MS = 1_500
 
 /**
- * How far ahead of the audio clock to select frames.
+ * Frames are selected at the audio position. Nothing is presented early.
  *
- * A frame chosen now is not on screen now: it is converted on the UI thread and
- * composited at the next vsync or the one after. Selecting against the bare
- * audio position therefore puts the *displayed* picture systematically late —
- * measured at p50 48 ms, roughly a frame and a half at 30fps, which is a real
- * lag a viewer can see and not a measurement artefact.
+ * An earlier revision selected against `position + 33 ms` to compensate for
+ * select-to-display latency. That is presenting future video, and it was wrong
+ * twice: it shows the viewer a frame before its moment, and it corrupted the
+ * diagnosis — "expected frame" was computed against the same shifted reference,
+ * so the trace reported a *constant one-frame decoder lateness* that was
+ * entirely an artefact of asking for a frame that was not due yet.
  *
- * So video is scheduled for the moment it will actually appear. This is **not**
- * an adjustment to the clock: audio is untouched and remains authoritative, and
- * the drift figure is measured against the same display reference it schedules
- * to, so the metric cannot be flattered by the compensation.
- *
- * Two vsyncs at 60Hz. Empirical — see the drift figures in the README.
+ * The honest reference is the audio instant, and quantisation to the frame grid
+ * is then a bounded consequence rather than something to compensate away.
  */
-const PRESENTATION_LEAD_US = 33_000
 
 export class AndroidVideoPlayer {
   private handle: number
@@ -166,6 +170,11 @@ export class AndroidVideoPlayer {
   /** Reported by the host, which is the only place SkImages are made. */
   private skImagesCreated = 0
   private skImagesDisposed = 0
+  private trace: SyncTrace
+  private lastTickNanos = 0
+  private lastPredictedUs = 0
+  /** Refreshed by `stats()`, read on the frame path without allocating. */
+  private lastKnownLeadUs = 0
   readonly info: VideoInfo
 
   private constructor(handle: number, info: VideoInfo) {
@@ -174,6 +183,7 @@ export class AndroidVideoPlayer {
     this.clock = createClockState(info.sampleRate)
     this.ring = createRing()
     this.drift = createDriftMonitor(info.fps)
+    this.trace = createSyncTrace(info.fps)
   }
 
   /**
@@ -291,15 +301,24 @@ export class AndroidVideoPlayer {
 
     // Two numeric reads, no per-tick allocation. -1 means the device has no
     // valid timestamp yet, which is a state and not a position.
+    const now = nowNanos()
     const framePosition = native.audioFramePosition(this.handle)
+    let rawAgeUs = 0
+    let correctionUs = 0
     if (framePosition >= 0) {
       const nanoTime = native.audioNanoTime(this.handle)
       if (nanoTime >= 0) {
+        rawAgeUs = Math.max(0, Math.round((now - nanoTime) / 1_000))
+        // How far the device's own account moved our extrapolation. A large
+        // value means the timestamp was stale or the baseline is wrong, and is
+        // a different fault from the decoder or the scheduler being late.
+        const predicted = clockPosition(this.clock, now)
         this.clock = onAudioTimestamp(this.clock, { framePosition, nanoTime })
+        correctionUs = clockPosition(this.clock, now) - predicted
       }
     }
 
-    const positionUs = clockPosition(this.clock, nowNanos())
+    const positionUs = clockPosition(this.clock, now)
     // The decoder paces itself against this; without it, it runs the file to
     // the end and every frame but the last few is lost in the buffer queue.
     native.setPosition(this.handle, positionUs)
@@ -310,19 +329,37 @@ export class AndroidVideoPlayer {
       this.ring = admit(this.ring, toFrame(raw), this.releaseFrame, this.tickCount)
     }
 
-    // The reference the frame will be judged at when it is actually visible.
-    const displayUs = positionUs + PRESENTATION_LEAD_US
-    const shown = present(this.ring, displayUs, this.tickCount)
+    // Asked before selection and without side effects, so "was the frame
+    // there" and "was it chosen" stay separable.
+    const eligible = newestEligible(this.ring, positionUs)
+    const shown = present(this.ring, positionUs, this.tickCount)
     this.ring = collect(shown.ring, this.tickCount, this.releaseFrame)
+
+    if (this.playing) {
+      // `stats()` is deliberately **not** called here. It returns a bridge
+      // object, and minting a JSI host object ~80 times a second crashed the
+      // process: Skia's `~JsiHostObject` runs `RuntimeLifecycleMonitor::
+      // removeListener` and segfaults when Hermes finalises it on its GC
+      // thread. The frame path must allocate nothing that outlives the tick.
+      // The decoder lead is whatever the last periodic sample saw.
+      this.trace = recordTick(this.trace, {
+        audioUs: positionUs,
+        rawAgeUs,
+        correctionUs,
+        newestEligiblePtsUs: eligible?.ptsUs ?? null,
+        presentedPtsUs: shown.frame?.ptsUs ?? null,
+        tickIntervalUs: this.lastTickNanos === 0 ? 0 : Math.round((now - this.lastTickNanos) / 1_000),
+        queueDepth: outstanding(this.ring),
+        decoderLeadUs: this.lastKnownLeadUs - positionUs,
+      })
+    }
+    this.lastTickNanos = now
+    void this.lastPredictedUs
 
     const changed = shouldPublish(shown.changed, this.republish, shown.frame !== null)
     if (shown.frame !== null) this.republish = false
 
-    // Against `displayUs`, not `positionUs`: the honest question is whether the
-    // frame is right for the instant it is seen, and scheduling to one
-    // reference while scoring against another would make the number meaningless
-    // in whichever direction happened to look better.
-    const driftUs = shown.frame ? driftAgainst(shown.frame.ptsUs, displayUs) : 0
+    const driftUs = shown.frame ? driftAgainst(shown.frame.ptsUs, positionUs) : 0
     // Only while actually playing, and only inside the media.
     //
     // A held frame during pause has an offset that grows with wall time. So
@@ -373,8 +410,14 @@ export class AndroidVideoPlayer {
     return driftReport(this.drift)
   }
 
+  /** Per-tick decomposition: which cause is responsible for a late picture. */
+  syncReport(): SyncReport {
+    return syncReport(this.trace)
+  }
+
   stats(): PlayerStats {
     const raw = (requireNative().stats(this.handle) ?? {}) as Record<string, number>
+    this.lastKnownLeadUs = raw.lastQueuedPtsUs ?? 0
     const c = counters(this.ring)
     return {
       decoded: raw.decoded ?? 0,

@@ -22,6 +22,7 @@ import {
   RETIRE_LAG_TICKS,
   type DriftReport,
   type MemoryGuard,
+  type SyncReport,
 } from '@pictor/video-android'
 import {
   AlphaType,
@@ -75,6 +76,7 @@ interface Readout {
   skDisposed: number
   seek: string
   drift: DriftReport | null
+  sync: SyncReport | null
 }
 
 const EMPTY = {
@@ -83,7 +85,7 @@ const EMPTY = {
   outstanding: 0, outstandingMax: 0, p50: 0, p90: 0, p95: 0, p99: 0, ticks: 0,
   paced: 0, decoderPositionUs: 0, lastQueuedPtsUs: 0, ptsSource: 'none', imagesAcquired: 0, imagesClosed: 0, buffersAcquired: 0,
   buffersReleased: 0, outputBuffersReleased: 0, heldCount: 0, nativeHeapBytes: 0,
-  skCreated: 0, skDisposed: 0, seek: '—', drift: null,
+  skCreated: 0, skDisposed: 0, seek: '—', drift: null, sync: null,
 } satisfies Readout
 
 export function VideoPlaybackLab() {
@@ -272,6 +274,7 @@ export function VideoPlaybackLab() {
         skDisposed: skDisposed.current,
         seek: `${(s.seekTargetUs / SEC).toFixed(2)}s applied=${s.seekApplied} fed=${s.seekInputFed} out=${(s.seekFirstOutputPtsUs / SEC).toFixed(2)}s`,
         drift: p.driftReport(),
+        sync: p.syncReport(),
       }))
     }, 250)
     return () => clearInterval(id)
@@ -530,6 +533,42 @@ export function VideoPlaybackLab() {
         }
       />
       <Row label="last seek" value={readout.seek} />
+      <Row
+        label="offset p50/p95/p99/max"
+        value={
+          readout.sync
+            ? `${ms(readout.sync.presentedOffset.p50)}/${ms(readout.sync.presentedOffset.p95)}/${ms(readout.sync.presentedOffset.p99)}/${ms(readout.sync.presentedOffset.max)} ms`
+            : '—'
+        }
+      />
+      <Row
+        label="cause"
+        value={
+          readout.sync
+            ? `${readout.sync.dominant} · decoder-late ${readout.sync.decoderLateTicks}/${readout.sync.ticks} · sched-late ${readout.sync.schedulerLateTicks}/${readout.sync.ticks}`
+            : '—'
+        }
+      />
+      <Row
+        label="decoder-late p50/p95"
+        value={readout.sync ? `${ms(readout.sync.decoderLate.p50)}/${ms(readout.sync.decoderLate.p95)} ms` : '—'}
+      />
+      <Row
+        label="sched-late p50/p95"
+        value={readout.sync ? `${ms(readout.sync.schedulerLate.p50)}/${ms(readout.sync.schedulerLate.p95)} ms` : '—'}
+      />
+      <Row
+        label="quantisation p95 / correction p95"
+        value={readout.sync ? `${ms(readout.sync.quantisation.p95)} / ${ms(readout.sync.correction.p95)} ms` : '—'}
+      />
+      <Row
+        label="tick interval p50/p95/max"
+        value={
+          readout.sync
+            ? `${ms(readout.sync.tickInterval.p50)}/${ms(readout.sync.tickInterval.p95)}/${ms(readout.sync.tickInterval.max)} ms`
+            : '—'
+        }
+      />
       <Row label="decode p50/p90/p95/p99" value={`${ms(readout.p50)}/${ms(readout.p90)}/${ms(readout.p95)}/${ms(readout.p99)} ms`} />
       <Row label="ticks" value={`${readout.ticks}`} />
       <Row label="decoded (native)" value={`${readout.decoded}`} />

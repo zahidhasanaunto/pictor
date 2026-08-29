@@ -87,7 +87,6 @@ internal class AudioClock(
     init {
         codec.configure(format, null, null, 0)
         codec.start()
-        pump()
     }
 
     /**
@@ -110,7 +109,16 @@ internal class AudioClock(
         }
     }
 
-    private fun pump() {
+    /**
+     * Begin the loop. **Explicit, and called after construction.**
+     *
+     * Not from `init`. Kotlin initialises properties in declaration order, and
+     * an `init` block that ran before `loop` was assigned posted a null
+     * Runnable — the whole pipeline silently did nothing while every control
+     * still reported success. Making the start a call the factory has to make
+     * puts the ordering where it can be seen.
+     */
+    fun start() {
         if (!released) handler.post(loop)
     }
 

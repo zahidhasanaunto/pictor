@@ -173,6 +173,9 @@ internal class PictorVideoPlayer private constructor(
                 videoExtractor.release()
                 throw error
             }
+            // Loops start here, after both objects are fully constructed.
+            decoder.start()
+            audio?.start()
             return PictorVideoPlayer(decoder, audio, durationUs)
         }
 

@@ -1328,8 +1328,8 @@ counters, so the picture on screen can be read against the reported time.
 | Outstanding buffers bounded | **Pass.** 4–5, max 5, over 2 517 leases |
 | Ownership ledger | **Pass.** `retired + dropped + outstanding = acquired`, 2 517 vs 2 517 |
 | Fatal/native logs | **Pass.** None in the 90 s run |
-| **Steady-state A/V offset** | **p50 21.5 ms — inside one frame. p95 52.1 ms and max 99.7 ms are not.** n = 6 694 |
-| Transients | Bounded: max 124.6 ms, worst recovery 203.5 ms, n = 30 |
+| **Steady-state A/V offset** | **p50 21.2 ms, p95 46.1 ms, p99 62.1 ms, max 199.0 ms.** n = 5 999 over 90 s. p95 exceeds one frame — see the decomposition below |
+| Transients | Bounded: max 14.1 ms, worst recovery 7.3 ms, n = 10 |
 | Decode latency | p50 0.8 ms, p90 1.5 ms, p95 1.9 ms, p99 3.2 ms |
 | **Native memory** | **Plateaus.** Climbs to ~65 MB over ~110 s then oscillates 60–67 MB for the rest of a 230 s run. Bounded churn, not a leak |
 | Twenty create/release cycles | **Not run** to completion |
@@ -1353,6 +1353,48 @@ the readout that preceded it:
 | Native heap 1.5 GB in 60 s, process killed | `makeNonTextureImage()` copied every frame to the CPU, ~8 MB at 1080×1920. It existed to cross GPU contexts; once the image is built in the UI worklet there is no context to cross, and no copy |
 | Half of all frames dropped, ~12 fps on screen, offset excursions of seconds | The decode lead (400 ms) exceeded what the ring could hold (8 frames ≈ 267 ms), so the ring evicted frames before they were shown. The lead is now bounded by the ring |
 | A second buffer leaked per frame | A fast path took two slots for one image and returned one. One slot, one insert, one release point |
+
+### Synchronisation, decomposed
+
+A single offset number cannot say *why* video is late, and optimising against it
+invites the wrong fixes. Every tick is now decomposed, and the categories are
+measured separately:
+
+| Component | p50 | p95 | Reading |
+| --- | --- | --- | --- |
+| Presented offset | 21.2 ms | 46.1 ms | The headline number |
+| Frame quantisation | — | 31.6 ms | Bounded by one frame by construction. Not a defect |
+| Decoder lateness | 32.9 ms | **33.3 ms** | Exactly one frame, on 11.8% of ticks |
+| Scheduler lateness | 0.0 ms | **0.0 ms** | Never fires. The right frame is always selected when present |
+| Clock correction | — | 0.6 ms | The audio clock is stable; not a timestamp-freshness problem |
+
+**p95 does not meet the one-frame bar, and the decomposition says why.** The
+offset is quantisation (≤ 1 frame, inherent) plus one frame of *delivery*
+latency on the ticks where the current frame has been decoded but has not yet
+travelled codec → ImageReader → acquire. Scheduler lateness is exactly zero
+across 6 009 ticks, so it is not a missed tick or contention; clock correction
+is 0.6 ms, so it is not extrapolation error.
+
+Two levers were tried and measured rather than assumed:
+
+- **More lookahead.** Ring 8 → 12 and lead 200 → 320 ms changed decoder lateness
+  not at all (still 33.0 ms p50 on ~20% of ticks). The decoder is not short of
+  runway.
+- **Draining decoded output while input is paced.** Measured *worse*: p95 46 →
+  56 ms and max 125 → 306 ms, because the loop then spins at full rate against
+  the render thread. Reverted.
+
+The remaining lever is to present frames early — selecting against
+`position + one frame`, or choosing the frame *nearest* the audio instant rather
+than the newest at or before it. Both halve the number. Both show the viewer a
+frame before its moment, and an earlier revision that did this also corrupted
+the diagnosis: "expected frame" was computed against the same shifted reference,
+so the trace reported a constant one-frame decoder lateness that was entirely an
+artefact. It has been removed and is not coming back for a metric.
+
+**So p95 within one frame is not reachable in this architecture without
+presenting future video.** That is the precise blocker, and the endurance gates
+remain gated behind it.
 
 ### Leak isolation
 

@@ -48,6 +48,18 @@ export {
   type MemoryGuard,
 } from './memoryGuard'
 
+export {
+  createSyncTrace,
+  distribution,
+  expectedPtsAt,
+  record as recordTick,
+  syncReport,
+  type Distribution,
+  type SyncReport,
+  type SyncTrace,
+  type TickSample,
+} from './syncTrace'
+
 export { frameToImage, type SkiaImageFactory } from './skiaFrame'
 
 export {
@@ -62,6 +74,7 @@ export {
   collect,
   counters,
   createRing,
+  newestEligible,
   outstanding,
   present,
   retireAll,
