@@ -123,8 +123,10 @@ internal class VideoDecoder(
     @Volatile var positionUs: Long = 0
         set(value) {
             field = value
-            // The gate may just have opened. Drain on the codec's own thread.
-            if (!released && started) handler.post(drainRetained)
+            // The input gate may just have opened. Drain on the codec's thread.
+            // Redundant with the gate re-check, and kept because a host that
+            // does drive the position should not wait for the next tick.
+            if (!released && started) handler.post(housekeeping)
         }
 
     val decodedCount = AtomicLong(0)
@@ -147,6 +149,11 @@ internal class VideoDecoder(
     val inputCallbacks = AtomicLong(0)
     val outputCallbacks = AtomicLong(0)
 
+    /** Codec output released → image acquired, summed for a mean. */
+    val acquireLatencySumNs = AtomicLong(0)
+    val acquireLatencyCount = AtomicLong(0)
+    @Volatile private var lastRenderNanos: Long = 0
+
     /** Decode durations in microseconds, for the percentile report. */
     private val decodeSamples = ArrayList<Long>(4096)
 
@@ -159,8 +166,56 @@ internal class VideoDecoder(
     /** Isolation stage. Debug-only; production always runs the full path. */
     @Volatile var stage: Int = 5
 
-    /** One instance, re-posted. Never a fresh lambda per pass. */
-    private val drainRetained = Runnable { drainRetainedInput() }
+    /**
+     * The native ready queue.
+     *
+     * Descriptors only — this side keeps the Image and HardwareBuffer. The
+     * queue is what the UI runtime reads, so acquisition no longer waits for a
+     * JS tick to ask for it.
+     */
+    val session: Long = nativeCreateSession(READY_CAPACITY)
+
+    /**
+     * Housekeeping on the decode thread: reopen the input gate, and give the
+     * renderer's finished buffers back to the reader.
+     *
+     * **This must be self-rearming, and that is not an optimisation.** Both
+     * jobs were previously triggered only from the codec's output callback and
+     * the reader's image callback — that is, only when a frame flows. Each is
+     * therefore downstream of the very thing it unblocks, and the pipeline has
+     * two ways to latch shut for good:
+     *
+     * - Pacing retains an input buffer, so no input is fed, so no output
+     *   arrives, so nothing notices the playhead moving past the gate.
+     * - The renderer retires slots on the UI runtime, but only this thread may
+     *   close an `Image`. With no output callback there is no drain, the
+     *   producer runs out of free buffers, and there is no output again.
+     *
+     * Before this, a clip decoded fifteen frames and stopped while audio ran
+     * on to nine seconds.
+     *
+     * DECISION: a timer rather than an upcall from the UI runtime. Signalling
+     * from the worklet would mean JNI from a thread we do not own, against the
+     * rule that native cleanup stays on an attached thread we control. The tick
+     * runs only while work is outstanding and stops on its own.
+     */
+    private val housekeeping = object : Runnable {
+        override fun run() {
+            if (released || !started) return
+            drainRetainedInput()
+            drainRetired()
+            if (retainedInput.isNotEmpty() || heldCount() > 0) {
+                handler.postDelayed(this, GATE_RECHECK_MS)
+            }
+        }
+    }
+
+    /** Arm housekeeping, coalescing so many events queue one timer. */
+    private fun armHousekeeping() {
+        if (released || !started) return
+        handler.removeCallbacks(housekeeping)
+        handler.postDelayed(housekeeping, GATE_RECHECK_MS)
+    }
 
     private val callback = object : MediaCodec.Callback() {
         override fun onInputBufferAvailable(codec: MediaCodec, index: Int) {
@@ -170,6 +225,7 @@ internal class VideoDecoder(
             if (isPaced()) {
                 pacedCount.incrementAndGet()
                 retainedInput.addLast(index)
+                armHousekeeping()
                 return
             }
             feed(index)
@@ -196,6 +252,7 @@ internal class VideoDecoder(
                 decodedCount.incrementAndGet()
             }
             runCatching { codec.releaseOutputBuffer(index, render) }
+            if (render) lastRenderNanos = System.nanoTime()
             outputBuffersReleased.incrementAndGet()
             if (render) {
                 synchronized(decodeSamples) {
@@ -205,6 +262,7 @@ internal class VideoDecoder(
                 }
             }
             if (eos) inputDone = true
+            drainRetired()
         }
 
         override fun onOutputFormatChanged(codec: MediaCodec, format: MediaFormat) {
@@ -230,14 +288,52 @@ internal class VideoDecoder(
         codec.configure(format, reader.surface, null, 0)
     }
 
+    /**
+     * Acquire the instant the reader signals, on the decode thread.
+     *
+     * The old design waited for JS to call `acquireFrame()`, so a decoded frame
+     * sat in the reader until the next JS tick — up to one tick of latency that
+     * the sync decomposition could not distinguish from decoder lateness.
+     */
+    private val onImageAvailable = ImageReader.OnImageAvailableListener {
+        if (released || stage <= 2) return@OnImageAvailableListener
+        while (true) {
+            val frame = acquireIntoQueue() ?: break
+            void(frame)
+        }
+        drainRetired()
+        // Images are now held; keep ticking until they come back.
+        armHousekeeping()
+    }
+
+    private fun void(unused: Int) = Unit
+
     /** Begin decoding. Explicit, and called after construction. */
     fun start() {
         if (released || started) return
         started = true
+        reader.setOnImageAvailableListener(onImageAvailable, handler)
         codec.start()
+        armHousekeeping()
     }
 
-    private fun isPaced(): Boolean = lastQueuedPtsUs - positionUs > maxLeadUs
+    /**
+     * Release the slots the renderer has finished with.
+     *
+     * Called from the reader and output callbacks — threads that are already
+     * awake — rather than from a poll. Material release always happens here, on
+     * the thread that owns the Image, never from the UI runtime or a finalizer.
+     */
+    fun drainRetired() {
+        if (released) return
+        val slots = nativeDrainRetired(session)
+        for (slot in slots) releaseFrame(slot)
+    }
+
+    /** The playhead, read from native state — the audio thread publishes it. */
+    private fun clockUs(): Long = if (session == 0L) positionUs else nativeMediaTime(session)
+
+    private fun isPaced(): Boolean = lastQueuedPtsUs - clockUs() > maxLeadUs
 
     /** Queue one input buffer from the extractor. Runs on [thread]. */
     private fun feed(index: Int) {
@@ -281,8 +377,40 @@ internal class VideoDecoder(
     /** The lead, so a host can check it against the ring's capacity. */
     fun leadBudgetUs(): Long = maxLeadUs
 
+    /**
+     * Acquire one image and publish its descriptor to the native queue.
+     *
+     * Returns the slot, or null when nothing was available. Ownership of the
+     * Image and its HardwareBuffer stays here; only a descriptor is published.
+     */
+    private fun acquireIntoQueue(): Int? {
+        val frame = acquireFrame() ?: return null
+        val visible = System.nanoTime()
+        val evicted = nativePushFrame(
+            session,
+            frame.slot,
+            frame.address,
+            frame.ptsUs,
+            frame.generation,
+            frame.width,
+            frame.height,
+            frame.acquiredNanos,
+            visible,
+        )
+        // The queue never drops ownership silently: anything it evicted comes
+        // back here to be closed.
+        if (evicted >= 0) releaseFrame(evicted)
+        return frame.slot
+    }
+
     fun acquireFrame(): Frame? {
         if (released || stage <= 2) return null
+        val acquiredAt = System.nanoTime()
+        val sinceRender = lastRenderNanos
+        if (sinceRender > 0) {
+            acquireLatencySumNs.addAndGet(acquiredAt - sinceRender)
+            acquireLatencyCount.incrementAndGet()
+        }
         val image: Image = try {
             reader.acquireNextImage() ?: return null
         } catch (_: IllegalStateException) {
@@ -333,7 +461,7 @@ internal class VideoDecoder(
 
         val slot = nextSlot.getAndIncrement()
         synchronized(held) { held[slot] = image to buffer }
-        return Frame(slot, address, ptsUs, generation, width, height)
+        return Frame(slot, address, ptsUs, generation, width, height, acquiredAt)
     }
 
     /** Hand one frame back. Idempotent: an unknown slot is not an error. */
@@ -364,6 +492,7 @@ internal class VideoDecoder(
         seekInputFed = 0
         seekFirstOutputPtsUs = -1
         generation += 1
+        nativeSetGeneration(session, generation)
         flush()
         if (released) return
         handler.post {
@@ -429,7 +558,10 @@ internal class VideoDecoder(
         handler.post {
             try {
                 retainedInput.clear()
+                runCatching { reader.setOnImageAvailableListener(null, null) }
+                drainRetired()
                 flush()
+                runCatching { nativeDestroySession(session) }
                 runCatching { codec.stop() }
                 runCatching { codec.release() }
                 runCatching { reader.close() }
@@ -456,6 +588,8 @@ internal class VideoDecoder(
         val generation: Int,
         val width: Int,
         val height: Int,
+        /** `System.nanoTime()` at acquisition, for the boundary measurements. */
+        val acquiredNanos: Long = 0,
     )
 
     private companion object {
@@ -463,6 +597,19 @@ internal class VideoDecoder(
 
         /** Implemented in `cpp/pictor_video.cpp`; Java cannot get this address. */
         @JvmStatic external fun nativeBufferAddress(buffer: HardwareBuffer): Long
+
+        @JvmStatic external fun nativeCreateSession(capacity: Int): Long
+        @JvmStatic external fun nativeDestroySession(id: Long)
+        @JvmStatic external fun nativePushFrame(
+            id: Long, slot: Int, address: Long, ptsUs: Long, generation: Int,
+            width: Int, height: Int, acquiredNanos: Long, visibleNanos: Long,
+        ): Int
+        @JvmStatic external fun nativeMediaTime(id: Long): Long
+        @JvmStatic external fun nativeSetGeneration(id: Long, generation: Int)
+        @JvmStatic external fun nativeDrainRetired(id: Long): IntArray
+
+        /** Ready-queue depth. Bounded, and matched to the presentation ring. */
+        const val READY_CAPACITY = 12
 
         /**
          * Reader depth = what JS can hold + what the codec needs to render into.
@@ -474,6 +621,13 @@ internal class VideoDecoder(
          *
          * Twenty-four leaves twelve free while JS holds its full twelve.
          */
+        /**
+         * How often to re-check a closed input gate.
+         *
+         * Only runs while input is deliberately held back, and about half a
+         * frame is small against the 320 ms lead budget it is guarding.
+         */
+        const val GATE_RECHECK_MS = 8L
         const val MAX_IMAGES = 24
         const val MAX_SAMPLES = 20_000
         const val RELEASE_TIMEOUT_MS = 1_500L
