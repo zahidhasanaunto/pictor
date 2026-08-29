@@ -3,6 +3,7 @@ import React, { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Headless } from './src/screens/Headless'
+import { TextureProofLab } from './src/screens/TextureProofLab'
 import { HeadlessVideo } from './src/screens/HeadlessVideo'
 import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
@@ -20,6 +21,7 @@ const SCREENS = {
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
   videoLab: { title: 'Video Playback Lab', component: VideoPlaybackLab },
   videoIso: { title: 'Video Isolation Lab', component: VideoIsolationLab },
+  texProof: { title: 'Texture Proof', component: TextureProofLab },
 } as const
 
 type ScreenKey = keyof typeof SCREENS

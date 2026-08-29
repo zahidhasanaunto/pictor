@@ -75,6 +75,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * runtime pointer itself is not reachable, since `WorkletRuntimeRegistry`
      * exposes only `isRuntimeAlive`.
      */
+    /** Temporary: exposes `__pictorTextureProof`. Remove with the proof. */
+    override fun installTextureProof(): Boolean {
+        val pointer = reactApplicationContext.javaScriptContextHolder?.get() ?: return false
+        if (pointer == 0L) return false
+        return runCatching { nativeInstallTextureProof(pointer) }.getOrDefault(false)
+    }
+
     override fun installController(handle: Double): Boolean {
         val player = players[handle.toInt()] ?: return false
         val holder = reactApplicationContext.javaScriptContextHolder ?: return false
@@ -166,5 +173,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
         /** Implemented in `cpp/pictor_video.cpp`. */
         @JvmStatic external fun nativeInstall(runtimePtr: Long, sessionId: Long, tag: String): Boolean
+
+        /** Temporary: installs the M2D colour-frame proof. Remove with it. */
+        @JvmStatic external fun nativeInstallTextureProof(runtimePtr: Long): Boolean
     }
 }

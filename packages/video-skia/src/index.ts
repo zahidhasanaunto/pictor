@@ -11,6 +11,17 @@
 export { useVideoFrame, type VideoFrame } from './useVideoFrame'
 
 export {
+  externalTextureInfo,
+  textureTransform,
+  GL_NOT_PROTECTED,
+  GL_RGBA8,
+  GL_TEXTURE_2D,
+  GL_TEXTURE_EXTERNAL_OES,
+  type ExternalTextureInfo,
+  type TextureTransform,
+} from './externalTexture'
+
+export {
   cacheSize,
   createFrameCache,
   disposeAll,

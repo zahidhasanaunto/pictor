@@ -145,3 +145,62 @@ proves the image is **returned**, not yet that it **draws**. The colour-frame
 proof is what settles drawability, and it comes before any MediaCodec work.
 
 The probe's UI and native surface are removed; this record is what remains.
+
+## Colour-frame proof: it draws, and it updates in place
+
+One `GL_TEXTURE_EXTERNAL_OES`, one `SurfaceTexture`, one `SkImage`, all created
+on the UI runtime after a Skia GPU call. Fixture: a quadrant grid with an
+asymmetric black bar, chosen because flat green, stale content and a vertical
+flip all read as "video" from a distance and are unmistakable from four pixels.
+
+```
+create ok=true tex=2 glError=0x0
+frame 0: update=true matrix=[1.00,-1.00,0.00,1.00]; wrapped=true reusedSameSkImage=false
+frame 1: update=true matrix=[1.00,-1.00,0.00,1.00]; wrapped=true reusedSameSkImage=true
+released textureDeleted=true
+```
+
+Screenshot pixel samples over the 672×672 stage:
+
+| | painted | sampled |
+| --- | --- | --- |
+| A quadrants | red / green / blue / white | red / green / blue / white |
+| A bar | top | top edge black |
+| B quadrants | white / red / green / blue | white / red / green / blue |
+| B bar | left | left edge black |
+
+- **It draws, correctly oriented and cropped.** Not merely "returned".
+- **The same `SkImage` shows the new frame.** `reusedSameSkImage=true` on the
+  second frame: `MakeImageFromNativeTextureUnstable`'s fifth argument rebinds
+  the existing host object rather than making another.
+- **Memory is flat.** Twelve frames through the one texture: EGL 47 364 kB
+  unchanged, GL unchanged, native +0.5 MB of noise. Nothing is imported after
+  the first frame, so there is nothing to strand — the whole reason the
+  `ImageReader` route could not be saved.
+- Explicit teardown on the creating thread: `textureDeleted=true`, no fatals.
+
+### The transform: span, not sign
+
+`SurfaceTexture.getTransformMatrix` returned `sx 1, sy −1, tx 0, ty 1` — the
+bottom-left origin, no crop. **Applying that sign is wrong.** The matrix is
+written for a GL shader whose `v` runs bottom-up; Skia samples an external
+texture into top-left image space and has already accounted for it, so
+honouring the flip as well mirrors the picture.
+
+That is measured, not argued. With the sign applied, the grid came out mirrored
+and frame A's top bar appeared along the bottom, while frame B's left bar stayed
+left — a vertical-only fault, which is exactly a double flip. Taking only the
+span, `[min(t, t+s), min + |s|]`, gives the identity here and still carries a
+1088→1080 alignment crop when there is one.
+
+Both findings — this and `glProtected` being a number — live in
+`@pictor/video-skia/externalTexture.ts` with unit tests, not only in prose. Note
+that a worklet-marked helper imported *across packages* is not linked at the
+call site and dies with "undefined is not a function", so the example screen
+carries a commented copy of the arithmetic; the tests are what pin it.
+
+### Verdict
+
+The persistent external-OES path works end to end on the pinned stack. Per the
+brief the custom MediaCodec decoder is **not** connected to it: the production
+direction is Media3, and this is the surface it will render into.

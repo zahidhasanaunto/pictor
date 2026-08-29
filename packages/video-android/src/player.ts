@@ -240,6 +240,11 @@ export class AndroidVideoPlayer {
    * first frame, and the first thing the viewer would see is video already
    * behind.
    */
+  /** Temporary: install the M2D colour-frame proof. Remove with it. */
+  static installTextureProof(): boolean {
+    return requireNative().installTextureProof()
+  }
+
   static prepare(uri: string, options?: PrepareOptions): AndroidVideoPlayer {
     const native = requireNative()
     const handle = native.prepare(uri, options?.maxImages ?? 0)
