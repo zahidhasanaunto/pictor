@@ -22,7 +22,15 @@ import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..')
-export const PACKAGES = ['core', 'skia', 'ui', 'luts-classic', 'video-core']
+export const PACKAGES = [
+  'core',
+  'skia',
+  'ui',
+  'luts-classic',
+  'video-core',
+  'video-android',
+  'video-skia',
+]
 const OUT = join(ROOT, 'docs/API-SURFACE.md')
 
 /**

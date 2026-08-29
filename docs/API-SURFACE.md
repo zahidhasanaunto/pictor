@@ -498,8 +498,85 @@ only when someone deliberately marks it.
 | `VideoSerializeError` | class | yes | pre-1.0 |
 | `VideoTransform` | interface | yes | pre-1.0 |
 
+## @pictor/video-android
+
+58 exported names.
+
+| name | kind | documented | stability |
+| --- | --- | --- | --- |
+| `admit` | function | yes | pre-1.0 |
+| `AndroidVideoPlayer` | class | yes | pre-1.0 |
+| `AUDIO_TIMESTAMP_STALE_NANOS` | const | yes | pre-1.0 |
+| `AudioTimestamp` | interface | yes | pre-1.0 |
+| `clockPosition` | function | yes | pre-1.0 |
+| `ClockState` | interface | — | pre-1.0 |
+| `collect` | function | yes | pre-1.0 |
+| `counters` | function | — | pre-1.0 |
+| `createClockState` | function | — | pre-1.0 |
+| `createDriftMonitor` | function | — | pre-1.0 |
+| `createMemoryGuard` | function | — | pre-1.0 |
+| `createRing` | function | — | pre-1.0 |
+| `createSyncTrace` | function | — | pre-1.0 |
+| `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
+| `DEFAULT_RING_CAPACITY` | const | yes | pre-1.0 |
+| `DEFAULT_RISE_BYTES` | const | yes | pre-1.0 |
+| `DEFAULT_WINDOW_SAMPLES` | const | yes | pre-1.0 |
+| `describeTrip` | function | yes | pre-1.0 |
+| `distribution` | function | — | pre-1.0 |
+| `Distribution` | interface | — | pre-1.0 |
+| `driftAgainst` | function | yes | pre-1.0 |
+| `DriftMonitor` | interface | — | pre-1.0 |
+| `driftReport` | function | — | pre-1.0 |
+| `DriftReport` | interface | — | pre-1.0 |
+| `expectedPtsAt` | function | yes | pre-1.0 |
+| `frameToImage` | function | yes | pre-1.0 |
+| `getVideoController` | function | yes | pre-1.0 |
+| `markDiscontinuity` | function | yes | pre-1.0 |
+| `MemoryGuard` | interface | yes | experimental |
+| `NativeFrame` | interface | yes | pre-1.0 |
+| `newestEligible` | function | yes | pre-1.0 |
+| `observeMemory` | function | yes | pre-1.0 |
+| `onAudioTimestamp` | function | yes | pre-1.0 |
+| `onPause` | function | — | pre-1.0 |
+| `onRate` | function | yes | pre-1.0 |
+| `onResume` | function | yes | pre-1.0 |
+| `onSeek` | function | yes | pre-1.0 |
+| `outstanding` | function | yes | pre-1.0 |
+| `PlayerStats` | interface | — | pre-1.0 |
+| `present` | function | yes | pre-1.0 |
+| `Presentation` | interface | — | pre-1.0 |
+| `recordDrift` | function | yes | pre-1.0 |
+| `recordTick` | unknown | unknown | unknown |
+| `ReleaseFn` | type | — | pre-1.0 |
+| `RETIRE_LAG_TICKS` | const | yes | pre-1.0 |
+| `retireAll` | function | yes | pre-1.0 |
+| `Ring` | interface | — | pre-1.0 |
+| `SETTLE_US` | const | yes | pre-1.0 |
+| `shouldPublish` | function | yes | pre-1.0 |
+| `SkiaImageFactory` | interface | yes | pre-1.0 |
+| `supersede` | function | yes | pre-1.0 |
+| `syncReport` | function | — | pre-1.0 |
+| `SyncReport` | interface | — | pre-1.0 |
+| `SyncTrace` | interface | — | pre-1.0 |
+| `Tick` | interface | — | pre-1.0 |
+| `TickSample` | interface | yes | experimental |
+| `VideoController` | interface | yes | experimental |
+| `VideoInfo` | interface | yes | experimental |
+
+## @pictor/video-skia
+
+5 exported names.
+
+| name | kind | documented | stability |
+| --- | --- | --- | --- |
+| `Displayed` | interface | yes | experimental |
+| `releaseDisplayed` | function | yes | pre-1.0 |
+| `replaceDisplayed` | function | yes | pre-1.0 |
+| `Replacement` | interface | — | pre-1.0 |
+| `useVideoFrame` | function | yes | experimental |
+
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 444 | 444 | 0 | 399 | 45 | 0 |
+| 507 | 484 | 0 | 455 | 51 | 1 |
