@@ -1423,6 +1423,46 @@ artefact. It has been removed and is not coming back for a metric.
 presenting future video.** That is the precise blocker, and the endurance gates
 remain gated behind it.
 
+### M2C step 0 — the UI-runtime binding is installable
+
+Before moving any of the frame path off the JS thread, the question was whether
+a third-party `jsi::HostObject` can be reached from the pinned
+Reanimated 4.1.7 / Worklets 0.5.1 UI runtime at all. It can, by a supported
+route, and the route is not the obvious one.
+
+`WorkletRuntimeRegistry` exposes only `isRuntimeAlive` — the UI runtime pointer
+cannot be enumerated. But it does not need to be. From
+`worklets/SharedItems/Serializable.cpp`:
+
+```cpp
+} else if (object.isHostObject(rt)) {
+  if (object.isHostObject<SerializableJSRef>(rt)) return object;
+  serializable = std::make_shared<SerializableHostObject>(rt, object.getHostObject(rt));
+}
+```
+
+Any host object captured in a worklet closure is wrapped in a
+`SerializableHostObject` holding the **same `shared_ptr`**, so the identical C++
+instance materialises in the target runtime. This is how Skia's own objects work
+inside worklets.
+
+Measured on the Pixel 7, calling one installed object from both runtimes:
+
+```
+JS  mqt_v_js|rt=12970367415952619504  n=1
+UI  .pictor.example|rt=12970367418099877576  n=2
+```
+
+Different runtime pointers, different threads, and a shared counter advancing
+1 → 2 across them — the same C++ object, reached from the UI runtime, with no
+crash and no fatal log lines. Linking required `prefab true` and
+`-DANDROID_STL=c++_shared`; React Native's prefab libraries are built against
+the shared STL and configuration fails outright against a static one.
+
+**Not yet built:** native `OnImageAvailableListener` acquisition into a bounded
+ready queue, and the UI-runtime scheduling that would draw a clip from it. The
+installation gate is passed; the one-clip proof is not.
+
 ### Leak isolation
 
 The leak was found by bisecting the pipeline, not by guessing. A debug stage

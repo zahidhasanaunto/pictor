@@ -43,6 +43,16 @@ export interface Spec extends TurboModule {
    * be located by bisecting the pipeline rather than guessed at.
    */
   setStage(handle: number, stage: number): void
+
+  /**
+   * Install the JSI probe object as `global.__pictorVideoProbe`.
+   *
+   * Step 1 of moving the frame path off the JS thread: before anything is
+   * refactored, prove a `jsi::HostObject` from this package can be installed
+   * and then reached from the Worklets UI runtime. Returns false if the runtime
+   * pointer is unavailable, rather than throwing.
+   */
+  install(): boolean
   /** Explicit. Releases on the decode threads, never from a finalizer. */
   release(handle: number): void
 

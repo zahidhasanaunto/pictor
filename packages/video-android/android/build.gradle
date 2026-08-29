@@ -24,7 +24,12 @@ android {
     // image-only Pictor consumers exactly where they were.
     minSdk 29
     externalNativeBuild {
-      cmake { cppFlags "-std=c++17" }
+      cmake {
+        cppFlags "-std=c++17"
+        // React Native's prefab libraries are built against the shared STL, and
+        // linking JSI against a static one fails configuration outright.
+        arguments "-DANDROID_STL=c++_shared"
+      }
     }
   }
 
@@ -35,7 +40,11 @@ android {
     }
   }
 
-  buildFeatures { buildConfig false }
+  buildFeatures {
+    buildConfig false
+    // Required to consume React Native's JSI headers and library.
+    prefab true
+  }
   compileOptions {
     sourceCompatibility JavaVersion.VERSION_17
     targetCompatibility JavaVersion.VERSION_17

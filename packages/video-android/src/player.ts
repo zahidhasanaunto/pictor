@@ -163,6 +163,17 @@ const PREDECODE_TIMEOUT_MS = 1_500
  * is then a bounded consequence rather than something to compensate away.
  */
 
+/**
+ * Install the native JSI object, once per runtime.
+ *
+ * Separate from the player because it is a runtime-level concern and because
+ * step 1 is only proving installation: nothing on the frame path depends on it
+ * yet.
+ */
+export function installNativeBinding(): boolean {
+  return requireNative().install()
+}
+
 export class AndroidVideoPlayer {
   private handle: number
   private clock: ClockState

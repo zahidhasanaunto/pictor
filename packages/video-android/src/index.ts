@@ -64,6 +64,7 @@ export { frameToImage, type SkiaImageFactory } from './skiaFrame'
 
 export {
   AndroidVideoPlayer,
+  installNativeBinding,
   type PlayerStats,
   type Tick,
   type VideoInfo,

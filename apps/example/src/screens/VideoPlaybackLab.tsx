@@ -17,6 +17,7 @@
 import {
   AndroidVideoPlayer,
   createMemoryGuard,
+  installNativeBinding,
   describeTrip,
   observeMemory,
   RETIRE_LAG_TICKS,
@@ -35,7 +36,7 @@ import {
 } from '@shopify/react-native-skia'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
-import { useFrameCallback, useSharedValue } from 'react-native-reanimated'
+import { runOnUI, useFrameCallback, useSharedValue } from 'react-native-reanimated'
 
 const SOURCE = 'android.resource://dev.pictor.example/raw/clipa'
 /** Five minutes, for the endurance gates. Ten seconds is not enough data. */
@@ -124,6 +125,8 @@ export function VideoPlaybackLab() {
   const pendingPointer = useSharedValue<string | null>(null)
   /** Stage and SkImage ledgers, readable from the worklet. */
   const displayStage = useSharedValue(5)
+  /** Where the UI-runtime call reported it ran. Written from the worklet. */
+  const bindingResult = useSharedValue('')
   const created = useSharedValue(0)
   const disposed = useSharedValue(0)
 
@@ -417,6 +420,50 @@ export function VideoPlaybackLab() {
     }
   }, [])
 
+  /**
+   * Step 1 of M2C: prove a native `jsi::HostObject` reaches the UI runtime.
+   *
+   * Installs it on the React runtime, calls it there, then captures it in a
+   * worklet and calls it again on the next display frame. Two things are being
+   * established: that the call is *safe* in the pinned Worklets runtime, and
+   * that both runtimes reach the **same** C++ object — proved by a shared
+   * counter rather than assumed from the type.
+   */
+  const uiBinding = useCallback(() => {
+    try {
+      const installed = installNativeBinding()
+      if (!installed) {
+        setStatus('JSI install failed: no runtime pointer')
+        return
+      }
+      const probe = (globalThis as Record<string, unknown>).__pictorVideoProbe as
+        | { probe(): string; counter(): number }
+        | undefined
+      if (!probe) {
+        setStatus('JSI installed but __pictorVideoProbe is not on the JS runtime')
+        return
+      }
+      const jsWhere = probe.probe()
+      const jsCount = probe.counter()
+      bindingResult.value = ''
+      runOnUI(() => {
+        'worklet'
+        try {
+          const where = probe.probe()
+          const count = probe.counter()
+          bindingResult.value = `UI ${where} n=${count}`
+        } catch (error) {
+          bindingResult.value = `UI call failed: ${String(error)}`
+        }
+      })()
+      setTimeout(() => {
+        setStatus(`JS ${jsWhere} n=${jsCount} · ${bindingResult.value || 'UI pending'}`)
+      }, 600)
+    } catch (error) {
+      setStatus(`JSI probe failed: ${String(error).slice(0, 150)}`)
+    }
+  }, [])
+
   const cycle = useCallback(() => {
     try {
       for (let i = 0; i < 20; i++) {
@@ -481,6 +528,7 @@ export function VideoPlaybackLab() {
         <Btn label="release" onPress={act('released', teardown)} />
         <Btn label="sample" onPress={act('sampled', live)} />
         <Btn label="probe" onPress={probe} />
+        <Btn label="JSI" onPress={uiBinding} />
         <Btn label="control" onPress={probeDirect} />
         <Btn label="raster" onPress={probeRaster} />
       </View>

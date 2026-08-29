@@ -66,6 +66,22 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         players[handle.toInt()]?.setRate(rate.toFloat())
     }
 
+    /**
+     * Install the JSI probe as a global on the React runtime.
+     *
+     * From there JS captures it in a worklet closure and Worklets carries the
+     * *same* C++ object into the UI runtime — `SerializableHostObject` holds
+     * the shared_ptr rather than copying. This is the supported route; the UI
+     * runtime pointer itself is not reachable, since `WorkletRuntimeRegistry`
+     * exposes only `isRuntimeAlive`.
+     */
+    override fun install(): Boolean {
+        val holder = reactApplicationContext.javaScriptContextHolder ?: return false
+        val pointer = holder.get()
+        if (pointer == 0L) return false
+        return runCatching { nativeInstall(pointer) }.getOrDefault(false)
+    }
+
     override fun setStage(handle: Double, stage: Double) {
         players[handle.toInt()]?.setStage(stage.toInt())
     }
@@ -143,5 +159,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     companion object {
         const val NAME = "PictorVideo"
+
+        init { System.loadLibrary("pictor_video") }
+
+        /** Implemented in `cpp/pictor_video.cpp`. */
+        @JvmStatic external fun nativeInstall(runtimePtr: Long): Boolean
     }
 }
