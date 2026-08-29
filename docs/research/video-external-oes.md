@@ -1,0 +1,99 @@
+# M2D gate 1: can the pinned Skia wrap an external OES texture?
+
+Source audit of `@shopify/react-native-skia@2.2.12`, before writing any native
+code. The brief says to stop with exact evidence if the public unstable API
+cannot express an external target, so this settles what can be settled by
+reading.
+
+## The path
+
+`JsiSkImageFactory::MakeImageFromNativeTextureUnstable` →
+`RNSkAndroidPlatformContext::makeImageFromNativeTexture`:
+
+```cpp
+GrGLTextureInfo textureInfo;
+textureInfo.fTarget = (GrGLenum)texInfo.glTarget;
+textureInfo.fID     = (GrGLuint)texInfo.glID;
+textureInfo.fFormat = (GrGLenum)texInfo.glFormat;
+
+OpenGLContext::getInstance().makeCurrent();
+if (glIsTexture(textureInfo.fID) == GL_FALSE) {
+  throw std::runtime_error("Invalid textureInfo");
+}
+GrBackendTexture backendTexture =
+    GrBackendTextures::MakeGL(width, height, mipMapped, textureInfo);
+return SkImages::BorrowTextureFrom(
+    OpenGLContext::getInstance().getDirectContext(), backendTexture,
+    kTopLeft_GrSurfaceOrigin, kRGBA_8888_SkColorType, kUnpremul_SkAlphaType,
+    nullptr);
+```
+
+## 1. External OES is expressible — yes
+
+`glTarget` is read straight off the JS object by `JsiTextureInfo::fromValue`
+and assigned to `GrGLTextureInfo::fTarget` with no validation or allow-list.
+`GL_TEXTURE_EXTERNAL_OES` (0x8D65) reaches Skia intact. The same file's
+`MakeImageFromBuffer` already builds `GrBackendFormats::MakeGL(…,
+GR_GL_TEXTURE_EXTERNAL)`, so external targets are a supported shape for this
+Skia build rather than an untried one.
+
+## 2. One persistent SkImage is directly supported — yes
+
+The JS signature is
+
+```ts
+MakeImageFromNativeTextureUnstable: (
+  texture: unknown, width: number, height: number,
+  mipmapped?: boolean, outputImage?: SkImage,
+) => SkImage
+```
+
+and the fifth argument is not decorative: when it is a `JsiSkImage` host object
+the factory calls `jsiImage->setObject(image)` and returns *that same object*.
+So a single `SkImage` can be rebound in place, which is exactly the "never
+import one image per frame or session" requirement — and it sidesteps the inert
+`dispose()` entirely, because nothing new is ever created to strand.
+
+## 3. Skia will not apply the SurfaceTexture transform — confirmed
+
+Origin is hardcoded `kTopLeft_GrSurfaceOrigin`, colour type
+`kRGBA_8888_SkColorType`, alpha `kUnpremul_SkAlphaType`, and no transform is
+consulted. For an external OES texture the driver does the YUV→RGB conversion in
+the sampler, so `kRGBA_8888` is the right description of what sampling *yields*
+— but the 4×4 matrix from `SurfaceTexture.getTransformMatrix`, which carries the
+crop (1088→1080), the vertical flip and any rotation, must be applied by Pictor
+at composition time. Drawing the image untransformed will be wrong, and wrong in
+the specific ways that look plausible: mirrored, or eight pixels of padding on
+the right.
+
+## 4. The open risk: whose GL context owns the texture
+
+`glIsTexture` is evaluated **after** `OpenGLContext::getInstance().makeCurrent()`
+— against RNSkia's own context. A texture created on any context outside that
+share group is simply not a texture from there, and the call throws
+`Invalid textureInfo`.
+
+So the proof hinges on creating the `GL_TEXTURE_EXTERNAL_OES` and its
+`SurfaceTexture` inside RNSkia's context or a context sharing with it, and
+`OpenGLSharedContext` is not reachable from an adapter that links only
+`ReactAndroid::jsi`.
+
+This is the one thing source reading cannot settle, and it has a cheap decisive
+test with two possible outcomes and no ambiguity:
+
+- **Throws `Invalid textureInfo`** → the public API cannot be driven without
+  RNSkia's context state, which is the documented trigger for considering direct
+  `librnskia`/`GrDirectContext` integration. Note that RNSkia *does* ship a
+  prefab module with `include/react-native-skia` headers, so that route exists.
+- **Returns an image** → the context is shared or already current on the UI
+  thread after a preceding Skia GPU call, and the rest of M2D proceeds.
+
+The probe: from our own native library, on the UI thread and immediately after a
+Skia GPU call has left its context current, `glGenTextures` an external texture,
+attach a `SurfaceTexture`, and hand `{glTarget: 0x8D65, glID, glFormat}` to
+`MakeImageFromNativeTextureUnstable`. Nothing else is needed to decide it.
+
+## Status
+
+Gates 1–3 pass on the source. Gate 4 needs the device probe above, and is the
+next step. No native code written, no dependency touched.
