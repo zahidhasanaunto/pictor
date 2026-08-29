@@ -83,3 +83,31 @@ describe('the message says what happened', () => {
     expect(describeTrip(g)).toContain('ceiling 100 MB')
   })
 })
+
+describe('the defaults catch the leak that actually killed the process', () => {
+  /** 4 Hz sampling, as the lab uses. */
+  const samplesFor = (megabytesPerSecond: number, seconds: number) =>
+    Array.from(
+      { length: seconds * 4 },
+      (_, i) => 40 * MB + (i * megabytesPerSecond * MB) / 4,
+    )
+
+  it('trips on a 1 MB/s climb, which the old 8 MB/s threshold missed', () => {
+    expect(feed(createMemoryGuard(), samplesFor(1, 30)).tripped).toBe('sustained-rise')
+  })
+
+  it('still trips well before the ceiling, so the device is never pressured', () => {
+    const g = feed(createMemoryGuard(), samplesFor(1, 30))
+    expect(g.samples[g.samples.length - 1]).toBeLessThan(g.ceilingBytes)
+  })
+
+  it('leaves a plateau alone, however long it is held', () => {
+    const plateau = Array.from({ length: 400 }, () => 65 * MB)
+    expect(feed(createMemoryGuard(), plateau).tripped).toBeNull()
+  })
+
+  it('leaves a noisy plateau alone', () => {
+    const noisy = Array.from({ length: 400 }, (_, i) => 65 * MB + (i % 3) * MB)
+    expect(feed(createMemoryGuard(), noisy).tripped).toBeNull()
+  })
+})

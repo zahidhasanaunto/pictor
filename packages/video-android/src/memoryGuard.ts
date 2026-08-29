@@ -30,14 +30,32 @@ export interface MemoryGuard {
   tripped: null | 'ceiling' | 'sustained-rise'
 }
 
-/** 400 MB. Large enough for legitimate playback, far below device pressure. */
-export const DEFAULT_CEILING_BYTES = 400 * 1024 * 1024
+/**
+ * 250 MB. Healthy single-clip playback plateaus near 65 MB.
+ *
+ * Was 400 MB, which a 1 MB/s leak takes six minutes to reach — long enough for
+ * a five-minute run to finish, look successful, and leave the process fat
+ * enough that the next run pushed the device into reclaiming from other
+ * applications.
+ */
+export const DEFAULT_CEILING_BYTES = 250 * 1024 * 1024
 
-/** Twelve samples at 4 Hz — three seconds of uninterrupted climbing. */
-export const DEFAULT_WINDOW_SAMPLES = 12
+/** Forty samples at 4 Hz — ten seconds of uninterrupted climbing. */
+export const DEFAULT_WINDOW_SAMPLES = 40
 
-/** 24 MB across the window: ~8 MB/s, well above measurement noise. */
-export const DEFAULT_RISE_BYTES = 24 * 1024 * 1024
+/**
+ * 8 MB across the window: ~0.8 MB/s.
+ *
+ * Was 24 MB over three seconds — 8 MB/s, calibrated against a leak that hit
+ * 1.5 GB in a minute. It was blind to the 1.07 MB/s leak that actually got the
+ * process killed, so the cutoff never fired. A cutoff tuned only to the last
+ * failure is not a cutoff.
+ *
+ * A threshold this small is safe only because the rise must also be *strictly*
+ * increasing at every one of the forty samples. Real memory jitters; a leak
+ * does not.
+ */
+export const DEFAULT_RISE_BYTES = 8 * 1024 * 1024
 
 export function createMemoryGuard(
   ceilingBytes = DEFAULT_CEILING_BYTES,
