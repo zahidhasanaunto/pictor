@@ -125,7 +125,13 @@ export function useVideoFrame(
 
   // One per controller. Buffer addresses are recycled between players, so an
   // image must never be handed to the session that inherited its address.
-  const session = useMemo(() => nextSession++, [controller])
+  const session = useMemo(() => {
+    // The controller's identity is the whole point: a different one is a
+    // different player, whose buffers may sit at addresses this cache has
+    // already seen.
+    void controller
+    return nextSession++
+  }, [controller])
   const cache = useSharedValue<FrameCache<SkImage>>(createFrameCache<SkImage>(session))
 
   useFrameCallback(() => {
