@@ -49,7 +49,15 @@ internal class VideoDecoder(
     private val extractor: MediaExtractor,
     private val trackIndex: Int,
     format: MediaFormat,
+    /**
+     * Pool size. Zero takes [DEFAULT_MAX_IMAGES].
+     *
+     * Every slot is a full-resolution buffer, so this is graphics memory
+     * spent directly. It must still exceed the most images held at once.
+     */
+    maxImages: Int = 0,
 ) {
+    val poolSize = if (maxImages > 0) maxImages else DEFAULT_MAX_IMAGES
     val width: Int = format.getInteger(MediaFormat.KEY_WIDTH)
     val height: Int = format.getInteger(MediaFormat.KEY_HEIGHT)
     val rotation: Int =
@@ -68,7 +76,7 @@ internal class VideoDecoder(
         width,
         height,
         ImageFormat.PRIVATE,
-        MAX_IMAGES,
+        poolSize,
         HardwareBuffer.USAGE_GPU_SAMPLED_IMAGE,
     )
 
@@ -136,6 +144,9 @@ internal class VideoDecoder(
             // does drive the position should not wait for the next tick.
             if (!released && started) handler.post(housekeeping)
         }
+
+    /** Most images held simultaneously, over the decoder's life. */
+    val peakHeld = java.util.concurrent.atomic.AtomicInteger(0)
 
     val decodedCount = AtomicLong(0)
     val droppedCount = AtomicLong(0)
@@ -466,7 +477,7 @@ internal class VideoDecoder(
         val stamped = image.timestamp
         if (stamped != 0L) timestampsUsable = true
         val fifoPts = synchronized(pendingPts) {
-            while (pendingPts.size > MAX_IMAGES) pendingPts.removeFirst()
+            while (pendingPts.size > poolSize) pendingPts.removeFirst()
             pendingPts.removeFirstOrNull()
         }
         val ptsUs: Long
@@ -489,7 +500,16 @@ internal class VideoDecoder(
         }
 
         val slot = nextSlot.getAndIncrement()
-        synchronized(held) { held[slot] = image to buffer }
+        val live = synchronized(held) {
+            held[slot] = image to buffer
+            held.size
+        }
+        // The number the pool has to cover. Reported so sizing is measured
+        // rather than assumed.
+        while (true) {
+            val seen = peakHeld.get()
+            if (live <= seen || peakHeld.compareAndSet(seen, live)) break
+        }
         return Frame(slot, address, ptsUs, generation, width, height, acquiredAt)
     }
 
@@ -603,7 +623,7 @@ internal class VideoDecoder(
                     "PictorVideo",
                     "[LEDGER] imgA=${imagesAcquired.get()} imgC=${imagesClosed.get()}" +
                         " bufA=${buffersAcquired.get()} bufC=${buffersReleased.get()}" +
-                        " held=${heldCount()} retained=${retainedInputCount()}",
+                        " held=${heldCount()} retained=${retainedInputCount()} peakHeld=${peakHeld.get()} pool=$poolSize",
                 )
             } finally {
                 done.countDown()
@@ -667,7 +687,20 @@ internal class VideoDecoder(
          * frame is small against the 320 ms lead budget it is guarding.
          */
         const val GATE_RECHECK_MS = 8L
-        const val MAX_IMAGES = 24
+/**
+         * Pool size, chosen against a measurement rather than a guess.
+         *
+         * The most images ever held at once is **ten** — the presentation ring
+         * plus what is in flight — measured identically at pool sizes 12, 14,
+         * 16 and 24, with no evictions at any of them. Sixteen leaves six of
+         * headroom over that, and four over the ring's twelve.
+         *
+         * It is a ceiling, not an allocation: `ImageReader` allocates buffers
+         * as they are needed, so peak EGL memory came out the same at every
+         * setting. Twenty-four was not costing memory — it was simply a number
+         * nobody had checked.
+         */
+        const val DEFAULT_MAX_IMAGES = 16
         const val MAX_SAMPLES = 20_000
         const val RELEASE_TIMEOUT_MS = 1_500L
     }

@@ -41,6 +41,21 @@ import {
 } from './drift'
 import Native from './NativePictorVideo'
 
+/** @experimental */
+export interface PrepareOptions {
+  /**
+   * How many images the `ImageReader` pool may hold.
+   *
+   * Sizing this is a real trade: the pool must comfortably exceed the largest
+   * number of images held at once — the presentation ring, plus frames in
+   * flight, plus the one on screen — but every slot is a full-resolution
+   * buffer, so an oversized pool is graphics memory spent for nothing.
+   *
+   * Omit to take the adapter's default.
+   */
+  maxImages?: number
+}
+
 /**
  * A single prepared clip, driven by its own audio.
  *
@@ -112,6 +127,10 @@ export interface PlayerStats {
   outputBuffersReleased: number
   /** Live handle-map size. A lease never returned shows here. */
   heldCount: number
+  /** Most images held at once, so the pool can be sized against evidence. */
+  peakHeld: number
+  /** The pool size in force. */
+  poolSize: number
   /** `Debug.getNativeHeapAllocatedSize()`, the number the cutoff watches. */
   nativeHeapBytes: number
   /** SkImages the host reports creating and disposing. */
@@ -214,9 +233,9 @@ export class AndroidVideoPlayer {
    * first frame, and the first thing the viewer would see is video already
    * behind.
    */
-  static prepare(uri: string): AndroidVideoPlayer {
+  static prepare(uri: string, options?: PrepareOptions): AndroidVideoPlayer {
     const native = requireNative()
-    const handle = native.prepare(uri)
+    const handle = native.prepare(uri, options?.maxImages ?? 0)
     const info = native.getInfo(handle) as VideoInfo | null
     if (!info) {
       native.release(handle)
@@ -488,6 +507,8 @@ export class AndroidVideoPlayer {
       buffersReleased: raw.buffersReleased ?? 0,
       outputBuffersReleased: raw.outputBuffersReleased ?? 0,
       heldCount: raw.heldCount ?? 0,
+      peakHeld: raw.peakHeld ?? 0,
+      poolSize: raw.poolSize ?? 0,
       nativeHeapBytes: raw.nativeHeapBytes ?? 0,
       skImagesCreated: this.skImagesCreated,
       skImagesDisposed: this.skImagesDisposed,

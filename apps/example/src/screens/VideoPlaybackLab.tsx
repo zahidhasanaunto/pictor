@@ -154,17 +154,30 @@ export function VideoPlaybackLab() {
    * are siblings, and the disposal happens on another thread. Awaiting the
    * hook's own acknowledgement is the only ordering that holds.
    */
-  const teardown = useCallback(async () => {
+  /**
+   * Step one only: UI cleanup, with the canvas still mounted.
+   *
+   * Separated from teardown so retention can be attributed. A canvas holding a
+   * cleared image and a canvas that is gone are different states, and lumping
+   * them together would hide which of the two is holding memory.
+   */
+  const uiStop = useCallback(async () => {
     const stop = shutdownRef.current
     shutdownRef.current = null
     if (stop) await stop()
-    setController(undefined)
+  }, [])
+
+  const teardown = useCallback(async () => {
+    await uiStop()
+    setController(undefined) // unmounts the canvas
     player.current?.release()
     player.current = null
     cachedRef.current = null
-  }, [])
+  }, [uiStop])
 
   useEffect(() => () => void teardown(), [teardown])
+
+  const [pool, setPool] = useState(0)
 
   const prepare = useCallback(
     async (uri: string) => {
@@ -172,7 +185,7 @@ export function VideoPlaybackLab() {
         await teardown()
         guard.current = createMemoryGuard()
         offsets.current = []
-        const p = AndroidVideoPlayer.prepare(uri)
+        const p = AndroidVideoPlayer.prepare(uri, pool > 0 ? { maxImages: pool } : undefined)
         player.current = p
         if (!p.installController()) {
           setStatus('controller install failed — no runtime pointer')
@@ -192,7 +205,7 @@ export function VideoPlaybackLab() {
         setStatus(`prepare failed: ${String(error).slice(0, 160)}`)
       }
     },
-    [teardown],
+    [teardown, pool],
   )
 
   // Diagnostics only, at 4 Hz, deliberately off the frame path.
@@ -216,7 +229,9 @@ export function VideoPlaybackLab() {
         return
       }
       console.log(
-        `[SOAK] heapKb=${Math.round(s.nativeHeapBytes / 1024)} decoded=${s.decoded}` +
+        `[SOAK] pool=${s.poolSize} peakHeld=${s.peakHeld} ready=${n.readyDepth}` +
+          ` evicted=${n.evicted} flushed=${n.flushedByGeneration} p95=${Math.round(dist.p95 / 1000)}` +
+          ` heapKb=${Math.round(s.nativeHeapBytes / 1024)} decoded=${s.decoded}` +
           ` ticks=${uiTicks.value} cached=${cachedRef.current?.value ?? 0}` +
           ` held=${s.heldCount} imgA=${s.imagesAcquired} imgC=${s.imagesClosed}` +
           ` bufA=${s.buffersAcquired} bufC=${s.buffersReleased} pos=${c.mediaTimeUs()}`,
@@ -328,6 +343,7 @@ export function VideoPlaybackLab() {
         <Btn label="5min" onPress={() => prepare(LONG)} />
         <Btn label="play" onPress={act('playing', () => player.current?.play())} />
         <Btn label="pause" onPress={act('paused', () => player.current?.pause())} />
+        <Btn label="ui stop" onPress={act('ui stopped', uiStop)} />
         <Btn label="release" onPress={act('released', teardown)} />
       </View>
       <View style={styles.buttons}>
@@ -343,6 +359,14 @@ export function VideoPlaybackLab() {
         <Btn label="2x" onPress={act('rate 2', () => player.current?.setRate(2))} />
         <Btn label="20 play" onPress={cyclePlay} />
         <Btn label="20 seek" onPress={cycleSeek} />
+        {[0, 12, 14, 16, 24].map((n) => (
+          <Btn
+            key={n}
+            label={n === 0 ? 'pool auto' : `pool ${n}`}
+            active={pool === n}
+            onPress={() => setPool(n)}
+          />
+        ))}
         <Btn
           label={noImageOn ? 'img OFF' : 'img ON'}
           onPress={() => {
@@ -395,9 +419,17 @@ function Row({ label, value }: { label: string; value: string }) {
   )
 }
 
-function Btn({ label, onPress }: { label: string; onPress: () => void }) {
+function Btn({
+  label,
+  onPress,
+  active,
+}: {
+  label: string
+  onPress: () => void
+  active?: boolean
+}) {
   return (
-    <Pressable onPress={onPress} style={styles.button}>
+    <Pressable onPress={onPress} style={[styles.button, active && styles.buttonActive]}>
       <Text style={styles.buttonText}>{label}</Text>
     </Pressable>
   )
@@ -419,6 +451,7 @@ const styles = StyleSheet.create({
   },
   canvas: { width: STAGE.width, height: STAGE.height, backgroundColor: '#111' },
   buttons: { flexDirection: 'row', flexWrap: 'wrap', gap: 5, marginBottom: 5 },
+  buttonActive: { backgroundColor: '#2f5d8c' },
   button: { backgroundColor: '#1e1e1e', borderRadius: 6, paddingVertical: 6, paddingHorizontal: 9 },
   buttonText: { color: '#fff', fontSize: 11 },
   status: { color: '#7c7', fontSize: 11, marginVertical: 6 },

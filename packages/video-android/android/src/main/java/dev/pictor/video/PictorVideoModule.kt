@@ -29,8 +29,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun getName() = NAME
 
-    override fun prepare(uri: String): Double {
-        val player = PictorVideoPlayer.prepare(reactApplicationContext, uri)
+    override fun prepare(uri: String, maxImages: Double): Double {
+        val player = PictorVideoPlayer.prepare(reactApplicationContext, uri, maxImages.toInt())
         val handle = nextHandle.getAndIncrement()
         players[handle] = player
         return handle.toDouble()

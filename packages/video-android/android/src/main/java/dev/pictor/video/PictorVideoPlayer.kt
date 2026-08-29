@@ -118,6 +118,8 @@ internal class PictorVideoPlayer private constructor(
             "buffersReleased" to video.buffersReleased.get(),
             "outputBuffersReleased" to video.outputBuffersReleased.get(),
             "heldCount" to video.heldCount(),
+            "peakHeld" to video.peakHeld.get(),
+            "poolSize" to video.poolSize,
             "nativeHeapBytes" to android.os.Debug.getNativeHeapAllocatedSize(),
             "outputWhilePaced" to video.outputWhilePaced.get(),
             "inputCallbacks" to video.inputCallbacks.get(),
@@ -159,7 +161,7 @@ internal class PictorVideoPlayer private constructor(
          * track in <uri>" is something a host can show a user, whereas a null
          * handle is a puzzle three call sites away.
          */
-        fun prepare(context: Context, uriString: String): PictorVideoPlayer {
+        fun prepare(context: Context, uriString: String, maxImages: Int = 0): PictorVideoPlayer {
             val uri = Uri.parse(uriString)
 
             val videoExtractor = MediaExtractor()
@@ -178,7 +180,7 @@ internal class PictorVideoPlayer private constructor(
             }
 
             // The decoder owns the session, so it is created before the clock.
-            val decoderTmp = VideoDecoder(videoExtractor, videoTrack, videoFormat)
+            val decoderTmp = VideoDecoder(videoExtractor, videoTrack, videoFormat, maxImages)
             val audio = openAudio(context, uri, decoderTmp.session)
 
             val decoder = decoderTmp

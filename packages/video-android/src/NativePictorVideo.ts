@@ -19,7 +19,8 @@ import { TurboModuleRegistry, type TurboModule } from 'react-native'
  */
 export interface Spec extends TurboModule {
   /** Open a local file. Returns a handle, or throws with a readable reason. */
-  prepare(uri: string): number
+  /** `maxImages` sizes the ImageReader pool; 0 means the adapter's default. */
+  prepare(uri: string, maxImages: number): number
   /** `{ durationUs, width, height, fps, sampleRate, hasAudio, rotation }`. */
   getInfo(handle: number): Object
   play(handle: number): void
