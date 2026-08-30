@@ -1724,6 +1724,44 @@ thread`: `state()` is called from JS and must read nothing but volatiles. It is
 now cached on the player's own thread by the anchor pump, where `ready` and
 `ended` already were.
 
+### The exception storm was RNSkia's canvas, not our texture
+
+Steady playback logged `LegacySurfaceTexture is not attached` about twenty times
+a second, paired one-to-one with `updateAndRelease() failed`. It looked like a
+contended texture. Tracing every caller showed two different SurfaceTextures:
+
+| caller | texture | when | result |
+| --- | --- | --- | --- |
+| `VideoSurface.update` ← our worklet, UI runtime | the video OES texture | once per consumed availability event | always succeeds |
+| `RNSkOpenGLCanvasProvider::renderToCanvas` | the **Canvas TextureView's own** SurfaceTexture | every rendered frame | throws, caught, logged |
+
+RNSkia takes that texture only when the canvas is **not opaque**, then calls
+`updateTexImage` on it from a thread where it is not attached. So the fix is not
+to catch anything: an opaque canvas takes the `ANativeWindow` directly and the
+invalid call never happens. Measured on the Pixel 7, 15 s of continuous playback,
+no screen recording (which adds its own overhead):
+
+| | transparent (before) | opaque (after) |
+| --- | ---: | ---: |
+| `not attached` exceptions | **289** (19.3/s) | **0** |
+| `updateAndRelease() failed` | 289 | **0** |
+| HWUI frames composited | 468 (31/s) | **138** (9.2/s) |
+| Janky frames | 2 (0.43%) | **0 (0.00%)** |
+| Slow UI thread | 2 | **0** |
+| p50 / p90 / p95 / p99 | 6 / 9 / 10 / 13 ms | **5 / 8 / 9 / 10 ms** |
+
+The frame count is the second finding: a transparent TextureView makes HWUI
+composite once per video frame, so removing the transparency cut compositing work
+by 70% as well. 9.2 HWUI frames per second against 30 fps video is also the
+measurement that no React render happens per frame — it is the throttled
+semantic updates and nothing else.
+
+**One owner latches each frame.** `VideoSurface.update` is gated on the surface
+generation, so a worklet that ticks after its surface was retired or replaced is
+refused rather than allowed to consume an availability event for a texture nobody
+draws. Counters are reported and a failure stays visible: over a run,
+`attempted / succeeded / skipped / failed` read **359 / 359 / 0 / 0**.
+
 **Honest limitations.**
 
 - **The position readout during playback is throttled, not frame-accurate.** It

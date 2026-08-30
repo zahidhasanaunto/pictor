@@ -105,26 +105,46 @@ internal object VideoSurface {
      * into a one-tick retry.
      */
     @JvmStatic
-    fun update(texture: SurfaceTexture): Boolean {
+    fun update(texture: SurfaceTexture, generation: Int): Boolean {
+        // One owner, and it stops owning the moment its surface is retired or
+        // replaced. A worklet ticking an old host object would otherwise latch
+        // into a texture nobody is drawing — the invalid call, removed rather
+        // than caught.
+        if (attachment.isStale(generation)) {
+            updatesSkipped += 1
+            return false
+        }
+        updatesAttempted += 1
         val before = texture.timestamp
         return try {
             texture.updateTexImage()
-            texture.timestamp != before
+            // Success is measured, not assumed: updateTexImage returns quietly
+            // when the context is not current, and the timestamp only advances
+            // when a buffer was really latched.
+            val latched = texture.timestamp != before
+            if (latched) updatesSucceeded += 1 else updatesFailed += 1
+            latched
         } catch (error: RuntimeException) {
+            updatesFailed += 1
             false
         }
     }
 
-    /** Failed latches, for diagnostics. A few at startup are normal. */
-    @Volatile
-    @JvmStatic
-    var missedLatches: Long = 0
-        private set
+    /**
+     * What the one owner did, so a failure stays visible.
+     *
+     * `failed` must remain reportable rather than swallowed: a latch that
+     * silently does nothing looks exactly like a paused video.
+     */
+    @Volatile @JvmStatic var updatesAttempted: Long = 0; private set
+    @Volatile @JvmStatic var updatesSucceeded: Long = 0; private set
+    @Volatile @JvmStatic var updatesSkipped: Long = 0; private set
+    @Volatile @JvmStatic var updatesFailed: Long = 0; private set
 
+    /** Retained name for the failure count, which is what a missed latch is. */
     @JvmStatic
-    fun countMissedLatch() {
-        missedLatches += 1
-    }
+    val missedLatches: Long
+        get() = updatesFailed
 
     /** The 4×4 texture transform: crop, flip and rotation, in that encoding. */
     @JvmStatic

@@ -246,7 +246,16 @@ export function Media3Lab() {
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <Text style={styles.h1}>Media3 One-Clip Proof</Text>
       <View style={styles.stage}>
-        <Canvas style={styles.canvas}>
+        {/*
+          Opaque on purpose, and it is a correctness fix rather than a style
+          choice. A transparent Skia canvas is backed by a TextureView, and
+          RNSkia then calls updateTexImage on that TextureView's own
+          SurfaceTexture on every rendered frame — from a thread where it is not
+          attached. It throws, RNSkia catches and logs it, and the rate scales
+          with our frame rate: 207 exceptions in 10 s of playback. Opaque takes
+          the ANativeWindow directly and the call never happens.
+        */}
+        <Canvas style={styles.canvas} opaque>
           <Group transform={[{ translateX: fitX }, { translateY: fitY }]}>
             <Group transform={transform}>
               <SkiaImage

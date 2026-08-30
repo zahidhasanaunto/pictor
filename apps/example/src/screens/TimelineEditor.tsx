@@ -286,7 +286,16 @@ function Editor() {
             <Text style={styles.noticeReason}>{playback.state.error}</Text>
           </View>
         ) : null}
-        <Canvas style={styles.canvas}>
+        {/*
+          Opaque on purpose, and it is a correctness fix rather than a style
+          choice. A transparent Skia canvas is backed by a TextureView, and
+          RNSkia then calls updateTexImage on that TextureView's own
+          SurfaceTexture on every rendered frame — from a thread where it is not
+          attached. It throws, RNSkia catches and logs it, and the rate scales
+          with our frame rate: 207 exceptions in 10 s of playback. Opaque takes
+          the ANativeWindow directly and the call never happens.
+        */}
+        <Canvas style={styles.canvas} opaque>
           <Group transform={[{ translateX: fitX }, { translateY: fitY }]}>
             <Group transform={transform}>
               <SkiaImage image={image} x={0} y={0} width={fitWidth} height={fitHeight} fit="fill" />
@@ -396,7 +405,12 @@ function Editor() {
         value={`${playback.state?.windowIndex ?? 0} / ${playback.state?.windowCount ?? 0}`}
       />
       <Row label="seams crossed" value={`${playback.state?.transitions ?? 0}`} />
-      <Row label="missed latches" value={`${playback.state?.missedLatches ?? 0}`} />
+      <Row
+        label="latch att/ok/skip/fail"
+        value={`${playback.state?.updatesAttempted ?? 0} / ${
+          playback.state?.updatesSucceeded ?? 0
+        } / ${playback.state?.updatesSkipped ?? 0} / ${playback.state?.updatesFailed ?? 0}`}
+      />
       <Row
         label="seeks req/acc"
         value={`${playback.state?.seeksRequested ?? 0} / ${playback.state?.seeksAccepted ?? 0}${

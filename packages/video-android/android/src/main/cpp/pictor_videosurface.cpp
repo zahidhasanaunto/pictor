@@ -157,9 +157,9 @@ public:
             }
 
             jmethodID update = e->GetStaticMethodID(
-                self->cls_, "update", "(Landroid/graphics/SurfaceTexture;)Z");
+                self->cls_, "update", "(Landroid/graphics/SurfaceTexture;I)Z");
             const jboolean latched = e->CallStaticBooleanMethod(
-                self->cls_, update, self->surfaceTexture_);
+                self->cls_, update, self->surfaceTexture_, self->generation_);
             if (e->ExceptionCheck()) {
               e->ExceptionClear();
               return jsi::Value(-1.0);
@@ -170,9 +170,6 @@ public:
               // rather than the frame being lost until another one arrives.
               jmethodID set = e->GetMethodID(boolCls, "set", "(Z)V");
               e->CallVoidMethod(self->flag_, set, JNI_TRUE);
-              jmethodID missed =
-                  e->GetStaticMethodID(self->cls_, "countMissedLatch", "()V");
-              if (missed != nullptr) e->CallStaticVoidMethod(self->cls_, missed);
               return jsi::Value(-1.0);
             }
 

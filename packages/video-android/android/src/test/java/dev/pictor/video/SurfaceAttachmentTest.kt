@@ -139,6 +139,46 @@ class SurfaceAttachmentTest {
         assertFalse(attachment.isStale(attachment.attached))
     }
 
+    // ── Latch ownership ─────────────────────────────────────────────
+    // `VideoSurface.update` gates every latch on the same comparison, so these
+    // describe which ticks are allowed to call updateTexImage at all. The
+    // invalid call is prevented here rather than caught at the call site.
+
+    @Test
+    fun `a latch is allowed only for the live surface`() {
+        val generation = attachment.surfaceLive()
+        assertFalse("the live surface may latch", attachment.isStale(generation))
+    }
+
+    @Test
+    fun `a latch is refused after its surface is retired`() {
+        val generation = attachment.surfaceLive()
+        attachment.retire(generation)
+        // A worklet can tick once more after teardown; that tick must not reach
+        // updateTexImage, because the texture it would latch into is gone.
+        assertTrue(attachment.isStale(generation))
+    }
+
+    @Test
+    fun `a latch is refused after the surface is replaced`() {
+        val old = attachment.surfaceLive()
+        attachment.surfaceLive()
+        // The old screen's worklet may still be running. Latching here would
+        // pull frames into a texture nobody draws — and would consume the
+        // availability event the live texture needed.
+        assertTrue(attachment.isStale(old))
+    }
+
+    @Test
+    fun `rapid re-entry leaves exactly one latching generation`() {
+        val generations = (1..5).map { attachment.surfaceLive() }
+        val live = generations.last()
+        for (stale in generations.dropLast(1)) {
+            assertTrue("only the newest surface may latch", attachment.isStale(stale))
+        }
+        assertFalse(attachment.isStale(live))
+    }
+
     @Test
     fun `generations are never reused`() {
         // Reuse would make a late teardown indistinguishable from a live one.

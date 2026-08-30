@@ -70,6 +70,18 @@ export interface Media3State {
    */
   missedLatches: number
   /**
+   * What the single latch owner did, per frame.
+   *
+   * `skipped` counts ticks refused because the surface was retired or replaced
+   * — the invalid call, prevented rather than caught. `failed` must stay
+   * visible: a latch that quietly does nothing looks exactly like a paused
+   * video, which is how an earlier defect hid for a whole session.
+   */
+  updatesAttempted: number
+  updatesSucceeded: number
+  updatesSkipped: number
+  updatesFailed: number
+  /**
    * The two halves of frame delivery, counted separately.
    *
    * `framesOffered` is Media3 telling us a frame is about to be released;
@@ -160,6 +172,10 @@ const EMPTY: Media3State = {
   windowPositionUs: 0,
   transitions: 0,
   missedLatches: 0,
+  updatesAttempted: 0,
+  updatesSucceeded: 0,
+  updatesSkipped: 0,
+  updatesFailed: 0,
   framesOffered: 0,
   framesAvailable: 0,
   orphaned: 0,
