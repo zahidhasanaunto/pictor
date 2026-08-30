@@ -231,11 +231,39 @@ That gives Pictor its rule directly: a trim is one `transact`, the neighbour's
 rect is untouched until commit, and the post-commit scroll follows from the
 centred model — the edited edge is what the playhead should be showing.
 
-#### 4, 7, 10, 11, 12 — remaining
+#### 7 — Scrubbing
 
-Scrub feedback, the tool sheets, keyboard reflow and the Cancel/Done/Next flows
-still need capture. There is no separate expanded-timeline state to measure: the
-timeline is always visible.
+Captured mid-gesture with a slow drag on the track.
+
+**The mapping is inverted, and it is confirmed rather than assumed.** Dragging
+the track *right* by 340 px moved the position from 0:16 to 0:12 — backwards.
+The track follows the finger one-to-one and time moves against it, which is what
+`panToTime` in `@pictor/video-core` implements and what its sign test pins.
+
+| | behaviour |
+| --- | --- |
+| Playhead | stationary at the centre throughout; it is the track that moves |
+| Readout | stays `position / duration`, in the ordinary colour |
+| Playback | **pauses on touch, and does not resume on release** |
+| Release | no snap-back and no inertia — where the finger lifts is the position |
+| Ruler | tick labels scroll with the track |
+| History | none; the playhead is not part of the document |
+
+Two of those are worth stating because the plausible alternative is wrong.
+Resuming playback on release would fight a user who is scrubbing to *look* at a
+frame. And inertia, which feels good on a list, would make a timeline overshoot
+the frame someone was aiming at.
+
+The contrast with a trim is instructive: a trim shows the **clip length in the
+accent colour** and commits an undo entry, while a scrub shows the **position in
+the ordinary colour** and commits nothing. Same track, same finger, two states
+told apart by what the readout says.
+
+#### 4, 10, 11, 12 — remaining
+
+The tool sheets, keyboard reflow and the Cancel/Done/Next flows still need
+capture. There is no separate expanded-timeline state to measure: the timeline is
+always visible.
 
 ## Pictor's response — component specification
 
