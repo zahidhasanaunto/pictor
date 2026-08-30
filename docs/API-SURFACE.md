@@ -415,21 +415,26 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-97 exported names.
+126 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `AbortLike` | interface | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
 | `audioDuration` | function | yes | pre-1.0 |
 | `AudioItem` | interface | yes | pre-1.0 |
+| `autoscrollVelocity` | function | yes | pre-1.0 |
 | `canHoldClip` | function | yes | pre-1.0 |
 | `clampMicros` | function | yes | pre-1.0 |
 | `clampTrim` | function | yes | pre-1.0 |
+| `clampZoom` | function | yes | pre-1.0 |
 | `clipAt` | function | yes | pre-1.0 |
 | `clipDuration` | function | yes | pre-1.0 |
 | `ClipPlacement` | interface | yes | pre-1.0 |
+| `clipRect` | function | yes | pre-1.0 |
 | `createAudioItem` | function | yes | pre-1.0 |
+| `createThumbnailPolicy` | function | yes | pre-1.0 |
 | `createVideoClip` | function | yes | pre-1.0 |
 | `createVideoHistory` | function | yes | pre-1.0 |
 | `createVideoId` | function | yes | pre-1.0 |
@@ -453,7 +458,9 @@ only when someone deliberately marks it.
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
 | `layout` | function | yes | pre-1.0 |
+| `MAX_AUTOSCROLL_PX_PER_SECOND` | const | yes | experimental |
 | `MAX_JSON_DEPTH` | const | yes | pre-1.0 |
+| `MAX_PX_PER_SECOND` | const | — | pre-1.0 |
 | `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
 | `MediaMetadata` | interface | yes | pre-1.0 |
 | `MediaSource` | type | yes | pre-1.0 |
@@ -463,23 +470,41 @@ only when someone deliberately marks it.
 | `microsToFrame` | function | yes | pre-1.0 |
 | `microsToSeconds` | function | yes | pre-1.0 |
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
+| `MIN_PX_PER_SECOND` | const | yes | experimental |
 | `PlaybackClock` | interface | yes | pre-1.0 |
 | `PlaybackState` | type | yes | pre-1.0 |
 | `PlayheadClip` | interface | yes | pre-1.0 |
+| `playheadX` | function | yes | experimental |
 | `PlaylistItem` | interface | yes | pre-1.0 |
 | `playlistOf` | function | yes | pre-1.0 |
+| `prioritise` | function | yes | pre-1.0 |
 | `projectDuration` | function | yes | pre-1.0 |
 | `projectTimeToWindow` | function | yes | pre-1.0 |
+| `pxToUs` | function | yes | experimental |
 | `reduceVideo` | function | yes | pre-1.0 |
 | `runVideoMigrations` | function | yes | pre-1.0 |
 | `secondsToMicros` | function | yes | pre-1.0 |
 | `sequenceDuration` | function | yes | pre-1.0 |
 | `serializeVideo` | function | yes | pre-1.0 |
 | `Size` | interface | yes | pre-1.0 |
+| `snapTime` | function | yes | pre-1.0 |
 | `sourceDuration` | function | yes | pre-1.0 |
 | `sourceToTimeline` | function | yes | pre-1.0 |
+| `Span` | interface | yes | experimental |
 | `splitPoint` | function | yes | pre-1.0 |
+| `Thumbnail` | interface | yes | experimental |
+| `thumbnailKey` | function | yes | pre-1.0 |
+| `ThumbnailLookup` | type | yes | pre-1.0 |
+| `ThumbnailPolicy` | interface | yes | experimental |
+| `ThumbnailPolicyOptions` | interface | yes | experimental |
+| `ThumbnailProvider` | interface | yes | experimental |
+| `ThumbnailRequest` | interface | yes | experimental |
+| `thumbnailTimes` | function | yes | pre-1.0 |
+| `ThumbnailWindow` | interface | yes | experimental |
 | `timelineToSource` | function | yes | pre-1.0 |
+| `TimelineViewport` | interface | yes | experimental |
+| `trimHandleRects` | function | yes | pre-1.0 |
+| `trimTo` | function | yes | pre-1.0 |
 | `useVideoClips` | function | yes | experimental |
 | `useVideoEditor` | function | yes | experimental |
 | `useVideoFrameAtPlayhead` | function | yes | experimental |
@@ -489,6 +514,7 @@ only when someone deliberately marks it.
 | `useVideoSelection` | function | yes | experimental |
 | `useVideoSelector` | function | yes | experimental |
 | `useVideoStore` | function | yes | experimental |
+| `usToPx` | function | yes | pre-1.0 |
 | `validateProject` | function | yes | pre-1.0 |
 | `ValidationIssue` | interface | yes | experimental |
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
@@ -514,18 +540,23 @@ only when someone deliberately marks it.
 | `VideoSerializeError` | class | yes | pre-1.0 |
 | `VideoStore` | interface | yes | experimental |
 | `VideoTransform` | interface | yes | pre-1.0 |
+| `visibleRange` | function | yes | pre-1.0 |
+| `VisibleRange` | interface | yes | experimental |
 | `WindowPosition` | interface | yes | pre-1.0 |
 | `windowToProjectTime` | function | yes | pre-1.0 |
+| `zoomAbout` | function | yes | pre-1.0 |
 
 ## @pictor/video-android
 
-26 exported names.
+29 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `AndroidThumbnailOptions` | interface | yes | experimental |
 | `AndroidVideoPlayer` | const | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
+| `createAndroidThumbnailProvider` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
 | `createSyncTrace` | function | — | pre-1.0 |
 | `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
@@ -548,6 +579,7 @@ only when someone deliberately marks it.
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
 | `SyncTrace` | interface | — | pre-1.0 |
+| `thumbnailCounters` | function | yes | experimental |
 | `TickSample` | interface | yes | experimental |
 
 ## @pictor/video-skia
@@ -575,4 +607,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 503 | 492 | 0 | 432 | 70 | 1 |
+| 535 | 523 | 0 | 447 | 87 | 1 |

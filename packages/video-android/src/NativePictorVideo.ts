@@ -52,6 +52,24 @@ export interface Spec extends TurboModule {
   media3Release(): void
   /** A throttled snapshot: position, size, counters and any source error. */
   media3State(): Object
+
+  /**
+   * Start decoding one still frame. Returns a token to poll or cancel with.
+   *
+   * Not a Promise: a strip issues and abandons requests in bursts, and a
+   * rejected Promise per abandoned request is noisy and hard to cancel. A
+   * token the caller owns makes "stop this one" expressible.
+   */
+  thumbnailRequest(uri: string, sourceTimeUs: number, widthPx: number): number
+  thumbnailCancel(token: number): void
+  /** Base64 JPEG, or null while it is still decoding. Consumes the result. */
+  thumbnailTake(token: number): string | null
+  thumbnailError(token: number): string | null
+  thumbnailRunning(token: number): boolean
+  thumbnailReleaseSource(uri: string): void
+  thumbnailReleaseAll(): void
+  /** `{ decoded, cancelled, failed, running, retrievers }`. */
+  thumbnailCounters(): Object
 }
 
 export default TurboModuleRegistry.get<Spec>('PictorVideo')

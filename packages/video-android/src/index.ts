@@ -44,6 +44,12 @@ export { AndroidVideoPlayer } from './player'
 export { Media3, type Media3State } from './media3'
 
 export {
+  createAndroidThumbnailProvider,
+  thumbnailCounters,
+  type AndroidThumbnailOptions,
+} from './thumbnailProvider'
+
+export {
   beginPhase,
   observe,
   recoveryFrames,

@@ -44,7 +44,42 @@ export {
   type VideoTransform,
 } from './types'
 
+export {
+  autoscrollVelocity,
+  clampZoom,
+  clipRect,
+  playheadX,
+  pxToUs,
+  snapTime,
+  trimHandleRects,
+  trimTo,
+  usToPx,
+  visibleRange,
+  zoomAbout,
+  MAX_AUTOSCROLL_PX_PER_SECOND,
+  MAX_PX_PER_SECOND,
+  MIN_PX_PER_SECOND,
+  type Span,
+  type TimelineViewport,
+} from './geometry'
+
 export { createVideoId } from './id'
+
+export {
+  createThumbnailPolicy,
+  prioritise,
+  thumbnailKey,
+  thumbnailTimes,
+  type AbortLike,
+  type Thumbnail,
+  type ThumbnailLookup,
+  type ThumbnailPolicy,
+  type ThumbnailPolicyOptions,
+  type ThumbnailProvider,
+  type ThumbnailRequest,
+  type ThumbnailWindow,
+  type VisibleRange,
+} from './thumbnails'
 
 export {
   createAudioItem,

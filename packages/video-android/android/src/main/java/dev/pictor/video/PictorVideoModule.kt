@@ -126,6 +126,42 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         media3 = null
     }
 
+    // ---- Thumbnails ------------------------------------------------------
+
+    override fun thumbnailRequest(uri: String, sourceTimeUs: Double, widthPx: Double): Double =
+        ThumbnailDecoder.request(
+            uri,
+            sourceTimeUs.toLong(),
+            widthPx.toInt(),
+            reactApplicationContext,
+        ).toDouble()
+
+    override fun thumbnailCancel(token: Double) { ThumbnailDecoder.cancel(token.toLong()) }
+
+    /** Base64 JPEG, or null while it is still decoding. Consumes the result. */
+    override fun thumbnailTake(token: Double): String? = ThumbnailDecoder.take(token.toLong())
+
+    override fun thumbnailError(token: Double): String? =
+        ThumbnailDecoder.takeError(token.toLong())
+
+    override fun thumbnailRunning(token: Double): Boolean =
+        ThumbnailDecoder.isRunning(token.toLong())
+
+    override fun thumbnailReleaseSource(uri: String) { ThumbnailDecoder.releaseSource(uri) }
+
+    override fun thumbnailReleaseAll() { ThumbnailDecoder.releaseAll() }
+
+    override fun thumbnailCounters(): WritableMap {
+        val counters = ThumbnailDecoder.counters()
+        return Arguments.createMap().apply {
+            putDouble("decoded", counters[0].toDouble())
+            putDouble("cancelled", counters[1].toDouble())
+            putDouble("failed", counters[2].toDouble())
+            putDouble("running", counters[3].toDouble())
+            putDouble("retrievers", counters[4].toDouble())
+        }
+    }
+
     override fun media3State(): WritableMap {
         val out = Arguments.createMap()
         val snapshot = media3?.state() ?: mapOf("released" to true)
@@ -153,6 +189,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * needs.
      */
     override fun invalidate() {
+        ThumbnailDecoder.releaseAll()
         media3?.release()
         media3 = null
         super.invalidate()
