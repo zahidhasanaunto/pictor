@@ -222,6 +222,14 @@ function Editor() {
   // Throttled read of the renderer's own counters, to tell "the frame never
   // arrived" apart from "the frame arrived and was not painted".
   const [rendered, setRendered] = useState({ ptsUs: 0, frames: 0 })
+  /**
+   * Engineering counters, off by default.
+   *
+   * The matrix readout earned its place while orientation was being diagnosed
+   * and has no business in an editor. It stays reachable — the next texture
+   * question will want it — behind an explicit switch rather than on screen.
+   */
+  const [diagnostics, setDiagnostics] = useState(false)
   const [matrix, setMatrix] = useState<number[]>([])
   const [thumbs, setThumbs] = useState({
     decoded: 0,
@@ -235,14 +243,16 @@ function Editor() {
       setRendered({ ptsUs: timestampUs.value, frames: frames.value })
       // The full SurfaceTexture matrix. Cached floats, no allocation on the
       // render path — this reads what update() already stored.
-      const host = surface as unknown as { matrix?: () => number[] } | undefined
-      if (host?.matrix) setMatrix(host.matrix())
+      if (diagnostics) {
+        const host = surface as unknown as { matrix?: () => number[] } | undefined
+        if (host?.matrix) setMatrix(host.matrix())
+      }
       // Throttled, like everything else read for display. Counting decodes is
       // how "cancellation actually happens" stops being an assertion.
       setThumbs(thumbnailCounters())
     }, 250)
     return () => clearInterval(id)
-  }, [timestampUs, frames, surface])
+  }, [timestampUs, frames, surface, diagnostics])
 
   const clipCount = project.clips.length
 
@@ -304,6 +314,10 @@ function Editor() {
         <Chip
           label="remote"
           onPress={() => addClip(REMOTE_FIXTURE.uri, { duration: REMOTE_FIXTURE.durationUs })}
+        />
+        <Chip
+          label={diagnostics ? 'diag on' : 'diag off'}
+          onPress={() => setDiagnostics((on) => !on)}
         />
         <Chip
           label="photo (unsupported)"
@@ -404,18 +418,22 @@ function Editor() {
         }`}
       />
       <Row label="format" value={playback.state?.videoFormat || '-'} />
-      <Row
-        label="tex matrix r0"
-        value={matrix.length === 16 ? matrix.slice(0, 4).map((v) => v.toFixed(2)).join(' ') : '-'}
-      />
-      <Row
-        label="tex matrix r1"
-        value={matrix.length === 16 ? matrix.slice(4, 8).map((v) => v.toFixed(2)).join(' ') : '-'}
-      />
-      <Row
-        label="tex matrix r3"
-        value={matrix.length === 16 ? matrix.slice(12, 16).map((v) => v.toFixed(2)).join(' ') : '-'}
-      />
+      {diagnostics ? (
+        <>
+          <Row
+            label="tex matrix r0"
+            value={matrix.length === 16 ? matrix.slice(0, 4).map((v) => v.toFixed(2)).join(' ') : '-'}
+          />
+          <Row
+            label="tex matrix r1"
+            value={matrix.length === 16 ? matrix.slice(4, 8).map((v) => v.toFixed(2)).join(' ') : '-'}
+          />
+          <Row
+            label="tex matrix r3"
+            value={matrix.length === 16 ? matrix.slice(12, 16).map((v) => v.toFixed(2)).join(' ') : '-'}
+          />
+        </>
+      ) : null}
       <Row
         label="decoder / surfGen"
         value={`${playback.state?.decoderName || '-'} · ${playback.state?.surfaceGeneration ?? 0}`}

@@ -66,6 +66,7 @@ export const DESTINATION_CORNERS: readonly Corner[] = [
  * @experimental
  */
 export function mapCorner(matrix: readonly number[], corner: Corner): Corner {
+  'worklet'
   // v is flipped before the matrix is applied, which cancels the bottom-left
   // origin the matrix was built for.
   const v = 1 - corner.v
@@ -77,7 +78,16 @@ export function mapCorner(matrix: readonly number[], corner: Corner): Corner {
 
 /** All four, in the order of {@link DESTINATION_CORNERS}. @experimental */
 export function mapCorners(matrix: readonly number[]): Corner[] {
-  return DESTINATION_CORNERS.map((corner) => mapCorner(matrix, corner))
+  'worklet'
+  // The corners are written out rather than mapped over a module constant: a
+  // worklet's closure captures values, and a shared array reached from the UI
+  // runtime is one more thing that has to survive serialization to no benefit.
+  return [
+    mapCorner(matrix, { u: 0, v: 0 }),
+    mapCorner(matrix, { u: 1, v: 0 }),
+    mapCorner(matrix, { u: 1, v: 1 }),
+    mapCorner(matrix, { u: 0, v: 1 }),
+  ]
 }
 
 /** What a matrix means, once decoded. @experimental */
@@ -109,6 +119,7 @@ export interface TextureMapping {
  * @experimental
  */
 export function isUsableMatrix(matrix: readonly number[] | undefined): boolean {
+  'worklet'
   if (!matrix || matrix.length < 16) return false
   for (const value of matrix) if (!Number.isFinite(value)) return false
   // A quarter turn zeroes the diagonal and a straight-through zeroes the
@@ -129,6 +140,7 @@ export function isUsableMatrix(matrix: readonly number[] | undefined): boolean {
 export function decodeTextureMatrix(
   matrix: readonly number[] | undefined,
 ): TextureMapping | null {
+  'worklet'
   if (!isUsableMatrix(matrix)) return null
   const m = matrix as readonly number[]
 
@@ -214,6 +226,7 @@ export function textureTransformFor(
   displayWidth: number,
   displayHeight: number,
 ): TextureTransformList {
+  'worklet'
   const { cropWidth: cw, cropHeight: ch, offsetU: ou, offsetV: ov } = mapping
   const dw = displayWidth
   const dh = displayHeight
