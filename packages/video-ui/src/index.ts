@@ -32,6 +32,12 @@ export {
 export { VideoEditorShell, type VideoEditorShellProps } from './VideoEditorShell'
 
 export {
+  TRIM_HANDLE_WIDTH,
+  VideoCenteredTimeline,
+  type VideoCenteredTimelineProps,
+} from './VideoCenteredTimeline'
+
+export {
   VideoPreviewStage,
   fitInStage,
   type VideoPreviewStageProps,

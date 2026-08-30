@@ -626,7 +626,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-51 exported names.
+54 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -652,10 +652,13 @@ only when someone deliberately marks it.
 | `ThumbnailMap` | type | yes | experimental |
 | `timeAtX` | function | yes | experimental |
 | `TimelineTheme` | interface | yes | experimental |
+| `TRIM_HANDLE_WIDTH` | const | yes | pre-1.0 |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
 | `UseThumbnailsOptions` | interface | yes | experimental |
+| `VideoCenteredTimeline` | function | yes | experimental |
+| `VideoCenteredTimelineProps` | interface | yes | experimental |
 | `VideoClipItem` | function | yes | experimental |
 | `VideoClipItemProps` | interface | yes | experimental |
 | `VideoEditorShell` | function | yes | experimental |
@@ -686,4 +689,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 607 | 595 | 0 | 456 | 150 | 1 |
+| 610 | 598 | 0 | 457 | 152 | 1 |
