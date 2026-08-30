@@ -538,3 +538,77 @@ finer continuous position, and the internal one is off limits.
 unobservable through the stable API.** It is not an M2 acceptance criterion, and
 M2 is not blocked on it again. What is accepted instead: encoded-pixel
 agreement, scheduling latency, pairing counters, lifecycle and memory.
+
+## Source gates — landscape and remote, Pixel 7, release APK, 2026-08-30
+
+The two gates M2 was still missing. Both are read from encoded pixels, not from
+a metric that could agree with itself.
+
+### Landscape, 1920×1080
+
+`cliplandscape.mp4`, generated with ffmpeg into the app's `raw` resources: 10 s,
+H.264/AAC, `W #####` frame numbers and timestamps burned in.
+
+| | value |
+| --- | --- |
+| reported size | 1920×1080 |
+| pixels | `W 00183` → 6.100 s |
+| paired PTS | **6.100 s** |
+| `currentPosition` | 6.046 s |
+| source errors | none |
+
+Exact agreement between the encoded pixels and the paired PTS, on a source whose
+aspect is the inverse of every fixture used until now.
+
+**A display defect the gate caught.** The first landscape run decoded and timed
+correctly and still looked wrong: the lab drew every clip with `fit="fill"` into
+a fixed portrait rectangle, so a 1920×1080 frame was squeezed into 236×420. The
+pipeline was right and the destination rectangle was wrong — exactly what a
+landscape gate exists to find. The preview now letterboxes to the source aspect.
+
+### Remote, over a controlled endpoint
+
+Served by a local HTTP server through `adb reverse tcp:8099 tcp:8099`, so the
+path is exercised without the public internet and the server can be stopped on
+purpose. Cleartext to `127.0.0.1` needed no manifest change.
+
+| | value |
+| --- | --- |
+| pixels | `W 00236` → 7.867 s |
+| paired PTS | 7.833 s |
+| `currentPosition` | 7.782 s |
+
+### Endpoint failure, and what it exposed
+
+Stopping the server and preparing again produced no crash, no leak and no hang:
+the process stayed up and the last frame stayed on screen. It also produced *no
+signal at all*. The player simply stopped, and the state read exactly like an
+idle player nobody had asked to do anything — `playing false`, `buffering
+false`, duration 0.
+
+`Player.Listener.onPlayerError` now records the count, code, name, message and
+Media3's own recoverable/fatal classification, and `Media3.retry()` exposes the
+documented recovery (`prepare()` again). The failure now reads:
+
+```
+source errors   1 · recoverable · ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+```
+
+### Reconnect
+
+With the endpoint back, `retry()` recovered on the same process-scoped player,
+texture and `SkImage`:
+
+| | value |
+| --- | --- |
+| state | playing, 1920×1080 |
+| pixels | `W 00178` → 5.933 s |
+| paired PTS | **5.933 s** |
+| `currentPosition` | 5.863 s |
+
+No re-creation of the surface, the texture or the image; the persistent
+presentation path survives a source failure and a reconnect.
+
+Retry clears the live error but not the cumulative count, so the readout
+distinguishes "1 · cleared" from "1 · fatal". Reporting a recovery as a failure
+is its own kind of wrong measurement.

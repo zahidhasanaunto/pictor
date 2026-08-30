@@ -125,6 +125,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun media3SetRate(rate: Double) { media3?.setRate(rate.toFloat()) }
 
+    /** Ask the current player to try its source again after a failure. */
+    override fun media3Retry() { media3?.retry() }
+
     override fun media3Release() {
         media3?.release()
         media3 = null

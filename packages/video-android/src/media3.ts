@@ -52,6 +52,19 @@ export interface Media3State {
   anchorMaxStepUs: number
   anchorMeanStepUs: number
   anchorMaxStaleNs: number
+  /**
+   * Source failures reported by the player, not inferred from the state.
+   *
+   * A failed source otherwise looks exactly like an idle one — nothing playing,
+   * nothing buffering, no duration — so the count is what distinguishes "never
+   * started" from "started and broke".
+   */
+  errorCount: number
+  /** Media3's error code, and its name plus message. Empty when healthy. */
+  errorCode: number
+  errorMessage: string
+  /** Whether Media3 classifies the failure as worth retrying. */
+  errorRecoverable: boolean
 }
 
 const EMPTY: Media3State = {
@@ -81,6 +94,10 @@ const EMPTY: Media3State = {
   anchorMaxStepUs: 0,
   anchorMeanStepUs: 0,
   anchorMaxStaleNs: 0,
+  errorCount: 0,
+  errorCode: 0,
+  errorMessage: '',
+  errorRecoverable: false,
 }
 
 /** @experimental */
@@ -126,6 +143,17 @@ export const Media3 = {
 
   setRate(rate: number): void {
     requireNative().media3SetRate(rate)
+  },
+
+  /**
+   * Try the current source again after a failure.
+   *
+   * This is Media3's own recovery path: it re-resolves the source and resumes
+   * from the current position. Worth calling when `errorRecoverable` is true —
+   * a network source that went away and came back — and pointless otherwise.
+   */
+  retry(): void {
+    requireNative().media3Retry()
   },
 
   release(): void {

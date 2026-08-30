@@ -7,6 +7,7 @@ import android.os.Looper
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -77,6 +78,37 @@ internal class Media3Player private constructor(
         main.post(anchorPump)
     }
 
+    /**
+     * Report source failures. Registered on the player's thread after
+     * construction, because it writes this instance's fields.
+     *
+     * Without it a failed source is invisible: the player simply stops, and the
+     * state reads exactly like an idle player nobody asked to do anything. That
+     * is how a dead endpoint looked in the remote gate — behaviour that was
+     * correct and entirely unreported.
+     */
+    private fun attachErrorListener() {
+        main.post {
+            if (released) return@post
+            player.addListener(
+                object : Player.Listener {
+                    override fun onPlayerError(error: PlaybackException) {
+                        errorCount += 1
+                        errorCode = error.errorCode
+                        errorMessage = "${error.errorCodeName}: ${error.message ?: ""}"
+                        // Media3's own classification, which is the only honest
+                        // basis for retrying: a network drop recovers, a
+                        // malformed container will fail identically forever.
+                        errorRecoverable =
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT ||
+                            error.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                    }
+                },
+            )
+        }
+    }
+
     private fun onPlayer(block: ExoPlayer.() -> Unit) {
         if (released) return
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -144,13 +176,44 @@ internal class Media3Player private constructor(
             "anchorMeanStepUs" to
                 (if (granularity.changes > 0) granularity.totalStepUs / granularity.changes else 0L),
             "anchorMaxStaleNs" to granularity.maxStaleNs,
+            "errorCount" to errorCount,
+            "errorCode" to errorCode,
+            "errorMessage" to errorMessage,
+            "errorRecoverable" to errorRecoverable,
             "released" to false,
         )
+    }
+
+    /**
+     * Ask the player to try the source again.
+     *
+     * `prepare()` after an error is Media3's documented recovery: it re-resolves
+     * the source and resumes from the current position, so a network source that
+     * went away and came back needs nothing else. Recoverable errors are the
+     * only ones worth retrying — a malformed container will fail identically
+     * however many times it is asked — so callers decide, using [errorRecoverable].
+     */
+    fun retry() {
+        onPlayer {
+            clearError()
+            prepare()
+        }
+    }
+
+    /** A new attempt owns its own outcome; the previous failure is not it. */
+    private fun clearError() {
+        errorCode = 0
+        errorMessage = ""
+        errorRecoverable = false
     }
 
     // Written on the player's thread, read anywhere. Cheap fields the anchor
     // does not carry.
     @Volatile private var durationUs: Long = 0
+    @Volatile private var errorCode = 0
+    @Volatile private var errorMessage = ""
+    @Volatile private var errorRecoverable = false
+    @Volatile private var errorCount = 0L
     @Volatile private var ended = false
     @Volatile private var ready = false
     @Volatile private var videoWidth = 0
@@ -166,6 +229,7 @@ internal class Media3Player private constructor(
      */
     fun rebind(uriString: String) {
         FrameClock.bump()
+        clearError()
         val done = java.util.concurrent.CountDownLatch(1)
         main.post {
             runCatching {
@@ -280,7 +344,10 @@ internal class Media3Player private constructor(
                 built.complete(player)
             }
             val player = built.get(5, java.util.concurrent.TimeUnit.SECONDS)
-            return Media3Player(player, 0, 0).also { it.startAnchor() }
+            return Media3Player(player, 0, 0).also {
+                it.startAnchor()
+                it.attachErrorListener()
+            }
         }
     }
 }

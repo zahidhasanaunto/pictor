@@ -33,6 +33,14 @@ import { runOnUI, useSharedValue } from 'react-native-reanimated'
 
 const SHORT = 'android.resource://dev.pictor.example/raw/clipa'
 const LONG = 'android.resource://dev.pictor.example/raw/cliplong'
+/** 1920x1080, to prove the transform handles a landscape source. */
+const LANDSCAPE = 'android.resource://dev.pictor.example/raw/cliplandscape'
+/**
+ * Served from a controlled endpoint over `adb reverse`, so the remote path is
+ * exercised without depending on the public internet — and so the server can be
+ * stopped on purpose to see the error and reconnect behaviour.
+ */
+const REMOTE = 'http://127.0.0.1:8099/cliplandscape.mp4'
 const SEC = 1_000_000
 const STAGE = { width: 236, height: 420 }
 /** The decoded size. The clip fixtures are portrait 1080×1920. */
@@ -43,12 +51,27 @@ export function Media3Lab() {
   const [status, setStatus] = useState('idle')
   const textureId = useSharedValue(0)
 
+  // From the player once known, so a landscape source is not squeezed into a
+  // portrait rectangle.
+  const frameWidth = state?.width && state.width > 0 ? state.width : FRAME.width
+  const frameHeight = state?.height && state.height > 0 ? state.height : FRAME.height
+
+  // Letterbox inside the fixed stage rather than filling it. `fit="fill"` made
+  // the 1920×1080 fixture read as a portrait picture: the pixels and the timing
+  // were right and only the destination rectangle was wrong, which is exactly
+  // the kind of thing a landscape gate exists to catch.
+  const scale = Math.min(STAGE.width / frameWidth, STAGE.height / frameHeight)
+  const fitWidth = Math.round(frameWidth * scale)
+  const fitHeight = Math.round(frameHeight * scale)
+  const fitX = Math.round((STAGE.width - fitWidth) / 2)
+  const fitY = Math.round((STAGE.height - fitHeight) / 2)
+
   const { image, transform, timestampUs, frames, timings, writes, latest, generation } =
     useExternalTexture(surface, {
-      width: FRAME.width,
-      height: FRAME.height,
-      displayWidth: STAGE.width,
-      displayHeight: STAGE.height,
+      width: frameWidth,
+      height: frameHeight,
+      displayWidth: fitWidth,
+      displayHeight: fitHeight,
     })
 
   /**
@@ -224,15 +247,17 @@ export function Media3Lab() {
       <Text style={styles.h1}>Media3 One-Clip Proof</Text>
       <View style={styles.stage}>
         <Canvas style={styles.canvas}>
-          <Group transform={transform}>
-            <SkiaImage
-              image={image}
-              x={0}
-              y={0}
-              width={STAGE.width}
-              height={STAGE.height}
-              fit="fill"
-            />
+          <Group transform={[{ translateX: fitX }, { translateY: fitY }]}>
+            <Group transform={transform}>
+              <SkiaImage
+                image={image}
+                x={0}
+                y={0}
+                width={fitWidth}
+                height={fitHeight}
+                fit="fill"
+              />
+            </Group>
           </Group>
         </Canvas>
       </View>
@@ -241,8 +266,11 @@ export function Media3Lab() {
         <Btn label="surface" onPress={createSurface} />
         <Btn label="10s" onPress={() => prepare(SHORT)} />
         <Btn label="5min" onPress={() => prepare(LONG)} />
+        <Btn label="land" onPress={() => prepare(LANDSCAPE)} />
+        <Btn label="remote" onPress={() => prepare(REMOTE)} />
         <Btn label="play" onPress={() => { Media3.play(); enter('pauseResume', 'playing') }} />
         <Btn label="pause" onPress={() => { Media3.pause(); enter('pauseResume', 'paused') }} />
+        <Btn label="retry" onPress={() => { Media3.retry(); enter('source', 'retrying') }} />
         <Btn label="release" onPress={() => Media3.release()} />
       </View>
       <View style={styles.buttons}>
@@ -269,6 +297,19 @@ export function Media3Lab() {
       />
       <Row label="rate" value={state ? `${state.rate}` : '-'} />
       <Row label="video size" value={state ? `${state.width}x${state.height}` : '-'} />
+      <Row
+        label="source errors"
+        value={
+          // The count is cumulative and the rest describes the *live* error, so
+          // a cleared one has to read as cleared. Showing "1 · fatal" after a
+          // successful retry would report a recovery as a failure.
+          !state || state.errorCount === 0
+            ? 'none'
+            : state.errorCode === 0
+              ? `${state.errorCount} · cleared`
+              : `${state.errorCount} · ${state.errorRecoverable ? 'recoverable' : 'fatal'} · ${state.errorMessage}`
+        }
+      />
       <Row label="frames pulled" value={`${frames.value}`} />
       <Row label="displayed pts" value={`${ms(timestampUs.value)}s`} />
       <Row

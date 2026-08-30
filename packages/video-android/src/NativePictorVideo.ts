@@ -30,6 +30,7 @@ export interface Spec extends TurboModule {
   media3Pause(): void
   media3Seek(positionUs: number): void
   media3SetRate(rate: number): void
+  media3Retry(): void
   media3Release(): void
   media3State(): Object
   prepare(uri: string, maxImages: number): number
