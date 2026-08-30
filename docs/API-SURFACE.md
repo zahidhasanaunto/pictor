@@ -626,12 +626,13 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-54 exported names.
+59 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `applyAutoscroll` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `createReorderSession` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
 | `EditorInsets` | interface | yes | experimental |
@@ -646,13 +647,15 @@ only when someone deliberately marks it.
 | `Rect` | interface | yes | experimental |
 | `REFERENCE_INSETS` | const | yes | experimental |
 | `REFERENCE_VIEWPORT` | const | yes | experimental |
+| `REORDER_CARD` | const | yes | experimental |
+| `ReorderSession` | interface | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
 | `snapEdges` | function | yes | experimental |
 | `ThumbnailMap` | type | yes | experimental |
 | `timeAtX` | function | yes | experimental |
 | `TimelineTheme` | interface | yes | experimental |
-| `TRIM_HANDLE_WIDTH` | const | yes | pre-1.0 |
+| `TRIM_HANDLE_WIDTH` | const | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
@@ -667,6 +670,8 @@ only when someone deliberately marks it.
 | `VideoPlayheadProps` | interface | yes | experimental |
 | `VideoPreviewStage` | function | yes | experimental |
 | `VideoPreviewStageProps` | interface | yes | experimental |
+| `VideoReorderSheet` | function | yes | experimental |
+| `VideoReorderSheetProps` | interface | yes | experimental |
 | `VideoThumbnailStrip` | function | yes | experimental |
 | `VideoThumbnailStripProps` | interface | yes | experimental |
 | `VideoTimeline` | function | yes | experimental |
@@ -689,4 +694,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 610 | 598 | 0 | 457 | 152 | 1 |
+| 615 | 603 | 0 | 456 | 158 | 1 |

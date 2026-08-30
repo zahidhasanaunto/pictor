@@ -46,7 +46,7 @@ import type { Rect } from './editorLayout'
  * @experimental
  */
 
-/** How far a selection's handles reach beyond the clip, in dp. */
+/** How far a selection's handles reach beyond the clip, in dp. @experimental */
 export const TRIM_HANDLE_WIDTH = 31
 
 /** @experimental */

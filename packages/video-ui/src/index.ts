@@ -32,6 +32,17 @@ export {
 export { VideoEditorShell, type VideoEditorShellProps } from './VideoEditorShell'
 
 export {
+  REORDER_CARD,
+  VideoReorderSheet,
+  type VideoReorderSheetProps,
+} from './VideoReorderSheet'
+
+export {
+  createReorderSession,
+  type ReorderSession,
+} from './reorderSession'
+
+export {
   TRIM_HANDLE_WIDTH,
   VideoCenteredTimeline,
   type VideoCenteredTimelineProps,
