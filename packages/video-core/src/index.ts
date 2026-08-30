@@ -46,6 +46,12 @@ export {
 
 export {
   autoscrollVelocity,
+  centeredClipRect,
+  centeredContentWidthPx,
+  centeredPlayheadX,
+  centeredScrollPx,
+  centeredTimeAtX,
+  panToTime,
   clampZoom,
   clipRect,
   playheadX,

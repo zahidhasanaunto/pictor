@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-129 exported names.
+135 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -426,6 +426,11 @@ only when someone deliberately marks it.
 | `AudioItem` | interface | yes | pre-1.0 |
 | `autoscrollVelocity` | function | yes | pre-1.0 |
 | `canHoldClip` | function | yes | pre-1.0 |
+| `centeredClipRect` | function | yes | pre-1.0 |
+| `centeredContentWidthPx` | function | yes | pre-1.0 |
+| `centeredPlayheadX` | function | yes | pre-1.0 |
+| `centeredScrollPx` | function | yes | pre-1.0 |
+| `centeredTimeAtX` | function | yes | pre-1.0 |
 | `clampMicros` | function | yes | pre-1.0 |
 | `clampTrim` | function | yes | pre-1.0 |
 | `clampZoom` | function | yes | pre-1.0 |
@@ -471,6 +476,7 @@ only when someone deliberately marks it.
 | `microsToSeconds` | function | yes | pre-1.0 |
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
+| `panToTime` | function | yes | pre-1.0 |
 | `playableDuration` | function | yes | pre-1.0 |
 | `PlaybackClock` | interface | yes | pre-1.0 |
 | `PlaybackState` | type | yes | pre-1.0 |
@@ -659,4 +665,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 580 | 568 | 0 | 450 | 129 | 1 |
+| 586 | 574 | 0 | 456 | 129 | 1 |

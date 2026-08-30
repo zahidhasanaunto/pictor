@@ -1,4 +1,4 @@
-import { MICROS_PER_SECOND, type Micros } from './time'
+import { clampMicros, MICROS_PER_SECOND, type Micros } from './time'
 import { clipDuration, MIN_CLIP_MICROS, type ClipPlacement } from './timeline'
 import { type VideoClip } from './types'
 
@@ -225,4 +225,99 @@ export function autoscrollVelocity(
     return MAX_AUTOSCROLL_PX_PER_SECOND * ((marginPx - fromRight) / marginPx)
   }
   return 0
+}
+
+// ─────────────────────────────────────────────────────────────
+// The centred-playhead model
+// ─────────────────────────────────────────────────────────────
+
+/**
+ * A timeline where the playhead is fixed and the track moves beneath it.
+ *
+ * The functions above describe the other arrangement: a stationary track with a
+ * playhead travelling across it, where `scrollPx` is an independent value the
+ * user sets by scrolling. A reels-style timeline inverts that. The playhead sits
+ * at the horizontal centre and never moves, the track scrolls under it, and
+ * **`scrollPx` stops being independent** — it becomes a function of the playhead
+ * time, because the two cannot disagree without the playhead drifting off centre.
+ *
+ * Three consequences, and each is arithmetic rather than styling:
+ *
+ * - The track needs **half a viewport of padding at each end**, or the first and
+ *   last frames can never reach the centre.
+ * - Scrubbing is a scroll, so a pan maps to time with the **opposite sign**:
+ *   dragging the track to the right moves *backwards*.
+ * - Every position derives from one number, so there is no second value to keep
+ *   in step and nothing to drift.
+ */
+
+/**
+ * The scroll offset that puts `timeUs` under the centre playhead.
+ *
+ * With the leading pad included the arithmetic collapses to the time's own
+ * pixel offset: content x is `width/2 + usToPx(t)`, the playhead is at
+ * `width/2`, and the difference is `usToPx(t)`.
+ */
+export function centeredScrollPx(timeUs: Micros, view: TimelineViewport): number {
+  return usToPx(timeUs, view)
+}
+
+/** The playhead's x. Constant by construction — that is the whole point. */
+export function centeredPlayheadX(view: TimelineViewport): number {
+  return view.widthPx / 2
+}
+
+/** Total scrollable width: the content plus half a viewport at each end. */
+export function centeredContentWidthPx(
+  durationUs: Micros,
+  view: TimelineViewport,
+): number {
+  return usToPx(durationUs, view) + view.widthPx
+}
+
+/** Where a clip sits on screen, with the leading pad accounted for. */
+export function centeredClipRect(
+  placement: ClipPlacement,
+  view: TimelineViewport,
+): Span {
+  return {
+    x: view.widthPx / 2 + usToPx(placement.start, view) - view.scrollPx,
+    width: usToPx(clipDuration(placement.clip), view),
+  }
+}
+
+/**
+ * What a pan gesture means, in time.
+ *
+ * `deltaPx` is the finger's movement: positive is rightwards. Dragging the track
+ * right pulls earlier content under the playhead, so time decreases — the
+ * opposite sign to the travelling-playhead model, and the thing most likely to
+ * be got backwards.
+ *
+ * Clamped to the timeline, so a fling past either end settles at the end rather
+ * than scrolling into the padding.
+ */
+export function panToTime(
+  startTimeUs: Micros,
+  deltaPx: number,
+  view: TimelineViewport,
+  durationUs: Micros,
+): Micros {
+  return clampMicros(startTimeUs - pxToUs(deltaPx, view), 0, durationUs)
+}
+
+/**
+ * Which time is under a viewport x, in the centred model.
+ *
+ * Used for hit-testing a tap on the track — the centre maps to the playhead,
+ * and offsets either side map to times before and after it.
+ */
+export function centeredTimeAtX(
+  x: number,
+  playheadUs: Micros,
+  view: TimelineViewport,
+  durationUs: Micros,
+): Micros {
+  const fromCentre = x - view.widthPx / 2
+  return clampMicros(playheadUs + pxToUs(fromCentre, view), 0, durationUs)
 }

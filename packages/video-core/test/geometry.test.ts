@@ -1,8 +1,14 @@
 import { describe, expect, it } from 'vitest'
 import {
   autoscrollVelocity,
+  centeredClipRect,
+  centeredContentWidthPx,
+  centeredPlayheadX,
+  centeredScrollPx,
+  centeredTimeAtX,
   clampZoom,
   clipRect,
+  panToTime,
   playheadX,
   pxToUs,
   snapTime,
@@ -190,5 +196,104 @@ describe('autoscrollVelocity', () => {
     expect(Math.abs(autoscrollVelocity(-500, view, 40))).toBeLessThanOrEqual(
       Math.abs(autoscrollVelocity(0, view, 40)),
     )
+  })
+})
+
+describe('the centred-playhead model', () => {
+  // 300 dp wide viewport at 100 px per second: the centre sits at 150.
+  const view: TimelineViewport = { pxPerSecond: 100, widthPx: 300, scrollPx: 0 }
+  const project = createVideoProject({
+    clips: [
+      createVideoClip('video', 'a', { duration: 4 * S }, { id: 'a' }),
+      createVideoClip('video', 'b', { duration: 6 * S }, { id: 'b' }),
+    ],
+  })
+  const placements = layout(project)
+  const DURATION = 10 * S
+
+  /** The viewport as it is while the playhead sits at `t`. */
+  const at = (t: number): TimelineViewport => ({ ...view, scrollPx: centeredScrollPx(t, view) })
+
+  it('keeps the playhead at the centre whatever the time', () => {
+    // The reason the model exists: this number never changes.
+    for (const t of [0, 1 * S, 5 * S, DURATION]) {
+      expect(centeredPlayheadX(at(t))).toBe(150)
+    }
+  })
+
+  it('derives scroll from the playhead rather than tracking it separately', () => {
+    // Two values that must agree can disagree. One cannot.
+    expect(centeredScrollPx(0, view)).toBe(0)
+    expect(centeredScrollPx(1 * S, view)).toBe(100)
+    expect(centeredScrollPx(DURATION, view)).toBe(1000)
+  })
+
+  it('pads by half a viewport at each end so the ends can reach the centre', () => {
+    // Without the padding the first frame could never sit under the playhead.
+    expect(centeredContentWidthPx(DURATION, view)).toBe(1000 + 300)
+  })
+
+  it('puts the first frame under the playhead at time zero', () => {
+    const rect = centeredClipRect(placements[0]!, at(0))
+    expect(rect.x).toBe(150)
+  })
+
+  it('puts the last frame under the playhead at the end', () => {
+    // The final instant of the last clip must land exactly on the centre.
+    const last = placements[placements.length - 1]!
+    const rect = centeredClipRect(last, at(DURATION))
+    expect(rect.x + rect.width).toBe(150)
+  })
+
+  it('moves a seam under the playhead at the seam time', () => {
+    expect(centeredClipRect(placements[1]!, at(4 * S)).x).toBe(150)
+  })
+
+  describe('pan maps to time with the opposite sign', () => {
+    it('dragging the track right goes backwards', () => {
+      // The track follows the finger, so earlier content arrives at the centre.
+      expect(panToTime(5 * S, 100, view, DURATION)).toBe(4 * S)
+    })
+
+    it('dragging left goes forwards', () => {
+      expect(panToTime(5 * S, -100, view, DURATION)).toBe(6 * S)
+    })
+
+    it('clamps at both ends instead of scrolling into the padding', () => {
+      expect(panToTime(1 * S, 9999, view, DURATION)).toBe(0)
+      expect(panToTime(9 * S, -9999, view, DURATION)).toBe(DURATION)
+    })
+
+    it('round-trips: panning out and back returns the same time', () => {
+      const there = panToTime(5 * S, 137, view, DURATION)
+      expect(panToTime(there, -137, view, DURATION)).toBe(5 * S)
+    })
+  })
+
+  describe('centeredTimeAtX', () => {
+    it('reads the playhead time at the centre', () => {
+      expect(centeredTimeAtX(150, 5 * S, view, DURATION)).toBe(5 * S)
+    })
+
+    it('reads earlier to the left and later to the right', () => {
+      expect(centeredTimeAtX(50, 5 * S, view, DURATION)).toBe(4 * S)
+      expect(centeredTimeAtX(250, 5 * S, view, DURATION)).toBe(6 * S)
+    })
+
+    it('clamps to the timeline', () => {
+      expect(centeredTimeAtX(-9999, 5 * S, view, DURATION)).toBe(0)
+      expect(centeredTimeAtX(9999, 5 * S, view, DURATION)).toBe(DURATION)
+    })
+
+    it('agrees with the clip rects it is hit-testing against', () => {
+      // A tap that lands on clip b must report a time inside clip b, or a tap
+      // selects one clip and seeks into another.
+      const viewport = at(5 * S)
+      const rect = centeredClipRect(placements[1]!, viewport)
+      const middle = rect.x + rect.width / 2
+      const time = centeredTimeAtX(middle, 5 * S, viewport, DURATION)
+      expect(time).toBeGreaterThanOrEqual(placements[1]!.start)
+      expect(time).toBeLessThanOrEqual(placements[1]!.end)
+    })
   })
 })
