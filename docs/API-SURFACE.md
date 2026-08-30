@@ -603,8 +603,45 @@ only when someone deliberately marks it.
 | `TextureTransform` | type | yes | pre-1.0 |
 | `useExternalTexture` | function | yes | experimental |
 
+## @pictor/video-ui
+
+30 exported names.
+
+| name | kind | documented | stability |
+| --- | --- | --- | --- |
+| `applyAutoscroll` | function | yes | experimental |
+| `clipAtX` | function | yes | experimental |
+| `dragAutoscroll` | function | yes | experimental |
+| `playheadPosition` | function | yes | experimental |
+| `reorderTargetIndex` | function | yes | experimental |
+| `resolveTheme` | function | yes | experimental |
+| `snapEdges` | function | yes | experimental |
+| `ThumbnailMap` | type | yes | experimental |
+| `timeAtX` | function | yes | experimental |
+| `TimelineTheme` | interface | yes | experimental |
+| `trimAtX` | function | yes | experimental |
+| `TrimDrag` | interface | yes | experimental |
+| `useThumbnails` | function | yes | experimental |
+| `UseThumbnailsOptions` | interface | yes | experimental |
+| `VideoClipItem` | function | yes | experimental |
+| `VideoClipItemProps` | interface | yes | experimental |
+| `VideoPlayhead` | function | yes | experimental |
+| `VideoPlayheadProps` | interface | yes | experimental |
+| `VideoThumbnailStrip` | function | yes | experimental |
+| `VideoThumbnailStripProps` | interface | yes | experimental |
+| `VideoTimeline` | function | yes | experimental |
+| `VideoTimelineProps` | interface | yes | experimental |
+| `VideoTrack` | function | yes | experimental |
+| `VideoTrackProps` | interface | yes | experimental |
+| `VideoTransport` | function | yes | experimental |
+| `VideoTransportActions` | interface | yes | experimental |
+| `VideoTransportProps` | interface | yes | experimental |
+| `VideoTransportState` | interface | yes | experimental |
+| `VideoTrimHandles` | function | yes | experimental |
+| `VideoTrimHandlesProps` | interface | yes | experimental |
+
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 535 | 523 | 0 | 447 | 87 | 1 |
+| 565 | 553 | 0 | 447 | 117 | 1 |

@@ -30,6 +30,7 @@ export const PACKAGES = [
   'video-core',
   'video-android',
   'video-skia',
+  'video-ui',
 ]
 const OUT = join(ROOT, 'docs/API-SURFACE.md')
 

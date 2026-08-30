@@ -76,16 +76,50 @@ describe('invariant 5 — the core packages import nothing from React Native or 
     expect(offenders).toEqual([])
   })
 
-  it('gives video-core no dependencies at all', () => {
+  it('gives video-core no runtime dependencies, and react only as an optional peer', () => {
+    // React arrived with the timeline editor's store bindings, and it is
+    // optional for the same reason it is optional in @pictor/core: the document
+    // model has to remain usable — and testable — with no React at all.
+    // Anything beyond react here would mean the pure package had acquired a
+    // real dependency, which is the thing this guards.
     const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/video-core/package.json'), 'utf8'))
     expect(pkg.dependencies ?? {}).toEqual({})
-    expect(pkg.peerDependencies ?? {}).toEqual({})
+    expect(Object.keys(pkg.peerDependencies ?? {})).toEqual(['react'])
+    expect(pkg.peerDependenciesMeta?.react?.optional).toBe(true)
   })
 
   it('depends on react alone, and only as a peer', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/core/package.json'), 'utf8'))
     expect(pkg.dependencies ?? {}).toEqual({})
     expect(Object.keys(pkg.peerDependencies ?? {})).toEqual(['react'])
+  })
+})
+
+describe('the video UI package stays a UI package', () => {
+  it('depends on video-core and React Native, never on Skia or an adapter', () => {
+    // @pictor/video-ui draws a timeline out of React Native views over pure
+    // arithmetic. A Skia dependency would make it a renderer, and an adapter
+    // dependency would make installing it drag in native code — the two things
+    // that would stop a host from replacing it or using it with another
+    // backend. The transport calls back to the host instead of playing.
+    const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/video-ui/package.json'), 'utf8'))
+    expect(pkg.dependencies ?? {}).toEqual({})
+    const peers = Object.keys(pkg.peerDependencies ?? {})
+    expect(peers).toContain('@pictor/video-core')
+    expect(peers.filter((p) => p.startsWith('@pictor/'))).toEqual(['@pictor/video-core'])
+    expect(peers).not.toContain('@shopify/react-native-skia')
+  })
+
+  it('imports nothing from Skia or from a native adapter', () => {
+    const offenders: string[] = []
+    for (const file of sourcesOf('video-ui')) {
+      for (const spec of imports(file)) {
+        if (spec.startsWith('@shopify/react-native-skia')) offenders.push(`${file} → ${spec}`)
+        if (spec.startsWith('@pictor/video-android')) offenders.push(`${file} → ${spec}`)
+        if (spec.startsWith('@pictor/video-skia')) offenders.push(`${file} → ${spec}`)
+      }
+    }
+    expect(offenders).toEqual([])
   })
 })
 

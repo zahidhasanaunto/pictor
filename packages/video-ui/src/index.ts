@@ -1,0 +1,61 @@
+/**
+ * `@pictor/video-ui` — customizable timeline components for Pictor video.
+ *
+ * Built only on the public headless API of `@pictor/video-core`, exactly as
+ * `@pictor/ui` is built on `@pictor/core`. Every component takes render props
+ * and style props, and none of them is required: a host that wants its own
+ * timeline uses the hooks, the geometry and the interaction functions directly
+ * and drops this package entirely.
+ *
+ * Zero native code and no Skia dependency — the timeline is React Native views
+ * over pure arithmetic. Video *composition* is `@pictor/video-skia`'s job, and
+ * playback belongs to whichever adapter the host installed: the transport calls
+ * back rather than driving a player itself.
+ *
+ * @experimental Every export here may change before 1.0.
+ */
+
+export {
+  VideoTimeline,
+  type VideoTimelineProps,
+} from './VideoTimeline'
+
+export {
+  VideoTransport,
+  type VideoTransportActions,
+  type VideoTransportProps,
+  type VideoTransportState,
+} from './VideoTransport'
+
+export {
+  VideoClipItem,
+  VideoPlayhead,
+  VideoThumbnailStrip,
+  VideoTrack,
+  VideoTrimHandles,
+  playheadPosition,
+  resolveTheme,
+  type TimelineTheme,
+  type VideoClipItemProps,
+  type VideoPlayheadProps,
+  type VideoThumbnailStripProps,
+  type VideoTrackProps,
+  type VideoTrimHandlesProps,
+} from './components'
+
+export {
+  useThumbnails,
+  type ThumbnailMap,
+  type UseThumbnailsOptions,
+} from './useThumbnails'
+
+export {
+  applyAutoscroll,
+  clipAtX,
+  dragAutoscroll,
+  reorderTargetIndex,
+  snapEdges,
+  timeAtX,
+  trimAtX,
+  type TrimDrag,
+} from './interactions'
