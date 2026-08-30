@@ -208,10 +208,34 @@ hold a pre-edit copy of the order; this design does not.
 The transport row stays visible throughout, so playback continues while
 reordering.
 
-#### 4, 6, 7, 10, 11, 12 — remaining
+#### 6 — Trim in progress
 
-Trim-in-progress, scrub feedback, the tool sheets, keyboard reflow and the
-Cancel/Done/Next flows still need capture.
+Captured mid-gesture with a slow drag on the trim-end handle, and undone
+afterwards.
+
+**During the drag** the dragged edge follows the finger and nothing else moves.
+The track does not scroll, the playhead stays at the centre, and the neighbouring
+clip stays exactly where it was — the handle sweeps across it. The readout
+switches from `position / duration` to the **live clip length in the accent
+colour**, ticking down as the handle moves: 18.86 → 18.80 → 17.77.
+
+**On release** two things happen at once. The trimmed edge is scrolled **to the
+playhead**, and the downstream clips ripple left to close the gap. So the ripple
+is deferred to the commit rather than previewed during the drag, which is why the
+neighbour can be overlapped harmlessly while the gesture is live.
+
+**One undo entry for the whole drag.** Undo restored 18.86 in a single tap, not
+one step per finger sample, and redo became available.
+
+That gives Pictor its rule directly: a trim is one `transact`, the neighbour's
+rect is untouched until commit, and the post-commit scroll follows from the
+centred model — the edited edge is what the playhead should be showing.
+
+#### 4, 7, 10, 11, 12 — remaining
+
+Scrub feedback, the tool sheets, keyboard reflow and the Cancel/Done/Next flows
+still need capture. There is no separate expanded-timeline state to measure: the
+timeline is always visible.
 
 ## Pictor's response — component specification
 
