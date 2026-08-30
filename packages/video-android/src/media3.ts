@@ -40,6 +40,14 @@ export interface Media3State {
   queueHighWater: number
   /** The anchor's own position, before extrapolation. Diagnostics. */
   anchorPositionUs: number
+  /** Frames the buffer queue dropped because the renderer was behind. */
+  coalesced: number
+  /** How coarse `Player.currentPosition` is, measured rather than assumed. */
+  anchorPublications: number
+  anchorChanges: number
+  anchorMaxStepUs: number
+  anchorMeanStepUs: number
+  anchorMaxStaleNs: number
 }
 
 const EMPTY: Media3State = {
@@ -61,6 +69,12 @@ const EMPTY: Media3State = {
   stale: 0,
   queueHighWater: 0,
   anchorPositionUs: 0,
+  coalesced: 0,
+  anchorPublications: 0,
+  anchorChanges: 0,
+  anchorMaxStepUs: 0,
+  anchorMeanStepUs: 0,
+  anchorMaxStaleNs: 0,
 }
 
 /** @experimental */

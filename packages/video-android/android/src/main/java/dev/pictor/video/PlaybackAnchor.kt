@@ -3,33 +3,42 @@ package dev.pictor.video
 /**
  * The player's position, sampled on its own thread and extrapolated elsewhere.
  *
- * `ExoPlayer` may only be read from the application thread, and the first
- * attempt at measuring synchronisation did that with a `post` and a latch. That
- * put a thread hop *inside the measurement*: the position came from later than
- * the frame it was compared against, and the difference showed up as tail
- * latency that belonged to the instrument rather than to playback.
+ * `ExoPlayer` may only be read from the application thread, and measuring
+ * synchronisation with a `post` and a latch puts a thread hop *inside the
+ * measurement*: the position arrives from later than the frame it is compared
+ * against. So the position is published as an anchor — `(positionUs,
+ * monotonicNs, rate)` — and readers extrapolate.
  *
- * So the position is published as an anchor — a `(positionUs, monotonicNs)`
- * pair with the rate — and anyone who needs the position at some other instant
- * extrapolates from it. That is exactly how the custom backend read its audio
- * clock, which is what makes the two figures comparable at all.
+ * **The anchor is only as good as its granularity.** `Player.currentPosition`
+ * does not advance continuously; it is itself derived, and between its updates
+ * it can return a value already behind real time. Extrapolating forward from a
+ * stale value yields a position that is too low, which shows up as a constant
+ * positive bias in any offset computed against it. [granularity] measures that
+ * directly rather than leaving it as a suspicion — how often the value changes,
+ * how big its steps are, and how old the anchor was when it was used.
  *
- * Everything here is lock-free by construction: one immutable [Sample] behind a
- * volatile reference. Readers on the render path never block, and never see a
- * half-written value.
+ * Lock-free: one immutable [Sample] behind a volatile reference. Readers on the
+ * render path never block and never see a half-written value.
  */
 internal object PlaybackAnchor {
+
+    /** `System.nanoTime`, or a test's clock. Read through [nowNs]. */
+    @Volatile
+    var clock: () -> Long = { System.nanoTime() }
+
+    fun nowNs(): Long = clock()
 
     /**
      * An instant of player state. Immutable; replaced, never mutated.
      *
      * @param positionUs media position at [monotonicNs]
-     * @param monotonicNs `System.nanoTime` when the position was read
+     * @param monotonicNs when the position was read, on the same clock as
+     *   `VideoFrameMetadataListener`'s `releaseTimeNs`
      * @param rate playback speed, so extrapolation tracks 0.5× and 2×
      * @param playing whether the clock is advancing at all
-     * @param buffering a stall, during which extrapolation is not meaningful
-     * @param discontinuity set when a seek or source change has invalidated
-     *   what came before, and cleared once a frame of the new generation lands
+     * @param buffering a stall, during which extrapolation is meaningless
+     * @param discontinuity a seek or source change has invalidated what came
+     *   before
      */
     data class Sample(
         val positionUs: Long,
@@ -41,32 +50,103 @@ internal object PlaybackAnchor {
         val generation: Int,
     )
 
-    @Volatile
-    private var current = Sample(0, 0, 1f, false, false, false, 0)
+    /** What the anchor's own resolution is, measured rather than assumed. */
+    data class Granularity(
+        /** Anchor publications so far. */
+        val publications: Long,
+        /** Publications where the position actually moved. */
+        val changes: Long,
+        /** Largest observed jump between consecutive distinct positions, µs. */
+        val maxStepUs: Long,
+        /** Sum of steps, for a mean. */
+        val totalStepUs: Long,
+        /** Longest the position stayed unchanged, in nanoseconds. */
+        val maxStaleNs: Long,
+    )
 
+    private val EMPTY = Sample(0, 0, 1f, false, false, false, 0)
+
+    @Volatile
+    private var current = EMPTY
+
+    @Volatile
+    private var publications = 0L
+
+    @Volatile
+    private var changes = 0L
+
+    @Volatile
+    private var maxStepUs = 0L
+
+    @Volatile
+    private var totalStepUs = 0L
+
+    @Volatile
+    private var maxStaleNs = 0L
+
+    @Volatile
+    private var lastChangeNs = 0L
+
+    @JvmStatic
     fun publish(sample: Sample) {
+        val previous = current
+        publications += 1
+        if (sample.positionUs != previous.positionUs) {
+            changes += 1
+            val step = kotlin.math.abs(sample.positionUs - previous.positionUs)
+            if (previous.monotonicNs != 0L) {
+                totalStepUs += step
+                if (step > maxStepUs) maxStepUs = step
+                val stale = sample.monotonicNs - lastChangeNs
+                if (lastChangeNs != 0L && stale > maxStaleNs) maxStaleNs = stale
+            }
+            lastChangeNs = sample.monotonicNs
+        }
         current = sample
     }
 
+    @JvmStatic
     fun latest(): Sample = current
+
+    @JvmStatic
+    fun granularity(): Granularity =
+        Granularity(publications, changes, maxStepUs, totalStepUs, maxStaleNs)
+
+    /** How old the anchor was at [atNs], in nanoseconds. */
+    @JvmStatic
+    fun ageNs(atNs: Long): Long {
+        val anchor = current
+        if (anchor.monotonicNs == 0L) return 0
+        return atNs - anchor.monotonicNs
+    }
 
     /**
      * Where the playhead is at [atMonotonicNs], from the newest anchor.
      *
      * Returns the anchor unextrapolated when paused or buffering: the clock is
      * not advancing then, and pretending otherwise would invent a position.
+     * Extrapolating backwards is allowed — a frame's release time can precede
+     * the newest anchor — because refusing would bias the result toward late.
      */
+    @JvmStatic
     fun positionAt(atMonotonicNs: Long): Long {
         val anchor = current
         if (!anchor.playing || anchor.buffering || anchor.monotonicNs == 0L) {
             return anchor.positionUs
         }
         val elapsedNs = atMonotonicNs - anchor.monotonicNs
-        if (elapsedNs <= 0) return anchor.positionUs
         return anchor.positionUs + (elapsedNs / 1000.0 * anchor.rate).toLong()
     }
 
+    @JvmStatic
     fun reset() {
-        current = Sample(0, 0, 1f, false, false, false, 0)
+        current = EMPTY
+        publications = 0
+        changes = 0
+        maxStepUs = 0
+        totalStepUs = 0
+        maxStaleNs = 0
+        lastChangeNs = 0
+        clock = { System.nanoTime() }
     }
 }

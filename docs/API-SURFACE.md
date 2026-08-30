@@ -574,7 +574,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-24 exported names.
+26 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -589,6 +589,7 @@ only when someone deliberately marks it.
 | `ExternalTextureOptions` | interface | yes | experimental |
 | `ExternalTextureSurface` | interface | yes | experimental |
 | `FrameCache` | interface | yes | pre-1.0 |
+| `FrameTimings` | interface | yes | experimental |
 | `GL_NOT_PROTECTED` | const | yes | pre-1.0 |
 | `GL_RGBA8` | const | — | pre-1.0 |
 | `GL_TEXTURE_2D` | const | yes | pre-1.0 |
@@ -597,6 +598,7 @@ only when someone deliberately marks it.
 | `releaseDisplayed` | function | yes | pre-1.0 |
 | `replaceDisplayed` | function | yes | pre-1.0 |
 | `Replacement` | interface | — | pre-1.0 |
+| `SampleField` | const | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
 | `useExternalTexture` | function | yes | experimental |
@@ -607,4 +609,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 535 | 509 | 0 | 476 | 58 | 1 |
+| 537 | 511 | 0 | 476 | 60 | 1 |

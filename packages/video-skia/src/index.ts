@@ -12,6 +12,8 @@ export { useVideoFrame, type VideoFrame } from './useVideoFrame'
 
 export {
   useExternalTexture,
+  SampleField,
+  type FrameTimings,
   type ExternalTextureFrame,
   type ExternalTextureOptions,
   type ExternalTextureSurface,

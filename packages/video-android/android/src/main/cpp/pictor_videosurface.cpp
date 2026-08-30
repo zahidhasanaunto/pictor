@@ -174,71 +174,41 @@ public:
             self->ty_ = values[13];
             e->DeleteLocalRef(array);
 
-            // **Clip time, not SurfaceTexture.timestamp.** That stamp is a
-            // monotonic release time — system uptime — and says nothing about
-            // where in the media a frame sits. The presentation time exists
-            // only on Media3's side, and FrameClock pairs it positionally,
-            // dropping anything from a superseded generation so a seek cannot
-            // publish a position that never existed.
-            // Looked up once and held globally: this is the per-frame path,
-            // and `FindClass` walks the class loader every time it is called.
-            if (self->clockCls_ == nullptr) {
-              jclass found = e->FindClass("dev/pictor/video/FrameClock");
-              if (found == nullptr) {
-                e->ExceptionClear();
-                return jsi::Value(-1.0);
-              }
-              self->clockCls_ = (jclass)e->NewGlobalRef(found);
-              self->take_ = e->GetStaticMethodID(self->clockCls_, "take", "()[J");
-              e->DeleteLocalRef(found);
-            }
-            auto paired =
-                (jlongArray)e->CallStaticObjectMethod(self->clockCls_, self->take_);
+            // One canonical sample, completed where the frame is consumed.
+            // Nothing here recomputes anything: the readout and the
+            // percentiles both read these fields, matched by sample id.
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            const int64_t consumedNs =
+                static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
+
+            jclass clock = e->FindClass("dev/pictor/video/FrameClock");
+            jmethodID take = e->GetStaticMethodID(clock, "take", "(J)[J");
+            auto paired = (jlongArray)e->CallStaticObjectMethod(clock, take,
+                                                                (jlong)consumedNs);
             if (paired == nullptr) {
-              // A frame arrived with no metadata of this generation. Honest
-              // answer: nothing to show yet.
               self->ptsUs_ = -1;
               return jsi::Value(-1.0);
             }
-            // One immutable sample, built where the metadata arrived:
-            // generation, pts, position, release, sampled-at, rate, flags.
-            jlong meta[8];
-            e->GetLongArrayRegion(paired, 0, 8, meta);
+            e->GetLongArrayRegion(paired, 0, 16, self->sample_);
             e->DeleteLocalRef(paired);
-            self->generation_ = static_cast<int>(meta[0]);
-            self->ptsUs_ = meta[1];
-            self->positionUs_ = meta[2];
-            self->scheduledReleaseNs_ = meta[3];
-            self->sampledAtNs_ = meta[4];
-            self->rateMilli_ = static_cast<int>(meta[5]);
-            self->flags_ = static_cast<int>(meta[6]);
-            // How late this frame reached the screen against when the player
-            // wanted it shown.
-            struct timespec now;
-            clock_gettime(CLOCK_MONOTONIC, &now);
-            const int64_t nowNs =
-                static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
-            self->latencyUs_ = (nowNs - meta[3]) / 1000;
+            self->ptsUs_ = self->sample_[2];
             return jsi::Value(static_cast<double>(self->ptsUs_));
           });
     }
 
-    // Scalars from the sample paired with the frame on screen. Each is read
-    // once per presentation, never per JS render.
-    if (prop == "generation" || prop == "latencyUs" || prop == "positionUs" ||
-        prop == "rateMilli" || prop == "flags") {
-      const std::string which = prop;
+    // One accessor over the canonical sample. Field indices mirror
+    // FrameClock.Field; nothing is derived here, so a reader cannot disagree
+    // with the percentiles about what a frame's timing was.
+    if (prop == "field") {
       return jsi::Function::createFromHostFunction(
-          rt, name, 0,
-          [self, which](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
-                        size_t) -> jsi::Value {
-            double value = 0;
-            if (which == "generation") value = self->generation_;
-            else if (which == "latencyUs") value = static_cast<double>(self->latencyUs_);
-            else if (which == "positionUs") value = static_cast<double>(self->positionUs_);
-            else if (which == "rateMilli") value = self->rateMilli_;
-            else value = self->flags_;
-            return jsi::Value(value);
+          rt, name, 1,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
+                 size_t count) -> jsi::Value {
+            if (count == 0) return jsi::Value(0.0);
+            const int index = static_cast<int>(args[0].asNumber());
+            if (index < 0 || index >= 16) return jsi::Value(0.0);
+            return jsi::Value(static_cast<double>(self->sample_[index]));
           });
     }
 
@@ -307,14 +277,8 @@ private:
   float sx_ = 1.f, sy_ = 1.f, tx_ = 0.f, ty_ = 0.f;
   /** Clip time of the frame on screen, and how late it got there. */
   int64_t ptsUs_ = -1;
-  /** The player's position at the instant this frame's metadata arrived. */
-  int64_t positionUs_ = 0;
-  int64_t scheduledReleaseNs_ = 0;
-  int64_t sampledAtNs_ = 0;
-  int64_t latencyUs_ = 0;
-  int rateMilli_ = 1000;
-  int flags_ = 0;
-  int generation_ = 0;
+  /** The canonical sample for the frame on screen. See FrameClock.Field. */
+  jlong sample_[16] = {0};
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;
   jclass cls_ = nullptr;

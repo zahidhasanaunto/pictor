@@ -117,6 +117,7 @@ internal class Media3Player private constructor(
         if (released) return mapOf("released" to true)
         val anchor = PlaybackAnchor.latest()
         val counters = FrameClock.counters()
+        val granularity = PlaybackAnchor.granularity()
         return mapOf(
             "positionUs" to PlaybackAnchor.positionAt(System.nanoTime()),
             "anchorPositionUs" to anchor.positionUs,
@@ -134,6 +135,13 @@ internal class Media3Player private constructor(
             "unpaired" to counters[1],
             "stale" to counters[2],
             "queueHighWater" to counters[3],
+            "coalesced" to counters[5],
+            "anchorPublications" to granularity.publications,
+            "anchorChanges" to granularity.changes,
+            "anchorMaxStepUs" to granularity.maxStepUs,
+            "anchorMeanStepUs" to
+                (if (granularity.changes > 0) granularity.totalStepUs / granularity.changes else 0L),
+            "anchorMaxStaleNs" to granularity.maxStaleNs,
             "released" to false,
         )
     }

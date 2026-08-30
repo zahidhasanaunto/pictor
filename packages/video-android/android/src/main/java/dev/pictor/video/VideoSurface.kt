@@ -81,6 +81,13 @@ internal object VideoSurface {
      */
     @JvmStatic
     fun watch(texture: SurfaceTexture, flag: java.util.concurrent.atomic.AtomicBoolean) {
-        texture.setOnFrameAvailableListener { flag.set(true) }
+        texture.setOnFrameAvailableListener {
+            // Stamped on the same monotonic clock as the metadata and the
+            // anchor, so delivery latency is a subtraction rather than an
+            // estimate. The flag stays for the renderer's cheap "anything new?"
+            // check; the timestamp is what the sample needs.
+            FrameClock.markAvailable()
+            flag.set(true)
+        }
     }
 }

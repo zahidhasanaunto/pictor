@@ -1,120 +1,137 @@
 package dev.pictor.video
 
 /**
- * Pairs Media3's frame metadata with the frames the renderer actually consumes.
+ * One canonical sample per displayed frame — the only source of timing truth.
  *
- * `SurfaceTexture.timestamp` is a monotonic release stamp, not clip time — it
- * reads as system uptime. The clip's presentation time exists only on Media3's
- * side, in `VideoFrameMetadataListener`, which fires immediately before each
- * frame is released to the surface. `onFrameAvailable` follows in the same
- * order, so the queue is FIFO and the pairing is positional: **one consumed
- * frame takes exactly one sample.**
+ * Everything reported about synchronisation comes from here: the percentiles
+ * and the on-screen readout read the *same* sample, matched by [Sample.ID]. An
+ * independent readout calculation was how a 22 ms disagreement went unnoticed
+ * between two views of one quantity.
  *
- * Each sample is built where the metadata arrives, from [PlaybackAnchor], so
- * the position it carries belongs to the same instant as the frame. Reading the
- * player directly would need a thread hop, and that hop lands inside the
- * measurement rather than outside it.
+ * ## What is paired with what
  *
- * **Generation is what makes the pairing safe.** A seek, a source change or a
- * release invalidates everything queued and anything still in flight; without
- * it a new frame would take an old clip's timestamp and publish a position that
- * never existed. Stale entries are dropped rather than handed out, and when
- * nothing of the current generation is queued the renderer is told so — a
- * refusal, not a guess.
+ * `VideoFrameMetadataListener` fires just before a frame is released to the
+ * surface; `onFrameAvailable` follows once it is queued. Both are recorded, and
+ * a frame consumed by the renderer takes one of each.
  *
- * Bounded at [CAPACITY]. A renderer that stalls must not make this grow, and
- * the oldest entries are the ones least worth keeping; [overflowed] counts what
- * was dropped so a silent loss is visible.
+ * **`updateTexImage()` jumps to the most recent frame**, discarding anything
+ * queued behind it. So when several frames are pending the renderer is not
+ * showing the oldest, and pairing it with the oldest metadata would describe a
+ * frame nobody saw. [take] therefore drains to the newest and counts what it
+ * skipped as [coalesced] — dropped by the buffer queue, not lost by us.
+ *
+ * ## Time bases
+ *
+ * Every nanosecond value here is `System.nanoTime`. `releaseTimeNs` from Media3
+ * is documented on that clock, `onFrameAvailable` is stamped with it, and the
+ * anchor is published with it, so differences between them are meaningful. The
+ * only microsecond values are media times. `TIME_UNSET` never reaches this
+ * class; the player maps it to zero before publishing.
  *
  * **Every method is `@JvmStatic`.** A Kotlin `object`'s members are instance
- * methods on `INSTANCE`, so `GetStaticMethodID` returns null without the
- * annotation, and JNI aborts the whole process with
- * `JNI DETECTED ERROR IN APPLICATION: mid == null` — no Java stack, and a
- * message that names the JNI call rather than the missing annotation.
+ * methods on `INSTANCE`, so `GetStaticMethodID` returns null without it and JNI
+ * aborts the process with `JNI DETECTED ERROR IN APPLICATION: mid == null` — no
+ * Java stack, and a message naming the JNI call rather than the annotation.
  */
 internal object FrameClock {
 
     /** A few frames of pipeline depth, and no more. */
     const val CAPACITY = 32
 
-    /** The fields of one paired sample, in the order [take] returns them. */
-    const val FIELDS = 8
+    /** Fields of one canonical sample, in the order [take] returns them. */
+    const val FIELDS = 16
+
+    /** Indices into the returned array. Mirrored in `pictor_videosurface.cpp`. */
+    object Field {
+        const val ID = 0
+        const val GENERATION = 1
+        const val PTS_US = 2
+        const val METADATA_NS = 3
+        const val RELEASE_NS = 4
+        const val AVAILABLE_NS = 5
+        const val CONSUMED_NS = 6
+        const val ANCHOR_POSITION_US = 7
+        const val ANCHOR_NS = 8
+        const val RATE_MILLI = 9
+        const val POSITION_AT_RELEASE_US = 10
+        const val POSITION_AT_CONSUMPTION_US = 11
+        const val FLAGS = 12
+        const val ANCHOR_AGE_NS = 13
+        const val COALESCED = 14
+        const val RESERVED = 15
+    }
 
     private val lock = Any()
-    private val queue = ArrayDeque<LongArray>()
+    private val metadata = ArrayDeque<LongArray>()
+    private val available = ArrayDeque<Long>()
 
     @Volatile
     var generation: Int = 0
         private set
 
-    /** Metadata callbacks dropped because the queue was full. */
     @Volatile
-    var overflowed: Long = 0
-        private set
+    private var nextId: Long = 1
 
-    /** Frames consumed with no sample of the current generation to pair. */
+    /** The sample the renderer most recently consumed. Readout reads this. */
     @Volatile
-    var unpaired: Long = 0
-        private set
+    private var latest: LongArray? = null
 
-    /** Samples discarded because their generation had been superseded. */
-    @Volatile
-    var stale: Long = 0
-        private set
-
-    @Volatile
-    var highWater: Int = 0
-        private set
+    @Volatile var overflowed: Long = 0; private set
+    @Volatile var unpaired: Long = 0; private set
+    @Volatile var stale: Long = 0; private set
+    @Volatile var coalesced: Long = 0; private set
+    @Volatile var highWater: Int = 0; private set
 
     /** Everything queued belongs to the clip that has just been replaced. */
     @JvmStatic
     fun bump() {
         synchronized(lock) {
             generation += 1
-            stale += queue.size
-            queue.clear()
+            stale += metadata.size
+            metadata.clear()
+            available.clear()
+            latest = null
         }
     }
 
-    /**
-     * From `VideoFrameMetadataListener`, just before the frame is released.
-     *
-     * The sample is built here, on the thread that knows the frame, and is
-     * immutable from this point on.
-     */
+    /** From `VideoFrameMetadataListener`, before the frame is released. */
     @JvmStatic
     fun offer(ptsUs: Long, scheduledReleaseNs: Long) {
-        val now = System.nanoTime()
+        val now = PlaybackAnchor.nowNs()
         val anchor = PlaybackAnchor.latest()
-        val sample = longArrayOf(
-            generation.toLong(),
-            ptsUs,
-            // The position at the instant this frame will be **displayed**,
-            // not at the instant its metadata arrived.
-            //
-            // The listener fires before the frame is released, so the playhead
-            // at that moment is behind where it will be on screen. Comparing
-            // against it measures render-ahead — about two frames — and reads
-            // as a synchronisation error that is not there. `releaseTimeNs` is
-            // in the same `System.nanoTime` domain, so extrapolating to it asks
-            // the right question: where is the playhead when this frame is
-            // shown, against the frame's own presentation time.
-            PlaybackAnchor.positionAt(scheduledReleaseNs),
-            scheduledReleaseNs,
-            now,
-            (anchor.rate * 1000).toLong(),
-            stateBits(anchor),
-            0L,
-        )
+        val sample = LongArray(FIELDS)
+        sample[Field.GENERATION] = generation.toLong()
+        sample[Field.PTS_US] = ptsUs
+        sample[Field.METADATA_NS] = now
+        sample[Field.RELEASE_NS] = scheduledReleaseNs
+        sample[Field.ANCHOR_POSITION_US] = anchor.positionUs
+        sample[Field.ANCHOR_NS] = anchor.monotonicNs
+        sample[Field.RATE_MILLI] = (anchor.rate * 1000).toLong()
+        sample[Field.POSITION_AT_RELEASE_US] = PlaybackAnchor.positionAt(scheduledReleaseNs)
+        sample[Field.FLAGS] = stateBits(anchor)
+        sample[Field.ANCHOR_AGE_NS] = PlaybackAnchor.ageNs(scheduledReleaseNs)
         synchronized(lock) {
-            if (queue.size >= CAPACITY) {
-                queue.removeFirst()
+            if (metadata.size >= CAPACITY) {
+                metadata.removeFirst()
                 overflowed += 1
             }
-            queue.addLast(sample)
-            if (queue.size > highWater) highWater = queue.size
+            metadata.addLast(sample)
+            if (metadata.size > highWater) highWater = metadata.size
         }
     }
+
+    /** From `SurfaceTexture.OnFrameAvailableListener`, once queued. */
+    @JvmStatic
+    fun markAvailable() {
+        val now = PlaybackAnchor.nowNs()
+        synchronized(lock) {
+            if (available.size >= CAPACITY) available.removeFirst()
+            available.addLast(now)
+        }
+    }
+
+    @JvmStatic
+    fun pendingFrames(): Int = synchronized(lock) { available.size }
 
     private fun stateBits(anchor: PlaybackAnchor.Sample): Long {
         var bits = 0L
@@ -125,43 +142,76 @@ internal object FrameClock {
     }
 
     /**
-     * The sample for the frame the renderer just consumed, or null.
+     * Complete the sample for the frame the renderer is about to show.
      *
-     * Null is the honest answer straight after a seek, when nothing of the
-     * current generation has arrived yet. A stale pairing would be worse.
+     * Drains to the newest pending frame, because that is the one
+     * `updateTexImage` will produce. Returns null when nothing of the current
+     * generation is pending — the honest answer after a seek, and better than
+     * a stale pairing.
      */
     @JvmStatic
-    fun take(): LongArray? {
+    fun take(consumedNs: Long): LongArray? {
         synchronized(lock) {
-            while (queue.isNotEmpty() && queue.first()[0] != generation.toLong()) {
-                queue.removeFirst()
-                stale += 1
-            }
-            if (queue.isEmpty()) {
+            if (available.isEmpty()) {
                 unpaired += 1
                 return null
             }
-            return queue.removeFirst()
+            var skipped = 0
+            while (available.size > 1) {
+                available.removeFirst()
+                if (metadata.isNotEmpty()) metadata.removeFirst()
+                skipped += 1
+            }
+            coalesced += skipped.toLong()
+            val availableNs = available.removeFirst()
+
+            while (metadata.isNotEmpty() &&
+                metadata.first()[Field.GENERATION] != generation.toLong()
+            ) {
+                metadata.removeFirst()
+                stale += 1
+            }
+            if (metadata.isEmpty()) {
+                unpaired += 1
+                return null
+            }
+            val sample = metadata.removeFirst()
+            sample[Field.ID] = nextId++
+            sample[Field.AVAILABLE_NS] = availableNs
+            sample[Field.CONSUMED_NS] = consumedNs
+            sample[Field.POSITION_AT_CONSUMPTION_US] = PlaybackAnchor.positionAt(consumedNs)
+            sample[Field.COALESCED] = skipped.toLong()
+            latest = sample
+            return sample
         }
     }
 
+    /** The most recent canonical sample, for a readout. Never recomputed. */
     @JvmStatic
-    fun depth(): Int = synchronized(lock) { queue.size }
+    fun latestSample(): LongArray? = latest
 
-    /** Counters for a throttled read: overflowed, unpaired, stale, highWater. */
     @JvmStatic
-    fun counters(): LongArray =
-        longArrayOf(overflowed, unpaired, stale, highWater.toLong(), generation.toLong())
+    fun depth(): Int = synchronized(lock) { metadata.size }
+
+    /** overflowed, unpaired, stale, highWater, generation, coalesced. */
+    @JvmStatic
+    fun counters(): LongArray = longArrayOf(
+        overflowed, unpaired, stale, highWater.toLong(), generation.toLong(), coalesced,
+    )
 
     @JvmStatic
     fun reset() {
         synchronized(lock) {
             generation = 0
+            nextId = 1
             overflowed = 0
             unpaired = 0
             stale = 0
+            coalesced = 0
             highWater = 0
-            queue.clear()
+            metadata.clear()
+            available.clear()
+            latest = null
         }
     }
 }

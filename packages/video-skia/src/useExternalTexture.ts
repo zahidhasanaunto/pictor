@@ -8,7 +8,52 @@ import {
 import { externalTextureInfo, textureTransform, type TextureTransform } from './externalTexture'
 
 /**
- * How many per-frame offsets are buffered before the host drains them.
+ * Fields of the canonical per-frame sample. Mirrors `FrameClock.Field`.
+ *
+ * @experimental
+ */
+export const SampleField = {
+  Id: 0,
+  Generation: 1,
+  PtsUs: 2,
+  MetadataNs: 3,
+  ReleaseNs: 4,
+  AvailableNs: 5,
+  ConsumedNs: 6,
+  AnchorPositionUs: 7,
+  AnchorNs: 8,
+  RateMilli: 9,
+  PositionAtReleaseUs: 10,
+  PositionAtConsumptionUs: 11,
+  Flags: 12,
+  AnchorAgeNs: 13,
+  Coalesced: 14,
+} as const
+
+/**
+ * The four timings a frame has, kept apart on purpose.
+ *
+ * Collapsing them is what produced a "displayed offset" that was really
+ * scheduling offset, and read two frames worse than reality.
+ *
+ * @experimental
+ */
+export interface FrameTimings {
+  /** Media position at `releaseTimeNs` versus the frame's own PTS. */
+  schedulingUs: number
+  /** Frame-available time minus scheduled release time. */
+  deliveryUs: number
+  /** UI consumption time minus frame-available time. */
+  consumptionUs: number
+  /** Media position extrapolated to UI consumption versus PTS. */
+  displayUs: number
+  /** How stale the anchor was, so bias can be correlated with it. */
+  anchorAgeUs: number
+  sampleId: number
+}
+
+/**
+ * How many per-frame samples are buffered before the host drains them.
  *
  * At 30 fps a 4 Hz host loop must collect eight per pass; 512 leaves room for a
  * host that stalls without losing the window it was measuring.
@@ -41,16 +86,14 @@ export interface ExternalTextureSurface {
   tx(): number
   ty(): number
   /**
-   * Fields of the sample paired with the frame just consumed.
+   * One field of the canonical sample for the frame just consumed.
    *
-   * `positionUs` is the player's position at the instant that frame's metadata
-   * arrived — the same instant, not a later cross-thread read — so
-   * `pts - position` is a synchronisation offset with no instrument in it.
+   * Indices are [SampleField]. There is deliberately no second calculation
+   * anywhere: the readout and the percentiles read these same numbers, matched
+   * by [SampleField.Id], because two views of one quantity disagreeing by
+   * 22 ms is how a measurement bug hid once already.
    */
-  positionUs(): number
-  generation(): number
-  latencyUs(): number
-  flags(): number
+  field(index: number): number
 }
 
 /** @experimental */
@@ -75,17 +118,17 @@ export interface ExternalTextureFrame {
   /** Frames taken. Diagnostics; never read per frame by JS. */
   frames: SharedValue<number>
   /**
-   * Every frame's synchronisation offset, as a ring the host drains.
+   * Every frame's timings, as a ring the host drains.
    *
    * Per frame rather than per JS tick: sampling a per-frame quantity at 4 Hz
-   * sees one frame in seven and understates the tail, which is exactly where
-   * the interesting behaviour is. Diagnostics only — nothing on the render path
-   * reads it.
+   * sees one frame in seven and understates the tail, which is where the
+   * interesting behaviour is. Diagnostics only — the render path never reads
+   * it back.
    */
-  offsets: SharedValue<number[]>
-  offsetWrites: SharedValue<number>
-  /** State bits of the paired sample: 1 playing, 2 buffering, 4 discontinuity. */
-  flags: SharedValue<number>
+  timings: SharedValue<FrameTimings[]>
+  writes: SharedValue<number>
+  /** The newest sample, for a readout. The same object the ring received. */
+  latest: SharedValue<FrameTimings | null>
   generation: SharedValue<number>
 }
 
@@ -118,9 +161,9 @@ export function useExternalTexture(
   const image = useSharedValue<SkImage | null>(null)
   const timestampUs = useSharedValue(-1)
   const frames = useSharedValue(0)
-  const offsets = useSharedValue<number[]>(new Array(OFFSET_RING).fill(0))
-  const offsetWrites = useSharedValue(0)
-  const flags = useSharedValue(0)
+  const timings = useSharedValue<FrameTimings[]>([])
+  const writes = useSharedValue(0)
+  const latest = useSharedValue<FrameTimings | null>(null)
   const generation = useSharedValue(0)
   const sx = useSharedValue(1)
   const sy = useSharedValue(1)
@@ -143,13 +186,25 @@ export function useExternalTexture(
       false,
       existing ?? undefined,
     )
-    // From the one sample paired with this frame: no second read, no skew.
-    const position = surface.positionUs()
-    const ring = offsets.value
-    ring[offsetWrites.value % OFFSET_RING] = stamp - position
-    offsetWrites.value += 1
-    flags.value = surface.flags()
-    generation.value = surface.generation()
+    // Every number below comes from the one canonical sample. Nothing is
+    // recomputed, so a readout cannot disagree with a percentile.
+    const pts = surface.field(SampleField.PtsUs)
+    const releaseNs = surface.field(SampleField.ReleaseNs)
+    const availableNs = surface.field(SampleField.AvailableNs)
+    const consumedNs = surface.field(SampleField.ConsumedNs)
+    const sample: FrameTimings = {
+      sampleId: surface.field(SampleField.Id),
+      schedulingUs: pts - surface.field(SampleField.PositionAtReleaseUs),
+      deliveryUs: (availableNs - releaseNs) / 1000,
+      consumptionUs: (consumedNs - availableNs) / 1000,
+      displayUs: pts - surface.field(SampleField.PositionAtConsumptionUs),
+      anchorAgeUs: surface.field(SampleField.AnchorAgeNs) / 1000,
+    }
+    const ring = timings.value
+    ring[writes.value % OFFSET_RING] = sample
+    writes.value += 1
+    latest.value = sample
+    generation.value = surface.field(SampleField.Generation)
 
     sx.value = surface.sx()
     sy.value = surface.sy()
@@ -167,5 +222,5 @@ export function useExternalTexture(
     ),
   )
 
-  return { image, transform, timestampUs, frames, offsets, offsetWrites, flags, generation }
+  return { image, transform, timestampUs, frames, timings, writes, latest, generation }
 }

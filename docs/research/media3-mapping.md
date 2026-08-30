@@ -300,3 +300,78 @@ Pairing rules are covered by 16 JVM tests (`pnpm test:android`) for missing,
 extra, reordered, stale, seek, source replacement, EOS, release and overflow.
 Convergence is covered by 15 Node tests. The `@JvmStatic` requirement is pinned
 in `FrameClock`'s own documentation and by the tests that would abort without it.
+
+## Phase 1C — canonical clock validation
+
+One sample per displayed frame, and one only. The readout and the percentiles
+read the same `long[16]`, matched by a monotonic sample id; there is no second
+calculation anywhere. Two views of one quantity disagreeing by 22 ms is how the
+previous measurement bug hid.
+
+A pairing bug was found while building it: `updateTexImage()` shows the **most
+recent** queued frame, so when several are pending the renderer is not showing
+the oldest. Pairing the oldest metadata would describe a frame nobody saw.
+`take()` now drains to the newest and counts what it skipped as `coalesced`.
+
+### The four timings, kept apart
+
+Steady state, n=723, 5-minute fixture (p50 / p95 / max, ms):
+
+| | p50 | p95 | max |
+| --- | ---: | ---: | ---: |
+| **scheduling** — position at `releaseTimeNs` vs PTS | 20.8 | 31.1 | 35.5 |
+| **delivery** — frame-available minus release | 20.4 | 59.9 | 75.1 |
+| **consumption** — UI consume minus frame-available | 8.9 | 15.1 | 39.9 |
+| **display** — position at consumption vs PTS | 21.7 | 52.7 | 67.8 |
+| anchor age at use | 70.3 | 93.1 | 120.3 |
+
+**ExoPlayer schedules within one frame**: scheduling p95 is 31.1 ms against a
+33.3 ms frame. That is the number describing what the player intends, and it is
+good.
+
+### The anchor is the limiting instrument
+
+Measured, not assumed: `Player.currentPosition` changed on 485 of 549
+publications, in steps averaging **51 ms** and reaching 83 ms, and went up to
+82 ms without moving. The anchor was on average **70 ms old** when used.
+
+Extrapolating from a value that coarse cannot resolve a 20–50 ms quantity. The
+~27 ms "bias" chased in Phase 1B is consistent with anchor staleness rather than
+playback, and no constant was fitted or subtracted to make it go away.
+
+**So the exact display-offset percentile is unobservable through the stable
+Media3 API.** `currentPosition` is the only continuous position the public
+surface exposes, and it is quantised at roughly twice the resolution needed.
+Media3 does hold a finer clock internally, and reaching it would mean private
+internals, which is out of scope for production by policy.
+
+### A caveat on delivery, which is partly instrument too
+
+`deliveryUs` is measured from `onFrameAvailable`, and that listener is
+registered without a handler, so it dispatches on the **main looper**. Its
+timestamp therefore carries main-thread scheduling delay: some of the 20 ms p50
+and the 59.9 ms p95 is that queue, not the buffer pipeline. Delivery is
+plausibly a real contributor to the tail, but the present figure overstates it
+and should not be optimised against until the listener is given its own handler.
+
+### Verdict, and what Media3 is judged on instead
+
+Per the fallback: with the exact percentile unobservable, Media3 is judged on
+long-run drift, scheduling latency, seek and discontinuity correctness, audible
+behaviour and lifecycle reliability. Scheduling is inside one frame; pairing is
+exact (`unpaired 0, stale 0, overflowed 0`); seek and source change carry no
+stale PTS; audio focus is handled, which the custom backend never did.
+
+**M2 is not blocked on a diagnostic Media3 cannot expose.** The next step is
+heap attribution, and the delivery-listener handler is a small fix worth making
+first since it also removes main-thread work from the frame path.
+
+### Comparison honesty
+
+The custom backend cannot produce these four fields: it had no scheduled release
+time and no separate availability stamp, so only its display offset is
+comparable, and its clock was a continuously-extrapolated `AudioTrack` anchor
+rather than a coarse position. Its p50 18.6 / p95 34.0 ms is therefore measured
+against a *better* clock than Media3's, and the two tables are not identical
+measurements of the same thing. Stated rather than presented as a like-for-like
+win or loss.

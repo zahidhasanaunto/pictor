@@ -40,7 +40,7 @@ export function Media3Lab() {
   const [status, setStatus] = useState('idle')
   const textureId = useSharedValue(0)
 
-  const { image, transform, timestampUs, frames, offsets, offsetWrites, generation } =
+  const { image, transform, timestampUs, frames, timings, writes, latest, generation } =
     useExternalTexture(surface, {
       width: FRAME.width,
       height: FRAME.height,
@@ -56,6 +56,10 @@ export function Media3Lab() {
    * samples until it converges; steady state never absorbs them.
    */
   const buckets = useRef<Record<string, number[]>>({})
+  const scheduling = useRef<Record<string, number[]>>({})
+  const delivery = useRef<Record<string, number[]>>({})
+  const consumption = useRef<Record<string, number[]>>({})
+  const anchorAge = useRef<Record<string, number[]>>({})
   const phase = useRef<PhaseState>(beginPhase('startup'))
   const drained = useRef(0)
   const recoveries = useRef<string[]>([])
@@ -96,27 +100,36 @@ export function Media3Lab() {
 
   const prepare = useCallback((uri: string) => {
     buckets.current = {}
+    scheduling.current = {}
+    delivery.current = {}
+    consumption.current = {}
+    anchorAge.current = {}
     drained.current = 0
     recoveries.current = []
     enter('source', Media3.prepare(uri) ? 'prepared' : `prepare failed: ${Media3.state().error}`)
   }, [enter])
 
-  // Throttled, and off the frame path. Drains what the worklet buffered.
+  // Throttled, off the frame path, and the only consumer of the ring.
   useEffect(() => {
     const id = setInterval(() => {
-      const next = Media3.state()
-      setState(next)
+      setState(Media3.state())
 
-      const written = offsetWrites.value
-      const ring = offsets.value
-      const size = ring.length
-      // Never re-read a slot the worklet has already overwritten.
+      const written = writes.value
+      const ring = timings.value
+      const size = 512
       const from = Math.max(drained.current, written - size)
       for (let i = from; i < written; i++) {
-        const offset = ring[i % size]!
-        const step = observe(phase.current, offset, BOUND_US)
+        const sample = ring[i % size]
+        if (!sample) continue
+        // The display offset is what "in sync" means; the other three are
+        // recorded so a bad one can be attributed rather than guessed at.
+        const step = observe(phase.current, sample.displayUs, BOUND_US)
         phase.current = step.state
-        ;(buckets.current[step.bucket] ??= []).push(offset)
+        ;(buckets.current[step.bucket] ??= []).push(sample.displayUs)
+        ;(scheduling.current[step.bucket] ??= []).push(sample.schedulingUs)
+        ;(delivery.current[step.bucket] ??= []).push(sample.deliveryUs)
+        ;(consumption.current[step.bucket] ??= []).push(sample.consumptionUs)
+        ;(anchorAge.current[step.bucket] ??= []).push(sample.anchorAgeUs)
         if (step.state.converged && step.state.recoverySamples > 0 && step.bucket !== 'steady') {
           recoveries.current.push(
             `${step.bucket}:${step.state.recoverySamples}f/${(step.state.worstUs / 1000).toFixed(0)}ms` +
@@ -127,18 +140,22 @@ export function Media3Lab() {
       }
       drained.current = written
 
-      const lines: string[] = []
-      for (const [name, values] of Object.entries(buckets.current)) {
+      const say = (name: string, values: number[] | undefined) => {
+        if (!values?.length) return '-'
         const d = distribution(values)
-        lines.push(
-          `${name} n=${d.n} p50=${(d.p50 / 1000).toFixed(1)} p95=${(d.p95 / 1000).toFixed(1)}` +
-            ` p99=${(d.p99 / 1000).toFixed(1)} max=${(d.max / 1000).toFixed(1)}`,
-        )
+        return `${(d.p50 / 1000).toFixed(1)}/${(d.p95 / 1000).toFixed(1)}/${(d.max / 1000).toFixed(1)}`
       }
-      setReport(lines.join('  |  '))
+      setReport(
+        `steady n=${buckets.current.steady?.length ?? 0}` +
+          `  display ${say('display', buckets.current.steady)}` +
+          `  sched ${say('sched', scheduling.current.steady)}` +
+          `  deliver ${say('deliver', delivery.current.steady)}` +
+          `  consume ${say('consume', consumption.current.steady)}` +
+          `  anchorAge ${say('age', anchorAge.current.steady)}`,
+      )
     }, 250)
     return () => clearInterval(id)
-  }, [offsets, offsetWrites])
+  }, [timings, writes])
 
   useEffect(() => () => Media3.release(), [])
 
@@ -189,12 +206,28 @@ export function Media3Lab() {
       <Row label="video size" value={state ? `${state.width}x${state.height}` : '-'} />
       <Row label="frames pulled" value={`${frames.value}`} />
       <Row label="displayed pts" value={`${ms(timestampUs.value)}s`} />
+      <Row
+        label="latest sample (id · display)"
+        value={
+          latest.value
+            ? `#${latest.value.sampleId} · ${(latest.value.displayUs / 1000).toFixed(1)} ms`
+            : '-'
+        }
+      />
+      <Row
+        label="anchor changes / step / stale"
+        value={
+          state
+            ? `${state.anchorChanges}/${state.anchorPublications} · ${(state.anchorMeanStepUs / 1000).toFixed(0)}ms mean, ${(state.anchorMaxStepUs / 1000).toFixed(0)}ms max · ${(state.anchorMaxStaleNs / 1e6).toFixed(0)}ms stale`
+            : '-'
+        }
+      />
       <Row label="texture id" value={`${textureId.value}`} />
       <Row label="phases" value={report || '-'} />
       <Row label="recoveries" value={recoveries.current.join(' ') || '-'} />
       <Row
         label="unpaired / stale / overflow / hw"
-        value={state ? `${state.unpaired} / ${state.stale} / ${state.overflowed} / ${state.queueHighWater}` : '-'}
+        value={state ? `${state.unpaired} / ${state.stale} / ${state.overflowed} / ${state.queueHighWater} · coalesced ${state.coalesced}` : '-'}
       />
       <Row label="generation / queue" value={state ? `${state.generation} / ${state.queueDepth} · frame gen ${generation.value}` : '-'} />
       <Row label="error" value={state?.error || '—'} />
