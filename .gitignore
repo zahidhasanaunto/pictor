@@ -8,3 +8,6 @@ coverage/
 
 # Expo prebuild output; regenerate with `npx expo prebuild --platform android`.
 /apps/example/android/
+
+# Scratch worktrees created by tooling, never part of the repo.
+.claude/worktrees/

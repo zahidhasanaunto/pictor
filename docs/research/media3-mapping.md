@@ -157,3 +157,66 @@ Synchronisation was not measured against the custom player's decomposition —
 offset p50/p95 with the same instrumentation. That comparison is the stated bar
 for removing it, so the custom `MediaCodec`/`AudioTrack` backend stays as a
 comparison harness until then.
+
+## Synchronization decomposition — Media3, Pixel 7, 2026-08-30
+
+`SurfaceTexture.timestamp` is not media time; it is a monotonic release stamp
+and read as ~1 235 577 s. The clip's presentation time exists only on Media3's
+side, so `VideoFrameMetadataListener` now records `presentationTimeUs` and
+`releaseTimeNs` into `FrameClock`, and the renderer takes one entry per frame it
+consumes.
+
+The pairing is positional — the listener fires immediately before each frame is
+released, and `onFrameAvailable` follows in the same order — and **generation
+aware**. A seek, a source change or a release bumps the generation and discards
+everything queued, so a new frame is never paired with the previous clip's
+timestamp. When nothing of the current generation is queued the renderer
+publishes −1 rather than a stale pairing.
+
+### Steady state, 5-minute fixture, 95 s window
+
+| | custom backend | Media3 |
+| --- | ---: | ---: |
+| n | 252 | 382 |
+| p50 | 18.6 ms | **16.0 ms** |
+| p95 | 34.0 ms | 38.0 ms |
+| p99 | 35.9 ms | 42.3 ms |
+| max | 36.1 ms | 44.3 ms |
+
+One frame at 30 fps is 33.3 ms. Media3 is **better at p50 and worse in the
+tail**: p95 is 1.14 frames against the custom backend's 1.02.
+
+**This is not yet a clean like-for-like comparison, and should not be read as
+one.** The custom backend compared its own native audio clock against the
+displayed pts with no thread hop. The Media3 figure reads `player.currentPosition`
+through a `main.post` and a latch, so the position is sampled later than the
+frame it is compared against, and some of the tail is that measurement rather
+than playback. Removing that artifact — sampling the position on the player's
+thread alongside the metadata callback — is the next step before deciding
+whether the tail is real.
+
+### Seek and source change
+
+Correct, and observably so. After seeking to zero the renderer showed
+`L 00097 / 00:00:03.233` with position 3.146 s and displayed pts 3.167 s at
+generation 2 — the new clip's time, not the 102 s it had been playing. No stale
+pairing survived the transition.
+
+The tail did widen across the seek (p95 38.0 → 49.3 ms, max 44.3 → 61.0 ms) with
+only three transients counted, so the 1.5 s settle window is **too short for a
+seek**. Either the window is wrong or post-seek convergence is genuinely slower;
+that is unresolved and the numbers above are the pre-seek steady state.
+
+### Timed overlays
+
+They can use the published position: `state().positionUs` is Media3's clock and
+`displayed pts` is the frame actually on screen, both in microseconds, neither
+derived from `SurfaceTexture.timestamp`.
+
+### One bug worth keeping
+
+`FrameClock` is a Kotlin `object`, and its methods are not static without
+`@JvmStatic`. Native code resolving them with `GetStaticMethodID` got null and
+the process aborted with `JNI DETECTED ERROR IN APPLICATION: mid == null`, from
+inside the animation frame callback. It is a hard abort with no Java stack, and
+the message names the JNI call rather than the missing annotation.

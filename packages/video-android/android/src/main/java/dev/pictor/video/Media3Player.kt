@@ -10,6 +10,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.video.VideoFrameMetadataListener
 
 /**
  * Playback, by Media3.
@@ -54,7 +55,13 @@ internal class Media3Player private constructor(
 
     fun pause() = onPlayer { pause() }
 
-    fun seekTo(positionUs: Long) = onPlayer { seekTo(positionUs / 1000) }
+    fun seekTo(positionUs: Long) {
+        // Before the seek, not after: frames already queued belong to the
+        // position being left, and pairing one with the new clip time would
+        // publish a position that never existed.
+        FrameClock.bump()
+        onPlayer { seekTo(positionUs / 1000) }
+    }
 
     fun setRate(rate: Float) = onPlayer { playbackParameters = PlaybackParameters(rate) }
 
@@ -79,6 +86,8 @@ internal class Media3Player private constructor(
             snapshot["rate"] = player.playbackParameters.speed
             snapshot["width"] = player.videoSize.width
             snapshot["height"] = player.videoSize.height
+            snapshot["generation"] = FrameClock.generation
+            snapshot["queueDepth"] = FrameClock.depth()
             latch.countDown()
         }
         latch.await(STATE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -92,8 +101,16 @@ internal class Media3Player private constructor(
         released = true
         val latch = java.util.concurrent.CountDownLatch(1)
         main.post {
+            // Listener off before the surface, surface before the player.
+            // Media3 takes a non-null listener, so a no-op replaces ours
+            // rather than clearing it — the player is about to go anyway, and
+            // this stops FrameClock being fed during teardown.
+            runCatching {
+                player.setVideoFrameMetadataListener { _, _, _, _ -> }
+            }
             runCatching { player.setVideoSurface(null) }
             runCatching { player.release() }
+            FrameClock.bump()
             latch.countDown()
         }
         latch.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
@@ -114,6 +131,8 @@ internal class Media3Player private constructor(
                 ?: throw IllegalStateException(
                     "no presentation surface: create the external texture before preparing",
                 )
+            // A new source invalidates every queued frame.
+            FrameClock.bump()
             val built = java.util.concurrent.CompletableFuture<ExoPlayer>()
             Handler(Looper.getMainLooper()).post {
                 val player = ExoPlayer.Builder(context).build()
@@ -125,6 +144,15 @@ internal class Media3Player private constructor(
                     // Media3 handles audio focus, which the custom backend
                     // never did.
                     true,
+                )
+                // The clip's presentation time only exists here. It is paired
+                // with the renderer's frames positionally, which holds because
+                // this fires immediately before each frame is released to the
+                // surface and `onFrameAvailable` follows in the same order.
+                player.setVideoFrameMetadataListener(
+                    VideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
+                        FrameClock.offer(presentationTimeUs, releaseTimeNs)
+                    },
                 )
                 player.setVideoSurface(surface)
                 player.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))

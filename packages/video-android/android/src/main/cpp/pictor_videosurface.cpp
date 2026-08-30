@@ -19,6 +19,7 @@
 #include <jni.h>
 #include <jsi/jsi.h>
 
+#include <ctime>
 #include <memory>
 
 namespace jsi = facebook::jsi;
@@ -173,11 +174,57 @@ public:
             self->ty_ = values[13];
             e->DeleteLocalRef(array);
 
-            jmethodID stamp = e->GetStaticMethodID(
-                self->cls_, "timestamp", "(Landroid/graphics/SurfaceTexture;)J");
-            const jlong nanos =
-                e->CallStaticLongMethod(self->cls_, stamp, self->surfaceTexture_);
-            return jsi::Value(static_cast<double>(nanos / 1000));
+            // **Clip time, not SurfaceTexture.timestamp.** That stamp is a
+            // monotonic release time — system uptime — and says nothing about
+            // where in the media a frame sits. The presentation time exists
+            // only on Media3's side, and FrameClock pairs it positionally,
+            // dropping anything from a superseded generation so a seek cannot
+            // publish a position that never existed.
+            // Looked up once and held globally: this is the per-frame path,
+            // and `FindClass` walks the class loader every time it is called.
+            if (self->clockCls_ == nullptr) {
+              jclass found = e->FindClass("dev/pictor/video/FrameClock");
+              if (found == nullptr) {
+                e->ExceptionClear();
+                return jsi::Value(-1.0);
+              }
+              self->clockCls_ = (jclass)e->NewGlobalRef(found);
+              self->take_ = e->GetStaticMethodID(self->clockCls_, "take", "()[J");
+              e->DeleteLocalRef(found);
+            }
+            auto paired =
+                (jlongArray)e->CallStaticObjectMethod(self->clockCls_, self->take_);
+            if (paired == nullptr) {
+              // A frame arrived with no metadata of this generation. Honest
+              // answer: nothing to show yet.
+              self->ptsUs_ = -1;
+              return jsi::Value(-1.0);
+            }
+            jlong meta[3];
+            e->GetLongArrayRegion(paired, 0, 3, meta);
+            e->DeleteLocalRef(paired);
+            self->ptsUs_ = meta[0];
+            self->scheduledReleaseNs_ = meta[1];
+            self->generation_ = static_cast<int>(meta[2]);
+            // How late this frame reached the screen against when the player
+            // wanted it shown.
+            struct timespec now;
+            clock_gettime(CLOCK_MONOTONIC, &now);
+            const int64_t nowNs =
+                static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
+            self->latencyUs_ = (nowNs - meta[1]) / 1000;
+            return jsi::Value(static_cast<double>(self->ptsUs_));
+          });
+    }
+
+    if (prop == "generation" || prop == "latencyUs") {
+      const bool wantGeneration = prop[0] == 'g';
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self, wantGeneration](jsi::Runtime &rt, const jsi::Value &,
+                                 const jsi::Value *, size_t) -> jsi::Value {
+            return jsi::Value(static_cast<double>(
+                wantGeneration ? self->generation_ : self->latencyUs_));
           });
     }
 
@@ -227,6 +274,11 @@ public:
               e->DeleteGlobalRef(self->cls_);
               self->cls_ = nullptr;
             }
+            if (e != nullptr && self->clockCls_ != nullptr) {
+              e->DeleteGlobalRef(self->clockCls_);
+              self->clockCls_ = nullptr;
+              self->take_ = nullptr;
+            }
             return jsi::Value(deleted);
           });
     }
@@ -239,9 +291,17 @@ private:
   /** Raised by the frame listener, cleared when the UI runtime consumes it. */
   jobject flag_ = nullptr;
   float sx_ = 1.f, sy_ = 1.f, tx_ = 0.f, ty_ = 0.f;
+  /** Clip time of the frame on screen, and how late it got there. */
+  int64_t ptsUs_ = -1;
+  int64_t scheduledReleaseNs_ = 0;
+  int64_t latencyUs_ = 0;
+  int generation_ = 0;
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;
   jclass cls_ = nullptr;
+  /** Held across frames so the per-frame path never calls `FindClass`. */
+  jclass clockCls_ = nullptr;
+  jmethodID take_ = nullptr;
 };
 
 } // namespace

@@ -27,6 +27,10 @@ export interface Media3State {
   height: number
   released: boolean
   error: string
+  /** Bumped on seek, source change and release; pairs frames with a clip. */
+  generation: number
+  /** Frame metadata awaiting a renderer. Bounded. */
+  queueDepth: number
 }
 
 const EMPTY: Media3State = {
@@ -41,6 +45,8 @@ const EMPTY: Media3State = {
   height: 0,
   released: true,
   error: '',
+  generation: 0,
+  queueDepth: 0,
 }
 
 /** @experimental */
