@@ -1,8 +1,11 @@
 import {
+  playableDuration,
   playlistOf,
+  projectDuration,
   projectTimeToWindow,
   windowToProjectTime,
   type PlaylistItem,
+  type UnsupportedSource,
   type VideoProject,
 } from '@pictor/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -52,6 +55,18 @@ export interface Media3Playback {
   state: Media3State | null
   /** The windows currently loaded, for diagnostics and gates. */
   items: readonly PlaylistItem[]
+  /**
+   * Clips the player cannot open. Non-empty means playback is **not** loaded.
+   *
+   * Surfaced rather than swallowed: the alternative is an editor that plays a
+   * shorter timeline than it draws, which reads as a synchronisation bug.
+   */
+  unsupported: readonly UnsupportedSource[]
+  /**
+   * How far the timeline and the player disagree, in microseconds. Zero when
+   * everything is playable, and asserted by the device gates.
+   */
+  divergenceUs: number
 }
 
 const DEFAULT_POLL_MS = 100
@@ -63,7 +78,12 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
   const [state, setState] = useState<Media3State | null>(null)
   const [playing, setPlaying] = useState(false)
 
-  const items = useMemo(() => playlistOf(project), [project])
+  const playlist = useMemo(() => playlistOf(project), [project])
+  const items = playlist.items
+  const divergenceUs = useMemo(
+    () => projectDuration(project) - playableDuration(playlist),
+    [project, playlist],
+  )
 
   /**
    * A stable description of the playlist.
@@ -76,8 +96,14 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     () =>
       items
         .map((i) => `${JSON.stringify(i.source)}|${i.startUs}|${i.endUs}|${i.speed}|${i.muted}`)
-        .join(';'),
-    [items],
+        .join(';') +
+      // Unsupported clips belong in the signature even though they are not
+      // windows. Adding a photo between two videos leaves the video windows
+      // identical, so a signature built from items alone would not change and
+      // the player would keep playing a timeline that had grown underneath it —
+      // the exact divergence this is all meant to prevent.
+      `!${playlist.unsupported.map((u) => `${u.clipId}:${u.reason}`).join(',')}`,
+    [items, playlist.unsupported],
   )
 
   const lastSignature = useRef<string | null>(null)
@@ -90,8 +116,15 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     if (!enabled) return
     if (lastSignature.current === signature) return
     lastSignature.current = signature
+    if (playlist.unsupported.length > 0) {
+      // Deliberately not loaded. The host is told why through `unsupported`,
+      // and the timeline keeps drawing — what it must not do is play something
+      // shorter than what it shows and call that working.
+      Media3.setPlaylist({ items: [], unsupported: [] })
+      return
+    }
     if (items.length === 0) {
-      Media3.setPlaylist([])
+      Media3.setPlaylist({ items: [], unsupported: [] })
       return
     }
     // Preserve project time, not window index. The window that held the
@@ -100,8 +133,8 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
       windowIndex: 0,
       positionUs: 0,
     }
-    Media3.setPlaylist(items, start)
-  }, [signature, items, enabled])
+    Media3.setPlaylist(playlist, start)
+  }, [signature, items, playlist, enabled])
 
   useEffect(() => {
     if (!enabled) return
@@ -143,5 +176,7 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     seek,
     state,
     items,
+    unsupported: playlist.unsupported,
+    divergenceUs,
   }
 }

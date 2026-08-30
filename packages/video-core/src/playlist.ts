@@ -47,6 +47,33 @@ export interface PlaylistItem {
   timelineEndUs: Micros
 }
 
+/**
+ * A clip a player cannot open, and why.
+ *
+ * Returned rather than skipped. A skipped clip keeps its span on the timeline
+ * while contributing nothing to playback, so the timeline's duration and the
+ * player's silently disagree and every seam after it lands in the wrong place.
+ * Making that visible is the whole point of this type.
+ */
+export interface UnsupportedSource {
+  clipId: string
+  kind: string
+  /** Machine-readable, so a host can branch without parsing prose. */
+  reason: 'photo-unsupported' | 'empty-window'
+  message: string
+}
+
+/** What a project maps to: the playable windows, and what could not play. */
+export interface PlaylistResult {
+  items: PlaylistItem[]
+  /**
+   * Clips omitted from the playlist. **Non-empty means the timeline's duration
+   * no longer matches what will play**, and a caller must say so rather than
+   * proceed.
+   */
+  unsupported: UnsupportedSource[]
+}
+
 /** A position in a player's terms. */
 export interface WindowPosition {
   windowIndex: number
@@ -55,23 +82,51 @@ export interface WindowPosition {
 }
 
 /**
- * The playable windows of a project, in order.
+ * The playable windows of a project, and everything that cannot play.
  *
- * Photos are skipped: a still has no source a player can open, and it is drawn
- * by the compositor instead. Their timeline span is still respected, so the
- * clips after a photo keep their true `timelineStartUs` — a window index is not
- * a clip index and this is the file that knows it.
+ * Photos are **reported, not skipped**. Media3 1.9.4 can hold a still in a
+ * playlist — `MediaItem.Builder.setImageDurationMs` gives it a real duration on
+ * the player's own clock — but its `ImageRenderer` writes to an `ImageOutput`
+ * callback as a `Bitmap` and has no `Surface` at all (`MSG_SET_IMAGE_OUTPUT` is
+ * a different message from `MSG_SET_VIDEO_OUTPUT`). So a photo cannot reach the
+ * persistent external-OES texture the compositor draws, and quietly dropping it
+ * would leave the timeline claiming a duration the player will never produce.
+ * See `docs/research/media3-photo-clips.md`.
  *
- * Clips whose trim leaves nothing are dropped rather than queued as zero-length
- * items, which some players treat as an immediate transition and others as an
- * error.
+ * Clips whose trim leaves nothing are reported for the same reason: some
+ * players treat a zero-length item as an immediate transition and others as an
+ * error, and neither is what the timeline says.
+ *
+ * A window index is not a clip index. The clips after an unsupported one keep
+ * their true `timelineStartUs`, so a caller that chooses to play the remainder
+ * still gets correct seam positions for what it does play.
  */
-export function playlistOf(project: VideoProject): PlaylistItem[] {
+export function playlistOf(project: VideoProject): PlaylistResult {
   const items: PlaylistItem[] = []
+  const unsupported: UnsupportedSource[] = []
   for (const placement of layout(project)) {
     const { clip } = placement
-    if (clip.kind !== 'video') continue
-    if (clip.sourceOut <= clip.sourceIn) continue
+    if (clip.kind !== 'video') {
+      unsupported.push({
+        clipId: clip.id,
+        kind: clip.kind,
+        reason: 'photo-unsupported',
+        message:
+          `clip ${clip.id} is a ${clip.kind}: Media3's ImageRenderer delivers a Bitmap to ` +
+          'setImageOutput and never to the video Surface, so it cannot be composed through ' +
+          'the persistent external texture. Remove it or wait for photo support.',
+      })
+      continue
+    }
+    if (clip.sourceOut <= clip.sourceIn) {
+      unsupported.push({
+        clipId: clip.id,
+        kind: clip.kind,
+        reason: 'empty-window',
+        message: `clip ${clip.id} has an empty trim window (${clip.sourceIn}..${clip.sourceOut})`,
+      })
+      continue
+    }
     items.push({
       clipId: clip.id,
       source: clip.source,
@@ -83,7 +138,25 @@ export function playlistOf(project: VideoProject): PlaylistItem[] {
       timelineEndUs: placement.start + clipDuration(clip),
     })
   }
-  return items
+  return { items, unsupported }
+}
+
+/**
+ * How much of the timeline the player will actually produce.
+ *
+ * The **sum of the window spans**, not the last window's end. Those differ
+ * exactly when something in the middle is unsupported, which is the case this
+ * exists to catch: a photo between two videos leaves the final window ending
+ * where the project ends, so an end-based measure reports no divergence at all
+ * while three seconds of the timeline will never play.
+ *
+ * Compare against `projectDuration` to get the divergence, and refuse to
+ * proceed when it is not zero.
+ */
+export function playableDuration(result: PlaylistResult): Micros {
+  let total = 0
+  for (const item of result.items) total += item.timelineEndUs - item.timelineStartUs
+  return total
 }
 
 function speedOf(speed: number): number {

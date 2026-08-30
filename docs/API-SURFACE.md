@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-126 exported names.
+129 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -471,12 +471,14 @@ only when someone deliberately marks it.
 | `microsToSeconds` | function | yes | pre-1.0 |
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
+| `playableDuration` | function | yes | pre-1.0 |
 | `PlaybackClock` | interface | yes | pre-1.0 |
 | `PlaybackState` | type | yes | pre-1.0 |
 | `PlayheadClip` | interface | yes | pre-1.0 |
 | `playheadX` | function | yes | experimental |
 | `PlaylistItem` | interface | yes | pre-1.0 |
 | `playlistOf` | function | yes | pre-1.0 |
+| `PlaylistResult` | interface | yes | pre-1.0 |
 | `prioritise` | function | yes | pre-1.0 |
 | `projectDuration` | function | yes | pre-1.0 |
 | `projectTimeToWindow` | function | yes | pre-1.0 |
@@ -505,6 +507,7 @@ only when someone deliberately marks it.
 | `TimelineViewport` | interface | yes | experimental |
 | `trimHandleRects` | function | yes | pre-1.0 |
 | `trimTo` | function | yes | pre-1.0 |
+| `UnsupportedSource` | interface | yes | pre-1.0 |
 | `useVideoClips` | function | yes | experimental |
 | `useVideoEditor` | function | yes | experimental |
 | `useVideoFrameAtPlayhead` | function | yes | experimental |
@@ -548,7 +551,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-29 exported names.
+32 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -568,6 +571,7 @@ only when someone deliberately marks it.
 | `expectedPtsAt` | function | yes | pre-1.0 |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `Media3` | const | yes | experimental |
+| `Media3Playback` | interface | yes | experimental |
 | `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
 | `observe` | function | yes | pre-1.0 |
@@ -581,6 +585,8 @@ only when someone deliberately marks it.
 | `SyncTrace` | interface | — | pre-1.0 |
 | `thumbnailCounters` | function | yes | experimental |
 | `TickSample` | interface | yes | experimental |
+| `useMedia3Playback` | function | yes | experimental |
+| `UseMedia3PlaybackOptions` | interface | yes | experimental |
 
 ## @pictor/video-skia
 
@@ -644,4 +650,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 565 | 553 | 0 | 447 | 117 | 1 |
+| 571 | 559 | 0 | 450 | 120 | 1 |

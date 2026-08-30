@@ -1,4 +1,4 @@
-import { type PlaylistItem } from '@pictor/video-core'
+import { type PlaylistResult } from '@pictor/video-core'
 import { requireNative } from './player'
 
 /**
@@ -70,6 +70,21 @@ export interface Media3State {
    */
   missedLatches: number
   /**
+   * Seek bookkeeping for the cross-window freeze soak.
+   *
+   * `seeksRequested` counts calls; `seeksAccepted` counts those the player's
+   * own thread acted on. A gap between them, or a `pendingSeek` that stays
+   * true, is a seek that never reached the player — which is what the observed
+   * freeze would look like from this side.
+   */
+  seeksRequested: number
+  seeksAccepted: number
+  pendingSeek: boolean
+  /** Media3's own playback state constant. 1 idle, 2 buffering, 3 ready, 4 ended. */
+  playbackState: number
+  /** PTS of the last frame the renderer actually paired, or -1. */
+  lastPairedPtsUs: number
+  /**
    * Source failures reported by the player, not inferred from the state.
    *
    * A failed source otherwise looks exactly like an idle one — nothing playing,
@@ -116,6 +131,11 @@ const EMPTY: Media3State = {
   windowPositionUs: 0,
   transitions: 0,
   missedLatches: 0,
+  seeksRequested: 0,
+  seeksAccepted: 0,
+  pendingSeek: false,
+  playbackState: 0,
+  lastPairedPtsUs: -1,
   errorCount: 0,
   errorCode: 0,
   errorMessage: '',
@@ -153,8 +173,9 @@ export const Media3 = {
   /**
    * Replace the playlist from a project's playable windows.
    *
-   * Takes `PlaylistItem`s straight from `@pictor/video-core` so the project →
-   * window mapping has exactly one definition, tested there as a round trip.
+   * Takes the `PlaylistResult` straight from `@pictor/video-core` so the
+   * project → window mapping has exactly one definition, tested there as a
+   * round trip.
    * The sources must already be URI strings; this adapter does not interpret a
    * host's media descriptors, and a non-URI source is a host normalisation bug
    * rather than something to guess at.
@@ -163,12 +184,28 @@ export const Media3 = {
    * not a reason to rebuild what the renderer holds.
    */
   setPlaylist(
-    items: readonly PlaylistItem[],
+    playlist: PlaylistResult,
     start: { windowIndex: number; positionUs: number } = { windowIndex: 0, positionUs: 0 },
+    options: { allowDivergence?: boolean } = {},
   ): boolean {
+    // Refuse a playlist that would not play what the timeline shows.
+    //
+    // An unsupported clip keeps its span on the timeline while contributing
+    // nothing to playback, so the two clocks diverge by exactly its duration
+    // and every seam after it lands wrong. That is far worse than an error: it
+    // looks like a working editor that is slightly out of sync. A host that
+    // genuinely wants the playable remainder must ask for it.
+    if (playlist.unsupported.length > 0 && options.allowDivergence !== true) {
+      throw new Error(
+        '@pictor/video-android: refusing to build a playlist that would diverge from the ' +
+          `timeline. ${playlist.unsupported.length} clip(s) cannot play:\n` +
+          playlist.unsupported.map((u) => `  · ${u.message}`).join('\n') +
+          '\nPass { allowDivergence: true } to play the remainder anyway.',
+      )
+    }
     const uris: string[] = []
     const bounds: number[] = []
-    for (const item of items) {
+    for (const item of playlist.items) {
       uris.push(uriOf(item.source))
       bounds.push(item.startUs, item.endUs, Math.round(item.speed * 1000), item.muted ? 1 : 0)
     }

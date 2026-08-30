@@ -32,7 +32,7 @@ exists, how it is built, and what was actually verified.
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
-| M3 | Multi-clip timeline editor | In progress. Playback, thumbnails, geometry, `@pictor/video-ui`, example screen; device gates pass |
+| M3 | Multi-clip timeline editor | Feature-complete for video. Photo policy explicit; remote, thumbnail and freeze gates pass. **Human gesture verification pending** |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1628,23 +1628,113 @@ the retries are counted. **The counter reads zero.** Every latch succeeds; the
 log line is platform noise, not frame loss. The retry stays as a safety net that
 has never fired, and the counter stays so the claim remains checkable.
 
+### Verification tiers
+
+Three different claims, kept apart on purpose. "It compiles" is not "it ran",
+and "adb tapped it" is not "a person used it".
+
+| | Meaning |
+| --- | --- |
+| **Implemented** | Code exists and is unit-tested |
+| **Device-verified** | Ran on the Pixel 7 release APK, checked against encoded pixels or live counters |
+| **Human-pending** | Correct by test, but needs a real finger — `adb` cannot deliver the gesture faithfully |
+
+| Capability | Implemented | Device-verified | Human-pending |
+| --- | :---: | :---: | :---: |
+| Multi-clip playlist, seams | ✅ | ✅ | — |
+| Frame-accurate seek (playing and paused) | ✅ | ✅ | — |
+| Rapid scrub across seams | ✅ | ✅ | — |
+| Split / delete / duplicate / undo / redo | ✅ | ✅ | — |
+| Autoscroll at the viewport edge | ✅ | ✅ | — |
+| Background / resume | ✅ | ✅ | — |
+| Thumbnails, incl. remote sources | ✅ | ✅ | — |
+| Remote clip in the timeline | ✅ | ✅ | — |
+| Photo clips | policy only | ✅ (refusal) | — |
+| Two-finger timeline zoom | ✅ | — | **yes** |
+| Trim handles (drag) | ✅ | — | **yes** |
+| Long-press reorder | ✅ | — | **yes** |
+| Autoscroll *while* trimming/reordering | ✅ | — | **yes** |
+| Second-finger interruption / cancel | ✅ | — | **yes** |
+
+Human-pending is not "untested": `trimAtX`, `reorderTargetIndex`, `zoomAbout`
+and the transaction rules are unit-tested, and cancellation is tested in the
+store. What no test covers is *feel*, and what `adb` cannot produce is a genuine
+two-pointer pinch or a sustained press-then-drag. **Gesture gain has deliberately
+not been tuned from injected input** — injected multitouch under-reports, and
+calibrating against it would be calibrating against the instrument.
+
+### Photo clips — explicit policy, not a silent skip
+
+Media3 1.9.4 *can* put a still in the playlist on one authoritative clock
+(`MediaItem.Builder.setImageDurationMs`), but `ImageRenderer` has no `Surface`:
+its output is `ImageOutput.onImageAvailable(long, Bitmap)`, reached through
+`MSG_SET_IMAGE_OUTPUT` rather than `MSG_SET_VIDEO_OUTPUT`. A photo therefore
+cannot reach the persistent external-OES texture the compositor draws. Full
+evidence, read from the shipped `.aar` with `javap`, is in
+`docs/research/media3-photo-clips.md`.
+
+So, until that is solved:
+
+- `playlistOf` returns `{ items, unsupported }` and reports a photo as
+  `photo-unsupported` with a message naming the cause.
+- `Media3.setPlaylist` **throws** rather than loading a playlist that would
+  diverge, unless the caller passes `allowDivergence: true`.
+- The editor keeps drawing the timeline and simply does not load playback —
+  device-verified: adding a photo to two videos gives `clips 3, windows 2,
+  player window 0/0`, Media3 idle, no crash.
+- `playableDuration` sums **window spans**, not the last window's end, because
+  those differ exactly when the unsupported clip is in the middle — an
+  end-based measure reports zero divergence while seconds never play.
+
+The reason for refusing rather than skipping: a skipped clip keeps its span on
+the timeline while contributing nothing to playback, so the two clocks disagree
+by its length and every later seam lands wrong. That does not present as an
+error; it presents as an editor that works and is slightly out of sync.
+
+### Cross-window freeze — 100 cycles, not reproduced
+
+The freeze observed once during M3 was soaked: 100 × (seek into window 2 → play
+→ pause → **backward cross-window seek** → resume), on three clips.
+
+| | Result |
+| --- | --- |
+| Cycles | 100 |
+| Window transitions | 203 |
+| Freezes | **0** |
+| Missed latches | 0 |
+| Fatal logs | 0 |
+| Final state | window 2/3, playhead 0:25.939, pixels `L 00180` = 6.000 s |
+
+Low-cost counters were added and kept: `seeksRequested` / `seeksAccepted` /
+`pendingSeek`, Media3's `playbackState`, and the last paired PTS. If it recurs,
+it is diagnosable instead of anecdotal.
+
+**A measurement trap worth recording.** The first reading of this soak appeared
+to show a stall — "seams crossed" stuck at 153 across the last three
+checkpoints. It was the instrument: `uiautomator dump` fails with `could not get
+idle state` while the screen animates, and because every sample wrote to the
+same device path, the `pull` returned the *previous* dump. A screenshot taken at
+the same instant showed 203 and a correctly advancing playhead. Screenshots are
+always live; dumps are not. The same shape as an earlier lesson in this project —
+a fixed metric and work that never ran look identical.
+
+**One diagnostic caused one crash, and it is worth stating.** Adding
+`player.playbackState` to `state()` crashed with `Player is accessed on the wrong
+thread`: `state()` is called from JS and must read nothing but volatiles. It is
+now cached on the player's own thread by the anchor pump, where `ready` and
+`ended` already were.
+
 **Honest limitations.**
 
-- **Pinch zoom is unverified on device.** `zoomAbout` is unit-tested for focal
-  stability, but `adb` cannot deliver a true two-finger pinch — injected
-  multitouch under-delivers — so the gesture is verified only in tests.
-- **Trim drag and long-press reorder are unverified on device** for the same
-  reason: both need a sustained gesture `adb` cannot reproduce faithfully. Their
-  *meaning* is unit-tested (`trimAtX`, `reorderTargetIndex`) and their
-  transaction handling is tested in the store.
 - **The position readout during playback is throttled, not frame-accurate.** It
   polls at 100 ms and `Player.currentPosition` steps by ~51 ms, so the label can
   trail the picture by ~150 ms. That is the readout, not the picture — this is
   the same stable-API limit M2 recorded, and the pixels remain the arbiter.
-- **A preview froze once** after pausing deep in a long clip and seeking
-  backwards across two windows. It did not reproduce in any later attempt,
-  including the same operation with two and three clips, so it is recorded as
-  observed-once rather than diagnosed.
+- **The once-observed cross-window freeze did not reproduce** over 100 dedicated
+  cycles (above). Counters were kept so a recurrence is diagnosable.
+- **Photo clips do not play** — by explicit policy, with the blocker documented
+  and the refusal device-verified. This is the one capability M3 does not
+  deliver, and it is reported rather than hidden.
 - **Per-clip speed is applied on window transition**, because ExoPlayer's speed
   belongs to the player rather than the item. It composes with the user's
   preview rate instead of overwriting it.

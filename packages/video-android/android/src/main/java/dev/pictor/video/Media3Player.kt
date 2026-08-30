@@ -70,6 +70,10 @@ internal class Media3Player private constructor(
             ready = player.playbackState == Player.STATE_READY
             videoWidth = player.videoSize.width
             videoHeight = player.videoSize.height
+            // Cached here, on the player's own thread. Reading it from state()
+            // throws "Player is accessed on the wrong thread" — state() is
+            // called from JS and must touch nothing but volatiles.
+            playbackState = player.playbackState
             currentWindow = player.currentMediaItemIndex
             windowPositionUs = player.currentPosition * 1000
             windowCount = player.mediaItemCount
@@ -208,6 +212,11 @@ internal class Media3Player private constructor(
             "windowPositionUs" to windowPositionUs,
             "transitions" to transitions,
             "missedLatches" to VideoSurface.missedLatches,
+            "seeksRequested" to seeksRequested,
+            "seeksAccepted" to seeksAccepted,
+            "pendingSeek" to pendingSeek,
+            "playbackState" to playbackState,
+            "lastPairedPtsUs" to (FrameClock.latestSample()?.get(FrameClock.Field.PTS_US) ?: -1L),
             "errorCount" to errorCount,
             "errorCode" to errorCode,
             "errorMessage" to errorMessage,
@@ -367,8 +376,29 @@ internal class Media3Player private constructor(
     /** Seek by window and offset, the player's own coordinates. */
     fun seekToWindow(windowIndex: Int, positionUs: Long) {
         FrameClock.bump()
-        onPlayer { seekTo(windowIndex, positionUs / 1000) }
+        seeksRequested += 1
+        pendingSeek = true
+        onPlayer {
+            seekTo(windowIndex, positionUs / 1000)
+            // Cleared on the player's thread once the seek has been accepted,
+            // so a `pendingSeek` that stays true is a seek the player never
+            // acted on — which is what a freeze would look like from here.
+            pendingSeek = false
+            seeksAccepted += 1
+        }
     }
+
+    /**
+     * Counters for the cross-window freeze soak.
+     *
+     * Deliberately cheap: three longs and a boolean, incremented on paths that
+     * already exist. A freeze that never reproduces still leaves these behind,
+     * so the next occurrence is diagnosable instead of anecdotal.
+     */
+    @Volatile private var seeksRequested = 0L
+    @Volatile private var seeksAccepted = 0L
+    @Volatile private var pendingSeek = false
+    @Volatile private var playbackState = 0
 
     /** End the source but keep the player, for the reuse configurations. */
     fun stopKeepingPlayer() {

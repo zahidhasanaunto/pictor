@@ -22,15 +22,20 @@ import {
   useVideoProject,
   VideoProvider,
   type MediaMetadata,
-  type VideoProject,
 } from '@pictor/video-core'
 import {
   AndroidVideoPlayer,
   createAndroidThumbnailProvider,
+  thumbnailCounters,
   useMedia3Playback,
 } from '@pictor/video-android'
 import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
-import { VideoTimeline, VideoTransport, type TimelineTheme } from '@pictor/video-ui'
+import {
+  VideoThumbnailStrip,
+  VideoTimeline,
+  VideoTransport,
+  type TimelineTheme,
+} from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import * as ImagePicker from 'expo-image-picker'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
@@ -60,6 +65,18 @@ const FIXTURES = [
   },
   { uri: 'android.resource://dev.pictor.example/raw/cliplong', durationUs: 300 * MICROS_PER_SECOND },
 ]
+
+/**
+ * A remote clip, served from a controlled endpoint over `adb reverse`.
+ *
+ * Exercises the network path — thumbnails, playback, seeking and failure —
+ * without depending on the public internet, and lets the server be stopped on
+ * purpose.
+ */
+const REMOTE_FIXTURE = {
+  uri: 'http://127.0.0.1:8099/cliplandscape.mp4',
+  durationUs: 10 * MICROS_PER_SECOND,
+}
 
 export function TimelineEditor() {
   return (
@@ -181,11 +198,20 @@ function Editor() {
   // Throttled read of the renderer's own counters, to tell "the frame never
   // arrived" apart from "the frame arrived and was not painted".
   const [rendered, setRendered] = useState({ ptsUs: 0, frames: 0 })
+  const [thumbs, setThumbs] = useState({
+    decoded: 0,
+    cancelled: 0,
+    failed: 0,
+    running: 0,
+    retrievers: 0,
+  })
   useEffect(() => {
-    const id = setInterval(
-      () => setRendered({ ptsUs: timestampUs.value, frames: frames.value }),
-      250,
-    )
+    const id = setInterval(() => {
+      setRendered({ ptsUs: timestampUs.value, frames: frames.value })
+      // Throttled, like everything else read for display. Counting decodes is
+      // how "cancellation actually happens" stops being an assertion.
+      setThumbs(thumbnailCounters())
+    }, 250)
     return () => clearInterval(id)
   }, [timestampUs, frames])
 
@@ -215,6 +241,27 @@ function Editor() {
             onPress={() => addClip(fixture.uri, { duration: fixture.durationUs })}
           />
         ))}
+        {/*
+          A photo, to exercise the unsupported-source policy end to end. Media3
+          1.9.4 schedules stills on the right clock but delivers them as Bitmaps
+          rather than to the video Surface, so playback refuses to load a
+          timeline it cannot reproduce. See docs/research/media3-photo-clips.md.
+        */}
+        <Chip
+          label="remote"
+          onPress={() => addClip(REMOTE_FIXTURE.uri, { duration: REMOTE_FIXTURE.durationUs })}
+        />
+        <Chip
+          label="photo (unsupported)"
+          onPress={() =>
+            editor.transact(() =>
+              editor.dispatch({
+                type: 'clip/add',
+                clip: createVideoClip('photo', { kind: 'uri', uri: 'file:///still.jpg' }, {}),
+              }),
+            )
+          }
+        />
       </View>
 
       {/*
@@ -226,10 +273,17 @@ function Editor() {
         provider={provider}
         theme={THEME}
         heightPx={64}
-        pxPerSecond={40}
+        // 12 px/s so a multi-clip project is reachable without zooming: at 40
+        // only the first ten-second clip fitted on screen, which quietly made a
+        // "cross-window seek" test seek inside one window.
+        pxPerSecond={12}
         snapThresholdUs={120_000}
         onSeek={playback.seek}
         renderClip={({ placement, selected, x, width }) => (
+          // Composed, not replaced: the host supplies the chrome and keeps the
+          // published strip. Replacing the whole body — which an earlier version
+          // of this screen did — silently drops the thumbnails, and the timeline
+          // then looks like flat colour with no error anywhere.
           <View
             key={placement.clip.id}
             style={[
@@ -242,6 +296,12 @@ function Editor() {
               },
             ]}
           >
+            <VideoThumbnailStrip
+              clip={placement.clip}
+              widthPx={Math.max(0, width - 2)}
+              heightPx={62}
+              provider={provider}
+            />
             <Text style={styles.clipLabel} numberOfLines={1}>
               {formatMicros(placement.end - placement.start)}
             </Text>
@@ -269,8 +329,37 @@ function Editor() {
       />
       <Row label="seams crossed" value={`${playback.state?.transitions ?? 0}`} />
       <Row label="missed latches" value={`${playback.state?.missedLatches ?? 0}`} />
+      <Row
+        label="seeks req/acc"
+        value={`${playback.state?.seeksRequested ?? 0} / ${playback.state?.seeksAccepted ?? 0}${
+          playback.state?.pendingSeek ? ' PENDING' : ''
+        }`}
+      />
+      <Row
+        label="state / paired pts"
+        value={`${playback.state?.playbackState ?? 0} · ${formatMicros(
+          Math.max(0, playback.state?.lastPairedPtsUs ?? 0),
+        )}`}
+      />
       <Row label="frames pulled" value={`${rendered.frames}`} />
       <Row label="displayed pts" value={formatMicros(rendered.ptsUs)} />
+      <Row
+        label="thumbs dec/can/fail"
+        value={`${thumbs.decoded} / ${thumbs.cancelled} / ${thumbs.failed}`}
+      />
+      <Row
+        label="thumbs run/sources"
+        value={`${thumbs.running} / ${thumbs.retrievers}`}
+      />
+      <Row
+        label="unsupported"
+        value={
+          playback.unsupported.length === 0
+            ? 'none'
+            : `${playback.unsupported.length} · ${playback.unsupported[0]?.reason}`
+        }
+      />
+      <Row label="timeline - playable" value={formatMicros(playback.divergenceUs)} />
       <Row
         label="source errors"
         value={
@@ -320,10 +409,18 @@ const styles = StyleSheet.create({
     height: 64,
     borderWidth: 1,
     borderRadius: 4,
-    justifyContent: 'flex-end',
-    padding: 3,
+    overflow: 'hidden',
   },
-  clipLabel: { color: '#adbac7', fontSize: 10 },
+  clipLabel: {
+    color: '#e6edf3',
+    fontSize: 10,
+    position: 'absolute',
+    left: 3,
+    bottom: 2,
+    // Over the thumbnails, so the label stays readable on any frame.
+    textShadowColor: '#000',
+    textShadowRadius: 3,
+  },
   transport: { marginTop: 4 },
   status: { color: '#7fd67f', fontSize: 12, marginTop: 4 },
   dataRow: { flexDirection: 'row', justifyContent: 'space-between' },

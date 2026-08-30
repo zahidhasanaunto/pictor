@@ -113,10 +113,13 @@ export {
 } from './timeline'
 
 export {
+  playableDuration,
   playlistOf,
   projectTimeToWindow,
   windowToProjectTime,
   type PlaylistItem,
+  type PlaylistResult,
+  type UnsupportedSource,
   type WindowPosition,
 } from './playlist'
 
