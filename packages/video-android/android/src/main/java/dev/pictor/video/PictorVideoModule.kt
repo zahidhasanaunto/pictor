@@ -103,7 +103,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             ).also { media3 = it }
             player.setPlaylist(sources, numbers, startWindow.toInt(), startPositionUs.toLong())
             true
-        }.getOrElse { lastMedia3Error = it.message ?: it.toString(); false }
+        }.getOrElse {
+            // Logged as well as stored. A playlist that fails to load shows up
+            // as a black preview and nothing else, and "no output and no
+            // explanation" is the hardest kind of failure to chase.
+            lastMedia3Error = it.message ?: it.toString()
+            android.util.Log.e(NAME, "media3SetPlaylist failed: $lastMedia3Error", it)
+            false
+        }
 
     /** Seek in the player's own coordinates: window index plus offset. */
     override fun media3SeekToWindow(windowIndex: Double, positionUs: Double) {

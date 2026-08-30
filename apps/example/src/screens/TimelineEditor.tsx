@@ -222,6 +222,31 @@ function Editor() {
       <Text style={styles.h1}>Timeline Editor</Text>
 
       <View style={styles.stage}>
+        {/*
+          Why the picture is missing, where the picture would be.
+          A refusal reported only in a counter far down the page is not an
+          explicit policy — it is a black rectangle and a puzzle. This is the
+          host's job: the adapter supplies the reason, the UI decides where a
+          person will actually look for it.
+        */}
+        {playback.unsupported.length > 0 ? (
+          <View style={styles.notice}>
+            <Text style={styles.noticeTitle}>Playback not loaded</Text>
+            <Text style={styles.noticeBody}>
+              {playback.unsupported.length} clip
+              {playback.unsupported.length === 1 ? '' : 's'} cannot play, so the timeline would
+              run {formatMicros(playback.divergenceUs)} longer than the video. Remove{' '}
+              {playback.unsupported.length === 1 ? 'it' : 'them'} to play.
+            </Text>
+            <Text style={styles.noticeReason}>{playback.unsupported[0]?.message}</Text>
+          </View>
+        ) : null}
+        {playback.state?.error ? (
+          <View style={styles.notice}>
+            <Text style={styles.noticeTitle}>Source failed</Text>
+            <Text style={styles.noticeReason}>{playback.state.error}</Text>
+          </View>
+        ) : null}
         <Canvas style={styles.canvas}>
           <Group transform={[{ translateX: fitX }, { translateY: fitY }]}>
             <Group transform={transform}>
@@ -351,6 +376,7 @@ function Editor() {
         label="thumbs run/sources"
         value={`${thumbs.running} / ${thumbs.retrievers}`}
       />
+      <Row label="adapter error" value={playback.state?.error || 'none'} />
       <Row
         label="unsupported"
         value={
@@ -400,6 +426,23 @@ const styles = StyleSheet.create({
     backgroundColor: '#111',
   },
   canvas: { width: STAGE.width, height: STAGE.height },
+  notice: {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    zIndex: 1,
+    padding: 12,
+    justifyContent: 'center',
+    backgroundColor: '#1a1206',
+    borderWidth: 1,
+    borderColor: '#8a6d3b',
+    gap: 6,
+  },
+  noticeTitle: { color: '#ffcc66', fontSize: 14, fontWeight: '600' },
+  noticeBody: { color: '#e6edf3', fontSize: 12 },
+  noticeReason: { color: '#adbac7', fontSize: 10 },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
   chip: { paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#1f2933', borderRadius: 6 },
   chipText: { color: '#adbac7', fontSize: 12 },
