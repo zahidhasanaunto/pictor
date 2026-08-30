@@ -1,12 +1,13 @@
 package dev.pictor.video
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 
 /**
- * The comparison whose absence was the defect.
+ * The attachment lifecycle, as a sequence of events rather than a snapshot.
  *
  * A player attaches to a `Surface` once and keeps it for life, so a surface
  * replaced underneath it leaves the player rendering into an orphan — decoding,
@@ -14,61 +15,137 @@ import org.junit.Test
  * live texture. Measured on a Pixel 7: metadata offered climbing 2018 → 2164
  * over five seconds while availability stayed pinned at 180 and the renderer
  * pulled zero frames, with a black preview and playback state READY.
+ *
+ * Every case below is an ordering that actually happens on a device. The
+ * interesting ones are the two where the obvious implementation is wrong: a
+ * playlist arriving before any surface, and an old screen's teardown arriving
+ * after the new screen is already running.
  */
 class SurfaceAttachmentTest {
 
+    private lateinit var attachment: SurfaceAttachment
+
     @Before
-    fun reset() {
-        SurfaceGeneration.resetForTest()
+    fun setUp() {
+        attachment = SurfaceAttachment()
+    }
+
+    /** Attach the way the adapter does: only when something needs it. */
+    private fun attachIfNeeded(): Boolean = attachment.attach()
+
+    @Test
+    fun `surface before playlist attaches once and stays attached`() {
+        attachment.surfaceLive()
+        assertTrue("a new surface must be attached", attachIfNeeded())
+        assertEquals(1, attachment.attachments)
+        // The playlist then loads and must not cause a second attachment.
+        assertFalse("loading a playlist must not rebuild the output", attachIfNeeded())
+        assertEquals(1, attachment.attachments)
     }
 
     @Test
-    fun `never attached is stale`() {
-        // NONE is not "generation zero", it is "no attachment" — and a player
-        // that has never attached cannot show anything.
-        assertTrue(SurfaceGeneration.isStale(SurfaceGeneration.NONE))
+    fun `playlist before surface attaches when the surface arrives`() {
+        // Nothing is live yet: a playlist can be loaded with no surface at all,
+        // and attaching to nothing must not be mistaken for being attached.
+        assertFalse(attachment.needsAttach())
+        assertFalse(attachIfNeeded())
+        assertEquals(SurfaceAttachment.NONE, attachment.attached)
+
+        attachment.surfaceLive()
+        assertTrue("the surface arriving is what triggers attachment", attachIfNeeded())
+        assertEquals(attachment.live, attachment.attached)
     }
 
     @Test
-    fun `a new surface advances the generation`() {
-        val before = SurfaceGeneration.current
-        assertTrue(SurfaceGeneration.advance() > before)
+    fun `a remount with an unchanged playlist still re-attaches`() {
+        attachment.surfaceLive()
+        attachIfNeeded()
+        val first = attachment.attached
+
+        // The screen remounts. The playlist is identical, so nothing about the
+        // media changes — but the texture and its surface are new, and that is
+        // exactly the case that used to render into an orphan.
+        attachment.surfaceLive()
+        assertTrue(attachment.isStale(first))
+        assertTrue(attachIfNeeded())
+        assertEquals(2, attachment.attachments)
     }
 
     @Test
-    fun `an attachment to the live surface is current`() {
-        val attached = SurfaceGeneration.advance()
-        assertFalse(SurfaceGeneration.isStale(attached))
+    fun `a rapid replacement lands on the newest surface`() {
+        attachment.surfaceLive()
+        // B arrives before A was ever attached — the player must end up on B,
+        // not on A and certainly not on both.
+        val b = attachment.surfaceLive()
+        assertTrue(attachIfNeeded())
+        assertEquals(b, attachment.attached)
+        assertEquals("only the surface that is live gets attached", 1, attachment.attachments)
     }
 
     @Test
-    fun `an attachment made before a replacement is stale`() {
-        val attached = SurfaceGeneration.advance()
-        // The editor remounts and builds a new texture and surface.
-        SurfaceGeneration.advance()
-        assertTrue(
-            "a player holding the previous surface must be re-attached",
-            SurfaceGeneration.isStale(attached),
-        )
+    fun `a late teardown of the old surface cannot detach the new one`() {
+        val a = attachment.surfaceLive()
+        attachIfNeeded()
+        val b = attachment.surfaceLive()
+        attachIfNeeded()
+
+        // The old screen's cleanup runs now, after the new screen is already
+        // live and attached. Retiring unconditionally here would detach what is
+        // on screen and reproduce the defect this whole type exists to prevent.
+        assertFalse("retiring an old surface must be refused", attachment.retire(a))
+        assertEquals("the live surface must be untouched", b, attachment.live)
+        assertEquals(b, attachment.attached)
+        assertFalse(attachment.needsAttach())
     }
 
     @Test
-    fun `re-attaching an unchanged surface is not required`() {
-        // Idempotence matters: re-attaching for no reason makes Media3 drop and
-        // rebuild its output, which costs frames at exactly the wrong moment.
-        val attached = SurfaceGeneration.advance()
-        assertFalse(SurfaceGeneration.isStale(attached))
-        assertFalse(SurfaceGeneration.isStale(attached))
+    fun `retiring the live surface is idempotent`() {
+        val a = attachment.surfaceLive()
+        attachIfNeeded()
+        assertTrue(attachment.retire(a))
+        assertEquals(SurfaceAttachment.NONE, attachment.live)
+        // Twice, and out of order, must all be no-ops rather than errors.
+        assertFalse(attachment.retire(a))
+        assertFalse(attachment.retire(SurfaceAttachment.NONE))
+        assertFalse(attachment.needsAttach())
     }
 
     @Test
-    fun `every replacement is detected, not only the first`() {
-        var attached = SurfaceGeneration.advance()
-        repeat(5) {
-            SurfaceGeneration.advance()
-            assertTrue(SurfaceGeneration.isStale(attached))
-            attached = SurfaceGeneration.current
-            assertFalse(SurfaceGeneration.isStale(attached))
+    fun `attaching the same generation repeatedly does nothing`() {
+        attachment.surfaceLive()
+        assertTrue(attachIfNeeded())
+        repeat(10) {
+            assertFalse("re-attaching must not rebuild Media3's output", attachIfNeeded())
+        }
+        assertEquals(1, attachment.attachments)
+    }
+
+    @Test
+    fun `a player reused across unmount and re-entry follows the surface`() {
+        // The player is process-scoped: it outlives the screen. This is the full
+        // sequence a user produces by leaving the editor and coming back.
+        val first = attachment.surfaceLive()
+        attachIfNeeded()
+
+        // Leaving: the screen tears its surface down.
+        assertTrue(attachment.retire(first))
+        assertFalse(attachment.needsAttach())
+
+        // Returning: a new texture and surface, same player.
+        val second = attachment.surfaceLive()
+        assertTrue(attachment.needsAttach())
+        assertTrue(attachIfNeeded())
+        assertEquals(second, attachment.attached)
+        assertFalse(attachment.isStale(attachment.attached))
+    }
+
+    @Test
+    fun `generations are never reused`() {
+        // Reuse would make a late teardown indistinguishable from a live one.
+        val seen = mutableSetOf<Int>()
+        repeat(20) {
+            val generation = attachment.surfaceLive()
+            assertTrue("generation $generation was handed out twice", seen.add(generation))
         }
     }
 }

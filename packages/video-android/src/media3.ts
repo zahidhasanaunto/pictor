@@ -96,12 +96,12 @@ export interface Media3State {
    * freeze would look like from this side.
    */
   /**
-   * Surface attachment bookkeeping.
+   * Surface attachment bookkeeping, for diagnostics only.
    *
-   * A player attaches once and keeps that Surface for life, so a surface
-   * replaced underneath it leaves the player rendering into an orphan. When
-   * `attachedSurfaceGeneration` trails `liveSurfaceGeneration`, that is exactly
-   * what has happened.
+   * The adapter attaches automatically the instant a surface becomes live, so a
+   * host never calls anything. These exist so the invariant can be *checked*:
+   * `attachedSurfaceGeneration` trailing `liveSurfaceGeneration` means the
+   * player is rendering into a surface nobody is watching.
    */
   surfaceAttachments: number
   attachedSurfaceGeneration: number
@@ -248,16 +248,6 @@ export const Media3 = {
       bounds.push(item.startUs, item.endUs, Math.round(item.speed * 1000), item.muted ? 1 : 0)
     }
     return requireNative().media3SetPlaylist(uris, bounds, start.windowIndex, start.positionUs)
-  },
-
-  /**
-   * Point the player at the surface that is live now.
-   *
-   * Idempotent: re-attaching an unchanged surface would make Media3 rebuild its
-   * output for nothing. Call after (re)creating the presentation surface.
-   */
-  attachSurface(): void {
-    requireNative().media3AttachSurface()
   },
 
   /** Seek in the player's coordinates. Pair with `projectTimeToWindow`. */

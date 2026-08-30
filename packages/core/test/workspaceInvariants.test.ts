@@ -123,6 +123,26 @@ describe('the video UI package stays a UI package', () => {
   })
 })
 
+describe('surface attachment belongs to the adapter, not the host', () => {
+  it('leaves no attachment or generation logic in the example', () => {
+    // A host that must remember to re-attach after creating a surface will
+    // eventually not, and the symptom is a black rectangle with entirely
+    // healthy counters: no exception, no error state, nothing to catch. So the
+    // adapter attaches when a surface becomes live, and the example is only
+    // allowed to *display* the resulting generations.
+    const screens = join(ROOT, 'apps', 'example', 'src', 'screens')
+    const offenders: string[] = []
+    for (const file of walk(screens)) {
+      if (!file.endsWith('.tsx')) continue
+      const text = readFileSync(file, 'utf8')
+      for (const banned of ['attachSurface', 'surfaceLive', 'SurfaceAttachment', 'isStale']) {
+        if (text.includes(banned)) offenders.push(`${file.slice(ROOT.length + 1)} → ${banned}`)
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})
+
 describe('invariant 4 — native code lives only in separately installed adapters', () => {
   const NATIVE = /\.podspec$|(^|\/)build\.gradle|(^|\/)CMakeLists\.txt$|(^|\/)app\.plugin\.js$|\.(java|kt|m|mm|h|cpp|swift)$/
 

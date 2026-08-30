@@ -102,9 +102,12 @@ public:
 
             // Published so a player can render into it, and watched so frames
             // raise a flag instead of doing work on the producer's thread.
+            // Returns the generation this surface was registered under. Kept
+            // so teardown can prove it is retiring its own surface: a screen's
+            // cleanup routinely runs after the next screen's setup.
             jmethodID reg = e->GetStaticMethodID(cls, "register",
-                                                 "(Landroid/view/Surface;)V");
-            e->CallStaticVoidMethod(cls, reg, surface);
+                                                 "(Landroid/view/Surface;)I");
+            self->generation_ = e->CallStaticIntMethod(cls, reg, surface);
             jclass boolCls = e->FindClass("java/util/concurrent/atomic/AtomicBoolean");
             jobject flag = e->NewObject(
                 boolCls, e->GetMethodID(boolCls, "<init>", "(Z)V"), JNI_FALSE);
@@ -274,9 +277,9 @@ public:
             if (e != nullptr && self->surfaceTexture_ != nullptr) {
               jmethodID release = e->GetStaticMethodID(
                   self->cls_, "release",
-                  "(Landroid/graphics/SurfaceTexture;Landroid/view/Surface;)V");
-              e->CallStaticVoidMethod(self->cls_, release,
-                                      self->surfaceTexture_, self->surface_);
+                  "(Landroid/graphics/SurfaceTexture;Landroid/view/Surface;I)V");
+              e->CallStaticVoidMethod(self->cls_, release, self->surfaceTexture_,
+                                      self->surface_, self->generation_);
               e->DeleteGlobalRef(self->surfaceTexture_);
               e->DeleteGlobalRef(self->surface_);
               if (self->flag_ != nullptr) {
@@ -318,6 +321,8 @@ private:
   /** The canonical sample for the frame on screen. See FrameClock.Field. */
   jlong sample_[16] = {0};
   jfloat matrix_[16] = {0};
+  /** The surface generation this instance registered under. */
+  jint generation_ = 0;
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;
   jclass cls_ = nullptr;

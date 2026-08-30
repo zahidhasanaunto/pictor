@@ -28,38 +28,50 @@ internal object VideoSurface {
     @Volatile
     private var current: Surface? = null
 
+    /** Which surface is live and which one the player holds. */
+    @JvmStatic
+    val attachment = SurfaceAttachment()
+
     /**
-     * How many surfaces have been registered.
+     * Notified the instant a surface becomes live.
      *
-     * A player attaches to a `Surface` once and keeps it for life, so a surface
-     * replaced underneath it leaves the player rendering into an orphan: it
-     * decodes, it releases frames, and the live texture never hears from it.
-     * Nothing about that reads as an error — the counters simply show metadata
-     * offered and no availability. Recording a generation lets an attachment be
-     * compared against reality instead of assumed current.
+     * This is what makes attachment the adapter's responsibility rather than a
+     * step a host has to remember. A caller that must call `attachSurface()`
+     * after every `create` will eventually not, and the symptom is a black
+     * rectangle with entirely healthy counters — no exception, no error state,
+     * nothing to catch. Set once, when the player is built.
      */
-    /** The live surface's generation. See [SurfaceGeneration]. */
+    @Volatile
+    @JvmStatic
+    var onSurfaceLive: (() -> Unit)? = null
+
+    /** The live surface's generation, or [SurfaceAttachment.NONE]. */
     @JvmStatic
     val generation: Int
-        get() = SurfaceGeneration.current
+        get() = attachment.live
 
+    /**
+     * A new surface is live; attach it.
+     *
+     * Returns the generation, which the caller keeps so a later teardown can
+     * prove it is retiring its own surface rather than someone else's.
+     */
     @JvmStatic
-    fun register(surface: Surface) {
+    fun register(surface: Surface): Int {
         current = surface
-        SurfaceGeneration.advance()
+        val generation = attachment.surfaceLive()
+        // Attach here, not at the next playlist change: between the two the
+        // player would be rendering into the previous texture.
+        onSurfaceLive?.invoke()
+        return generation
     }
 
     @JvmStatic
     fun currentSurface(): Surface? = current
 
-    /**
-     * Whether an attachment made at [attachedGeneration] is still the live one.
-     *
-     * Zero means "never attached", which is stale by definition — a player that
-     * has not attached needs to before it can show anything.
-     */
+    /** Whether an attachment made at [attachedGeneration] is still live. */
     @JvmStatic
-    fun isStale(attachedGeneration: Int): Boolean = SurfaceGeneration.isStale(attachedGeneration)
+    fun isStale(attachedGeneration: Int): Boolean = attachment.isStale(attachedGeneration)
 
     @JvmStatic
     fun clear() {
@@ -127,8 +139,13 @@ internal object VideoSurface {
 
     /** Explicit, in order, on the thread that owns them. Never from a finalizer. */
     @JvmStatic
-    fun release(texture: SurfaceTexture, surface: Surface) {
-        current = null
+    fun release(texture: SurfaceTexture, surface: Surface, generation: Int) {
+        // Generation-checked. A screen's teardown routinely runs *after* the
+        // next screen's setup, so an old surface can be released while a newer
+        // one is already live and attached. Clearing unconditionally there
+        // would detach what is actually on screen — the very defect this
+        // machinery exists to prevent. Idempotent for the same reason.
+        if (attachment.retire(generation)) current = null
         // Listener first: nothing may arrive once the surface is gone.
         runCatching { texture.setOnFrameAvailableListener(null) }
         runCatching { surface.release() }

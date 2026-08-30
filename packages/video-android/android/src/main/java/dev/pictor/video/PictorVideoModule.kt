@@ -128,8 +128,6 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     /** Ask the current player to try its source again after a failure. */
     override fun media3Retry() { media3?.retry() }
 
-    override fun media3AttachSurface() { media3?.attachSurface() }
-
     override fun media3Release() {
         media3?.release()
         media3 = null

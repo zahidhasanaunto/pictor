@@ -109,6 +109,18 @@ internal class Media3Player private constructor(
      * is how a dead endpoint looked in the remote gate — behaviour that was
      * correct and entirely unreported.
      */
+    /**
+     * Take responsibility for attaching, for as long as this player exists.
+     *
+     * Registered when the player is built and cleared when it is released, so a
+     * surface created at any point — before this player, after it, or after a
+     * screen remount — reaches it without the host being involved.
+     */
+    private fun ownSurfaceAttachment() {
+        VideoSurface.onSurfaceLive = { attachSurface() }
+        attachSurface()
+    }
+
     private fun attachErrorListener() {
         main.post {
             if (released) return@post
@@ -258,9 +270,9 @@ internal class Media3Player private constructor(
             "videoFormat" to videoFormat,
             "decoderName" to decoderName,
             "surfaceGeneration" to surfaceGeneration,
-            "surfaceAttachments" to surfaceAttachments,
-            "attachedSurfaceGeneration" to attachedSurfaceGeneration,
-            "liveSurfaceGeneration" to VideoSurface.generation,
+            "surfaceAttachments" to VideoSurface.attachment.attachments.toLong(),
+            "attachedSurfaceGeneration" to VideoSurface.attachment.attached,
+            "liveSurfaceGeneration" to VideoSurface.attachment.live,
             "lastPairedPtsUs" to (FrameClock.latestSample()?.get(FrameClock.Field.PTS_US) ?: -1L),
             "errorCount" to errorCount,
             "errorCode" to errorCode,
@@ -362,10 +374,9 @@ internal class Media3Player private constructor(
     ) {
         FrameClock.bump()
         clearError()
-        // Before anything else: the surface may have been replaced since this
-        // player attached. It attaches once at construction and keeps that
-        // Surface for life, so a remounted editor leaves it rendering into an
-        // orphan — decoding, releasing frames, and delivering none of them here.
+        // Defensive only. Attachment happens when a surface becomes live; this
+        // is here so a playlist can never be loaded against a stale surface if
+        // that path is ever bypassed, not as the mechanism itself.
         attachSurface()
         val done = java.util.concurrent.CountDownLatch(1)
         main.post {
@@ -424,22 +435,22 @@ internal class Media3Player private constructor(
     }
 
     /**
-     * Point the player at the surface that is live *now*.
+     * Point the player at the surface that is live now.
      *
-     * Idempotent by generation: re-attaching an unchanged surface would make
-     * Media3 drop and rebuild its output for nothing, so this only acts when
-     * the registered surface is not the one already attached.
+     * Called by [VideoSurface] the instant a surface becomes live, so a host
+     * never has to remember it. Idempotent by generation: re-attaching an
+     * unchanged surface makes Media3 drop and rebuild its output, which costs
+     * frames at exactly the wrong moment.
      */
-    fun attachSurface() {
-        if (!VideoSurface.isStale(attachedSurfaceGeneration)) return
+    private fun attachSurface() {
+        if (released || !VideoSurface.attachment.needsAttach()) return
         val surface = VideoSurface.currentSurface() ?: return
-        val generation = VideoSurface.generation
         val done = java.util.concurrent.CountDownLatch(1)
         main.post {
             runCatching {
-                player.setVideoSurface(surface)
-                attachedSurfaceGeneration = generation
-                surfaceAttachments += 1
+                if (!released && VideoSurface.attachment.attach()) {
+                    player.setVideoSurface(surface)
+                }
             }
             done.countDown()
         }
@@ -476,9 +487,6 @@ internal class Media3Player private constructor(
     @Volatile private var decoderName = ""
     /** Bumped whenever a surface is attached, so re-attachment is visible. */
     @Volatile private var surfaceGeneration = 0
-    /** Which surface generation this player is attached to. 0 means none. */
-    @Volatile private var attachedSurfaceGeneration = 0
-    @Volatile private var surfaceAttachments = 0L
 
     /** End the source but keep the player, for the reuse configurations. */
     fun stopKeepingPlayer() {
@@ -510,6 +518,7 @@ internal class Media3Player private constructor(
             runCatching {
                 player.setVideoFrameMetadataListener { _, _, _, _ -> }
             }
+            VideoSurface.onSurfaceLive = null
             runCatching { player.setVideoSurface(null) }
             runCatching { player.release() }
             main.removeCallbacks(anchorPump)
@@ -521,9 +530,6 @@ internal class Media3Player private constructor(
     }
 
     companion object {
-        /** Set inside `create` on the player thread, read once by the instance. */
-        @Volatile private var attachedAtCreate = 0
-
         private const val RELEASE_TIMEOUT_MS = 2_000L
 
         /** Clipping start, clipping end, speed, muted — per playlist entry. */
@@ -582,16 +588,15 @@ internal class Media3Player private constructor(
                     },
                 )
                 if (surface != null) player.setVideoSurface(surface)
-                attachedAtCreate = if (surface != null) VideoSurface.generation else 0
                 player.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
                 player.prepare()
                 built.complete(player)
             }
             val player = built.get(5, java.util.concurrent.TimeUnit.SECONDS)
             return Media3Player(player, 0, 0).also {
-                it.attachedSurfaceGeneration = attachedAtCreate
                 it.startAnchor()
                 it.attachErrorListener()
+                it.ownSurfaceAttachment()
             }
         }
     }
