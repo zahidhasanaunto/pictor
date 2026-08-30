@@ -70,9 +70,100 @@ treatment, and what gesture enters and leaves it.
 Filled from capture. Empty until measured — a specification with invented
 numbers is worse than one with gaps, because the gaps are visible.
 
-| State | Element | px | dp | Notes |
-| --- | --- | ---: | ---: | --- |
-| | | | | |
+Read from the view hierarchy rather than by eye where possible: it gives exact
+bounds and contains no imagery, so a state can be measured without keeping a
+capture that shows anyone's media.
+
+#### 1 — Media picker
+
+Screen is 411 × 914 dp. Only non-personal chrome is recorded; the grid's
+contents are not read.
+
+| Element | px `x0,y0 – x1,y1` | dp `x,y` | dp `w × h` |
+| --- | --- | --- | --- |
+| Title "New reel" | 441,185 – 638,245 | 168,70 | 75 × 23 |
+| Drafts chip | 158,332 – 325,385 | 60,126 | 64 × 20 |
+| Templates chip | 500,332 – 700,385 | 190,126 | 76 × 20 |
+| Filter "Videos ⌄" | 0,472 – 248,532 | 0,180 | 94 × 23 |
+| Select pill | 914,490 – 1025,528 | 348,187 | 42 × 14 |
+| Mode selector row | y 2213 – 2303 | y 843 | h 34, centred |
+| — POST | x 126 – 281 | 48 | w 59 |
+| — STORY | x 281 – 464 | 107 | w 70 |
+| — REEL *(active)* | x 464 – 614 | 177 | w 57 |
+| — LIVE | x 614 – 751 | 234 | w 52 |
+
+What this establishes for Pictor: a **top bar at y 70–93 dp** with a close
+affordance left and a settings affordance right; a **secondary chip row at
+y 126–146**; a **filter and multi-select row at y 180–203**; the media grid
+starting around **y 215**; and a **mode selector floating at y 843**, roughly
+70 dp above the bottom edge, centred, with the active mode emphasised by weight
+rather than by a container.
+
+#### 2 — Main editing screen
+
+The preview does **not** fill the screen. It is a 9:16 rect inset in black with
+the whole control stack permanently below it — there is no separate "expanded
+timeline" state to transition into, which removes a transition Pictor would
+otherwise have had to build.
+
+| Element | dp `x,y` | dp `w × h` | Notes |
+| --- | --- | --- | --- |
+| Close | 16,60 | 44 × 44 | Top bar left |
+| Next | 351,60 | 44 × 44 | Top bar right; no title |
+| Preview stage | 67,52 | **277 × 492** | 9:16, horizontally centred (67 + 277/2 = 205.5) |
+| Play | 0,544 | 56 × 56 | Transport row, flush left |
+| Time readout | ~206,544 | — | Centred; `0:02 / 0:07` |
+| Undo | 333,556 | 32 × 32 | |
+| Redo | 371,556 | 32 × 32 | |
+| Timebar ruler | 0,600 | 411 × 32 | Full bleed, tick labels (`5s`) |
+| Clip track | —,642 | — × 54 | |
+| Add media (+) | 363,645 | 48 × 48 | Circular, right of the track |
+| Add audio row | 153,699 | — × 36 | `+` then label |
+| Add text row | 153,739 | — × 36 | `+` then label |
+| Tool rail | —,862 | 58 × 28 each | Icon in a rounded square, label beneath |
+
+**The playhead is stationary at the horizontal centre.** Measured by finding the
+brightest column in the ruler band: **x = 539 px = 205.3 dp**, against a screen
+centre of 205.5 dp. It is a thin white line running from the ruler down through
+the track and the audio/text rows. The track scrolls beneath it — which is the
+model already implemented in `video-core`.
+
+Tool rail pitch is a constant **70 dp**: Audio 14, Text 84, Voice 154,
+Captions 224, Stickers 294, Filters 365.
+
+#### 5 — Selected clip
+
+Selecting a clip does three things, all measurable:
+
+| | deselected | selected |
+| --- | --- | --- |
+| Clip bounds | x 153 – 353 (200 wide) | x 122 – 384 (**262** wide) |
+| Border | none | 2 dp accent, full surround |
+| Ends | 20 × 20 transition affordances | **31 × 54 trim handles** |
+| Badge | none | duration, e.g. `8.0s`, inset top-left |
+| Time readout | `0:02 / 0:07` | the trim value, in the accent colour |
+
+The clip **grows by exactly one handle width on each side** — 31 dp — rather
+than overlaying the handles on the existing bounds. So a selection changes the
+track's layout, and a trim handle never covers the frames it is trimming.
+
+#### 9 — Contextual clip toolbar
+
+The bottom rail is the interesting part: it **swaps entirely** with selection
+rather than revealing an extra row. Same geometry, same pitch, different verbs.
+
+| | items |
+| --- | --- |
+| Nothing selected | Audio · Text · Voice · Captions · Stickers · Filters |
+| Clip selected | ‹ back · Delete · Cut silences · Volume · Speed · Crop |
+
+The back chevron at 12,811 (56 × 56) is what deselects — the selection is left
+through the toolbar that replaced the rail, not by tapping away.
+
+#### 3, 4, 6, 7, 8, 10, 11, 12 — remaining
+
+Pending. Trim-in-progress, reorder, sheets and the keyboard state need a second
+clip and gestures the user has to perform.
 
 ## Pictor's response — component specification
 
