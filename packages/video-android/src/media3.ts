@@ -31,6 +31,15 @@ export interface Media3State {
   generation: number
   /** Frame metadata awaiting a renderer. Bounded. */
   queueDepth: number
+  /** Metadata dropped because the queue was full. Should stay zero. */
+  overflowed: number
+  /** Frames consumed with no sample to pair. Expected briefly after a seek. */
+  unpaired: number
+  /** Samples discarded because their generation was superseded. */
+  stale: number
+  queueHighWater: number
+  /** The anchor's own position, before extrapolation. Diagnostics. */
+  anchorPositionUs: number
 }
 
 const EMPTY: Media3State = {
@@ -47,6 +56,11 @@ const EMPTY: Media3State = {
   error: '',
   generation: 0,
   queueDepth: 0,
+  overflowed: 0,
+  unpaired: 0,
+  stale: 0,
+  queueHighWater: 0,
+  anchorPositionUs: 0,
 }
 
 /** @experimental */

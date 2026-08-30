@@ -14,9 +14,13 @@
  */
 import {
   AndroidVideoPlayer,
+  beginPhase,
   distribution,
   Media3,
+  observe,
   type Media3State,
+  type Phase,
+  type PhaseState,
 } from '@pictor/video-android'
 import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
@@ -30,43 +34,40 @@ const SEC = 1_000_000
 const STAGE = { width: 236, height: 420 }
 /** The decoded size. The clip fixtures are portrait 1080×1920. */
 const FRAME = { width: 1080, height: 1920 }
-/** How long a transition is allowed to settle before samples count again. */
-const SETTLE_MS = 1500
-
 export function Media3Lab() {
   const [surface, setSurface] = useState<ExternalTextureSurface | undefined>(undefined)
   const [state, setState] = useState<Media3State | null>(null)
   const [status, setStatus] = useState('idle')
   const textureId = useSharedValue(0)
 
+  const { image, transform, timestampUs, frames, offsets, offsetWrites, generation } =
+    useExternalTexture(surface, {
+      width: FRAME.width,
+      height: FRAME.height,
+      displayWidth: STAGE.width,
+      displayHeight: STAGE.height,
+    })
+
   /**
-   * Steady-state offsets only.
+   * Per-phase offsets, bucketed by convergence rather than by a timer.
    *
-   * A sample is discarded while buffering, while the generation is moving, and
-   * for a settling window after any transition. Startup, seek, rate change,
-   * source change and resume are transients: averaging them in would report a
-   * synchronisation figure that describes the transitions rather than
-   * playback, and would not be comparable with the custom backend's numbers.
+   * Every frame's offset comes from the sample paired with it, so nothing here
+   * re-reads the player and nothing is sub-sampled. A transient owns its
+   * samples until it converges; steady state never absorbs them.
    */
-  const offsets = useRef<number[]>([])
-  const transients = useRef(0)
-  const settleUntil = useRef(0)
-  const lastGeneration = useRef(-1)
+  const buckets = useRef<Record<string, number[]>>({})
+  const phase = useRef<PhaseState>(beginPhase('startup'))
+  const drained = useRef(0)
+  const recoveries = useRef<string[]>([])
   const [report, setReport] = useState('')
 
-  /** Called by every control that starts a transient. */
-  const disturb = useCallback((label: string) => {
-    settleUntil.current = Date.now() + SETTLE_MS
-    transients.current += 1
+  /** One frame at 30 fps: what "converged" means here. */
+  const BOUND_US = 33_333
+
+  const enter = useCallback((next: Phase, label: string) => {
+    phase.current = beginPhase(next)
     setStatus(label)
   }, [])
-
-  const { image, transform, timestampUs, frames } = useExternalTexture(surface, {
-    width: FRAME.width,
-    height: FRAME.height,
-    displayWidth: STAGE.width,
-    displayHeight: STAGE.height,
-  })
 
   /** Create the texture once, on the runtime whose GL context owns it. */
   const createSurface = useCallback(() => {
@@ -94,46 +95,50 @@ export function Media3Lab() {
   }, [textureId])
 
   const prepare = useCallback((uri: string) => {
-    offsets.current = []
-    transients.current = 0
-    disturb(Media3.prepare(uri) ? 'prepared' : `prepare failed: ${Media3.state().error}`)
-  }, [disturb])
+    buckets.current = {}
+    drained.current = 0
+    recoveries.current = []
+    enter('source', Media3.prepare(uri) ? 'prepared' : `prepare failed: ${Media3.state().error}`)
+  }, [enter])
 
-  // Throttled. Never on the frame path.
+  // Throttled, and off the frame path. Drains what the worklet buffered.
   useEffect(() => {
     const id = setInterval(() => {
       const next = Media3.state()
       setState(next)
 
-      const pts = timestampUs.value
-      const settled = Date.now() >= settleUntil.current
-      const generationHeld = next.generation === lastGeneration.current
-      if (lastGeneration.current !== next.generation) {
-        lastGeneration.current = next.generation
-        settleUntil.current = Date.now() + SETTLE_MS
+      const written = offsetWrites.value
+      const ring = offsets.value
+      const size = ring.length
+      // Never re-read a slot the worklet has already overwritten.
+      const from = Math.max(drained.current, written - size)
+      for (let i = from; i < written; i++) {
+        const offset = ring[i % size]!
+        const step = observe(phase.current, offset, BOUND_US)
+        phase.current = step.state
+        ;(buckets.current[step.bucket] ??= []).push(offset)
+        if (step.state.converged && step.state.recoverySamples > 0 && step.bucket !== 'steady') {
+          recoveries.current.push(
+            `${step.bucket}:${step.state.recoverySamples}f/${(step.state.worstUs / 1000).toFixed(0)}ms` +
+              (step.state.timedOut ? '!' : ''),
+          )
+          phase.current = beginPhase('steady')
+        }
       }
-      // Only while genuinely playing a paired frame of the current generation.
-      if (
-        settled &&
-        generationHeld &&
-        next.playing &&
-        next.ready &&
-        !next.buffering &&
-        pts >= 0
-      ) {
-        offsets.current.push(pts - next.positionUs)
-      } else if (!settled) {
-        // counted once per transition by `disturb`
+      drained.current = written
+
+      const lines: string[] = []
+      for (const [name, values] of Object.entries(buckets.current)) {
+        const d = distribution(values)
+        lines.push(
+          `${name} n=${d.n} p50=${(d.p50 / 1000).toFixed(1)} p95=${(d.p95 / 1000).toFixed(1)}` +
+            ` p99=${(d.p99 / 1000).toFixed(1)} max=${(d.max / 1000).toFixed(1)}`,
+        )
       }
-      const d = distribution(offsets.current)
-      setReport(
-        `n=${d.n} p50=${(d.p50 / 1000).toFixed(1)} p95=${(d.p95 / 1000).toFixed(1)}` +
-          ` p99=${(d.p99 / 1000).toFixed(1)} max=${(d.max / 1000).toFixed(1)} ms` +
-          ` · transients=${transients.current}`,
-      )
+      setReport(lines.join('  |  '))
     }, 250)
     return () => clearInterval(id)
-  }, [timestampUs])
+  }, [offsets, offsetWrites])
 
   useEffect(() => () => Media3.release(), [])
 
@@ -161,16 +166,16 @@ export function Media3Lab() {
         <Btn label="surface" onPress={createSurface} />
         <Btn label="10s" onPress={() => prepare(SHORT)} />
         <Btn label="5min" onPress={() => prepare(LONG)} />
-        <Btn label="play" onPress={() => { Media3.play(); disturb('playing') }} />
-        <Btn label="pause" onPress={() => { Media3.pause(); disturb('paused') }} />
+        <Btn label="play" onPress={() => { Media3.play(); enter('pauseResume', 'playing') }} />
+        <Btn label="pause" onPress={() => { Media3.pause(); enter('pauseResume', 'paused') }} />
         <Btn label="release" onPress={() => Media3.release()} />
       </View>
       <View style={styles.buttons}>
-        <Btn label="seek 0" onPress={() => { Media3.seek(0); disturb('seek 0') }} />
-        <Btn label="seek 5s" onPress={() => { Media3.seek(5 * SEC); disturb('seek 5s') }} />
-        <Btn label="1x" onPress={() => { Media3.setRate(1); disturb('rate 1') }} />
-        <Btn label="0.5x" onPress={() => { Media3.setRate(0.5); disturb('rate 0.5') }} />
-        <Btn label="2x" onPress={() => { Media3.setRate(2); disturb('rate 2') }} />
+        <Btn label="seek 0" onPress={() => { Media3.seek(0); enter('seek', 'seek 0') }} />
+        <Btn label="seek 5s" onPress={() => { Media3.seek(5 * SEC); enter('seek', 'seek 5s') }} />
+        <Btn label="1x" onPress={() => { Media3.setRate(1); enter('rateChange', 'rate 1') }} />
+        <Btn label="0.5x" onPress={() => { Media3.setRate(0.5); enter('rateChange', 'rate 0.5') }} />
+        <Btn label="2x" onPress={() => { Media3.setRate(2); enter('rateChange', 'rate 2') }} />
       </View>
 
       <Text style={styles.status}>{status}</Text>
@@ -185,8 +190,13 @@ export function Media3Lab() {
       <Row label="frames pulled" value={`${frames.value}`} />
       <Row label="displayed pts" value={`${ms(timestampUs.value)}s`} />
       <Row label="texture id" value={`${textureId.value}`} />
-      <Row label="offset steady" value={report || '-'} />
-      <Row label="generation / queue" value={state ? `${state.generation} / ${state.queueDepth}` : '-'} />
+      <Row label="phases" value={report || '-'} />
+      <Row label="recoveries" value={recoveries.current.join(' ') || '-'} />
+      <Row
+        label="unpaired / stale / overflow / hw"
+        value={state ? `${state.unpaired} / ${state.stale} / ${state.overflowed} / ${state.queueHighWater}` : '-'}
+      />
+      <Row label="generation / queue" value={state ? `${state.generation} / ${state.queueDepth} · frame gen ${generation.value}` : '-'} />
       <Row label="error" value={state?.error || '—'} />
     </ScrollView>
   )

@@ -500,7 +500,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-60 exported names.
+67 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -508,9 +508,11 @@ only when someone deliberately marks it.
 | `AndroidVideoPlayer` | class | yes | pre-1.0 |
 | `AUDIO_TIMESTAMP_STALE_NANOS` | const | yes | pre-1.0 |
 | `AudioTimestamp` | interface | yes | pre-1.0 |
+| `beginPhase` | function | — | pre-1.0 |
 | `clockPosition` | function | yes | pre-1.0 |
 | `ClockState` | interface | — | pre-1.0 |
 | `collect` | function | yes | pre-1.0 |
+| `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `counters` | function | — | pre-1.0 |
 | `createClockState` | function | — | pre-1.0 |
 | `createDriftMonitor` | function | — | pre-1.0 |
@@ -532,11 +534,13 @@ only when someone deliberately marks it.
 | `frameToImage` | function | yes | pre-1.0 |
 | `getVideoController` | function | yes | pre-1.0 |
 | `markDiscontinuity` | function | yes | pre-1.0 |
+| `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `Media3` | const | yes | experimental |
 | `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
 | `NativeFrame` | interface | yes | pre-1.0 |
 | `newestEligible` | function | yes | pre-1.0 |
+| `observe` | function | yes | pre-1.0 |
 | `observeMemory` | function | yes | pre-1.0 |
 | `onAudioTimestamp` | function | yes | pre-1.0 |
 | `onPause` | function | — | pre-1.0 |
@@ -544,11 +548,14 @@ only when someone deliberately marks it.
 | `onResume` | function | yes | pre-1.0 |
 | `onSeek` | function | yes | pre-1.0 |
 | `outstanding` | function | yes | pre-1.0 |
+| `Phase` | type | yes | pre-1.0 |
+| `PhaseState` | interface | — | pre-1.0 |
 | `PlayerStats` | interface | — | pre-1.0 |
 | `present` | function | yes | pre-1.0 |
 | `Presentation` | interface | — | pre-1.0 |
 | `recordDrift` | function | yes | pre-1.0 |
 | `recordTick` | unknown | unknown | unknown |
+| `recoveryFrames` | function | yes | pre-1.0 |
 | `ReleaseFn` | type | — | pre-1.0 |
 | `RETIRE_LAG_TICKS` | const | yes | pre-1.0 |
 | `retireAll` | function | yes | pre-1.0 |
@@ -600,4 +607,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 528 | 504 | 0 | 469 | 58 | 1 |
+| 535 | 509 | 0 | 476 | 58 | 1 |

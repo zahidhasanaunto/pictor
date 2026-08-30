@@ -220,3 +220,83 @@ derived from `SurfaceTexture.timestamp`.
 the process aborted with `JNI DETECTED ERROR IN APPLICATION: mid == null`, from
 inside the animation frame callback. It is a hard abort with no Java stack, and
 the message names the JNI call rather than the missing annotation.
+
+## Phase 1B — making the comparison like-for-like
+
+Three defects in the *measurement* were fixed. Each moved the numbers, and none
+of them was in playback.
+
+**1. The thread hop.** `state()` read `player.currentPosition` through a
+`main.post` and a latch, so the position came from later than the frame it was
+compared against. The player now publishes a `(positionUs, monotonicNs, rate)`
+anchor from its own thread every 50 ms, and consumers extrapolate. Nothing on
+the render path blocks, and `state()` no longer posts at all. This is the same
+shape the custom backend used for its audio clock, which is what makes the two
+comparable.
+
+**2. The wrong instant.** The offset was `pts − position(at metadata arrival)`.
+`VideoFrameMetadataListener` fires *before* the frame is released, so the
+playhead at that moment is behind where it will be on screen: that measures
+render-ahead, about two frames, and reads as a synchronisation error that is not
+there. It is now `pts − position(at scheduledReleaseNs)`. Steady p50 fell from
+65.4 ms to 26.9 ms on this change alone.
+
+**3. Sub-sampling.** Offsets were read at 4 Hz, seeing one frame in seven and
+understating the tail. Every frame's offset now goes into a ring the host
+drains, so n is 2723 rather than 252 over the same window.
+
+### Convergence instead of a fixed window
+
+A transition opens a phase; the phase closes after `CONVERGED_RUN` = 8
+consecutive samples inside one frame, with `MAX_RECOVERY_SAMPLES` = 600 as a
+safety net that *marks* the phase rather than hiding it. Recovery duration and
+worst transient offset are reported, not discarded.
+
+It earned its keep immediately: before fix 2, `pauseResume` ran the full 600
+samples and reported `600f/92ms!` — never converged. After, it reads
+`8f/33ms`. A fixed 1.5 s window would have silently excluded both.
+
+### Results, 5-minute fixture
+
+| phase | n | p50 | p95 | p99 | max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| steady | 2723 | 26.9 | 41.7 | ~46 | 52.2 ms |
+| pauseResume | 9 | ~23 | 32.5 | 32.5 | 32.5 ms |
+
+Pairing health: **unpaired 0, stale 0, overflowed 0, queue high-water 2.** Every
+consumed frame took exactly one sample; nothing was dropped or reused.
+
+Custom backend, same fixture: p50 18.6 / p95 34.0 / p99 35.9 / max 36.1 ms.
+
+### Honest status: not accepted yet
+
+**Media3's steady tail is still worse, and I do not yet believe the number.**
+The readout shows the instantaneous position and displayed pts 5 ms apart, while
+the per-frame p50 over the same run says 26.9 ms. Two methods, one quantity, two
+answers — so at least one is still biased.
+
+The likely cause is the anchor. `player.currentPosition` does not advance
+continuously; between its own updates it can return a value already behind real
+time. Extrapolating forward from a stale anchor gives a position that is too
+low, which inflates `pts − position` by exactly the sort of constant this looks
+like — a p50 of 26.9 ms is 0.8 of a frame, and a correctly presented frame
+should sit near zero, not near one frame.
+
+Next step is to remove that bias before any verdict: compare against a clock
+that is continuous by construction rather than a periodically-updated position,
+and re-run both backends. **No compensation was applied** — nothing presents
+frames early to improve the figure.
+
+### Acceptance against the Phase 1B list
+
+| Criterion | Status |
+| --- | --- |
+| No stale PTS across seek/source/release | **Pass** — generation-invalidated, `unpaired`/`stale` counted, verified on device |
+| No blocking call in the render path | **Pass** — anchor is lock-free; the latch is gone from `state()` too |
+| Tail explained or no materially worse | **Fail** — worse, and the residual is not yet explained |
+| Seek convergence measured, not excluded | **Pass** — recovery frames and worst offset reported, timeout marked |
+
+Pairing rules are covered by 16 JVM tests (`pnpm test:android`) for missing,
+extra, reordered, stale, seek, source replacement, EOS, release and overflow.
+Convergence is covered by 15 Node tests. The `@JvmStatic` requirement is pinned
+in `FrameClock`'s own documentation and by the tests that would abort without it.

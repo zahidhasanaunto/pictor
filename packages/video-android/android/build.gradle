@@ -71,4 +71,9 @@ dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib"
   implementation "androidx.media3:media3-exoplayer:${project.ext.media3Version}"
+
+  // FrameClock's pairing rules are Kotlin and have no Android dependencies, so
+  // they are tested on the JVM rather than reimplemented in TS to suit the
+  // Node harness. Run with `pnpm test:android`.
+  testImplementation "junit:junit:4.13.2"
 }

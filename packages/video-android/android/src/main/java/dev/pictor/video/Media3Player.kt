@@ -42,6 +42,41 @@ internal class Media3Player private constructor(
     /** Everything ExoPlayer is touched from is its own application thread. */
     private val main = Handler(Looper.getMainLooper())
 
+    /**
+     * Publishes the position anchor, on the player's thread.
+     *
+     * One re-posted Runnable, never a fresh lambda. 50 ms is far coarser than a
+     * frame and that is fine: consumers extrapolate between anchors rather than
+     * asking the player, which is what keeps the render path free of a thread
+     * hop.
+     */
+    private val anchorPump = object : Runnable {
+        override fun run() {
+            if (released) return
+            PlaybackAnchor.publish(
+                PlaybackAnchor.Sample(
+                    positionUs = player.currentPosition * 1000,
+                    monotonicNs = System.nanoTime(),
+                    rate = player.playbackParameters.speed,
+                    playing = player.isPlaying,
+                    buffering = player.playbackState == Player.STATE_BUFFERING,
+                    discontinuity = false,
+                    generation = FrameClock.generation,
+                ),
+            )
+            durationUs = if (player.duration == C.TIME_UNSET) 0L else player.duration * 1000
+            ended = player.playbackState == Player.STATE_ENDED
+            ready = player.playbackState == Player.STATE_READY
+            videoWidth = player.videoSize.width
+            videoHeight = player.videoSize.height
+            main.postDelayed(this, ANCHOR_INTERVAL_MS)
+        }
+    }
+
+    private fun startAnchor() {
+        main.post(anchorPump)
+    }
+
     private fun onPlayer(block: ExoPlayer.() -> Unit) {
         if (released) return
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -71,29 +106,45 @@ internal class Media3Player private constructor(
      * Positions are microseconds, because that is Pictor's unit; Media3 works
      * in milliseconds and the conversion belongs here rather than in JS.
      */
+    /**
+     * A snapshot for a throttled read. **Never blocks.**
+     *
+     * Reads the anchor the player's own thread publishes rather than posting
+     * and waiting. The old version held a latch, which put a thread hop inside
+     * anything that called it — including the synchronisation measurement.
+     */
     fun state(): Map<String, Any> {
         if (released) return mapOf("released" to true)
-        val snapshot = HashMap<String, Any>()
-        val latch = java.util.concurrent.CountDownLatch(1)
-        main.post {
-            snapshot["positionUs"] = player.currentPosition * 1000
-            snapshot["durationUs"] =
-                if (player.duration == C.TIME_UNSET) 0L else player.duration * 1000
-            snapshot["playing"] = player.isPlaying
-            snapshot["buffering"] = player.playbackState == Player.STATE_BUFFERING
-            snapshot["ended"] = player.playbackState == Player.STATE_ENDED
-            snapshot["ready"] = player.playbackState == Player.STATE_READY
-            snapshot["rate"] = player.playbackParameters.speed
-            snapshot["width"] = player.videoSize.width
-            snapshot["height"] = player.videoSize.height
-            snapshot["generation"] = FrameClock.generation
-            snapshot["queueDepth"] = FrameClock.depth()
-            latch.countDown()
-        }
-        latch.await(STATE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
-        snapshot["released"] = false
-        return snapshot
+        val anchor = PlaybackAnchor.latest()
+        val counters = FrameClock.counters()
+        return mapOf(
+            "positionUs" to PlaybackAnchor.positionAt(System.nanoTime()),
+            "anchorPositionUs" to anchor.positionUs,
+            "durationUs" to durationUs,
+            "playing" to anchor.playing,
+            "buffering" to anchor.buffering,
+            "ended" to ended,
+            "ready" to ready,
+            "rate" to anchor.rate,
+            "width" to videoWidth,
+            "height" to videoHeight,
+            "generation" to counters[4],
+            "queueDepth" to FrameClock.depth(),
+            "overflowed" to counters[0],
+            "unpaired" to counters[1],
+            "stale" to counters[2],
+            "queueHighWater" to counters[3],
+            "released" to false,
+        )
     }
+
+    // Written on the player's thread, read anywhere. Cheap fields the anchor
+    // does not carry.
+    @Volatile private var durationUs: Long = 0
+    @Volatile private var ended = false
+    @Volatile private var ready = false
+    @Volatile private var videoWidth = 0
+    @Volatile private var videoHeight = 0
 
     /** Explicit, on the player's own thread. Never from a finalizer. */
     fun release() {
@@ -110,15 +161,25 @@ internal class Media3Player private constructor(
             }
             runCatching { player.setVideoSurface(null) }
             runCatching { player.release() }
+            main.removeCallbacks(anchorPump)
             FrameClock.bump()
+            PlaybackAnchor.reset()
             latch.countDown()
         }
         latch.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
     }
 
     companion object {
-        private const val STATE_TIMEOUT_MS = 500L
         private const val RELEASE_TIMEOUT_MS = 2_000L
+
+        /**
+         * How often the position anchor is refreshed.
+         *
+         * Coarser than a frame on purpose: consumers extrapolate between
+         * anchors, so this only bounds drift, and a tighter interval would buy
+         * nothing but wake-ups.
+         */
+        private const val ANCHOR_INTERVAL_MS = 50L
 
         /**
          * Build a player rendering into the registered presentation surface.
@@ -160,7 +221,7 @@ internal class Media3Player private constructor(
                 built.complete(player)
             }
             val player = built.get(5, java.util.concurrent.TimeUnit.SECONDS)
-            return Media3Player(player, 0, 0)
+            return Media3Player(player, 0, 0).also { it.startAnchor() }
         }
     }
 }

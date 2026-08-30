@@ -200,31 +200,45 @@ public:
               self->ptsUs_ = -1;
               return jsi::Value(-1.0);
             }
-            jlong meta[3];
-            e->GetLongArrayRegion(paired, 0, 3, meta);
+            // One immutable sample, built where the metadata arrived:
+            // generation, pts, position, release, sampled-at, rate, flags.
+            jlong meta[8];
+            e->GetLongArrayRegion(paired, 0, 8, meta);
             e->DeleteLocalRef(paired);
-            self->ptsUs_ = meta[0];
-            self->scheduledReleaseNs_ = meta[1];
-            self->generation_ = static_cast<int>(meta[2]);
+            self->generation_ = static_cast<int>(meta[0]);
+            self->ptsUs_ = meta[1];
+            self->positionUs_ = meta[2];
+            self->scheduledReleaseNs_ = meta[3];
+            self->sampledAtNs_ = meta[4];
+            self->rateMilli_ = static_cast<int>(meta[5]);
+            self->flags_ = static_cast<int>(meta[6]);
             // How late this frame reached the screen against when the player
             // wanted it shown.
             struct timespec now;
             clock_gettime(CLOCK_MONOTONIC, &now);
             const int64_t nowNs =
                 static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
-            self->latencyUs_ = (nowNs - meta[1]) / 1000;
+            self->latencyUs_ = (nowNs - meta[3]) / 1000;
             return jsi::Value(static_cast<double>(self->ptsUs_));
           });
     }
 
-    if (prop == "generation" || prop == "latencyUs") {
-      const bool wantGeneration = prop[0] == 'g';
+    // Scalars from the sample paired with the frame on screen. Each is read
+    // once per presentation, never per JS render.
+    if (prop == "generation" || prop == "latencyUs" || prop == "positionUs" ||
+        prop == "rateMilli" || prop == "flags") {
+      const std::string which = prop;
       return jsi::Function::createFromHostFunction(
           rt, name, 0,
-          [self, wantGeneration](jsi::Runtime &rt, const jsi::Value &,
-                                 const jsi::Value *, size_t) -> jsi::Value {
-            return jsi::Value(static_cast<double>(
-                wantGeneration ? self->generation_ : self->latencyUs_));
+          [self, which](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                        size_t) -> jsi::Value {
+            double value = 0;
+            if (which == "generation") value = self->generation_;
+            else if (which == "latencyUs") value = static_cast<double>(self->latencyUs_);
+            else if (which == "positionUs") value = static_cast<double>(self->positionUs_);
+            else if (which == "rateMilli") value = self->rateMilli_;
+            else value = self->flags_;
+            return jsi::Value(value);
           });
     }
 
@@ -293,8 +307,13 @@ private:
   float sx_ = 1.f, sy_ = 1.f, tx_ = 0.f, ty_ = 0.f;
   /** Clip time of the frame on screen, and how late it got there. */
   int64_t ptsUs_ = -1;
+  /** The player's position at the instant this frame's metadata arrived. */
+  int64_t positionUs_ = 0;
   int64_t scheduledReleaseNs_ = 0;
+  int64_t sampledAtNs_ = 0;
   int64_t latencyUs_ = 0;
+  int rateMilli_ = 1000;
+  int flags_ = 0;
   int generation_ = 0;
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;

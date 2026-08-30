@@ -8,6 +8,14 @@ import {
 import { externalTextureInfo, textureTransform, type TextureTransform } from './externalTexture'
 
 /**
+ * How many per-frame offsets are buffered before the host drains them.
+ *
+ * At 30 fps a 4 Hz host loop must collect eight per pass; 512 leaves room for a
+ * host that stalls without losing the window it was measuring.
+ */
+const OFFSET_RING = 512
+
+/**
  * The native surface this hook drives, as seen from the UI runtime.
  *
  * A `jsi::HostObject` published by an adapter. Deliberately structural rather
@@ -32,6 +40,17 @@ export interface ExternalTextureSurface {
   sy(): number
   tx(): number
   ty(): number
+  /**
+   * Fields of the sample paired with the frame just consumed.
+   *
+   * `positionUs` is the player's position at the instant that frame's metadata
+   * arrived — the same instant, not a later cross-thread read — so
+   * `pts - position` is a synchronisation offset with no instrument in it.
+   */
+  positionUs(): number
+  generation(): number
+  latencyUs(): number
+  flags(): number
 }
 
 /** @experimental */
@@ -55,6 +74,19 @@ export interface ExternalTextureFrame {
   timestampUs: SharedValue<number>
   /** Frames taken. Diagnostics; never read per frame by JS. */
   frames: SharedValue<number>
+  /**
+   * Every frame's synchronisation offset, as a ring the host drains.
+   *
+   * Per frame rather than per JS tick: sampling a per-frame quantity at 4 Hz
+   * sees one frame in seven and understates the tail, which is exactly where
+   * the interesting behaviour is. Diagnostics only — nothing on the render path
+   * reads it.
+   */
+  offsets: SharedValue<number[]>
+  offsetWrites: SharedValue<number>
+  /** State bits of the paired sample: 1 playing, 2 buffering, 4 discontinuity. */
+  flags: SharedValue<number>
+  generation: SharedValue<number>
 }
 
 /**
@@ -86,6 +118,10 @@ export function useExternalTexture(
   const image = useSharedValue<SkImage | null>(null)
   const timestampUs = useSharedValue(-1)
   const frames = useSharedValue(0)
+  const offsets = useSharedValue<number[]>(new Array(OFFSET_RING).fill(0))
+  const offsetWrites = useSharedValue(0)
+  const flags = useSharedValue(0)
+  const generation = useSharedValue(0)
   const sx = useSharedValue(1)
   const sy = useSharedValue(1)
   const tx = useSharedValue(0)
@@ -107,6 +143,14 @@ export function useExternalTexture(
       false,
       existing ?? undefined,
     )
+    // From the one sample paired with this frame: no second read, no skew.
+    const position = surface.positionUs()
+    const ring = offsets.value
+    ring[offsetWrites.value % OFFSET_RING] = stamp - position
+    offsetWrites.value += 1
+    flags.value = surface.flags()
+    generation.value = surface.generation()
+
     sx.value = surface.sx()
     sy.value = surface.sy()
     tx.value = surface.tx()
@@ -123,5 +167,5 @@ export function useExternalTexture(
     ),
   )
 
-  return { image, transform, timestampUs, frames }
+  return { image, transform, timestampUs, frames, offsets, offsetWrites, flags, generation }
 }

@@ -91,3 +91,13 @@ export {
 } from './presentation'
 
 export { Media3, type Media3State } from './media3'
+
+export {
+  beginPhase,
+  observe,
+  recoveryFrames,
+  CONVERGED_RUN,
+  MAX_RECOVERY_SAMPLES,
+  type Phase,
+  type PhaseState,
+} from './convergence'
