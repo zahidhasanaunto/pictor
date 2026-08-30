@@ -25,6 +25,7 @@ import {
 } from '@pictor/video-core'
 import {
   AndroidVideoPlayer,
+  Media3,
   createAndroidThumbnailProvider,
   thumbnailCounters,
   useMedia3Playback,
@@ -155,6 +156,10 @@ function Editor() {
       textureId.value = created.textureId
     })()
     setSurface(published)
+    // A process-scoped player outlives this screen, and it attached to whatever
+    // surface existed when it was built. Re-point it at the one just created,
+    // or it renders into the previous texture and this one stays black.
+    Media3.attachSurface()
     setStatus('surface ready')
   }, [textureId])
 
@@ -416,6 +421,12 @@ function Editor() {
         value={`${playback.state?.framesOffered ?? 0} / ${playback.state?.framesAvailable ?? 0} / ${
           playback.state?.orphaned ?? 0
         }`}
+      />
+      <Row
+        label="surf attach/live"
+        value={`${playback.state?.attachedSurfaceGeneration ?? 0} / ${
+          playback.state?.liveSurfaceGeneration ?? 0
+        } · ${playback.state?.surfaceAttachments ?? 0}`}
       />
       <Row label="format" value={playback.state?.videoFormat || '-'} />
       {diagnostics ? (

@@ -49,6 +49,8 @@ export interface Spec extends TurboModule {
   media3SetRate(rate: number): void
   /** Media3's own recovery after a source failure: prepare again. */
   media3Retry(): void
+  /** Re-point the player at the live presentation surface. Idempotent. */
+  media3AttachSurface(): void
   media3Release(): void
   /** A throttled snapshot: position, size, counters and any source error. */
   media3State(): Object

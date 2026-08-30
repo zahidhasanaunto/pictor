@@ -95,6 +95,17 @@ export interface Media3State {
    * true, is a seek that never reached the player — which is what the observed
    * freeze would look like from this side.
    */
+  /**
+   * Surface attachment bookkeeping.
+   *
+   * A player attaches once and keeps that Surface for life, so a surface
+   * replaced underneath it leaves the player rendering into an orphan. When
+   * `attachedSurfaceGeneration` trails `liveSurfaceGeneration`, that is exactly
+   * what has happened.
+   */
+  surfaceAttachments: number
+  attachedSurfaceGeneration: number
+  liveSurfaceGeneration: number
   seeksRequested: number
   seeksAccepted: number
   pendingSeek: boolean
@@ -155,6 +166,9 @@ const EMPTY: Media3State = {
   videoFormat: '',
   decoderName: '',
   surfaceGeneration: 0,
+  surfaceAttachments: 0,
+  attachedSurfaceGeneration: 0,
+  liveSurfaceGeneration: 0,
   seeksRequested: 0,
   seeksAccepted: 0,
   pendingSeek: false,
@@ -234,6 +248,16 @@ export const Media3 = {
       bounds.push(item.startUs, item.endUs, Math.round(item.speed * 1000), item.muted ? 1 : 0)
     }
     return requireNative().media3SetPlaylist(uris, bounds, start.windowIndex, start.positionUs)
+  },
+
+  /**
+   * Point the player at the surface that is live now.
+   *
+   * Idempotent: re-attaching an unchanged surface would make Media3 rebuild its
+   * output for nothing. Call after (re)creating the presentation surface.
+   */
+  attachSurface(): void {
+    requireNative().media3AttachSurface()
   },
 
   /** Seek in the player's coordinates. Pair with `projectTimeToWindow`. */

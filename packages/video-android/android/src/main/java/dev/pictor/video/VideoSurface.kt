@@ -28,13 +28,38 @@ internal object VideoSurface {
     @Volatile
     private var current: Surface? = null
 
+    /**
+     * How many surfaces have been registered.
+     *
+     * A player attaches to a `Surface` once and keeps it for life, so a surface
+     * replaced underneath it leaves the player rendering into an orphan: it
+     * decodes, it releases frames, and the live texture never hears from it.
+     * Nothing about that reads as an error — the counters simply show metadata
+     * offered and no availability. Recording a generation lets an attachment be
+     * compared against reality instead of assumed current.
+     */
+    /** The live surface's generation. See [SurfaceGeneration]. */
+    @JvmStatic
+    val generation: Int
+        get() = SurfaceGeneration.current
+
     @JvmStatic
     fun register(surface: Surface) {
         current = surface
+        SurfaceGeneration.advance()
     }
 
     @JvmStatic
     fun currentSurface(): Surface? = current
+
+    /**
+     * Whether an attachment made at [attachedGeneration] is still the live one.
+     *
+     * Zero means "never attached", which is stale by definition — a player that
+     * has not attached needs to before it can show anything.
+     */
+    @JvmStatic
+    fun isStale(attachedGeneration: Int): Boolean = SurfaceGeneration.isStale(attachedGeneration)
 
     @JvmStatic
     fun clear() {
