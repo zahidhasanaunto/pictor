@@ -167,6 +167,19 @@ function Editor() {
     [editor],
   )
 
+  /**
+   * What a picked URI is, without saying which one.
+   *
+   * Scheme, MIME and length only. A picker URI embeds an id and sometimes a
+   * display name, and neither belongs in a log, a screenshot or a bug report —
+   * the shape is what matters for diagnosis, not the identity.
+   */
+  const describeUri = useCallback((uri: string, mime?: string | null) => {
+    const scheme = uri.slice(0, Math.max(0, uri.indexOf(':')))
+    const authority = uri.replace(/^[a-z]+:\/\//i, '').split('/')[0] ?? ''
+    return `${scheme}://${authority} · ${mime ?? 'mime?'} · ${uri.length} chars`
+  }, [])
+
   const pick = useCallback(async () => {
     const result = await ImagePicker.launchImageLibraryAsync({
       mediaTypes: ['videos'],
@@ -174,6 +187,8 @@ function Editor() {
       selectionLimit: 8,
     })
     if (result.canceled) return
+    const shapes = result.assets.map((a) => describeUri(a.uri, a.mimeType))
+    setStatus(shapes.join(' | '))
     editor.transact(() => {
       for (const asset of result.assets) {
         editor.dispatch({
@@ -192,8 +207,7 @@ function Editor() {
         })
       }
     })
-    setStatus(`added ${result.assets.length}`)
-  }, [editor])
+  }, [editor, describeUri])
 
   // Throttled read of the renderer's own counters, to tell "the frame never
   // arrived" apart from "the frame arrived and was not painted".

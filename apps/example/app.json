@@ -14,11 +14,7 @@
       "supportsTablet": false
     },
     "android": {
-      "package": "dev.pictor.example",
-      "permissions": [
-        "android.permission.READ_MEDIA_VIDEO",
-        "android.permission.READ_MEDIA_IMAGES"
-      ]
+      "package": "dev.pictor.example"
     }
   }
 }
