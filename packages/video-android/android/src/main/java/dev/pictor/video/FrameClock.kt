@@ -11,14 +11,23 @@ package dev.pictor.video
  * ## What is paired with what
  *
  * `VideoFrameMetadataListener` fires just before a frame is released to the
- * surface; `onFrameAvailable` follows once it is queued. Both are recorded, and
- * a frame consumed by the renderer takes one of each.
+ * surface; `onFrameAvailable` follows once it is queued, and **always after**
+ * the metadata for that frame. `updateTexImage()` then latches the *newest*
+ * buffer, discarding anything behind it.
  *
- * **`updateTexImage()` jumps to the most recent frame**, discarding anything
- * queued behind it. So when several frames are pending the renderer is not
- * showing the oldest, and pairing it with the oldest metadata would describe a
- * frame nobody saw. [take] therefore drains to the newest and counts what it
- * skipped as [coalesced] — dropped by the buffer queue, not lost by us.
+ * **The pairing happens when availability fires, not when the renderer ticks.**
+ * `onFrameAvailable` coalesces: several queued frames can raise one callback.
+ * Draining the two queues independently — one metadata per availability —
+ * therefore leaves metadata behind whenever that happens, and the surplus never
+ * clears. The reported PTS falls further behind with every coalesced callback,
+ * which measured as a *growing* offset: 21 ms after twenty-five seconds and
+ * 616 ms after five minutes, while the picture stayed correct.
+ *
+ * So availability claims **all** metadata queued at that moment and keeps the
+ * newest as the pending pair. That is sound precisely because metadata always
+ * precedes its own availability: everything queued when the callback fires
+ * belongs to a frame already handed to the surface. The renderer then consumes
+ * one complete pair, and metadata cannot accumulate.
  *
  * ## Time bases
  *
@@ -63,7 +72,15 @@ internal object FrameClock {
 
     private val lock = Any()
     private val metadata = ArrayDeque<LongArray>()
-    private val available = ArrayDeque<Long>()
+
+    /**
+     * The newest complete pair, waiting for the renderer.
+     *
+     * One slot, not a queue: `updateTexImage` shows the newest buffer, so an
+     * older pending pair describes a frame nobody will see. A newer pair
+     * replaces it and the replaced one counts as [coalesced].
+     */
+    private var pending: LongArray? = null
 
     @Volatile
     var generation: Int = 0
@@ -87,9 +104,9 @@ internal object FrameClock {
     fun bump() {
         synchronized(lock) {
             generation += 1
-            stale += metadata.size
+            stale += metadata.size + (if (pending == null) 0 else 1)
             metadata.clear()
-            available.clear()
+            pending = null
             latest = null
         }
     }
@@ -120,18 +137,42 @@ internal object FrameClock {
         }
     }
 
-    /** From `SurfaceTexture.OnFrameAvailableListener`, once queued. */
+    /**
+     * From `SurfaceTexture.OnFrameAvailableListener`, once queued.
+     *
+     * Claims every metadata event queued at this instant and keeps the newest.
+     * Anything older describes a buffer the next `updateTexImage` will skip.
+     */
     @JvmStatic
     fun markAvailable() {
         val now = PlaybackAnchor.nowNs()
         synchronized(lock) {
-            if (available.size >= CAPACITY) available.removeFirst()
-            available.addLast(now)
+            if (metadata.isEmpty()) {
+                // Availability with nothing to claim. Not fatal — a repeat
+                // callback, or a frame whose metadata was discarded by a
+                // generation change — but worth counting.
+                orphaned += 1
+                return
+            }
+            var dropped = 0
+            while (metadata.size > 1) {
+                metadata.removeFirst()
+                dropped += 1
+            }
+            if (pending != null) dropped += 1
+            coalesced += dropped.toLong()
+            val sample = metadata.removeFirst()
+            sample[Field.AVAILABLE_NS] = now
+            sample[Field.COALESCED] = dropped.toLong()
+            pending = sample
         }
     }
 
+    /** Availability callbacks that found no metadata to claim. */
+    @Volatile var orphaned: Long = 0; private set
+
     @JvmStatic
-    fun pendingFrames(): Int = synchronized(lock) { available.size }
+    fun pendingFrames(): Int = synchronized(lock) { if (pending == null) 0 else 1 }
 
     private fun stateBits(anchor: PlaybackAnchor.Sample): Long {
         var bits = 0L
@@ -152,39 +193,22 @@ internal object FrameClock {
     @JvmStatic
     fun take(consumedNs: Long): LongArray? {
         synchronized(lock) {
-            if (available.isEmpty()) {
+            val sample = pending
+            if (sample == null) {
                 unpaired += 1
                 return null
             }
-            var skipped = 0
-            while (available.size > 1) {
-                available.removeFirst()
-                // Only ever drop metadata that has a successor. The two queues
-                // are 1:1 in normal operation, but a burst of availability with
-                // no matching metadata must not consume the entry the newest
-                // frame needs — that turns a coalesce into an unpaired frame.
-                if (metadata.size > 1) metadata.removeFirst()
-                skipped += 1
-            }
-            coalesced += skipped.toLong()
-            val availableNs = available.removeFirst()
-
-            while (metadata.isNotEmpty() &&
-                metadata.first()[Field.GENERATION] != generation.toLong()
-            ) {
-                metadata.removeFirst()
+            if (sample[Field.GENERATION] != generation.toLong()) {
+                // The clip moved on between pairing and consumption.
+                pending = null
                 stale += 1
-            }
-            if (metadata.isEmpty()) {
                 unpaired += 1
                 return null
             }
-            val sample = metadata.removeFirst()
+            pending = null
             sample[Field.ID] = nextId++
-            sample[Field.AVAILABLE_NS] = availableNs
             sample[Field.CONSUMED_NS] = consumedNs
             sample[Field.POSITION_AT_CONSUMPTION_US] = PlaybackAnchor.positionAt(consumedNs)
-            sample[Field.COALESCED] = skipped.toLong()
             latest = sample
             return sample
         }
@@ -197,10 +221,11 @@ internal object FrameClock {
     @JvmStatic
     fun depth(): Int = synchronized(lock) { metadata.size }
 
-    /** overflowed, unpaired, stale, highWater, generation, coalesced. */
+    /** overflowed, unpaired, stale, highWater, generation, coalesced, orphaned. */
     @JvmStatic
     fun counters(): LongArray = longArrayOf(
         overflowed, unpaired, stale, highWater.toLong(), generation.toLong(), coalesced,
+        orphaned,
     )
 
     @JvmStatic
@@ -212,9 +237,10 @@ internal object FrameClock {
             unpaired = 0
             stale = 0
             coalesced = 0
+            orphaned = 0
             highWater = 0
             metadata.clear()
-            available.clear()
+            pending = null
             latest = null
         }
     }

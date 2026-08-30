@@ -58,10 +58,13 @@ class FrameLifecycleTest {
     }
 
     @Test
-    fun `a callback storm cannot grow the queue without bound`() {
+    fun `a callback storm with nothing to claim leaves the next frame intact`() {
         repeat(FrameClock.CAPACITY * 4) { FrameClock.markAvailable() }
-        // Bounded by CAPACITY, and the renderer coalesces to the newest anyway.
+        // Every one of those found no metadata, so each is an orphan and none
+        // of them can consume the frame that arrives next.
+        assertEquals((FrameClock.CAPACITY * 4).toLong(), FrameClock.counters()[6])
         FrameClock.offer(9_000, now)
+        FrameClock.markAvailable()
         val sample = FrameClock.take(now)!!
         assertEquals(9_000L, sample[FrameClock.Field.PTS_US])
     }

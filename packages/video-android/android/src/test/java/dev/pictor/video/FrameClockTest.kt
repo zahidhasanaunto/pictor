@@ -78,7 +78,9 @@ class FrameClockTest {
             3_000L,
             field(sample, FrameClock.Field.PTS_US),
         )
-        assertEquals(2L, field(sample, FrameClock.Field.COALESCED))
+        // Each availability replaced the pair before it, so the final sample
+        // skipped one buffer and two were skipped over the sequence.
+        assertEquals(1L, field(sample, FrameClock.Field.COALESCED))
         assertEquals(2L, FrameClock.counters()[5])
     }
 
@@ -272,6 +274,6 @@ class FrameClockTest {
         FrameClock.offer(1, now)
         FrameClock.take(now)
         FrameClock.reset()
-        assertArrayEquals(longArrayOf(0, 0, 0, 0, 0, 0), FrameClock.counters())
+        assertArrayEquals(longArrayOf(0, 0, 0, 0, 0, 0, 0), FrameClock.counters())
     }
 }

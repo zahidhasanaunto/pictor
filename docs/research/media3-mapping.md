@@ -478,3 +478,63 @@ on a comparison, and one of the two numbers in that comparison is provably
 inconsistent with the picture. Playback itself is not blocked — scheduling,
 pairing, lifecycle and memory all pass — but the evidence for "Media3 matches or
 improves" is not sound while its own instrument disagrees with itself by 600 ms.
+
+## Phase 1D — the coalescing boundary, and the end of the 600 ms mystery
+
+The defect was where the boundary was drawn, not in the clock arithmetic.
+
+`onFrameAvailable` **coalesces**: several queued frames can raise one callback.
+Consuming metadata and availability as two independent queues — one metadata per
+availability — therefore left metadata behind on every coalesced callback, and
+the surplus never cleared. The reported PTS fell further behind the longer
+playback ran. That is exactly the shape the evidence had: **21 ms at 25 seconds,
+616 ms at five minutes**, while the picture stayed correct throughout. A
+constant bias would not grow; an unbounded queue does.
+
+Pairing now happens when availability fires, not when the renderer ticks. Each
+availability callback claims **all** metadata queued at that instant and keeps
+the newest as a single pending pair; a newer pair replaces an unconsumed one and
+counts as coalesced; the renderer consumes one complete pair and calls
+`updateTexImage`; a generation change discards metadata and pending together.
+That is sound because metadata always precedes its own availability, so
+everything queued when the callback fires belongs to a frame already handed to
+the surface.
+
+Availability that finds nothing to claim is counted as `orphaned` rather than
+mispaired.
+
+### The pixel proof
+
+The fixtures encode the frame number and timestamp in visible pixels, so the
+screenshot is the arbiter:
+
+| checkpoint | pixels | paired PTS | `currentPosition` |
+| --- | --- | --- | --- |
+| 30 s | `L 00898` → 29.933 s | **29.933 s** | 29.849 s |
+| 90 s | `L 02730` → 91.000 s | 90.967 s | 90.874 s |
+
+**The paired PTS matches the encoded pixels; `currentPosition` is what lags**,
+by 84–93 ms. The metric that disagrees with the pixels loses, and it is not the
+pairing.
+
+### Corrected decomposition, 90 s
+
+| | p50 | p95 | max |
+| --- | ---: | ---: | ---: |
+| scheduling | 28.4 | 36.9 | 42.0 ms |
+| display | 62.4 | 72.2 | 82.1 ms |
+
+Flat between the 30 s and 90 s checkpoints (62.6 → 62.4), where before it grew
+without bound. Scheduling sits around one frame.
+
+### The display offset leaves M2 acceptance
+
+Pixels are correct and scheduling is correct; the residual display figure is
+`Player.currentPosition` trailing real playback by roughly its own step size,
+which Phase 1C measured at 51 ms mean and 83 ms max. The public API exposes no
+finer continuous position, and the internal one is off limits.
+
+**The consumption-offset percentile is therefore diagnostic-only and
+unobservable through the stable API.** It is not an M2 acceptance criterion, and
+M2 is not blocked on it again. What is accepted instead: encoded-pixel
+agreement, scheduling latency, pairing counters, lifecycle and memory.
