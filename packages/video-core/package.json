@@ -1,7 +1,7 @@
 {
   "name": "@pictor/video-core",
   "version": "0.1.0",
-  "description": "Headless timeline model, commands, history and playback arithmetic for Pictor video. Pure TypeScript — no React Native, no Skia, no native code.",
+  "description": "Headless timeline model, commands, history and playback arithmetic for Pictor video. Pure TypeScript \u2014 no React Native, no Skia, no native code.",
   "license": "MIT",
   "sideEffects": false,
   "main": "./dist/index.js",
@@ -17,10 +17,25 @@
       "require": "./dist/index.js"
     }
   },
-  "files": ["dist", "src"],
+  "files": [
+    "dist",
+    "src"
+  ],
   "scripts": {
     "build": "tsup",
     "test": "vitest run",
     "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "react": ">=18.0.0"
+  },
+  "peerDependenciesMeta": {
+    "react": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "react": "^19.0.0",
+    "@types/react": "^19.0.0"
   }
 }

@@ -210,7 +210,14 @@ importers:
         specifier: ^2.0.0
         version: 2.1.9(@types/node@26.3.0)(jsdom@26.1.0)(lightningcss@1.33.0)(terser@5.50.0)
 
-  packages/video-core: {}
+  packages/video-core:
+    devDependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.2.18
+      react:
+        specifier: 19.1.4
+        version: 19.1.4
 
   packages/video-skia:
     devDependencies:

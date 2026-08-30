@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-78 exported names.
+92 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -435,6 +435,7 @@ only when someone deliberately marks it.
 | `createVideoId` | function | yes | pre-1.0 |
 | `createVideoOverlay` | function | yes | pre-1.0 |
 | `createVideoProject` | function | yes | pre-1.0 |
+| `createVideoStore` | function | yes | experimental |
 | `DecodedFrame` | interface | yes | pre-1.0 |
 | `DEFAULT_DURATION_POLICY` | const | yes | pre-1.0 |
 | `DEFAULT_PHOTO_MICROS` | const | yes | pre-1.0 |
@@ -476,6 +477,15 @@ only when someone deliberately marks it.
 | `sourceToTimeline` | function | yes | pre-1.0 |
 | `splitPoint` | function | yes | pre-1.0 |
 | `timelineToSource` | function | yes | pre-1.0 |
+| `useVideoClips` | function | yes | experimental |
+| `useVideoEditor` | function | yes | experimental |
+| `useVideoFrameAtPlayhead` | function | yes | experimental |
+| `useVideoLayout` | function | yes | experimental |
+| `useVideoPlayhead` | function | yes | experimental |
+| `useVideoProject` | function | yes | experimental |
+| `useVideoSelection` | function | yes | experimental |
+| `useVideoSelector` | function | yes | experimental |
+| `useVideoStore` | function | yes | experimental |
 | `validateProject` | function | yes | pre-1.0 |
 | `ValidationIssue` | interface | yes | experimental |
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
@@ -487,6 +497,7 @@ only when someone deliberately marks it.
 | `VideoDecoder` | interface | yes | pre-1.0 |
 | `VideoDeserializeError` | class | yes | pre-1.0 |
 | `VideoDispatch` | type | yes | pre-1.0 |
+| `VideoEditorState` | interface | yes | experimental |
 | `VideoExporter` | interface | yes | pre-1.0 |
 | `VideoExportProgress` | interface | yes | pre-1.0 |
 | `VideoExportSpec` | interface | yes | pre-1.0 |
@@ -494,8 +505,11 @@ only when someone deliberately marks it.
 | `VideoMigration` | interface | yes | pre-1.0 |
 | `VideoOverlay` | interface | yes | pre-1.0 |
 | `VideoProject` | interface | yes | pre-1.0 |
+| `VideoProvider` | function | yes | experimental |
+| `VideoProviderProps` | interface | yes | experimental |
 | `VideoRuntime` | interface | yes | pre-1.0 |
 | `VideoSerializeError` | class | yes | pre-1.0 |
+| `VideoStore` | interface | yes | experimental |
 | `VideoTransform` | interface | yes | pre-1.0 |
 
 ## @pictor/video-android
@@ -556,4 +570,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 484 | 473 | 0 | 427 | 56 | 1 |
+| 498 | 487 | 0 | 427 | 70 | 1 |

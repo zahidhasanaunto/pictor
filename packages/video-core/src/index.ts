@@ -80,6 +80,26 @@ export {
 export { reduceVideo } from './reducer'
 
 export {
+  createVideoStore,
+  type VideoEditorState,
+  type VideoStore,
+} from './store'
+
+export {
+  VideoProvider,
+  useVideoClips,
+  useVideoEditor,
+  useVideoFrameAtPlayhead,
+  useVideoLayout,
+  useVideoPlayhead,
+  useVideoProject,
+  useVideoSelection,
+  useVideoSelector,
+  useVideoStore,
+  type VideoProviderProps,
+} from './react'
+
+export {
   createVideoHistory,
   VIDEO_HISTORY_CAP,
   type VideoHistory,
