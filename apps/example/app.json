@@ -6,8 +6,19 @@
     "orientation": "portrait",
     "userInterfaceStyle": "dark",
     "newArchEnabled": true,
-    "platforms": ["ios", "android"],
-    "ios": { "supportsTablet": false },
-    "android": { "package": "dev.pictor.example" }
+    "platforms": [
+      "ios",
+      "android"
+    ],
+    "ios": {
+      "supportsTablet": false
+    },
+    "android": {
+      "package": "dev.pictor.example",
+      "permissions": [
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_MEDIA_IMAGES"
+      ]
+    }
   }
 }
