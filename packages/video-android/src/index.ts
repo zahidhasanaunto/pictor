@@ -89,3 +89,5 @@ export {
   type ReleaseFn,
   type Ring,
 } from './presentation'
+
+export { Media3, type Media3State } from './media3'

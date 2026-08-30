@@ -16,7 +16,18 @@ What made the switch possible is the external-OES proof: Media3 needs a
 
 ## Version and compatibility
 
-Latest stable is **1.11.0**, all modules moving together.
+**Implementation version for Expo SDK 54: 1.9.4.** It is the last release that
+builds against `compileSdk 35`, which is where the adapter sits; 1.10.0 raised
+the floor to 36. **1.11+ is a future evaluation**, to be taken when Pictor
+targets an Expo SDK that compiles against 36 — not before, and not by raising
+`compileSdk` on its own.
+
+Only `media3-exoplayer:1.9.4` is installed. `media3-transformer` and
+`media3-effect` arrive when export and effects actually use them; every artifact
+is weight an optional adapter's consumers pay for. All Media3 artifacts move
+together, pinned through one `ext.media3Version`.
+
+Latest stable at the time of writing is 1.11.0, all modules moving together.
 
 | | value | note |
 | --- | --- | --- |
@@ -91,3 +102,58 @@ the custom decoder was, so the numbers are comparable.
 The custom decoder stays as a comparison harness, not a production backend, and
 is removed only once Media3 matches or beats it on synchronisation, seeking,
 lifecycle and memory.
+
+## One-clip proof — Pixel 7, Media3 1.9.4, 2026-08-30
+
+ExoPlayer decodes into the persistent `SurfaceTexture`; the UI runtime pulls
+each frame into one external texture and one `SkImage`; Skia composes. JS sends
+controls and reads a 4 Hz snapshot, and does nothing per frame.
+
+```
+ExoPlayerImpl: Init [AndroidXMedia3/1.9.4] [panther, Pixel 7, Google, 37]
+MediaFocusControl: requestAudioFocus() ... USAGE_MEDIA/CONTENT_TYPE_MOVIE
+```
+
+| Gate | Result |
+| --- | --- |
+| Local H.264/AAC, first frame and continuous playback | `A 0145 / 00:00:04.833`, 1080×1920, 145 frames pulled |
+| Clip audio | plays; **audio focus requested and granted**, which the custom backend never did |
+| Pause / resume | passes |
+| Seek to zero and non-zero | passes |
+| Rate 0.5× / 2× / 1× | passes |
+| Background / resume | passes, EGL unchanged across it |
+| Source replacement | `L 00118`, duration 300 s, **no stale frame** from the previous clip |
+| Five sequential sessions | **EGL 89 496 kB, identical every session** |
+| One texture / one `SkImage` | texture id `1` throughout, across sources and sessions |
+| Fatal or native errors | none |
+
+**EGL is non-additive**, which was the whole point: nothing is imported after
+the first frame, so there is nothing to strand. It drops to 52 728 kB after the
+final release.
+
+Native heap grows about **2.9 MB per session** (66.6 → 78.1 MB over five) and is
+not reclaimed on release. That is far smaller than the 26.9 MB per session the
+`ImageReader` route leaked, and it is not zero — it should be attributed before
+this is called finished.
+
+### Two things worth knowing
+
+`SurfaceTexture.timestamp` is **not** the clip's presentation time. It reads
+~1 235 577 s here: a system monotonic clock, not media time. It is useful for
+ordering and latency, and Pictor's position must come from the player. The
+renderer reports it as a diagnostic only.
+
+A worklet calling another worklet **in the same module** is not reliably
+captured into the serialized closure. `textureTransform` called a private
+`plain()` helper and failed on the UI runtime with a bare "undefined is not a
+function"; inlining it fixed it. Exported worklets across modules of the same
+package do work — `useVideoFrame` calls `frameCache`'s — so the rule is not
+simply "no cross-function calls", and an error boundary in the example is what
+made the difference visible at all.
+
+### Still to do before the custom backend is deleted
+
+Synchronisation was not measured against the custom player's decomposition —
+offset p50/p95 with the same instrumentation. That comparison is the stated bar
+for removing it, so the custom `MediaCodec`/`AudioTrack` backend stays as a
+comparison harness until then.

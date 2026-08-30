@@ -3,7 +3,7 @@ import React, { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Headless } from './src/screens/Headless'
-import { TextureProofLab } from './src/screens/TextureProofLab'
+import { Media3Lab } from './src/screens/Media3Lab'
 import { HeadlessVideo } from './src/screens/HeadlessVideo'
 import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
@@ -21,10 +21,42 @@ const SCREENS = {
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
   videoLab: { title: 'Video Playback Lab', component: VideoPlaybackLab },
   videoIso: { title: 'Video Isolation Lab', component: VideoIsolationLab },
-  texProof: { title: 'Texture Proof', component: TextureProofLab },
+  media3: { title: 'Media3 One-Clip', component: Media3Lab },
 } as const
 
 type ScreenKey = keyof typeof SCREENS
+
+/**
+ * Shows a render error instead of killing the process.
+ *
+ * A red-box in a release build is a bundle offset and nothing else; the message
+ * is what says which call was undefined.
+ */
+class Boundary extends React.Component<
+  { children: React.ReactNode },
+  { error: Error | null }
+> {
+  override state: { error: Error | null } = { error: null }
+
+  static getDerivedStateFromError(error: Error) {
+    return { error }
+  }
+
+  override render() {
+    const { error } = this.state
+    if (!error) return this.props.children
+    return (
+      <View style={{ flex: 1, backgroundColor: '#200', padding: 20, paddingTop: 80 }}>
+        <Text selectable style={{ color: '#f88', fontSize: 13, marginBottom: 10 }}>
+          {String(error.message)}
+        </Text>
+        <Text selectable style={{ color: '#caa', fontSize: 10 }}>
+          {String(error.stack).slice(0, 1400)}
+        </Text>
+      </View>
+    )
+  }
+}
 
 export default function App() {
   const [screen, setScreen] = useState<ScreenKey | null>(null)
@@ -37,7 +69,9 @@ export default function App() {
           <Pressable onPress={() => setScreen(null)} style={styles.back}>
             <Text style={styles.backText}>‹ back</Text>
           </Pressable>
-          <Active />
+          <Boundary>
+            <Active />
+          </Boundary>
           <StatusBar style="light" />
         </View>
       </GestureHandlerRootView>

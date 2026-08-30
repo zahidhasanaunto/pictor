@@ -1,7 +1,5 @@
 /**
- * M2D colour-frame proof: one external texture, one SurfaceTexture, one SkImage.
- *
- * **Temporary. Delete once the result is recorded.**
+ * The persistent presentation surface: one external texture, one SurfaceTexture.
  *
  * Everything that touches GL runs on the UI runtime, because that is where
  * Skia's context is current — established by the earlier context probe, which
@@ -40,9 +38,9 @@ JNIEnv *env() {
   return e;
 }
 
-class ProofHostObject : public jsi::HostObject {
+class SurfaceHostObject : public jsi::HostObject {
 public:
-  ~ProofHostObject() override = default; // trivial, deliberately
+  ~SurfaceHostObject() override = default; // trivial, deliberately
 
   jsi::Value get(jsi::Runtime &rt, const jsi::PropNameID &name) override {
     const auto prop = name.utf8(rt);
@@ -87,7 +85,7 @@ public:
                             GL_CLAMP_TO_EDGE);
             const GLenum error = glGetError();
 
-            jclass cls = e->FindClass("dev/pictor/video/TextureProof");
+            jclass cls = e->FindClass("dev/pictor/video/VideoSurface");
             jmethodID create = e->GetStaticMethodID(
                 cls, "create", "(III)Landroid/graphics/SurfaceTexture;");
             jobject texture = e->CallStaticObjectMethod(
@@ -101,6 +99,20 @@ public:
             self->surface_ = e->NewGlobalRef(surface);
             self->cls_ = (jclass)e->NewGlobalRef(cls);
 
+            // Published so a player can render into it, and watched so frames
+            // raise a flag instead of doing work on the producer's thread.
+            jmethodID reg = e->GetStaticMethodID(cls, "register",
+                                                 "(Landroid/view/Surface;)V");
+            e->CallStaticVoidMethod(cls, reg, surface);
+            jclass boolCls = e->FindClass("java/util/concurrent/atomic/AtomicBoolean");
+            jobject flag = e->NewObject(
+                boolCls, e->GetMethodID(boolCls, "<init>", "(Z)V"), JNI_FALSE);
+            self->flag_ = e->NewGlobalRef(flag);
+            jmethodID watch = e->GetStaticMethodID(
+                cls, "watch",
+                "(Landroid/graphics/SurfaceTexture;Ljava/util/concurrent/atomic/AtomicBoolean;)V");
+            e->CallStaticVoidMethod(cls, watch, texture, flag);
+
             out.setProperty(rt, "textureId", (double)self->texture_);
             out.setProperty(rt, "glError", (double)error);
             out.setProperty(rt, "ok", self->surfaceTexture_ != nullptr);
@@ -109,58 +121,76 @@ public:
           });
     }
 
-    if (prop == "paint") {
-      // Producer side. Not a GL call; safe to run here for a one-off proof.
+    if (prop == "textureId") {
       return jsi::Function::createFromHostFunction(
-          rt, name, 1,
-          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
-                 size_t count) -> jsi::Value {
-            JNIEnv *e = env();
-            if (e == nullptr || self->surface_ == nullptr) return jsi::Value(false);
-            jmethodID paint = e->GetStaticMethodID(
-                self->cls_, "paint", "(Landroid/view/Surface;I)V");
-            e->CallStaticVoidMethod(self->cls_, paint, self->surface_,
-                                    (jint)(count > 0 ? args[0].asNumber() : 0));
-            return jsi::Value(!e->ExceptionCheck());
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            return jsi::Value(static_cast<double>(self->texture_));
           });
     }
 
     if (prop == "update") {
+      // The whole per-frame path. Returns the frame's presentation time in
+      // microseconds, or -1 when nothing new has arrived — the caller then
+      // holds what is already shown rather than rewrapping for no reason.
       return jsi::Function::createFromHostFunction(
           rt, name, 0,
           [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
                  size_t) -> jsi::Value {
             JNIEnv *e = env();
             if (e == nullptr || self->surfaceTexture_ == nullptr) {
-              return jsi::Value(false);
+              return jsi::Value(-1.0);
             }
+            // The listener raises the Java flag; this clears it. Reading the
+            // same object both sides is the point — a separate native atomic
+            // would never be set and every frame would look stale.
+            if (self->flag_ == nullptr) return jsi::Value(-1.0);
+            jclass boolCls = e->GetObjectClass(self->flag_);
+            jmethodID getAndSet = e->GetMethodID(boolCls, "getAndSet", "(Z)Z");
+            if (e->CallBooleanMethod(self->flag_, getAndSet, JNI_FALSE) == JNI_FALSE) {
+              return jsi::Value(-1.0);
+            }
+
             jmethodID update = e->GetStaticMethodID(
                 self->cls_, "update", "(Landroid/graphics/SurfaceTexture;)V");
             e->CallStaticVoidMethod(self->cls_, update, self->surfaceTexture_);
-            const bool ok = !e->ExceptionCheck();
-            if (!ok) e->ExceptionClear();
-            return jsi::Value(ok);
-          });
-    }
+            if (e->ExceptionCheck()) {
+              e->ExceptionClear();
+              return jsi::Value(-1.0);
+            }
 
-    if (prop == "transform") {
-      return jsi::Function::createFromHostFunction(
-          rt, name, 0,
-          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
-                 size_t) -> jsi::Value {
-            JNIEnv *e = env();
-            jsi::Array out(rt, 16);
-            if (e == nullptr || self->surfaceTexture_ == nullptr) return out;
             jmethodID transform = e->GetStaticMethodID(
-                self->cls_, "transform", "(Landroid/graphics/SurfaceTexture;)[F");
+                self->cls_, "transform",
+                "(Landroid/graphics/SurfaceTexture;)[F");
             auto array = (jfloatArray)e->CallStaticObjectMethod(
                 self->cls_, transform, self->surfaceTexture_);
             jfloat values[16];
             e->GetFloatArrayRegion(array, 0, 16, values);
-            for (size_t i = 0; i < 16; i++) {
-              out.setValueAtIndex(rt, i, jsi::Value((double)values[i]));
-            }
-            return out;
+            self->sx_ = values[0];
+            self->sy_ = values[5];
+            self->tx_ = values[12];
+            self->ty_ = values[13];
+            e->DeleteLocalRef(array);
+
+            jmethodID stamp = e->GetStaticMethodID(
+                self->cls_, "timestamp", "(Landroid/graphics/SurfaceTexture;)J");
+            const jlong nanos =
+                e->CallStaticLongMethod(self->cls_, stamp, self->surfaceTexture_);
+            return jsi::Value(static_cast<double>(nanos / 1000));
+          });
+    }
+
+    if (prop == "sx" || prop == "sy" || prop == "tx" || prop == "ty") {
+      const char axis = prop[0];
+      const char which = prop[1];
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self, axis, which](jsi::Runtime &rt, const jsi::Value &,
+                              const jsi::Value *, size_t) -> jsi::Value {
+            const float value = axis == 's' ? (which == 'x' ? self->sx_ : self->sy_)
+                                            : (which == 'x' ? self->tx_ : self->ty_);
+            return jsi::Value(static_cast<double>(value));
           });
     }
 
@@ -180,6 +210,10 @@ public:
                                       self->surfaceTexture_, self->surface_);
               e->DeleteGlobalRef(self->surfaceTexture_);
               e->DeleteGlobalRef(self->surface_);
+              if (self->flag_ != nullptr) {
+                e->DeleteGlobalRef(self->flag_);
+                self->flag_ = nullptr;
+              }
               self->surfaceTexture_ = nullptr;
               self->surface_ = nullptr;
             }
@@ -202,6 +236,9 @@ public:
 
 private:
   GLuint texture_ = 0;
+  /** Raised by the frame listener, cleared when the UI runtime consumes it. */
+  jobject flag_ = nullptr;
+  float sx_ = 1.f, sy_ = 1.f, tx_ = 0.f, ty_ = 0.f;
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;
   jclass cls_ = nullptr;
@@ -211,14 +248,14 @@ private:
 } // namespace pictor
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_dev_pictor_video_PictorVideoModule_nativeInstallTextureProof(
+Java_dev_pictor_video_PictorVideoModule_nativeInstallVideoSurface(
     JNIEnv *e, jclass, jlong runtimePtr) {
   auto *runtime = reinterpret_cast<jsi::Runtime *>(runtimePtr);
   if (runtime == nullptr) return JNI_FALSE;
   e->GetJavaVM(&pictor::g_vm);
   runtime->global().setProperty(
-      *runtime, "__pictorTextureProof",
+      *runtime, "__pictorVideoSurface",
       jsi::Object::createFromHostObject(
-          *runtime, std::make_shared<pictor::ProofHostObject>()));
+          *runtime, std::make_shared<pictor::SurfaceHostObject>()));
   return JNI_TRUE;
 }

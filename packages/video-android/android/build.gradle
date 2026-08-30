@@ -54,7 +54,21 @@ android {
 
 repositories { google(); mavenCentral() }
 
+/**
+ * One Media3 version, everywhere.
+ *
+ * 1.9.4 is the last release that builds against compileSdk 35; 1.10.0 raised
+ * its floor to 36. Revisit when Pictor targets an Expo SDK that compiles
+ * against 36 — see docs/research/media3-mapping.md.
+ *
+ * Only `media3-exoplayer` is here. `media3-transformer` and `media3-effect`
+ * arrive when export and effects actually use them, not before: this is an
+ * optional adapter and every artifact is weight a consumer pays for.
+ */
+ext.media3Version = "1.9.4"
+
 dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib"
+  implementation "androidx.media3:media3-exoplayer:${project.ext.media3Version}"
 }

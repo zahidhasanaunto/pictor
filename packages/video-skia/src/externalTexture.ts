@@ -72,7 +72,11 @@ export type TextureTransform = [
  * what carries a 1088→1080 alignment crop, and it reduces to the identity when
  * there is none.
  */
-export function textureTransform(matrix: readonly number[], size: number): TextureTransform {
+export function textureTransform(
+  matrix: readonly number[],
+  width: number,
+  height: number = width,
+): TextureTransform {
   'worklet'
   const sx = matrix[0] ?? 1
   const sy = matrix[5] ?? 1
@@ -82,16 +86,17 @@ export function textureTransform(matrix: readonly number[], size: number): Textu
   const spanY = Math.abs(sy) || 1
   const minX = Math.min(tx, tx + sx)
   const minY = Math.min(ty, ty + sy)
+  // Inlined rather than a helper call. A worklet calling another worklet in
+  // the same module is not reliably captured into the serialized closure, and
+  // the failure is a bare "undefined is not a function" from inside this
+  // function on the UI runtime. Also normalises negative zero, which is a
+  // surprising thing to hand a renderer.
+  const dx = (-minX * width) / spanX
+  const dy = (-minY * height) / spanY
   return [
-    { translateX: plain((-minX * size) / spanX) },
-    { translateY: plain((-minY * size) / spanY) },
+    { translateX: dx === 0 ? 0 : dx },
+    { translateY: dy === 0 ? 0 : dy },
     { scaleX: 1 / spanX },
     { scaleY: 1 / spanY },
   ]
-}
-
-/** Negative zero is a surprising thing to hand a renderer. Normalise it. */
-function plain(value: number): number {
-  'worklet'
-  return value === 0 ? 0 : value
 }

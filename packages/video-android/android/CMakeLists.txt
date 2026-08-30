@@ -5,8 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 
 add_library(pictor_video SHARED
   src/main/cpp/pictor_video.cpp
-  # Temporary: the M2D colour-frame proof. Remove with its research note.
-  src/main/cpp/pictor_textureproof.cpp
+  src/main/cpp/pictor_videosurface.cpp
 )
 
 # JSI comes from React Native's prefab. Linking it is what lets this library
@@ -14,7 +13,7 @@ add_library(pictor_video SHARED
 find_package(ReactAndroid REQUIRED CONFIG)
 find_library(log-lib log)
 find_library(android-lib android)
-# The proof creates a GL texture in Skia's context and drives a SurfaceTexture.
+# The presentation surface creates a GL texture in Skia's context.
 find_library(egl-lib EGL)
 find_library(gles-lib GLESv2)
 

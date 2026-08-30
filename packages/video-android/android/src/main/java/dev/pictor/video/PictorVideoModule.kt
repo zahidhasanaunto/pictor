@@ -75,12 +75,60 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * runtime pointer itself is not reachable, since `WorkletRuntimeRegistry`
      * exposes only `isRuntimeAlive`.
      */
-    /** Temporary: exposes `__pictorTextureProof`. Remove with the proof. */
-    override fun installTextureProof(): Boolean {
+    /** Publishes `__pictorVideoSurface` for the UI runtime to drive. */
+    override fun installVideoSurface(): Boolean {
         val pointer = reactApplicationContext.javaScriptContextHolder?.get() ?: return false
         if (pointer == 0L) return false
-        return runCatching { nativeInstallTextureProof(pointer) }.getOrDefault(false)
+        return runCatching { nativeInstallVideoSurface(pointer) }.getOrDefault(false)
     }
+
+    // ---- Media3 ----------------------------------------------------------
+    // Numbers and strings only. ExoPlayer, MediaItem and every other Media3
+    // type stops at this boundary.
+
+    private var media3: Media3Player? = null
+
+    override fun media3Prepare(uri: String): Boolean =
+        runCatching {
+            media3?.release()
+            media3 = Media3Player.create(reactApplicationContext, uri)
+            true
+        }.getOrElse {
+            lastMedia3Error = it.message ?: it.toString()
+            false
+        }
+
+    override fun media3Play() { media3?.play() }
+
+    override fun media3Pause() { media3?.pause() }
+
+    override fun media3Seek(positionUs: Double) { media3?.seekTo(positionUs.toLong()) }
+
+    override fun media3SetRate(rate: Double) { media3?.setRate(rate.toFloat()) }
+
+    override fun media3Release() {
+        media3?.release()
+        media3 = null
+    }
+
+    override fun media3State(): WritableMap {
+        val out = Arguments.createMap()
+        val snapshot = media3?.state() ?: mapOf("released" to true)
+        for ((key, value) in snapshot) {
+            when (value) {
+                is Boolean -> out.putBoolean(key, value)
+                is Long -> out.putDouble(key, value.toDouble())
+                is Int -> out.putInt(key, value)
+                is Float -> out.putDouble(key, value.toDouble())
+                else -> out.putString(key, value.toString())
+            }
+        }
+        out.putString("error", lastMedia3Error)
+        return out
+    }
+
+    private var lastMedia3Error: String = ""
+
 
     override fun installController(handle: Double): Boolean {
         val player = players[handle.toInt()] ?: return false
@@ -174,7 +222,6 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         /** Implemented in `cpp/pictor_video.cpp`. */
         @JvmStatic external fun nativeInstall(runtimePtr: Long, sessionId: Long, tag: String): Boolean
 
-        /** Temporary: installs the M2D colour-frame proof. Remove with it. */
-        @JvmStatic external fun nativeInstallTextureProof(runtimePtr: Long): Boolean
+        @JvmStatic external fun nativeInstallVideoSurface(runtimePtr: Long): Boolean
     }
 }

@@ -240,9 +240,14 @@ export class AndroidVideoPlayer {
    * first frame, and the first thing the viewer would see is video already
    * behind.
    */
-  /** Temporary: install the M2D colour-frame proof. Remove with it. */
-  static installTextureProof(): boolean {
-    return requireNative().installTextureProof()
+  /**
+   * Publish the presentation surface host object on the JS runtime.
+   *
+   * It is captured into a worklet closure from there; the UI runtime has its
+   * own global and does not see this one.
+   */
+  static installVideoSurface(): boolean {
+    return requireNative().installVideoSurface()
   }
 
   static prepare(uri: string, options?: PrepareOptions): AndroidVideoPlayer {
@@ -582,7 +587,7 @@ function toFrame(raw: RawFrame): NativeFrame {
   }
 }
 
-function requireNative() {
+export function requireNative() {
   if (!Native) {
     throw new Error(
       '@pictor/video-android: the native module is not installed. It is Android-only and requires minSdkVersion 29.',

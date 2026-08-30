@@ -1,0 +1,85 @@
+import { requireNative } from './player'
+
+/**
+ * Playback backed by Media3's ExoPlayer.
+ *
+ * Media3 owns decoding, buffering, audio focus, synchronisation, seeking, speed
+ * and lifecycle. Pictor owns the document, the timeline and the Skia
+ * composition. This is the whole of the seam between them.
+ *
+ * **No Media3 or Android type appears here.** Positions are microseconds
+ * because that is Pictor's unit; the adapter converts.
+ *
+ * Video is rendered into the persistent external texture, so the renderer holds
+ * one `SkImage` for a whole session and nothing is imported per frame.
+ *
+ * @experimental
+ */
+export interface Media3State {
+  positionUs: number
+  durationUs: number
+  playing: boolean
+  buffering: boolean
+  ready: boolean
+  ended: boolean
+  rate: number
+  width: number
+  height: number
+  released: boolean
+  error: string
+}
+
+const EMPTY: Media3State = {
+  positionUs: 0,
+  durationUs: 0,
+  playing: false,
+  buffering: false,
+  ready: false,
+  ended: false,
+  rate: 1,
+  width: 0,
+  height: 0,
+  released: true,
+  error: '',
+}
+
+/** @experimental */
+export const Media3 = {
+  /**
+   * Open a local clip and render it into the presentation surface.
+   *
+   * The surface must already exist: it is created on the UI runtime, where
+   * Skia's GL context lives, and preparing without one is an error rather than
+   * a silently black picture.
+   */
+  prepare(uri: string): boolean {
+    return requireNative().media3Prepare(uri)
+  },
+
+  play(): void {
+    requireNative().media3Play()
+  },
+
+  pause(): void {
+    requireNative().media3Pause()
+  },
+
+  /** Microseconds, like every other time in Pictor. */
+  seek(positionUs: number): void {
+    requireNative().media3Seek(positionUs)
+  },
+
+  setRate(rate: number): void {
+    requireNative().media3SetRate(rate)
+  },
+
+  release(): void {
+    requireNative().media3Release()
+  },
+
+  /** A snapshot for throttled reads. Never call this per frame. */
+  state(): Media3State {
+    const raw = requireNative().media3State() as Partial<Media3State> | null
+    return raw ? { ...EMPTY, ...raw } : EMPTY
+  },
+}

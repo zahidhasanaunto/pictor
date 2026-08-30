@@ -11,6 +11,13 @@
 export { useVideoFrame, type VideoFrame } from './useVideoFrame'
 
 export {
+  useExternalTexture,
+  type ExternalTextureFrame,
+  type ExternalTextureOptions,
+  type ExternalTextureSurface,
+} from './useExternalTexture'
+
+export {
   externalTextureInfo,
   textureTransform,
   GL_NOT_PROTECTED,

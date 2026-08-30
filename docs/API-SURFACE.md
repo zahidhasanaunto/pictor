@@ -500,7 +500,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-58 exported names.
+60 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -532,6 +532,8 @@ only when someone deliberately marks it.
 | `frameToImage` | function | yes | pre-1.0 |
 | `getVideoController` | function | yes | pre-1.0 |
 | `markDiscontinuity` | function | yes | pre-1.0 |
+| `Media3` | const | yes | experimental |
+| `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
 | `NativeFrame` | interface | yes | pre-1.0 |
 | `newestEligible` | function | yes | pre-1.0 |
@@ -565,7 +567,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-20 exported names.
+24 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -574,8 +576,11 @@ only when someone deliberately marks it.
 | `Displayed` | interface | yes | experimental |
 | `Disposable` | interface | yes | pre-1.0 |
 | `disposeAll` | function | yes | pre-1.0 |
+| `ExternalTextureFrame` | interface | yes | experimental |
 | `externalTextureInfo` | function | yes | pre-1.0 |
 | `ExternalTextureInfo` | interface | yes | pre-1.0 |
+| `ExternalTextureOptions` | interface | yes | experimental |
+| `ExternalTextureSurface` | interface | yes | experimental |
 | `FrameCache` | interface | yes | pre-1.0 |
 | `GL_NOT_PROTECTED` | const | yes | pre-1.0 |
 | `GL_RGBA8` | const | — | pre-1.0 |
@@ -587,6 +592,7 @@ only when someone deliberately marks it.
 | `Replacement` | interface | — | pre-1.0 |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
+| `useExternalTexture` | function | yes | experimental |
 | `useVideoFrame` | function | yes | experimental |
 | `VideoFrame` | interface | yes | experimental |
 
@@ -594,4 +600,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 522 | 498 | 0 | 469 | 52 | 1 |
+| 528 | 504 | 0 | 469 | 58 | 1 |
