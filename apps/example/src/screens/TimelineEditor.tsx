@@ -58,6 +58,14 @@ const PREVIEW_FRAME = { width: 1080, height: 1920 }
 
 /** Fixtures, so the screen is usable without granting gallery access. */
 const FIXTURES = [
+  {
+    uri: 'android.resource://dev.pictor.example/raw/cliprot',
+    durationUs: 10 * MICROS_PER_SECOND,
+  },
+  {
+    uri: 'android.resource://dev.pictor.example/raw/clipodd',
+    durationUs: 10 * MICROS_PER_SECOND,
+  },
   { uri: 'android.resource://dev.pictor.example/raw/clipa', durationUs: 10 * MICROS_PER_SECOND },
   {
     uri: 'android.resource://dev.pictor.example/raw/cliplandscape',
@@ -387,6 +395,11 @@ function Editor() {
         value={`${playback.state?.framesOffered ?? 0} / ${playback.state?.framesAvailable ?? 0} / ${
           playback.state?.orphaned ?? 0
         }`}
+      />
+      <Row label="format" value={playback.state?.videoFormat || '-'} />
+      <Row
+        label="decoder / surfGen"
+        value={`${playback.state?.decoderName || '-'} · ${playback.state?.surfaceGeneration ?? 0}`}
       />
       <Row
         label="video size"

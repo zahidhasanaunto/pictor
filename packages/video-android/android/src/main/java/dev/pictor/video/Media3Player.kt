@@ -74,11 +74,26 @@ internal class Media3Player private constructor(
             // throws "Player is accessed on the wrong thread" — state() is
             // called from JS and must touch nothing but volatiles.
             playbackState = player.playbackState
+            // The active format, for fault classification. Reported here rather
+            // than from state(): touching the player off its own thread throws.
+            val format = player.videoFormat
+            videoFormat = if (format == null) {
+                ""
+            } else {
+                "${format.sampleMimeType} ${format.width}x${format.height}" +
+                    " rot${format.rotationDegrees} @${format.frameRate}"
+            }
             currentWindow = player.currentMediaItemIndex
             windowPositionUs = player.currentPosition * 1000
             windowCount = player.mediaItemCount
             main.postDelayed(this, ANCHOR_INTERVAL_MS)
         }
+    }
+
+    /** Called from the analytics listener on the player's thread. */
+    private fun decoderInitialised(name: String) {
+        decoderName = name
+        surfaceGeneration += 1
     }
 
     private fun startAnchor() {
@@ -97,6 +112,21 @@ internal class Media3Player private constructor(
     private fun attachErrorListener() {
         main.post {
             if (released) return@post
+            // Which decoder Media3 chose. Registered here, on the player's own
+            // thread and after construction, because it writes instance state —
+            // the companion cannot reach it.
+            player.addAnalyticsListener(
+                object : androidx.media3.exoplayer.analytics.AnalyticsListener {
+                    override fun onVideoDecoderInitialized(
+                        eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                        name: String,
+                        initializedTimestampMs: Long,
+                        initializationDurationMs: Long,
+                    ) {
+                        decoderInitialised(name)
+                    }
+                },
+            )
             player.addListener(
                 object : Player.Listener {
                     /**
@@ -111,6 +141,12 @@ internal class Media3Player private constructor(
                         currentWindow = player.currentMediaItemIndex
                         applyWindowSpeed(currentWindow)
                         transitions += 1
+                    }
+
+                    /** Which decoder Media3 chose, and when it changed. */
+                    override fun onVideoSizeChanged(size: androidx.media3.common.VideoSize) {
+                        videoWidth = size.width
+                        videoHeight = size.height
                     }
 
                     override fun onPlayerError(error: PlaybackException) {
@@ -219,6 +255,9 @@ internal class Media3Player private constructor(
             "seeksAccepted" to seeksAccepted,
             "pendingSeek" to pendingSeek,
             "playbackState" to playbackState,
+            "videoFormat" to videoFormat,
+            "decoderName" to decoderName,
+            "surfaceGeneration" to surfaceGeneration,
             "lastPairedPtsUs" to (FrameClock.latestSample()?.get(FrameClock.Field.PTS_US) ?: -1L),
             "errorCount" to errorCount,
             "errorCode" to errorCode,
@@ -402,6 +441,10 @@ internal class Media3Player private constructor(
     @Volatile private var seeksAccepted = 0L
     @Volatile private var pendingSeek = false
     @Volatile private var playbackState = 0
+    @Volatile private var videoFormat = ""
+    @Volatile private var decoderName = ""
+    /** Bumped whenever a surface is attached, so re-attachment is visible. */
+    @Volatile private var surfaceGeneration = 0
 
     /** End the source but keep the player, for the reuse configurations. */
     fun stopKeepingPlayer() {

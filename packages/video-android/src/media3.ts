@@ -81,6 +81,12 @@ export interface Media3State {
   framesOffered: number
   framesAvailable: number
   orphaned: number
+  /** `mime WxH rotN @fps` for the active item. Empty when there is no video. */
+  videoFormat: string
+  /** The decoder Media3 selected, e.g. `c2.exynos.h264.decoder`. */
+  decoderName: string
+  /** Increments on each decoder init — makes re-attachment visible. */
+  surfaceGeneration: number
   /**
    * Seek bookkeeping for the cross-window freeze soak.
    *
@@ -146,6 +152,9 @@ const EMPTY: Media3State = {
   framesOffered: 0,
   framesAvailable: 0,
   orphaned: 0,
+  videoFormat: '',
+  decoderName: '',
+  surfaceGeneration: 0,
   seeksRequested: 0,
   seeksAccepted: 0,
   pendingSeek: false,
