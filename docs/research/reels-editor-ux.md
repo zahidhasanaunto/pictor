@@ -160,10 +160,58 @@ rather than revealing an extra row. Same geometry, same pitch, different verbs.
 The back chevron at 12,811 (56 × 56) is what deselects — the selection is left
 through the toolbar that replaced the rail, not by tapping away.
 
-#### 3, 4, 6, 7, 8, 10, 11, 12 — remaining
+#### 5b — Two clips: the handle overlaps its neighbour
 
-Pending. Trim-in-progress, reorder, sheets and the keyboard state need a second
-clip and gestures the user has to perform.
+With two clips and the first selected, the hierarchy reports bounds that overlap:
+
+| | dp |
+| --- | --- |
+| Clip 1 (selected, incl. handles) | 0 – 323 |
+| Clip 1 trim-end handle | 292 – 323 |
+| Clip 2 | **292** – 411 |
+
+The handle occupies 292–323 and clip 2 begins at 292. **The handle is drawn over
+its neighbour and the neighbour's rect does not move.** So the 31 dp extension is
+purely visual: the time-domain rect and the time mapping are untouched, and a
+selection does not relayout the track. That is the behaviour to implement, and it
+is worth stating because the opposite — growing the clip and pushing its
+neighbour — would change every position downstream of a selection.
+
+#### 3 — Ruler
+
+Tick labels are placed at their tick and change with the content: one clip showed
+a single `5s`, two clips show `5s` at dp 0, `15s` at 71, `25s` at 322. The ruler
+is full-bleed and 32 dp tall in both.
+
+#### 8 — Reorder is a separate modal, not an in-track drag
+
+Reordering is **not** a long-press on the track. It is a distinct state entered
+from the clip toolbar — an action that only appears once there are two or more
+clips — which replaces the track and utility rows with a centred row of cards.
+
+| Element | dp `x,y` | dp `w × h` | Notes |
+| --- | --- | --- | --- |
+| Clip card | 144,632 | **56 × 99** | 9:16, uniform |
+| Card gap | — | 14 | |
+| Remove badge | 148,637 | 24 | Circle, top-left, overlapping the card |
+| Duration label | — | — | Inside the card, lower centre |
+| Hint "Drag to reorder" | centred, 796 | — | |
+| **Done** | 169,846 | 74 × 45 | Centred pill, light on dark |
+
+Two things follow. **The cards are uniform 9:16 rather than proportional to
+duration** — which sidesteps the problem a proportional track has, where a five
+minute clip is fifty times wider than a six second one and cannot be dragged
+comfortably. And there is **no Cancel**: the only control is Done, so a reorder
+applies as it happens and Done merely leaves. A Cancel would need the modal to
+hold a pre-edit copy of the order; this design does not.
+
+The transport row stays visible throughout, so playback continues while
+reordering.
+
+#### 4, 6, 7, 10, 11, 12 — remaining
+
+Trim-in-progress, scrub feedback, the tool sheets, keyboard reflow and the
+Cancel/Done/Next flows still need capture.
 
 ## Pictor's response — component specification
 
