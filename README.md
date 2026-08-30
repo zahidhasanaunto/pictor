@@ -31,7 +31,7 @@ exists, how it is built, and what was actually verified.
 | 10 | Production hardening & package release | Planned |
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
-| V2B | Android native playback adapter | Draws, seeks and synchronises; steady p50 inside one frame; native memory growth unresolved |
+| V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | V3 | Timeline UI & video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1249,11 +1249,51 @@ SDK 54 defaults to 24, and Skia compiles its `AHardwareBuffer` path out below
 26), and the adapter must never touch JNI in a destructor reachable from the GC
 thread.
 
-### V2B. Android native playback adapter — in progress
+### V2B. Android native playback adapter — complete
 
 **Scope.** Android only, single clip, by decision: iOS is deferred until this
 architecture is measured, and no second native implementation is started until
 the first one is proven.
+
+**The production architecture, and the only one.** Media3 ExoPlayer 1.9.4
+decodes into a persistent external-OES `SurfaceTexture`; the UI runtime holds
+**one** `GL_TEXTURE_EXTERNAL_OES` and **one** `SkImage`, rebound in place every
+frame rather than recreated; Skia composes it with the rest of the document down
+the ordinary path. No frame crosses the JS thread and no frame causes a React
+render. ExoPlayer owns decoding, buffering, audio focus, A/V synchronisation,
+seeking, speed and lifecycle; Pictor owns the document, the timeline and the
+composition. No Media3 type appears in a Pictor signature.
+
+**The custom backend is retired.** `MediaCodec`, `AudioTrack`, `ImageReader` and
+the `AHardwareBuffer` presentation pool are deleted, along with their diagnostic
+screens. That path reached one-frame synchronisation and cost several slices on
+codec pacing, buffer ownership, async-flush races and a driver-level GL leak —
+none of which is Pictor's problem to solve, and none of which accumulates the
+per-device workarounds ExoPlayer already carries. Everything below the
+"Superseded" heading is the record of how it was built and measured; the pure
+clock and convergence tests that outlived it are still in the suite.
+
+**What was proven.** Encoded pixels are the arbiter — every fixture burns its
+frame number and timestamp into visible pixels, so a screenshot can be read
+against the reported time:
+
+| Gate | Result |
+| --- | --- |
+| Portrait 1080×1920 | Pixels `L 00898` → 29.933 s, paired PTS **29.933 s** |
+| Landscape 1920×1080 | Pixels `W 00183` → 6.100 s, paired PTS **6.100 s** |
+| Remote over a controlled endpoint | Pixels `W 00236` → 7.867 s, paired PTS 7.833 s |
+| Endpoint failure | No crash, last frame held, error reported with Media3's own recoverable/fatal classification |
+| Reconnect after failure | `retry()` resumes on the same player, texture and `SkImage` |
+| Scheduling latency, 90 s | p50 28.4 ms, p95 36.9 ms, max 42.0 ms |
+| Display offset stability | Flat across checkpoints (62.6 → 62.4 ms) where the pre-fix path grew to 616 ms |
+| Lifecycle | Pause/resume, seek, rate change, source change, release, unmount-while-playing and re-entry, all clean |
+
+**One metric left acceptance.** The consumption-offset percentile is
+**unobservable through stable Media3 APIs**: `Player.currentPosition` steps by
+51 ms on average and 83 ms at worst, so an offset computed against it measures
+that granularity rather than the picture. It is diagnostic-only, and it is not
+an acceptance criterion. What is accepted instead: encoded-pixel agreement,
+scheduling latency, pairing counters, lifecycle and memory.
 
 **`@pictor/video-android`** is the first — and only — Pictor package containing
 native code, which is what CLAUDE.md permits for separately installed video
@@ -1262,10 +1302,16 @@ installing it leaves image-only consumers exactly where they were, and the
 workspace invariant suite now enforces both halves of that: no default-installed
 package contains native code, and none may depend on an adapter.
 
-**Requires Android API 29.** Each step up was forced by the pipeline rather than
-chosen — 26 for `HardwareBuffer` to exist at all and for Skia to compile its
-path in, 28 for `Image.getHardwareBuffer()`, 29 for the `ImageReader` overload
-taking `USAGE_GPU_SAMPLED_IMAGE`, without which Skia cannot sample the buffer.
+**Requires Android API 29**, which is now conservative rather than forced. Those
+steps were the retired backend's: 26 for `HardwareBuffer`, 28 for
+`Image.getHardwareBuffer()`, 29 for the `ImageReader` overload taking
+`USAGE_GPU_SAMPLED_IMAGE`. The surviving path needs 24 — `SurfaceTexture` and
+`GL_TEXTURE_EXTERNAL_OES` long predate it and Media3 1.9.4's own floor is 23 —
+but 29 stands until something older than the one device here has actually run
+it. Declaring 24 from a table of API levels would be a support claim with no
+test behind it.
+
+#### Superseded — the retired custom backend, kept as record
 
 **Design.** `MediaCodec` decodes into an `ImageReader`; frames are handed to JS
 as `AHardwareBuffer` addresses and become `SkImage`s through

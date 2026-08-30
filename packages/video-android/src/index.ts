@@ -1,43 +1,22 @@
 /**
  * `@pictor/video-android` — optional Android video playback adapter.
  *
- * **Requires Android API 29 or higher.** Each step up was forced by the
- * pipeline rather than chosen: 26 for `HardwareBuffer` at all, 28 for
- * `Image.getHardwareBuffer()`, and 29 for the `ImageReader` overload that takes
- * `USAGE_GPU_SAMPLED_IMAGE` — without which Skia cannot sample the buffer and
- * nothing draws.
- * Installing this package raises a host's `minSdkVersion`; not installing it
- * leaves image-only consumers exactly where they were.
+ * Playback is Media3's ExoPlayer rendering into a persistent external-OES
+ * `SurfaceTexture`; the renderer keeps one texture and one `SkImage` for the
+ * whole session and composes them with the rest of the document in Skia. No
+ * frame crosses the JS thread.
+ *
+ * **Requires Android API 29 or higher**, which is conservative: the surviving
+ * path needs 24, and 29 is held only until something older than the one device
+ * here can actually run it. Installing this package raises a host's
+ * `minSdkVersion`; not installing it leaves image-only consumers exactly where
+ * they were.
  *
  * The surface here is **internal** until the Pixel 7 measurements validate it.
  * Nothing is re-exported from a package a consumer installs by default.
  *
  * @experimental
  */
-export {
-  AUDIO_TIMESTAMP_STALE_NANOS,
-  clockPosition,
-  createClockState,
-  driftAgainst,
-  onAudioTimestamp,
-  onPause,
-  onRate,
-  onResume,
-  onSeek,
-  type AudioTimestamp,
-  type ClockState,
-} from './clock'
-
-export {
-  createDriftMonitor,
-  driftReport,
-  markDiscontinuity,
-  recordDrift,
-  SETTLE_US,
-  type DriftMonitor,
-  type DriftReport,
-} from './drift'
-
 export {
   createMemoryGuard,
   describeTrip,
@@ -60,35 +39,7 @@ export {
   type TickSample,
 } from './syncTrace'
 
-export { getVideoController, type VideoController } from './controller'
-
-export { frameToImage, type SkiaImageFactory } from './skiaFrame'
-
-export {
-  AndroidVideoPlayer,
-  type PlayerStats,
-  type Tick,
-  type VideoInfo,
-} from './player'
-
-export {
-  admit,
-  collect,
-  counters,
-  createRing,
-  newestEligible,
-  outstanding,
-  present,
-  retireAll,
-  shouldPublish,
-  supersede,
-  DEFAULT_RING_CAPACITY,
-  RETIRE_LAG_TICKS,
-  type NativeFrame,
-  type Presentation,
-  type ReleaseFn,
-  type Ring,
-} from './presentation'
+export { AndroidVideoPlayer } from './player'
 
 export { Media3, type Media3State } from './media3'
 

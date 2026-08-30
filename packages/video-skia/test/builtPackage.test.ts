@@ -30,7 +30,7 @@ describe('the built package exposes what consumers import', () => {
     const types = readFileSync(join(dist, 'index.d.ts'), 'utf8')
     // The hook is the supported entry point: its worklet is compiled inside
     // this package, so a consumer never calls one across the boundary.
-    for (const name of ['useExternalTexture', 'useVideoFrame']) {
+    for (const name of ['useExternalTexture']) {
       expect(types, `${name} must be part of the built surface`).toContain(name)
     }
   })

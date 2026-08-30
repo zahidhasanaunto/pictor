@@ -4,7 +4,6 @@ project(pictor_video)
 set(CMAKE_CXX_STANDARD 17)
 
 add_library(pictor_video SHARED
-  src/main/cpp/pictor_video.cpp
   src/main/cpp/pictor_videosurface.cpp
 )
 

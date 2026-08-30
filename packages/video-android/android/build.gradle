@@ -15,11 +15,19 @@ android {
   compileSdk 35
 
   defaultConfig {
-    // API 29, and each step up was forced rather than chosen:
-    //   26  HardwareBuffer exists, and Skia compiles its path out below this
-    //   28  Image.getHardwareBuffer()
-    //   29  ImageReader.newInstance(..., usage) — without USAGE_GPU_SAMPLED_IMAGE
-    //       Skia cannot sample the buffer, so nothing draws
+    // 29 is now conservative, and deliberately so.
+    //
+    // It was forced by the retired custom backend: ImageReader.newInstance with
+    // USAGE_GPU_SAMPLED_IMAGE (29), Image.getHardwareBuffer() (28), HardwareBuffer
+    // itself (26). None of that code exists any more. What the Media3 + external-OES
+    // path actually needs is far lower — SurfaceTexture and GL_TEXTURE_EXTERNAL_OES
+    // have been present since API 11 and 8, Media3 1.9.4's own floor is 23, and
+    // React Native 0.76 requires 24 — so 24 is the real requirement.
+    //
+    // It stays at 29 because nothing below it has been *run*. The only device here
+    // is API 36 and the one installed system image is incomplete, so 24 would be a
+    // support claim resting on reading API levels rather than on a passing test.
+    // Lower it when an older device or a complete emulator image can prove it.
     // Installing this package raises a host's minSdk; not installing it leaves
     // image-only Pictor consumers exactly where they were.
     minSdk 29

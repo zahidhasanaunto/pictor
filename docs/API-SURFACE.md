@@ -500,113 +500,60 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-67 exported names.
+26 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
-| `admit` | function | yes | pre-1.0 |
-| `AndroidVideoPlayer` | class | yes | pre-1.0 |
-| `AUDIO_TIMESTAMP_STALE_NANOS` | const | yes | pre-1.0 |
-| `AudioTimestamp` | interface | yes | pre-1.0 |
+| `AndroidVideoPlayer` | const | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
-| `clockPosition` | function | yes | pre-1.0 |
-| `ClockState` | interface | — | pre-1.0 |
-| `collect` | function | yes | pre-1.0 |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
-| `counters` | function | — | pre-1.0 |
-| `createClockState` | function | — | pre-1.0 |
-| `createDriftMonitor` | function | — | pre-1.0 |
 | `createMemoryGuard` | function | — | pre-1.0 |
-| `createRing` | function | — | pre-1.0 |
 | `createSyncTrace` | function | — | pre-1.0 |
 | `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
-| `DEFAULT_RING_CAPACITY` | const | yes | pre-1.0 |
 | `DEFAULT_RISE_BYTES` | const | yes | pre-1.0 |
 | `DEFAULT_WINDOW_SAMPLES` | const | yes | pre-1.0 |
 | `describeTrip` | function | yes | pre-1.0 |
 | `distribution` | function | — | pre-1.0 |
 | `Distribution` | interface | — | pre-1.0 |
-| `driftAgainst` | function | yes | pre-1.0 |
-| `DriftMonitor` | interface | — | pre-1.0 |
-| `driftReport` | function | — | pre-1.0 |
-| `DriftReport` | interface | — | pre-1.0 |
 | `expectedPtsAt` | function | yes | pre-1.0 |
-| `frameToImage` | function | yes | pre-1.0 |
-| `getVideoController` | function | yes | pre-1.0 |
-| `markDiscontinuity` | function | yes | pre-1.0 |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `Media3` | const | yes | experimental |
 | `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
-| `NativeFrame` | interface | yes | pre-1.0 |
-| `newestEligible` | function | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
 | `observeMemory` | function | yes | pre-1.0 |
-| `onAudioTimestamp` | function | yes | pre-1.0 |
-| `onPause` | function | — | pre-1.0 |
-| `onRate` | function | yes | pre-1.0 |
-| `onResume` | function | yes | pre-1.0 |
-| `onSeek` | function | yes | pre-1.0 |
-| `outstanding` | function | yes | pre-1.0 |
 | `Phase` | type | yes | pre-1.0 |
 | `PhaseState` | interface | — | pre-1.0 |
-| `PlayerStats` | interface | — | pre-1.0 |
-| `present` | function | yes | pre-1.0 |
-| `Presentation` | interface | — | pre-1.0 |
-| `recordDrift` | function | yes | pre-1.0 |
 | `recordTick` | unknown | unknown | unknown |
 | `recoveryFrames` | function | yes | pre-1.0 |
-| `ReleaseFn` | type | — | pre-1.0 |
-| `RETIRE_LAG_TICKS` | const | yes | pre-1.0 |
-| `retireAll` | function | yes | pre-1.0 |
-| `Ring` | interface | — | pre-1.0 |
-| `SETTLE_US` | const | yes | pre-1.0 |
-| `shouldPublish` | function | yes | pre-1.0 |
-| `SkiaImageFactory` | interface | yes | pre-1.0 |
-| `supersede` | function | yes | pre-1.0 |
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
 | `SyncTrace` | interface | — | pre-1.0 |
-| `Tick` | interface | — | pre-1.0 |
 | `TickSample` | interface | yes | experimental |
-| `VideoController` | interface | yes | experimental |
-| `VideoInfo` | interface | yes | experimental |
 
 ## @pictor/video-skia
 
-26 exported names.
+14 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
-| `cacheSize` | function | yes | pre-1.0 |
-| `createFrameCache` | function | yes | pre-1.0 |
-| `Displayed` | interface | yes | experimental |
-| `Disposable` | interface | yes | pre-1.0 |
-| `disposeAll` | function | yes | pre-1.0 |
 | `ExternalTextureFrame` | interface | yes | experimental |
 | `externalTextureInfo` | function | yes | pre-1.0 |
 | `ExternalTextureInfo` | interface | yes | pre-1.0 |
 | `ExternalTextureOptions` | interface | yes | experimental |
 | `ExternalTextureSurface` | interface | yes | experimental |
-| `FrameCache` | interface | yes | pre-1.0 |
 | `FrameTimings` | interface | yes | experimental |
 | `GL_NOT_PROTECTED` | const | yes | pre-1.0 |
 | `GL_RGBA8` | const | — | pre-1.0 |
 | `GL_TEXTURE_2D` | const | yes | pre-1.0 |
 | `GL_TEXTURE_EXTERNAL_OES` | const | yes | pre-1.0 |
-| `imageFor` | function | yes | pre-1.0 |
-| `releaseDisplayed` | function | yes | pre-1.0 |
-| `replaceDisplayed` | function | yes | pre-1.0 |
-| `Replacement` | interface | — | pre-1.0 |
 | `SampleField` | const | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
 | `useExternalTexture` | function | yes | experimental |
-| `useVideoFrame` | function | yes | experimental |
-| `VideoFrame` | interface | yes | experimental |
 
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 537 | 511 | 0 | 476 | 60 | 1 |
+| 484 | 473 | 0 | 427 | 56 | 1 |
