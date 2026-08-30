@@ -1,0 +1,179 @@
+import React, { useCallback, useRef, type ReactNode } from 'react'
+import {
+  Pressable,
+  ScrollView,
+  StyleSheet,
+  Text,
+  View,
+  type NativeScrollEvent,
+  type NativeSyntheticEvent,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native'
+import { resolveTheme, type TimelineTheme } from './components'
+import type { Rect } from './editorLayout'
+
+/**
+ * The tool rail, and the top bar above the picture.
+ *
+ * The rail's contents change with selection — global tools when nothing is
+ * selected, clip actions when something is — but **its geometry does not**. Same
+ * height, same item pitch, same scroll position. Measured on the reference: a
+ * constant 70 dp pitch, six items, and the two sets occupy identical bounds.
+ *
+ * That is not a detail. A rail that resizes or jumps to the start when the
+ * selection changes moves the control under the finger between the tap that
+ * selects and the tap that acts, which is how a person deletes a clip they meant
+ * to trim.
+ *
+ * Icons are drawn from Pictor's own glyph set — simple shapes composed from
+ * views, so the package carries no image assets and nothing resembles any
+ * third-party artwork.
+ *
+ * @experimental
+ */
+
+/** One entry in the rail. @experimental */
+export interface VideoToolItem {
+  /** Stable across a swap when the same action appears in both sets. */
+  id: string
+  label: string
+  icon?: ReactNode
+  disabled?: boolean
+  onPress?: () => void
+}
+
+/** @experimental */
+export interface VideoToolRailProps {
+  rect: Rect
+  items: readonly VideoToolItem[]
+  /**
+   * Distance between item centres. Measured at 70 dp.
+   *
+   * Fixed rather than derived from the item count, so a six-item rail and a
+   * five-item rail put their shared items in the same place.
+   */
+  pitch?: number
+  itemWidth?: number
+  theme?: TimelineTheme
+  style?: StyleProp<ViewStyle>
+  /** Replace an item's rendering, keeping its position and hit area. */
+  renderItem?: (item: VideoToolItem, index: number) => ReactNode
+}
+
+const DEFAULT_PITCH = 70
+const DEFAULT_ITEM_WIDTH = 58
+
+/** @experimental */
+export function VideoToolRail(props: VideoToolRailProps) {
+  const theme = resolveTheme(props.theme)
+  const pitch = props.pitch ?? DEFAULT_PITCH
+  const itemWidth = props.itemWidth ?? DEFAULT_ITEM_WIDTH
+
+  /**
+   * Scroll position, preserved across a swap.
+   *
+   * A ref rather than state: restoring it must not re-render, and the value is
+   * only ever read when the list identity changes.
+   */
+  const scrollX = useRef(0)
+  const scroller = useRef<ScrollView | null>(null)
+
+  const onScroll = useCallback((event: NativeSyntheticEvent<NativeScrollEvent>) => {
+    scrollX.current = event.nativeEvent.contentOffset.x
+  }, [])
+
+  const restore = useCallback(() => {
+    // Re-applied after a content change, because a ScrollView whose children
+    // are replaced resets to the start — which is exactly the jump this rail
+    // must not make.
+    if (scrollX.current > 0) {
+      scroller.current?.scrollTo({ x: scrollX.current, animated: false })
+    }
+  }, [])
+
+  return (
+    <ScrollView
+      ref={scroller}
+      horizontal
+      showsHorizontalScrollIndicator={false}
+      onScroll={onScroll}
+      onContentSizeChange={restore}
+      scrollEventThrottle={16}
+      contentContainerStyle={[styles.content, props.style]}
+      style={styles.scroller}
+    >
+      {props.items.map((item, index) => (
+        <View key={item.id} style={{ width: pitch, alignItems: 'center' }}>
+          {props.renderItem ? (
+            props.renderItem(item, index)
+          ) : (
+            <Pressable
+              onPress={item.onPress}
+              disabled={item.disabled}
+              style={[styles.item, { width: itemWidth, opacity: item.disabled ? 0.4 : 1 }]}
+            >
+              <View style={[styles.icon, { backgroundColor: theme.clip }]}>
+                {item.icon}
+              </View>
+              <Text style={[styles.label, { color: theme.text }]} numberOfLines={1}>
+                {item.label}
+              </Text>
+            </Pressable>
+          )}
+        </View>
+      ))}
+    </ScrollView>
+  )
+}
+
+/** @experimental */
+export interface VideoTopBarProps {
+  rect: Rect
+  theme?: TimelineTheme
+  /** Leading action. Closes or goes back. */
+  leading?: ReactNode
+  /** Trailing action. Advances. */
+  trailing?: ReactNode
+  style?: StyleProp<ViewStyle>
+}
+
+/**
+ * The bar over the picture.
+ *
+ * Two actions and no title, as measured: 44 × 44 targets at each end, and
+ * nothing in the middle to compete with the video.
+ *
+ * @experimental
+ */
+export function VideoTopBar(props: VideoTopBarProps) {
+  return (
+    <View style={[styles.topBar, props.style]} pointerEvents="box-none">
+      <View style={styles.topBarSlot}>{props.leading}</View>
+      <View style={styles.topBarSlot}>{props.trailing}</View>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  scroller: { width: '100%', height: '100%' },
+  content: { alignItems: 'center', paddingHorizontal: 8 },
+  item: { alignItems: 'center', justifyContent: 'center', gap: 6 },
+  icon: {
+    width: 44,
+    height: 44,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: { fontSize: 11 },
+  topBar: {
+    width: '100%',
+    height: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+  },
+  topBarSlot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+})

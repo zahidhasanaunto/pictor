@@ -626,14 +626,26 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-30 exported names.
+51 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `applyAutoscroll` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
+| `EditorInsets` | interface | yes | experimental |
+| `editorLayout` | function | yes | experimental |
+| `EditorLayout` | interface | yes | experimental |
+| `EditorLayoutInput` | interface | yes | experimental |
+| `EditorSpacing` | interface | yes | experimental |
+| `fitInStage` | function | yes | experimental |
+| `NO_INSETS` | const | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
+| `PREVIEW_ASPECT` | const | yes | experimental |
+| `Rect` | interface | yes | experimental |
+| `REFERENCE_INSETS` | const | yes | experimental |
+| `REFERENCE_VIEWPORT` | const | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
 | `snapEdges` | function | yes | experimental |
@@ -646,12 +658,21 @@ only when someone deliberately marks it.
 | `UseThumbnailsOptions` | interface | yes | experimental |
 | `VideoClipItem` | function | yes | experimental |
 | `VideoClipItemProps` | interface | yes | experimental |
+| `VideoEditorShell` | function | yes | experimental |
+| `VideoEditorShellProps` | interface | yes | experimental |
 | `VideoPlayhead` | function | yes | experimental |
 | `VideoPlayheadProps` | interface | yes | experimental |
+| `VideoPreviewStage` | function | yes | experimental |
+| `VideoPreviewStageProps` | interface | yes | experimental |
 | `VideoThumbnailStrip` | function | yes | experimental |
 | `VideoThumbnailStripProps` | interface | yes | experimental |
 | `VideoTimeline` | function | yes | experimental |
 | `VideoTimelineProps` | interface | yes | experimental |
+| `VideoToolItem` | interface | yes | experimental |
+| `VideoToolRail` | function | yes | experimental |
+| `VideoToolRailProps` | interface | yes | experimental |
+| `VideoTopBar` | function | yes | experimental |
+| `VideoTopBarProps` | interface | yes | experimental |
 | `VideoTrack` | function | yes | experimental |
 | `VideoTrackProps` | interface | yes | experimental |
 | `VideoTransport` | function | yes | experimental |
@@ -665,4 +686,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 586 | 574 | 0 | 456 | 129 | 1 |
+| 607 | 595 | 0 | 456 | 150 | 1 |

@@ -16,6 +16,36 @@
  */
 
 export {
+  DEFAULT_SPACING,
+  NO_INSETS,
+  PREVIEW_ASPECT,
+  REFERENCE_INSETS,
+  REFERENCE_VIEWPORT,
+  editorLayout,
+  type EditorInsets,
+  type EditorLayout,
+  type EditorLayoutInput,
+  type EditorSpacing,
+  type Rect,
+} from './editorLayout'
+
+export { VideoEditorShell, type VideoEditorShellProps } from './VideoEditorShell'
+
+export {
+  VideoPreviewStage,
+  fitInStage,
+  type VideoPreviewStageProps,
+} from './VideoPreviewStage'
+
+export {
+  VideoToolRail,
+  VideoTopBar,
+  type VideoToolItem,
+  type VideoToolRailProps,
+  type VideoTopBarProps,
+} from './VideoToolRail'
+
+export {
   VideoTimeline,
   type VideoTimelineProps,
 } from './VideoTimeline'
