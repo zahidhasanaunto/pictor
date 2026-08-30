@@ -38,7 +38,7 @@ import {
 } from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import * as ImagePicker from 'expo-image-picker'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { runOnUI, useSharedValue } from 'react-native-reanimated'
 
@@ -97,6 +97,20 @@ export function TimelineEditor() {
 }
 
 function Editor() {
+  /**
+   * How often React re-renders this screen.
+   *
+   * The invariant the video path is built on is that a displayed frame never
+   * costs a React render: frames reach the texture on the UI runtime and Skia
+   * composes them there. If this tracks the frame rate, that has been broken —
+   * and the symptom would be jank, not an error, so it needs counting rather
+   * than assuming. Incremented in the body, so it counts renders and not
+   * effects.
+   */
+  const renders = useRef(0)
+  renders.current += 1
+  const [rendersPerSecond, setRendersPerSecond] = useState(0)
+
   const project = useVideoProject()
   const editor = useVideoEditor()
   const [playheadUs, seek] = useVideoPlayhead()
@@ -231,6 +245,7 @@ function Editor() {
    */
   const [diagnostics, setDiagnostics] = useState(false)
   const [matrix, setMatrix] = useState<number[]>([])
+  const rendersAtLastTick = useRef(0)
   const [thumbs, setThumbs] = useState({
     decoded: 0,
     cancelled: 0,
@@ -253,6 +268,16 @@ function Editor() {
     }, 250)
     return () => clearInterval(id)
   }, [timestampUs, frames, surface, diagnostics])
+
+  // Sampled once a second so the measurement costs one render per second and
+  // is trivially subtracted from the result.
+  useEffect(() => {
+    const id = setInterval(() => {
+      setRendersPerSecond(renders.current - rendersAtLastTick.current)
+      rendersAtLastTick.current = renders.current
+    }, 1000)
+    return () => clearInterval(id)
+  }, [])
 
   const clipCount = project.clips.length
 
@@ -424,6 +449,7 @@ function Editor() {
         )}`}
       />
       <Row label="frames pulled" value={`${rendered.frames}`} />
+      <Row label="React renders/s" value={`${rendersPerSecond}`} />
       <Row label="displayed pts" value={formatMicros(rendered.ptsUs)} />
       <Row
         label="offered/available/orph"

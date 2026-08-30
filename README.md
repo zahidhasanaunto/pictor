@@ -1752,9 +1752,24 @@ no screen recording (which adds its own overhead):
 
 The frame count is the second finding: a transparent TextureView makes HWUI
 composite once per video frame, so removing the transparency cut compositing work
-by 70% as well. 9.2 HWUI frames per second against 30 fps video is also the
-measurement that no React render happens per frame — it is the throttled
-semantic updates and nothing else.
+by 70% as well.
+
+**Whether React renders per frame is measured directly, not inferred from that.**
+An earlier version of this note read the HWUI count as proof; it is not, because
+that number also moves with what else is on screen. The screen counts its own
+renders in the component body and reports them per second. During 30 fps playback
+it reads **13 renders/s** — the 10/s position poll, the 4/s diagnostics poll and
+the 1/s sampler — against `frames pulled` advancing at 30/s. A frame reaching the
+texture costs no render, and the counter stays to keep it that way.
+
+**The video canvas is opaque by default, and overlays go inside it.** A
+transparent Skia canvas is a TextureView, which is what invites RNSkia's
+per-frame `updateTexImage`; it also makes HWUI composite once per video frame.
+So the preview canvas is opaque, and anything drawn over the video — text,
+stickers, controls, the timeline's own overlays — belongs in the **same Skia
+composition** rather than as React Native views layered on top. Putting them
+above a transparent canvas would reintroduce both costs, and keeping them inside
+is what preserves the single render path that makes preview equal export.
 
 **One owner latches each frame.** `VideoSurface.update` is gated on the surface
 generation, so a worklet that ticks after its surface was retired or replaced is

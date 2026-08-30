@@ -155,6 +155,25 @@ export interface ExternalTextureFrame {
  * the same host object through its `outputImage` argument, which is what keeps
  * EGL memory flat across a whole session.
  *
+ * ## Draw it on an opaque canvas
+ *
+ * The `<Canvas>` showing this texture should be **opaque**. A transparent Skia
+ * canvas is backed by a TextureView, and RNSkia then calls `updateTexImage` on
+ * that TextureView's own `SurfaceTexture` once per rendered frame, from a thread
+ * where it is not attached — it throws, RNSkia catches and logs it, and the rate
+ * follows the video's frame rate. Measured on a Pixel 7: 289 exceptions in 15 s,
+ * 468 HWUI composites where an opaque canvas needs 138, and 0.43% janky frames
+ * against 0.00%.
+ *
+ * It is also the cheaper arrangement: a transparent TextureView makes HWUI
+ * composite once per video frame, and an opaque one does not.
+ *
+ * **Overlays belong inside the Skia composition, not on top of the canvas.**
+ * Text, stickers and controls drawn as React Native views over a transparent
+ * canvas would reintroduce exactly this, so they are drawn in the same
+ * `<Canvas>` as the video — which is also what keeps preview and export the
+ * same render path.
+ *
  * @experimental
  */
 export function useExternalTexture(
