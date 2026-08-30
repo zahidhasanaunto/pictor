@@ -32,7 +32,8 @@ exists, how it is built, and what was actually verified.
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
-| M3 | Multi-clip timeline editor | Feature-complete for video. Photo policy explicit; remote, thumbnail and freeze gates pass. **Human gesture verification pending** |
+| M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
+| M4 | Reels-style editor UI v1 | In progress. Research and specification first, then the reusable shell |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
