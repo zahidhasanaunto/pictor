@@ -244,15 +244,21 @@ public:
           });
     }
 
-    if (prop == "sx" || prop == "sy" || prop == "tx" || prop == "ty") {
+    // `rx`/`ry` are the off-diagonal terms, m[1] and m[4]. A quarter turn puts
+    // the whole rotation there and leaves the diagonal at zero, so a renderer
+    // that reads only sx/sy/tx/ty cannot see it and silently draws unrotated.
+    if (prop == "sx" || prop == "sy" || prop == "tx" || prop == "ty" ||
+        prop == "rx" || prop == "ry") {
       const char axis = prop[0];
       const char which = prop[1];
       return jsi::Function::createFromHostFunction(
           rt, name, 0,
           [self, axis, which](jsi::Runtime &rt, const jsi::Value &,
                               const jsi::Value *, size_t) -> jsi::Value {
-            const float value = axis == 's' ? (which == 'x' ? self->sx_ : self->sy_)
-                                            : (which == 'x' ? self->tx_ : self->ty_);
+            const float value =
+                axis == 'r' ? (which == 'x' ? self->matrix_[1] : self->matrix_[4])
+                : axis == 's' ? (which == 'x' ? self->sx_ : self->sy_)
+                              : (which == 'x' ? self->tx_ : self->ty_);
             return jsi::Value(static_cast<double>(value));
           });
     }

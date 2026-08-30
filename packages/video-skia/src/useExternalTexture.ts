@@ -5,7 +5,12 @@ import {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
-import { externalTextureInfo, textureTransform, type TextureTransform } from './externalTexture'
+import { externalTextureInfo } from './externalTexture'
+import {
+  decodeTextureMatrix,
+  textureTransformFor,
+  type TextureTransformList,
+} from './textureMatrix'
 
 /**
  * Fields of the canonical per-frame sample. Mirrors `FrameClock.Field`.
@@ -83,6 +88,9 @@ export interface ExternalTextureSurface {
   /** The `SurfaceTexture` transform, as four affine components. */
   sx(): number
   sy(): number
+  /** Off-diagonal terms m[1] and m[4]: where a rotation lives. */
+  rx(): number
+  ry(): number
   tx(): number
   ty(): number
   /**
@@ -112,7 +120,7 @@ export interface ExternalTextureFrame {
   /** The image to draw. One object for the surface's whole life. */
   image: SharedValue<SkImage | null>
   /** Crop and orientation, ready for a Skia `Group`. */
-  transform: SharedValue<TextureTransform>
+  transform: SharedValue<TextureTransformList>
   /** Presentation time of the newest frame consumed, in microseconds. */
   timestampUs: SharedValue<number>
   /** Frames taken. Diagnostics; never read per frame by JS. */
@@ -165,6 +173,8 @@ export function useExternalTexture(
   const writes = useSharedValue(0)
   const latest = useSharedValue<FrameTimings | null>(null)
   const generation = useSharedValue(0)
+  const rx = useSharedValue(0)
+  const ry = useSharedValue(0)
   const sx = useSharedValue(1)
   const sy = useSharedValue(1)
   const tx = useSharedValue(0)
@@ -210,17 +220,30 @@ export function useExternalTexture(
     sy.value = surface.sy()
     tx.value = surface.tx()
     ty.value = surface.ty()
+    // Read every latched frame, not once: a source change can alter the
+    // transform — a playlist that moves from an upright clip to a rotated one
+    // changes it mid-stream, and a cached transform would keep the old one.
+    rx.value = surface.rx()
+    ry.value = surface.ry()
     timestampUs.value = stamp
     frames.value += 1
   }, true)
 
-  const transform = useDerivedValue(() =>
-    textureTransform(
-      [sx.value, 0, 0, 0, 0, sy.value, 0, 0, 0, 0, 1, 0, tx.value, ty.value, 0, 1],
-      displayWidth,
-      displayHeight,
-    ),
-  )
+  const transform = useDerivedValue(() => {
+    // The full affine, including the off-diagonal terms a rotation lives in.
+    // Rebuilt from scalars rather than an array accessor so the render path
+    // allocates nothing.
+    const matrix = [
+      sx.value, rx.value, 0, 0,
+      ry.value, sy.value, 0, 0,
+      0, 0, 1, 0,
+      tx.value, ty.value, 0, 1,
+    ]
+    const mapping = decodeTextureMatrix(matrix)
+    // No frame latched yet: draw the identity rather than a collapsed quad.
+    if (!mapping) return []
+    return textureTransformFor(mapping, displayWidth, displayHeight)
+  })
 
   return { image, transform, timestampUs, frames, timings, writes, latest, generation }
 }

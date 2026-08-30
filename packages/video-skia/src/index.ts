@@ -19,6 +19,18 @@ export {
 } from './useExternalTexture'
 
 export {
+  DESTINATION_CORNERS,
+  decodeTextureMatrix,
+  isUsableMatrix,
+  mapCorner,
+  mapCorners,
+  textureTransformFor,
+  type Corner,
+  type TextureMapping,
+  type TextureTransformList,
+} from './textureMatrix'
+
+export {
   externalTextureInfo,
   textureTransform,
   GL_NOT_PROTECTED,

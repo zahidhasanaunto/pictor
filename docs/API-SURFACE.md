@@ -590,10 +590,13 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-14 exported names.
+23 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `Corner` | interface | yes | experimental |
+| `decodeTextureMatrix` | function | yes | experimental |
+| `DESTINATION_CORNERS` | const | yes | experimental |
 | `ExternalTextureFrame` | interface | yes | experimental |
 | `externalTextureInfo` | function | yes | pre-1.0 |
 | `ExternalTextureInfo` | interface | yes | pre-1.0 |
@@ -604,9 +607,15 @@ only when someone deliberately marks it.
 | `GL_RGBA8` | const | — | pre-1.0 |
 | `GL_TEXTURE_2D` | const | yes | pre-1.0 |
 | `GL_TEXTURE_EXTERNAL_OES` | const | yes | pre-1.0 |
+| `isUsableMatrix` | function | yes | experimental |
+| `mapCorner` | function | yes | experimental |
+| `mapCorners` | function | yes | experimental |
 | `SampleField` | const | yes | experimental |
+| `TextureMapping` | interface | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
+| `textureTransformFor` | function | yes | experimental |
+| `TextureTransformList` | type | yes | experimental |
 | `useExternalTexture` | function | yes | experimental |
 
 ## @pictor/video-ui
@@ -650,4 +659,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 571 | 559 | 0 | 450 | 120 | 1 |
+| 580 | 568 | 0 | 450 | 129 | 1 |
