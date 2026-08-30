@@ -98,6 +98,25 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             false
         }
 
+    /** Heap attribution: a player with no video output at all. */
+    override fun media3PrepareNoSurface(uri: String): Boolean =
+        runCatching {
+            media3?.release()
+            media3 = Media3Player.create(reactApplicationContext, uri, attachSurface = false)
+            true
+        }.getOrElse { lastMedia3Error = it.message ?: it.toString(); false }
+
+    /** Heap attribution: reuse the process-scoped player for another source. */
+    override fun media3Rebind(uri: String): Boolean =
+        runCatching {
+            val player = media3 ?: return@runCatching false
+            player.rebind(uri)
+            true
+        }.getOrElse { lastMedia3Error = it.message ?: it.toString(); false }
+
+    /** Heap attribution: end the source but keep the player alive. */
+    override fun media3StopKeepingPlayer() { media3?.stopKeepingPlayer() }
+
     override fun media3Play() { media3?.play() }
 
     override fun media3Pause() { media3?.pause() }

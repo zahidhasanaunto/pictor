@@ -15,6 +15,9 @@
 import {
   AndroidVideoPlayer,
   beginPhase,
+  createMemoryGuard,
+  describeTrip,
+  observeMemory,
   distribution,
   Media3,
   observe,
@@ -65,6 +68,16 @@ export function Media3Lab() {
   const recoveries = useRef<string[]>([])
   const [report, setReport] = useState('')
 
+  /**
+   * The safety cutoff, still here on purpose.
+   *
+   * A leak in this path once drove Android to reclaim across the device and
+   * killed other applications. Attribution runs are exactly when that can
+   * happen again, so the guard stays until M2 closes.
+   */
+  const guard = useRef(createMemoryGuard())
+  const [tripped, setTripped] = useState('')
+
   /** One frame at 30 fps: what "converged" means here. */
   const BOUND_US = 33_333
 
@@ -112,7 +125,16 @@ export function Media3Lab() {
   // Throttled, off the frame path, and the only consumer of the ring.
   useEffect(() => {
     const id = setInterval(() => {
-      setState(Media3.state())
+      const snapshot = Media3.state()
+      setState(snapshot)
+      if (!snapshot.released) {
+        guard.current = observeMemory(guard.current, snapshot.nativeHeapBytes)
+        const trip = describeTrip(guard.current)
+        if (trip && !tripped) {
+          setTripped(trip)
+          Media3.release()
+        }
+      }
 
       const written = writes.value
       const ring = timings.value
@@ -161,6 +183,42 @@ export function Media3Lab() {
 
   const ms = (us: number) => (us / SEC).toFixed(3)
 
+  /**
+   * Ten sessions of one configuration, logged for an external collector.
+   *
+   * Named rather than numbered in the log so a run cannot be misattributed
+   * afterwards, and every line carries liveness — frames pulled and position —
+   * so a configuration that silently stopped decoding cannot pass as bounded.
+   */
+  const attribution = useCallback(
+    async (config: string, sessions = 10) => {
+      setStatus(`attribution: ${config}`)
+      for (let i = 0; i < sessions; i++) {
+        if (config === 'noSurface') {
+          Media3.prepareNoSurface(SHORT)
+        } else if (config === 'reusePlayer') {
+          if (i === 0) Media3.prepare(SHORT)
+          else Media3.rebind(SHORT)
+        } else {
+          Media3.prepare(SHORT)
+        }
+        if (config !== 'surfaceOnly') Media3.play()
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 2500))
+        const live = Media3.state()
+        console.log(
+          `[ATTR] config=${config} session=${i + 1} threads=${live.threads}` +
+            ` pos=${live.positionUs} frames=${frames.value} texture=${textureId.value}` +
+            ` gen=${live.generation} unpaired=${live.unpaired} coalesced=${live.coalesced}`,
+        )
+        if (config === 'reusePlayer') Media3.stopKeepingPlayer()
+        else Media3.release()
+        await new Promise<void>((resolve) => setTimeout(() => resolve(), 800))
+      }
+      setStatus(`attribution done: ${config}`)
+    },
+    [frames, textureId],
+  )
+
   return (
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <Text style={styles.h1}>Media3 One-Clip Proof</Text>
@@ -188,6 +246,12 @@ export function Media3Lab() {
         <Btn label="release" onPress={() => Media3.release()} />
       </View>
       <View style={styles.buttons}>
+        <Btn label="attr noSurface" onPress={() => void attribution('noSurface')} />
+        <Btn label="attr surfaceOnly" onPress={() => void attribution('surfaceOnly')} />
+        <Btn label="attr playback" onPress={() => void attribution('playback')} />
+        <Btn label="attr reusePlayer" onPress={() => void attribution('reusePlayer')} />
+      </View>
+      <View style={styles.buttons}>
         <Btn label="seek 0" onPress={() => { Media3.seek(0); enter('seek', 'seek 0') }} />
         <Btn label="seek 5s" onPress={() => { Media3.seek(5 * SEC); enter('seek', 'seek 5s') }} />
         <Btn label="1x" onPress={() => { Media3.setRate(1); enter('rateChange', 'rate 1') }} />
@@ -196,6 +260,7 @@ export function Media3Lab() {
       </View>
 
       <Text style={styles.status}>{status}</Text>
+      {tripped ? <Text style={styles.status}>CUTOFF: {tripped}</Text> : null}
       <Row label="position" value={state ? `${ms(state.positionUs)}s` : '-'} />
       <Row label="duration" value={state ? `${ms(state.durationUs)}s` : '-'} />
       <Row

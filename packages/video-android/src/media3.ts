@@ -38,6 +38,10 @@ export interface Media3State {
   /** Samples discarded because their generation was superseded. */
   stale: number
   queueHighWater: number
+  /** Live threads in the process. Diagnostics for leak attribution. */
+  threads: number
+  /** Allocated native heap, for the safety cutoff. */
+  nativeHeapBytes: number
   /** The anchor's own position, before extrapolation. Diagnostics. */
   anchorPositionUs: number
   /** Frames the buffer queue dropped because the renderer was behind. */
@@ -68,6 +72,8 @@ const EMPTY: Media3State = {
   unpaired: 0,
   stale: 0,
   queueHighWater: 0,
+  threads: 0,
+  nativeHeapBytes: 0,
   anchorPositionUs: 0,
   coalesced: 0,
   anchorPublications: 0,
@@ -88,6 +94,21 @@ export const Media3 = {
    */
   prepare(uri: string): boolean {
     return requireNative().media3Prepare(uri)
+  },
+
+  /** Diagnostics: a player with no video output, for heap attribution. */
+  prepareNoSurface(uri: string): boolean {
+    return requireNative().media3PrepareNoSurface(uri)
+  },
+
+  /** Diagnostics: reuse the existing player for another source. */
+  rebind(uri: string): boolean {
+    return requireNative().media3Rebind(uri)
+  },
+
+  /** Diagnostics: end the source, keep the player. */
+  stopKeepingPlayer(): void {
+    requireNative().media3StopKeepingPlayer()
   },
 
   play(): void {

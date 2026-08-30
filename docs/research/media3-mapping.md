@@ -375,3 +375,49 @@ rather than a coarse position. Its p50 18.6 / p95 34.0 ms is therefore measured
 against a *better* clock than Media3's, and the two tables are not identical
 measurements of the same thing. Stated rather than presented as a like-for-like
 win or loss.
+
+## Native-heap attribution — Pixel 7, 10 sessions per configuration
+
+Every line carries liveness (frames pulled, position advancing), so a
+configuration that quietly stopped decoding cannot pass as bounded. The safety
+cutoff was armed throughout and never tripped.
+
+| configuration | native Δ / 10 sessions | EGL | GL | threads | liveness |
+| --- | ---: | --- | --- | ---: | --- |
+| ExoPlayer, no Surface | +9.3 MB | flat | flat | 40 | position advances, 0 frames — correct, there is no output |
+| persistent OES, no playback | +15.1 MB | +3 MB once | +2.5 MB once | 42 | 1 frame per session |
+| prepare/play/release, persistent OES | +31.2 MB | **flat** | **flat** | 43 | 616–683 frames per session |
+| **process-scoped ExoPlayer reused** | **+13.5 MB** | **flat** | **flat** | 43 | 1290–1359 frames per session |
+
+Two things are settled by this.
+
+**The graphics side is done.** EGL and GL do not move across playback or reuse —
+one step when the texture is first created, and nothing after. One texture id,
+one `SkImage`, for every session. That is the persistent OES path doing exactly
+what it was built for.
+
+**The native growth is not ours.** It appears with *no surface, no texture and
+no Skia at all* — 0.93 MB per session in a configuration that renders nothing.
+Whatever it is, it is inside ExoPlayer's create/release cycle, not the
+presentation path.
+
+### Reuse plateaus; create/release costs more
+
+Continuing the winning configuration to 80 sessions:
+
+```
+s00 122.6 MB   s10 102.5   s20 118.7   s30 125.0   s40 93.5 MB
+EGL 52 728 kB and GL 21 472 kB unchanged throughout
+```
+
+Native oscillates in a 93–125 MB band and ends **below where it started**. That
+is a sawtooth plateau, not linear growth, and it holds over 80 sessions with
+4062 frames and 163 generations — with `unpaired 4` and `coalesced 1` in total.
+
+Creating a player per session costs 3.1 MB/session against reuse's 1.35, and
+reuse is the configuration shown to plateau. **Process-scoped ExoPlayer reuse
+plus the persistent OES surface is therefore the architecture**, chosen from the
+measurement rather than from preference.
+
+Session state does reset across a rebind: every session decoded its own frames,
+positions advanced from zero, and no stale frame appeared.

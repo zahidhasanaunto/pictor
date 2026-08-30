@@ -135,6 +135,8 @@ internal class Media3Player private constructor(
             "unpaired" to counters[1],
             "stale" to counters[2],
             "queueHighWater" to counters[3],
+            "threads" to threadCount(),
+            "nativeHeapBytes" to android.os.Debug.getNativeHeapAllocatedSize(),
             "coalesced" to counters[5],
             "anchorPublications" to granularity.publications,
             "anchorChanges" to granularity.changes,
@@ -153,6 +155,46 @@ internal class Media3Player private constructor(
     @Volatile private var ready = false
     @Volatile private var videoWidth = 0
     @Volatile private var videoHeight = 0
+
+    /**
+     * Point the existing player at another source, without rebuilding it.
+     *
+     * `stop` + `clearMediaItems` + `setMediaItem` + `prepare` is the documented
+     * reuse path. Whether it actually resets session state, or accumulates,
+     * is the question heap attribution answers — so it exists to be measured,
+     * not because reuse is assumed better.
+     */
+    fun rebind(uriString: String) {
+        FrameClock.bump()
+        val done = java.util.concurrent.CountDownLatch(1)
+        main.post {
+            runCatching {
+                player.stop()
+                player.clearMediaItems()
+                player.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
+                player.prepare()
+            }
+            done.countDown()
+        }
+        done.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /** End the source but keep the player, for the reuse configurations. */
+    fun stopKeepingPlayer() {
+        FrameClock.bump()
+        val done = java.util.concurrent.CountDownLatch(1)
+        main.post {
+            runCatching {
+                player.stop()
+                player.clearMediaItems()
+            }
+            done.countDown()
+        }
+        done.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /** Live thread count, for leak attribution. Diagnostics only. */
+    fun threadCount(): Int = Thread.getAllStackTraces().size
 
     /** Explicit, on the player's own thread. Never from a finalizer. */
     fun release() {
@@ -195,11 +237,20 @@ internal class Media3Player private constructor(
          * The surface has to exist first: it is created on the UI runtime,
          * where Skia's GL context lives, and only then handed here.
          */
-        fun create(context: Context, uriString: String): Media3Player {
-            val surface = VideoSurface.currentSurface()
-                ?: throw IllegalStateException(
-                    "no presentation surface: create the external texture before preparing",
-                )
+        fun create(
+            context: Context,
+            uriString: String,
+            /** Configuration 1 of heap attribution: a player with no output. */
+            attachSurface: Boolean = true,
+        ): Media3Player {
+            val surface = if (attachSurface) {
+                VideoSurface.currentSurface()
+                    ?: throw IllegalStateException(
+                        "no presentation surface: create the external texture before preparing",
+                    )
+            } else {
+                null
+            }
             // A new source invalidates every queued frame.
             FrameClock.bump()
             val built = java.util.concurrent.CompletableFuture<ExoPlayer>()
@@ -223,7 +274,7 @@ internal class Media3Player private constructor(
                         FrameClock.offer(presentationTimeUs, releaseTimeNs)
                     },
                 )
-                player.setVideoSurface(surface)
+                if (surface != null) player.setVideoSurface(surface)
                 player.setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
                 player.prepare()
                 built.complete(player)

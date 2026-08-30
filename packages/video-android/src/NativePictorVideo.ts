@@ -23,6 +23,9 @@ export interface Spec extends TurboModule {
   /** Publishes `__pictorVideoSurface` on the JS runtime. */
   installVideoSurface(): boolean
   media3Prepare(uri: string): boolean
+  media3PrepareNoSurface(uri: string): boolean
+  media3Rebind(uri: string): boolean
+  media3StopKeepingPlayer(): void
   media3Play(): void
   media3Pause(): void
   media3Seek(positionUs: number): void
