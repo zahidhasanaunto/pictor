@@ -1,6 +1,8 @@
 package dev.pictor.video
 
 import android.graphics.SurfaceTexture
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 
 /**
@@ -71,23 +73,54 @@ internal object VideoSurface {
     @JvmStatic
     fun release(texture: SurfaceTexture, surface: Surface) {
         current = null
+        // Listener first: nothing may arrive once the surface is gone.
+        runCatching { texture.setOnFrameAvailableListener(null) }
         runCatching { surface.release() }
         runCatching { texture.release() }
+        runCatching { frames?.quitSafely() }
+        frames = null
     }
 
     /**
      * Raise a flag when a frame lands, rather than doing work on the producer's
      * thread. The UI runtime consumes it on its own tick.
      */
+    /**
+     * One thread for the surface's whole life, not one per session.
+     *
+     * `onFrameAvailable` used to arrive on the main looper, which put UI
+     * scheduling delay inside the delivery measurement and did avoidable work
+     * on the thread that draws. This thread is created with the surface and
+     * quits with it, so sessions come and go without touching it.
+     */
+    @Volatile
+    private var frames: HandlerThread? = null
+
     @JvmStatic
     fun watch(texture: SurfaceTexture, flag: java.util.concurrent.atomic.AtomicBoolean) {
-        texture.setOnFrameAvailableListener {
-            // Stamped on the same monotonic clock as the metadata and the
-            // anchor, so delivery latency is a subtraction rather than an
-            // estimate. The flag stays for the renderer's cheap "anything new?"
-            // check; the timestamp is what the sample needs.
-            FrameClock.markAvailable()
-            flag.set(true)
-        }
+        val thread = frames ?: HandlerThread("pictor-frame-available")
+            .also { it.start(); frames = it }
+        texture.setOnFrameAvailableListener(
+            {
+                // Records availability and signals; nothing more. updateTexImage
+                // and every Skia call stay on the UI/GL runtime, because that is
+                // where the context lives.
+                FrameClock.markAvailable()
+                flag.set(true)
+            },
+            Handler(thread.looper),
+        )
+    }
+
+    /**
+     * Stop callbacks before anything they touch goes away.
+     *
+     * Detaching is not optional on source replacement: a callback that lands
+     * after the generation moved would stamp availability for a frame of a clip
+     * that no longer exists.
+     */
+    @JvmStatic
+    fun unwatch(texture: SurfaceTexture) {
+        texture.setOnFrameAvailableListener(null)
     }
 }

@@ -159,7 +159,11 @@ internal object FrameClock {
             var skipped = 0
             while (available.size > 1) {
                 available.removeFirst()
-                if (metadata.isNotEmpty()) metadata.removeFirst()
+                // Only ever drop metadata that has a successor. The two queues
+                // are 1:1 in normal operation, but a burst of availability with
+                // no matching metadata must not consume the entry the newest
+                // frame needs — that turns a coalesce into an unpaired frame.
+                if (metadata.size > 1) metadata.removeFirst()
                 skipped += 1
             }
             coalesced += skipped.toLong()
