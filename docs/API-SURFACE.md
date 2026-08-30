@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-92 exported names.
+97 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -466,7 +466,10 @@ only when someone deliberately marks it.
 | `PlaybackClock` | interface | yes | pre-1.0 |
 | `PlaybackState` | type | yes | pre-1.0 |
 | `PlayheadClip` | interface | yes | pre-1.0 |
+| `PlaylistItem` | interface | yes | pre-1.0 |
+| `playlistOf` | function | yes | pre-1.0 |
 | `projectDuration` | function | yes | pre-1.0 |
+| `projectTimeToWindow` | function | yes | pre-1.0 |
 | `reduceVideo` | function | yes | pre-1.0 |
 | `runVideoMigrations` | function | yes | pre-1.0 |
 | `secondsToMicros` | function | yes | pre-1.0 |
@@ -511,6 +514,8 @@ only when someone deliberately marks it.
 | `VideoSerializeError` | class | yes | pre-1.0 |
 | `VideoStore` | interface | yes | experimental |
 | `VideoTransform` | interface | yes | pre-1.0 |
+| `WindowPosition` | interface | yes | pre-1.0 |
+| `windowToProjectTime` | function | yes | pre-1.0 |
 
 ## @pictor/video-android
 
@@ -570,4 +575,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 498 | 487 | 0 | 427 | 70 | 1 |
+| 503 | 492 | 0 | 432 | 70 | 1 |

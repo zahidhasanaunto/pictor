@@ -70,6 +70,9 @@ internal class Media3Player private constructor(
             ready = player.playbackState == Player.STATE_READY
             videoWidth = player.videoSize.width
             videoHeight = player.videoSize.height
+            currentWindow = player.currentMediaItemIndex
+            windowPositionUs = player.currentPosition * 1000
+            windowCount = player.mediaItemCount
             main.postDelayed(this, ANCHOR_INTERVAL_MS)
         }
     }
@@ -92,6 +95,20 @@ internal class Media3Player private constructor(
             if (released) return@post
             player.addListener(
                 object : Player.Listener {
+                    /**
+                     * A window change is a discontinuity for the frame clock.
+                     *
+                     * Frames queued for the outgoing clip must not be paired
+                     * with a position in the incoming one — that is a seam that
+                     * reports the wrong time for a few frames, which looks like
+                     * clock drift and is not.
+                     */
+                    override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
+                        currentWindow = player.currentMediaItemIndex
+                        applyWindowSpeed(currentWindow)
+                        transitions += 1
+                    }
+
                     override fun onPlayerError(error: PlaybackException) {
                         errorCount += 1
                         errorCode = error.errorCode
@@ -130,7 +147,17 @@ internal class Media3Player private constructor(
         onPlayer { seekTo(positionUs / 1000) }
     }
 
-    fun setRate(rate: Float) = onPlayer { playbackParameters = PlaybackParameters(rate) }
+    /**
+     * The user's preview rate, composed with whatever speed the clip carries.
+     *
+     * A 2x clip previewed at 0.5x plays at 1x. Overwriting the player's speed
+     * outright would silently discard the clip's own, which is part of the
+     * document and not a preview setting.
+     */
+    fun setRate(rate: Float) {
+        userRate = if (rate > 0f) rate else 1f
+        onPlayer { applyWindowSpeed(currentMediaItemIndex) }
+    }
 
     /**
      * A snapshot, for a throttled read. Never called per frame.
@@ -176,6 +203,10 @@ internal class Media3Player private constructor(
             "anchorMeanStepUs" to
                 (if (granularity.changes > 0) granularity.totalStepUs / granularity.changes else 0L),
             "anchorMaxStaleNs" to granularity.maxStaleNs,
+            "windowIndex" to currentWindow,
+            "windowCount" to windowCount,
+            "windowPositionUs" to windowPositionUs,
+            "transitions" to transitions,
             "errorCount" to errorCount,
             "errorCode" to errorCode,
             "errorMessage" to errorMessage,
@@ -218,6 +249,14 @@ internal class Media3Player private constructor(
     @Volatile private var ready = false
     @Volatile private var videoWidth = 0
     @Volatile private var videoHeight = 0
+    @Volatile private var windowSpeeds: FloatArray? = null
+    /** The rate the user asked for, separate from the clip's own speed. */
+    @Volatile private var userRate = 1f
+    @Volatile private var currentWindow = 0
+    @Volatile private var windowPositionUs = 0L
+    @Volatile private var windowCount = 0
+    @Volatile private var transitions = 0L
+    private val mutedWindows = java.util.Collections.synchronizedSet(HashSet<Int>())
 
     /**
      * Point the existing player at another source, without rebuilding it.
@@ -241,6 +280,93 @@ internal class Media3Player private constructor(
             done.countDown()
         }
         done.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Replace the whole playlist, keeping the player, surface and texture.
+     *
+     * Two parallel arrays: the sources, and four numbers per entry — clipping
+     * start and end in microseconds, speed in milli-units, muted as 0/1. Flat,
+     * because this crosses the bridge and a map per clip would allocate a
+     * native-backed object per entry on every edit; the timeline can change on
+     * every frame of a trim drag.
+     *
+     * **The texture and the `SkImage` are untouched.** That is the whole point
+     * of a process-scoped presentation surface: reordering clips or deleting one
+     * is a playlist operation, not a reason to rebuild the GL objects the
+     * renderer holds.
+     *
+     * The generation bumps first, so frames already queued for the old playlist
+     * are rejected on arrival rather than paired with a time in the new one.
+     */
+    fun setPlaylist(
+        uris: List<String>,
+        bounds: DoubleArray,
+        startWindow: Int,
+        startPositionUs: Long,
+    ) {
+        FrameClock.bump()
+        clearError()
+        val done = java.util.concurrent.CountDownLatch(1)
+        main.post {
+            runCatching {
+                val media = ArrayList<MediaItem>(uris.size)
+                val speeds = ArrayList<Float>(uris.size)
+                for ((index, uri) in uris.withIndex()) {
+                    val base = index * FIELDS_PER_ITEM
+                    val startUs = bounds[base].toLong()
+                    val endUs = bounds[base + 1].toLong()
+                    val speed = (bounds[base + 2] / 1000.0).toFloat()
+                    val muted = bounds[base + 3] != 0.0
+                    media.add(
+                        MediaItem.Builder()
+                            .setUri(Uri.parse(uri))
+                            .setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder()
+                                    // Media3 clips in milliseconds. The timeline is
+                                    // microseconds, so this is the one place the two
+                                    // units meet, and it rounds rather than truncates:
+                                    // truncation biases every trim earlier.
+                                    .setStartPositionMs((startUs + 500) / 1000)
+                                    .setEndPositionMs((endUs + 500) / 1000)
+                                    .build(),
+                            )
+                            .build(),
+                    )
+                    speeds.add(if (speed > 0f) speed else 1f)
+                    if (muted) mutedWindows.add(index) else mutedWindows.remove(index)
+                }
+                windowSpeeds = speeds.toFloatArray()
+                player.setMediaItems(media, startWindow, startPositionUs / 1000)
+                applyWindowSpeed(startWindow)
+                player.prepare()
+            }
+            done.countDown()
+        }
+        done.await(RELEASE_TIMEOUT_MS, java.util.concurrent.TimeUnit.MILLISECONDS)
+    }
+
+    /**
+     * Per-window playback speed.
+     *
+     * ExoPlayer's speed is a property of the player, not of an item, so a
+     * timeline whose clips differ in speed has to change it as windows change.
+     * Applied on transition rather than continuously — setting it every tick
+     * would fight the user's own rate control.
+     */
+    private fun applyWindowSpeed(windowIndex: Int) {
+        val speeds = windowSpeeds ?: return
+        val speed = speeds.getOrNull(windowIndex) ?: return
+        val effective = speed * userRate
+        if (player.playbackParameters.speed != effective) {
+            player.playbackParameters = PlaybackParameters(effective)
+        }
+    }
+
+    /** Seek by window and offset, the player's own coordinates. */
+    fun seekToWindow(windowIndex: Int, positionUs: Long) {
+        FrameClock.bump()
+        onPlayer { seekTo(windowIndex, positionUs / 1000) }
     }
 
     /** End the source but keep the player, for the reuse configurations. */
@@ -285,6 +411,9 @@ internal class Media3Player private constructor(
 
     companion object {
         private const val RELEASE_TIMEOUT_MS = 2_000L
+
+        /** Clipping start, clipping end, speed, muted — per playlist entry. */
+        private const val FIELDS_PER_ITEM = 4
 
         /**
          * How often the position anchor is refreshed.

@@ -2,6 +2,7 @@ package dev.pictor.video
 
 import com.facebook.react.bridge.Arguments
 import com.facebook.react.bridge.ReactApplicationContext
+import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.bridge.WritableMap
 
 /**
@@ -75,6 +76,39 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     /** Heap attribution: end the source but keep the player alive. */
     override fun media3StopKeepingPlayer() { media3?.stopKeepingPlayer() }
+
+    /**
+     * Replace the playlist on the process-scoped player.
+     *
+     * Creates the player if there is not one yet, so a host can open a
+     * multi-clip project without a separate prepare step.
+     */
+    override fun media3SetPlaylist(
+        uris: ReadableArray,
+        bounds: ReadableArray,
+        startWindow: Double,
+        startPositionUs: Double,
+    ): Boolean =
+        runCatching {
+            val sources = ArrayList<String>(uris.size())
+            for (i in 0 until uris.size()) sources.add(uris.getString(i) ?: "")
+            val numbers = DoubleArray(bounds.size()) { bounds.getDouble(it) }
+            if (sources.isEmpty()) {
+                media3?.stopKeepingPlayer()
+                return@runCatching true
+            }
+            val player = media3 ?: Media3Player.create(
+                reactApplicationContext,
+                sources.first(),
+            ).also { media3 = it }
+            player.setPlaylist(sources, numbers, startWindow.toInt(), startPositionUs.toLong())
+            true
+        }.getOrElse { lastMedia3Error = it.message ?: it.toString(); false }
+
+    /** Seek in the player's own coordinates: window index plus offset. */
+    override fun media3SeekToWindow(windowIndex: Double, positionUs: Double) {
+        media3?.seekToWindow(windowIndex.toInt(), positionUs.toLong())
+    }
 
     override fun media3Play() { media3?.play() }
 

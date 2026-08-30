@@ -29,6 +29,19 @@ export interface Spec extends TurboModule {
   media3Rebind(uri: string): boolean
   /** Diagnostics: end the source, keep the player. */
   media3StopKeepingPlayer(): void
+  /**
+   * Replace the playlist. Two parallel arrays: sources, then four numbers per
+   * entry — clipping start and end in microseconds, speed in milli-units, and
+   * muted as 0 or 1.
+   */
+  media3SetPlaylist(
+    uris: string[],
+    bounds: number[],
+    startWindow: number,
+    startPositionUs: number,
+  ): boolean
+  /** Seek in the player's coordinates: window index plus offset. */
+  media3SeekToWindow(windowIndex: number, positionUs: number): void
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */

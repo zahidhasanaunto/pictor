@@ -77,6 +77,14 @@ export {
   type PlayheadClip,
 } from './timeline'
 
+export {
+  playlistOf,
+  projectTimeToWindow,
+  windowToProjectTime,
+  type PlaylistItem,
+  type WindowPosition,
+} from './playlist'
+
 export { reduceVideo } from './reducer'
 
 export {

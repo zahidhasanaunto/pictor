@@ -1,3 +1,4 @@
+import { type PlaylistItem } from '@pictor/video-core'
 import { requireNative } from './player'
 
 /**
@@ -52,6 +53,13 @@ export interface Media3State {
   anchorMaxStepUs: number
   anchorMeanStepUs: number
   anchorMaxStaleNs: number
+  /** Which playlist window is playing, and how many there are. */
+  windowIndex: number
+  windowCount: number
+  /** Offset inside the current window, in microseconds. */
+  windowPositionUs: number
+  /** Window transitions so far — seams crossed. Diagnostics. */
+  transitions: number
   /**
    * Source failures reported by the player, not inferred from the state.
    *
@@ -94,6 +102,10 @@ const EMPTY: Media3State = {
   anchorMaxStepUs: 0,
   anchorMeanStepUs: 0,
   anchorMaxStaleNs: 0,
+  windowIndex: 0,
+  windowCount: 0,
+  windowPositionUs: 0,
+  transitions: 0,
   errorCount: 0,
   errorCode: 0,
   errorMessage: '',
@@ -126,6 +138,36 @@ export const Media3 = {
   /** Diagnostics: end the source, keep the player. */
   stopKeepingPlayer(): void {
     requireNative().media3StopKeepingPlayer()
+  },
+
+  /**
+   * Replace the playlist from a project's playable windows.
+   *
+   * Takes `PlaylistItem`s straight from `@pictor/video-core` so the project →
+   * window mapping has exactly one definition, tested there as a round trip.
+   * The sources must already be URI strings; this adapter does not interpret a
+   * host's media descriptors, and a non-URI source is a host normalisation bug
+   * rather than something to guess at.
+   *
+   * The OES texture and the `SkImage` survive this. Changing the playlist is
+   * not a reason to rebuild what the renderer holds.
+   */
+  setPlaylist(
+    items: readonly PlaylistItem[],
+    start: { windowIndex: number; positionUs: number } = { windowIndex: 0, positionUs: 0 },
+  ): boolean {
+    const uris: string[] = []
+    const bounds: number[] = []
+    for (const item of items) {
+      uris.push(uriOf(item.source))
+      bounds.push(item.startUs, item.endUs, Math.round(item.speed * 1000), item.muted ? 1 : 0)
+    }
+    return requireNative().media3SetPlaylist(uris, bounds, start.windowIndex, start.positionUs)
+  },
+
+  /** Seek in the player's coordinates. Pair with `projectTimeToWindow`. */
+  seekToWindow(windowIndex: number, positionUs: number): void {
+    requireNative().media3SeekToWindow(windowIndex, positionUs)
   },
 
   play(): void {
@@ -165,4 +207,23 @@ export const Media3 = {
     const raw = requireNative().media3State() as Partial<Media3State> | null
     return raw ? { ...EMPTY, ...raw } : EMPTY
   },
+}
+
+/**
+ * A source as a URI string, or a readable failure.
+ *
+ * `MediaSource` is deliberately open — the timeline stores whatever descriptor
+ * a host uses — so the adapter is where it has to become something Android can
+ * open. Failing loudly here is better than handing `undefined` to `Uri.parse`
+ * and getting a black picture with no explanation.
+ */
+function uriOf(source: unknown): string {
+  if (typeof source === 'string') return source
+  if (source && typeof source === 'object' && 'uri' in source) {
+    const uri = (source as { uri?: unknown }).uri
+    if (typeof uri === 'string') return uri
+  }
+  throw new Error(
+    `@pictor/video-android: a clip's source is not a URI. Normalise host media to { kind: 'uri', uri } before opening a project. Received: ${JSON.stringify(source)}`,
+  )
 }
