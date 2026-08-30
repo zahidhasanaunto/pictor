@@ -421,3 +421,60 @@ measurement rather than from preference.
 
 Session state does reset across a rebind: every session decoded its own frames,
 positions advanced from zero, and no stale frame appeared.
+
+## M2 endurance battery — Pixel 7, Media3 1.9.4
+
+| Gate | Result |
+| --- | --- |
+| 20× create/play/shutdown | passes, no fatals |
+| 20× create/seek/shutdown — zero, near-end, rapid alternating | passes; native **128.9 → 117.9 MB**, EGL/GL flat |
+| pause/resume ×10 | passes |
+| background / foreground | passes, EGL returns to its plateau |
+| audio focus loss and regain | passes — `requestAudioFocus` and `abandonAudioFocus` from our package via Media3's `AudioFocusManager` |
+| 0.5× / 2× / 1× | passes |
+| source replacement | passes, no stale frame |
+| five-minute playback | passes — ran to `L 08999 / 00:04:59.967`, position 300.004 s of 300.000 s, 12 526 frames |
+| one texture and one `SkImage` | texture id **1** throughout every gate |
+| EGL / GL bounded | **flat across all of it** |
+| fatal / native errors | **zero** |
+
+Native heap over the five-minute run: 113 → 126 → 113 → 110 → 98 → 109 MB. A
+sawtooth inside a band, ending below its peak, as in the attribution runs.
+
+**Not covered, and not claimed:** a landscape fixture and a remote source. The
+repository has only portrait local fixtures, so those two gates are outstanding
+rather than passed.
+
+One process note: adding the attribution row moved the seek and rate controls,
+and the first attempt at those two gates tapped the row above. The results were
+discarded and both gates re-run against coordinates re-read from the view tree.
+
+## The display metric contradicts itself, and blocks M2 closure
+
+On the five-minute run, over the same 8970 samples:
+
+```
+scheduling  12.0 / 21.6 / 37.3 ms      (p50 / p95 / max)
+display    616.8 / 655.3 / 673.0 ms
+```
+
+Scheduling says ExoPlayer places frames well inside one frame — better than any
+earlier run. The picture agrees: frame 08999 at 00:04:59.967 against a position
+of 300.004 s is correct to the frame, and playback is visibly smooth throughout.
+
+So a display offset of 616 ms is not describing what is on screen. The two
+differ only by `positionAtConsumption − positionAtRelease`, which implies the
+renderer consumed frames ~600 ms after they were released — which cannot be
+true at 30 fps with a correct picture.
+
+Phase 1C already established that the *exact* display percentile is unobservable
+through `Player.currentPosition`. This is larger than that: anchor coarseness is
+tens of milliseconds, not six hundred. Something in the consumption timestamp or
+its extrapolation is wrong, and it appeared after the frame-available listener
+moved to its own thread, which is the obvious place to look next.
+
+**This is why the custom backend is not being deleted yet.** Retiring it rests
+on a comparison, and one of the two numbers in that comparison is provably
+inconsistent with the picture. Playback itself is not blocked — scheduling,
+pairing, lifecycle and memory all pass — but the evidence for "Media3 matches or
+improves" is not sound while its own instrument disagrees with itself by 600 ms.
