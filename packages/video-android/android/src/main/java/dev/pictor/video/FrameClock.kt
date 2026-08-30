@@ -111,11 +111,15 @@ internal object FrameClock {
         }
     }
 
+    /** Metadata callbacks so far. With [available], separates the two halves. */
+    @Volatile var offered: Long = 0; private set
+
     /** From `VideoFrameMetadataListener`, before the frame is released. */
     @JvmStatic
     fun offer(ptsUs: Long, scheduledReleaseNs: Long) {
         val now = PlaybackAnchor.nowNs()
         val anchor = PlaybackAnchor.latest()
+        offered += 1
         val sample = LongArray(FIELDS)
         sample[Field.GENERATION] = generation.toLong()
         sample[Field.PTS_US] = ptsUs
@@ -143,9 +147,13 @@ internal object FrameClock {
      * Claims every metadata event queued at this instant and keeps the newest.
      * Anything older describes a buffer the next `updateTexImage` will skip.
      */
+    /** Every availability callback, paired or not. A liveness counter. */
+    @Volatile var available: Long = 0; private set
+
     @JvmStatic
     fun markAvailable() {
         val now = PlaybackAnchor.nowNs()
+        available += 1
         synchronized(lock) {
             if (metadata.isEmpty()) {
                 // Availability with nothing to claim. Not fatal — a repeat
@@ -234,6 +242,8 @@ internal object FrameClock {
             generation = 0
             nextId = 1
             overflowed = 0
+            available = 0
+            offered = 0
             unpaired = 0
             stale = 0
             coalesced = 0
@@ -244,4 +254,5 @@ internal object FrameClock {
             latest = null
         }
     }
+
 }

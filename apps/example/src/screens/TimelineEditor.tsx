@@ -369,6 +369,16 @@ function Editor() {
       <Row label="frames pulled" value={`${rendered.frames}`} />
       <Row label="displayed pts" value={formatMicros(rendered.ptsUs)} />
       <Row
+        label="offered/available/orph"
+        value={`${playback.state?.framesOffered ?? 0} / ${playback.state?.framesAvailable ?? 0} / ${
+          playback.state?.orphaned ?? 0
+        }`}
+      />
+      <Row
+        label="video size"
+        value={`${playback.state?.width ?? 0}x${playback.state?.height ?? 0}`}
+      />
+      <Row
         label="thumbs dec/can/fail"
         value={`${thumbs.decoded} / ${thumbs.cancelled} / ${thumbs.failed}`}
       />

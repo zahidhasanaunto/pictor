@@ -70,6 +70,18 @@ export interface Media3State {
    */
   missedLatches: number
   /**
+   * The two halves of frame delivery, counted separately.
+   *
+   * `framesOffered` is Media3 telling us a frame is about to be released;
+   * `framesAvailable` is the SurfaceTexture saying one arrived. If the first
+   * climbs while the second does not, the decoder is running but its output is
+   * not reaching our surface — which is a completely different fault from the
+   * renderer failing to pull.
+   */
+  framesOffered: number
+  framesAvailable: number
+  orphaned: number
+  /**
    * Seek bookkeeping for the cross-window freeze soak.
    *
    * `seeksRequested` counts calls; `seeksAccepted` counts those the player's
@@ -131,6 +143,9 @@ const EMPTY: Media3State = {
   windowPositionUs: 0,
   transitions: 0,
   missedLatches: 0,
+  framesOffered: 0,
+  framesAvailable: 0,
+  orphaned: 0,
   seeksRequested: 0,
   seeksAccepted: 0,
   pendingSeek: false,
