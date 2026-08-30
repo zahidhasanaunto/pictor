@@ -19,7 +19,9 @@ import { runOnJS, useSharedValue, useAnimatedStyle } from 'react-native-reanimat
 import Animated from 'react-native-reanimated'
 import { resolveTheme, VideoTrack, type TimelineTheme } from './components'
 import {
+  applyAutoscroll,
   clipAtX,
+  dragAutoscroll,
   reorderTargetIndex,
   snapEdges,
   timeAtX,
@@ -102,6 +104,47 @@ export function VideoTimeline(props: VideoTimelineProps) {
    */
   const scrubX = useSharedValue(0)
   const scrubbing = useSharedValue(false)
+
+  /** What the pan currently means. Assigned below, referenced by autoscroll. */
+  const panHandlerRef = useRef<(x: number) => void>(() => {})
+
+  /**
+   * Autoscroll while a drag sits near an edge, and follow the playhead.
+   *
+   * Without this, anything past the right edge is unreachable: the pan gesture
+   * is spent on scrubbing and trimming, so there is no drag left over to scroll
+   * with. The timer runs only while a gesture is near an edge, and stops the
+   * moment it is not — a permanently running frame loop would keep React busy
+   * for a timeline nobody is touching.
+   */
+  const autoscroll = useRef<ReturnType<typeof setInterval> | null>(null)
+  const pointerX = useRef(0)
+
+  const stopAutoscroll = useCallback(() => {
+    if (autoscroll.current === null) return
+    clearInterval(autoscroll.current)
+    autoscroll.current = null
+  }, [])
+
+  const startAutoscroll = useCallback(() => {
+    if (autoscroll.current !== null) return
+    autoscroll.current = setInterval(() => {
+      const current = viewRef.current
+      const velocity = dragAutoscroll(current, pointerX.current)
+      if (velocity === 0) return
+      const contentWidthPx = usToPx(durationRef.current, current)
+      const next = applyAutoscroll(current, velocity, AUTOSCROLL_TICK_MS / 1000, contentWidthPx)
+      if (next === current.scrollPx) return
+      setScrollPx(next)
+      // The drag is still under the finger; what it points at has moved.
+      panHandlerRef.current(pointerX.current)
+    }, AUTOSCROLL_TICK_MS)
+  }, [])
+
+  const durationRef = useRef(durationUs)
+  durationRef.current = durationUs
+
+  React.useEffect(() => stopAutoscroll, [stopAutoscroll])
 
   /** The trim gesture in flight, and whether a batch is open for it. */
   const trim = useRef<TrimDrag | null>(null)
@@ -223,6 +266,7 @@ export function VideoTimeline(props: VideoTimelineProps) {
         .onUpdate((event) => {
           scrubX.value = event.x
           runOnJS(dispatchPan)(event.x)
+          runOnJS(trackPointer)(event.x)
         })
         .onEnd(() => {
           scrubbing.value = false
@@ -230,6 +274,7 @@ export function VideoTimeline(props: VideoTimelineProps) {
         })
         .onFinalize((_event, success) => {
           scrubbing.value = false
+          runOnJS(stopAutoscroll)()
           if (!success) runOnJS(endTrim)(true)
         }),
     // `dispatchPan` is stable through the ref below.
@@ -245,7 +290,7 @@ export function VideoTimeline(props: VideoTimelineProps) {
    * pan, not three competing ones.
    */
   const reordering = useRef<string | null>(null)
-  const panHandler = useRef<(x: number) => void>(() => {})
+  const panHandler = panHandlerRef
   panHandler.current = (x: number) => {
     if (trim.current) updateTrim(x)
     else if (reordering.current) return // the drop index is decided on release
@@ -253,6 +298,12 @@ export function VideoTimeline(props: VideoTimelineProps) {
   }
   function dispatchPan(x: number) {
     panHandler.current(x)
+  }
+
+  function trackPointer(x: number) {
+    pointerX.current = x
+    if (dragAutoscroll(viewRef.current, x) === 0) stopAutoscroll()
+    else startAutoscroll()
   }
 
   /**
@@ -314,6 +365,21 @@ export function VideoTimeline(props: VideoTimelineProps) {
     transform: [{ translateX: scrubbing.value ? scrubX.value : 0 }],
     opacity: scrubbing.value ? 1 : 0,
   }))
+
+  /**
+   * Keep the playhead in view.
+   *
+   * Only when it has actually left the viewport, and only far enough to bring
+   * it back to a third of the way in: recentring on every position update would
+   * make the timeline slide continuously under a stationary finger.
+   */
+  React.useEffect(() => {
+    if (widthPx <= 0) return
+    const x = usToPx(playheadUs, view) - scrollPx
+    if (x >= 0 && x <= widthPx) return
+    const target = Math.max(0, usToPx(playheadUs, view) - widthPx / 3)
+    setScrollPx(target)
+  }, [playheadUs, widthPx, view, scrollPx])
 
   const restingX = usToPx(playheadUs, view) - scrollPx
 
@@ -379,6 +445,9 @@ function decideEdge(
   if (left + width - x <= grabPx) return 'right'
   return null
 }
+
+/** How often autoscroll advances while a drag sits near an edge. */
+const AUTOSCROLL_TICK_MS = 32
 
 const styles = StyleSheet.create({
   root: { overflow: 'hidden', position: 'relative' },

@@ -207,6 +207,7 @@ internal class Media3Player private constructor(
             "windowCount" to windowCount,
             "windowPositionUs" to windowPositionUs,
             "transitions" to transitions,
+            "missedLatches" to VideoSurface.missedLatches,
             "errorCount" to errorCount,
             "errorCode" to errorCode,
             "errorMessage" to errorMessage,

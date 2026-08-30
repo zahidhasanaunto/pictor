@@ -1,0 +1,332 @@
+/**
+ * The multi-clip timeline editor, composed from public API only.
+ *
+ * This screen does three things and nothing else: acquire media from the host
+ * platform, normalise it into Pictor's shape, and compose the published
+ * components. There is no timeline geometry here, no Media3 call, no gesture
+ * handler, no history bookkeeping and no thumbnail decoding — all of that is in
+ * the packages, which is the point. If any of it had to be written here, the
+ * public API would be incomplete.
+ *
+ * The custom theme and the `renderClip` override are the demonstration that the
+ * default UI is optional: a host replaces one piece without giving up
+ * transactions, snapping or the strip.
+ */
+import {
+  createVideoClip,
+  createVideoProject,
+  formatMicros,
+  MICROS_PER_SECOND,
+  useVideoEditor,
+  useVideoPlayhead,
+  useVideoProject,
+  VideoProvider,
+  type MediaMetadata,
+  type VideoProject,
+} from '@pictor/video-core'
+import {
+  AndroidVideoPlayer,
+  createAndroidThumbnailProvider,
+  useMedia3Playback,
+} from '@pictor/video-android'
+import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
+import { VideoTimeline, VideoTransport, type TimelineTheme } from '@pictor/video-ui'
+import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
+import * as ImagePicker from 'expo-image-picker'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
+import { runOnUI, useSharedValue } from 'react-native-reanimated'
+
+/** A host's own palette, to show the components take one. */
+const THEME: TimelineTheme = {
+  background: '#0d1117',
+  clip: '#1f2933',
+  clipSelected: '#2f6f4f',
+  clipBorder: '#30363d',
+  playhead: '#ffcc66',
+  handle: '#ffcc66',
+  text: '#adbac7',
+}
+
+const STAGE = { width: 236, height: 420 }
+const PREVIEW_FRAME = { width: 1080, height: 1920 }
+
+/** Fixtures, so the screen is usable without granting gallery access. */
+const FIXTURES = [
+  { uri: 'android.resource://dev.pictor.example/raw/clipa', durationUs: 10 * MICROS_PER_SECOND },
+  {
+    uri: 'android.resource://dev.pictor.example/raw/cliplandscape',
+    durationUs: 10 * MICROS_PER_SECOND,
+  },
+  { uri: 'android.resource://dev.pictor.example/raw/cliplong', durationUs: 300 * MICROS_PER_SECOND },
+]
+
+export function TimelineEditor() {
+  return (
+    <VideoProvider initialProject={createVideoProject()}>
+      <Editor />
+    </VideoProvider>
+  )
+}
+
+function Editor() {
+  const project = useVideoProject()
+  const editor = useVideoEditor()
+  const [playheadUs, seek] = useVideoPlayhead()
+  const [status, setStatus] = useState('idle')
+
+  // Created once, released on unmount. The provider is injected into the
+  // timeline rather than constructed by it — that is what keeps @pictor/video-ui
+  // free of native code.
+  const provider = useMemo(() => createAndroidThumbnailProvider(), [])
+  useEffect(() => () => provider.release(), [provider])
+
+  const [surface, setSurface] = useState<ExternalTextureSurface | undefined>(undefined)
+  const textureId = useSharedValue(0)
+
+  const playback = useMedia3Playback({
+    project,
+    playheadUs,
+    onPositionUs: seek,
+    enabled: surface !== undefined,
+  })
+
+  const frameWidth = playback.state?.width || PREVIEW_FRAME.width
+  const frameHeight = playback.state?.height || PREVIEW_FRAME.height
+  const scale = Math.min(STAGE.width / frameWidth, STAGE.height / frameHeight)
+  const fitWidth = Math.round(frameWidth * scale)
+  const fitHeight = Math.round(frameHeight * scale)
+  const fitX = Math.round((STAGE.width - fitWidth) / 2)
+  const fitY = Math.round((STAGE.height - fitHeight) / 2)
+
+  const { image, transform, timestampUs, frames } = useExternalTexture(surface, {
+    width: frameWidth,
+    height: frameHeight,
+    displayWidth: fitWidth,
+    displayHeight: fitHeight,
+  })
+
+  /** The one native step a host must take: publish the presentation surface. */
+  const createSurface = useCallback(() => {
+    if (!AndroidVideoPlayer.installVideoSurface()) {
+      setStatus('installVideoSurface failed')
+      return
+    }
+    const published = (globalThis as unknown as { __pictorVideoSurface?: ExternalTextureSurface })
+      .__pictorVideoSurface
+    if (!published) {
+      setStatus('__pictorVideoSurface missing')
+      return
+    }
+    runOnUI(() => {
+      'worklet'
+      const created = (
+        published as unknown as {
+          create: (w: number, h: number) => { textureId: number; ok: boolean }
+        }
+      ).create(PREVIEW_FRAME.width, PREVIEW_FRAME.height)
+      textureId.value = created.textureId
+    })()
+    setSurface(published)
+    setStatus('surface ready')
+  }, [textureId])
+
+  /**
+   * Normalisation: the host's media descriptor becomes Pictor's.
+   *
+   * Every adapter expects `{ kind: 'uri', uri }` and says so loudly when it does
+   * not get it. Doing this once, here, is the host's job — the packages do not
+   * guess at a platform's asset shapes.
+   */
+  const addClip = useCallback(
+    (uri: string, metadata: MediaMetadata) => {
+      editor.transact(() => {
+        editor.dispatch({
+          type: 'clip/add',
+          clip: createVideoClip('video', { kind: 'uri', uri }, metadata),
+        })
+      })
+    },
+    [editor],
+  )
+
+  const pick = useCallback(async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      allowsMultipleSelection: true,
+      selectionLimit: 8,
+    })
+    if (result.canceled) return
+    editor.transact(() => {
+      for (const asset of result.assets) {
+        editor.dispatch({
+          type: 'clip/add',
+          clip: createVideoClip(
+            'video',
+            { kind: 'uri', uri: asset.uri },
+            {
+              duration: asset.duration ? Math.round(asset.duration * 1000) : undefined,
+              size:
+                asset.width && asset.height
+                  ? { width: asset.width, height: asset.height }
+                  : undefined,
+            },
+          ),
+        })
+      }
+    })
+    setStatus(`added ${result.assets.length}`)
+  }, [editor])
+
+  // Throttled read of the renderer's own counters, to tell "the frame never
+  // arrived" apart from "the frame arrived and was not painted".
+  const [rendered, setRendered] = useState({ ptsUs: 0, frames: 0 })
+  useEffect(() => {
+    const id = setInterval(
+      () => setRendered({ ptsUs: timestampUs.value, frames: frames.value }),
+      250,
+    )
+    return () => clearInterval(id)
+  }, [timestampUs, frames])
+
+  const clipCount = project.clips.length
+
+  return (
+    <ScrollView style={styles.root} contentContainerStyle={styles.content}>
+      <Text style={styles.h1}>Timeline Editor</Text>
+
+      <View style={styles.stage}>
+        <Canvas style={styles.canvas}>
+          <Group transform={[{ translateX: fitX }, { translateY: fitY }]}>
+            <Group transform={transform}>
+              <SkiaImage image={image} x={0} y={0} width={fitWidth} height={fitHeight} fit="fill" />
+            </Group>
+          </Group>
+        </Canvas>
+      </View>
+
+      <View style={styles.row}>
+        <Chip label="surface" onPress={createSurface} />
+        <Chip label="pick videos" onPress={() => void pick()} />
+        {FIXTURES.map((fixture, index) => (
+          <Chip
+            key={fixture.uri}
+            label={`fixture ${index + 1}`}
+            onPress={() => addClip(fixture.uri, { duration: fixture.durationUs })}
+          />
+        ))}
+      </View>
+
+      {/*
+        The published timeline, with a host palette and a host clip body. Every
+        gesture, transaction and thumbnail request below this line belongs to
+        the packages.
+      */}
+      <VideoTimeline
+        provider={provider}
+        theme={THEME}
+        heightPx={64}
+        pxPerSecond={40}
+        snapThresholdUs={120_000}
+        onSeek={playback.seek}
+        renderClip={({ placement, selected, x, width }) => (
+          <View
+            key={placement.clip.id}
+            style={[
+              styles.customClip,
+              {
+                left: x,
+                width,
+                borderColor: selected ? THEME.playhead : THEME.clipBorder,
+                backgroundColor: selected ? THEME.clipSelected : THEME.clip,
+              },
+            ]}
+          >
+            <Text style={styles.clipLabel} numberOfLines={1}>
+              {formatMicros(placement.end - placement.start)}
+            </Text>
+          </View>
+        )}
+      />
+
+      <VideoTransport
+        theme={THEME}
+        playing={playback.playing}
+        rate={playback.state?.rate ?? 1}
+        onPlay={playback.play}
+        onPause={playback.pause}
+        onRate={playback.setRate}
+        style={styles.transport}
+      />
+
+      <Text style={styles.status}>{status}</Text>
+      <Row label="clips" value={String(clipCount)} />
+      <Row label="windows" value={`${playback.items.length}`} />
+      <Row label="playhead" value={formatMicros(playheadUs)} />
+      <Row
+        label="player window"
+        value={`${playback.state?.windowIndex ?? 0} / ${playback.state?.windowCount ?? 0}`}
+      />
+      <Row label="seams crossed" value={`${playback.state?.transitions ?? 0}`} />
+      <Row label="missed latches" value={`${playback.state?.missedLatches ?? 0}`} />
+      <Row label="frames pulled" value={`${rendered.frames}`} />
+      <Row label="displayed pts" value={formatMicros(rendered.ptsUs)} />
+      <Row
+        label="source errors"
+        value={
+          !playback.state || playback.state.errorCount === 0
+            ? 'none'
+            : `${playback.state.errorCount} · ${playback.state.errorMessage}`
+        }
+      />
+    </ScrollView>
+  )
+}
+
+function Chip(props: { label: string; onPress: () => void }) {
+  return (
+    <Pressable onPress={props.onPress} style={styles.chip}>
+      <Text style={styles.chipText}>{props.label}</Text>
+    </Pressable>
+  )
+}
+
+function Row(props: { label: string; value: string }) {
+  return (
+    <View style={styles.dataRow}>
+      <Text style={styles.dataLabel}>{props.label}</Text>
+      <Text style={styles.dataValue}>{props.value}</Text>
+    </View>
+  )
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1, backgroundColor: '#000' },
+  content: { padding: 12, gap: 8 },
+  h1: { color: '#fff', fontSize: 20, fontWeight: '600' },
+  stage: {
+    width: STAGE.width,
+    height: STAGE.height,
+    alignSelf: 'center',
+    backgroundColor: '#111',
+  },
+  canvas: { width: STAGE.width, height: STAGE.height },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  chip: { paddingHorizontal: 10, paddingVertical: 6, backgroundColor: '#1f2933', borderRadius: 6 },
+  chipText: { color: '#adbac7', fontSize: 12 },
+  customClip: {
+    position: 'absolute',
+    top: 0,
+    height: 64,
+    borderWidth: 1,
+    borderRadius: 4,
+    justifyContent: 'flex-end',
+    padding: 3,
+  },
+  clipLabel: { color: '#adbac7', fontSize: 10 },
+  transport: { marginTop: 4 },
+  status: { color: '#7fd67f', fontSize: 12, marginTop: 4 },
+  dataRow: { flexDirection: 'row', justifyContent: 'space-between' },
+  dataLabel: { color: '#8b949e', fontSize: 12 },
+  dataValue: { color: '#e6edf3', fontSize: 12 },
+})

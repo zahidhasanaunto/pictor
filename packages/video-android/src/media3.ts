@@ -61,6 +61,15 @@ export interface Media3State {
   /** Window transitions so far — seams crossed. Diagnostics. */
   transitions: number
   /**
+   * Frames whose latch failed and was retried on the next tick.
+   *
+   * `updateTexImage` returns quietly when Skia's GL context is not current on
+   * the calling thread, so this counts the retries rather than letting the
+   * frames disappear. A handful around startup and playlist changes is normal;
+   * a rate that tracks the frame rate is not.
+   */
+  missedLatches: number
+  /**
    * Source failures reported by the player, not inferred from the state.
    *
    * A failed source otherwise looks exactly like an idle one — nothing playing,
@@ -106,6 +115,7 @@ const EMPTY: Media3State = {
   windowCount: 0,
   windowPositionUs: 0,
   transitions: 0,
+  missedLatches: 0,
   errorCount: 0,
   errorCode: 0,
   errorMessage: '',

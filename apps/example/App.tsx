@@ -4,6 +4,7 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
 import { Headless } from './src/screens/Headless'
 import { Media3Lab } from './src/screens/Media3Lab'
+import { TimelineEditor } from './src/screens/TimelineEditor'
 import { HeadlessVideo } from './src/screens/HeadlessVideo'
 import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
@@ -18,6 +19,7 @@ const SCREENS = {
   headlessVideo: { title: 'Headless Video (timeline only)', component: HeadlessVideo },
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
   media3: { title: 'Media3 One-Clip', component: Media3Lab },
+  timeline: { title: 'Timeline Editor', component: TimelineEditor },
 } as const
 
 type ScreenKey = keyof typeof SCREENS

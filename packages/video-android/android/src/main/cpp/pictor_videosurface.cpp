@@ -154,10 +154,22 @@ public:
             }
 
             jmethodID update = e->GetStaticMethodID(
-                self->cls_, "update", "(Landroid/graphics/SurfaceTexture;)V");
-            e->CallStaticVoidMethod(self->cls_, update, self->surfaceTexture_);
+                self->cls_, "update", "(Landroid/graphics/SurfaceTexture;)Z");
+            const jboolean latched = e->CallStaticBooleanMethod(
+                self->cls_, update, self->surfaceTexture_);
             if (e->ExceptionCheck()) {
               e->ExceptionClear();
+              return jsi::Value(-1.0);
+            }
+            if (latched == JNI_FALSE) {
+              // The buffer is still queued and the availability signal has
+              // already been consumed, so put it back: the next tick retries
+              // rather than the frame being lost until another one arrives.
+              jmethodID set = e->GetMethodID(boolCls, "set", "(Z)V");
+              e->CallVoidMethod(self->flag_, set, JNI_TRUE);
+              jmethodID missed =
+                  e->GetStaticMethodID(self->cls_, "countMissedLatch", "()V");
+              if (missed != nullptr) e->CallStaticVoidMethod(self->cls_, missed);
               return jsi::Value(-1.0);
             }
 

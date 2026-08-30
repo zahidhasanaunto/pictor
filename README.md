@@ -32,7 +32,8 @@ exists, how it is built, and what was actually verified.
 | V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
-| V3 | Timeline UI & video export | Planned |
+| M3 | Multi-clip timeline editor | In progress. Playback, thumbnails, geometry, `@pictor/video-ui`, example screen; device gates pass |
+| V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
 
@@ -1549,6 +1550,106 @@ balanced exactly, outstanding never exceeded 5, and no fatal or native log line
 appeared — which is consistent with safety but does not establish it. If a
 render-completion signal becomes available it should replace this. Until then
 the lag is the smallest value for which that evidence holds.
+
+### M3. Multi-clip timeline editor — in progress
+
+**API ownership.** The boundary is the deliverable as much as the editor is:
+
+| Package | Owns | Never contains |
+| --- | --- | --- |
+| `@pictor/video-core` | Project, commands, history, store, timeline geometry, playlist mapping, thumbnail policy | React Native, Skia, native code, decoding |
+| `@pictor/video-android` | Media3 playback, playlist binding, thumbnail decoding | Timeline geometry, UI, gesture handling |
+| `@pictor/video-skia` | Composing the external texture | Playback, decoding, timeline logic |
+| `@pictor/video-ui` | React Native timeline components and gestures | Skia, any adapter, any player |
+| `apps/example` | Acquisition, normalisation, composition | Geometry, Media3, gestures, history, thumbnails |
+
+The last row is enforced by reading the screen: `TimelineEditor.tsx` contains no
+pixel arithmetic, no `Media3` import beyond the published playback hook, no
+gesture handler and no thumbnail call. Anything it had needed to write itself
+would have been a hole in the public API.
+
+**Usage.**
+
+```tsx
+import { VideoProvider, createVideoProject } from '@pictor/video-core'
+import { createAndroidThumbnailProvider, useMedia3Playback } from '@pictor/video-android'
+import { VideoTimeline, VideoTransport } from '@pictor/video-ui'
+
+const provider = createAndroidThumbnailProvider()
+
+<VideoProvider initialProject={createVideoProject()}>
+  <VideoTimeline
+    provider={provider}
+    theme={{ clipSelected: '#2f6f4f', playhead: '#ffcc66' }}
+    snapThresholdUs={120_000}
+    onSeek={playback.seek}
+    renderClip={({ placement, selected, x, width }) => <MyClip … />}
+  />
+  <VideoTransport onPlay={playback.play} onPause={playback.pause} onRate={playback.setRate} />
+</VideoProvider>
+```
+
+Every component takes a theme, a `style` and a render prop. The transport calls
+back rather than driving a player, which is what lets the timeline work with any
+backend — and what keeps `@pictor/video-ui` free of native code.
+
+**Tests.** 375 in `@pictor/video-core` (playlist round trips, geometry, thumbnail
+policy, store transactions), 22 in `@pictor/video-ui` (what each gesture means),
+45 JVM tests for the Kotlin clock. The workspace-invariant suite gained a rule
+that `@pictor/video-ui` can never take a Skia or adapter dependency.
+
+**Device gates — Pixel 7, release APK, 2026-08-30.** Three clips of different
+durations and aspect ratios: 10 s portrait 1080×1920, 10 s landscape 1920×1080,
+300 s portrait. Every reading is against pixels burned into the fixtures.
+
+| Gate | Result |
+| --- | --- |
+| Three clips, mixed aspect | **Pass.** 3 clips → 3 windows, 5:20.000 total |
+| Seam playback | **Pass.** Playhead 14.188 s → window 1/3, pixels `W 00129` = 4.300 s, letterboxed for the aspect change on the same texture |
+| Frame-accurate seek, playing | **Pass.** Pixels `A 0134` = 4.467 s at playhead 4.360 s |
+| Frame-accurate seek, paused | **Pass.** Pixels `A 0248` = 8.267 s at playhead 8.266 s — 1 ms |
+| Rapid scrub across seams | **Pass.** 24 seam crossings, no stale frame: window 3/4, pixels `L 00010` = 0.333 s at playhead 20.219 s |
+| Split / duplicate / delete | **Pass.** 3 → 4 → 5 → 4 clips, windows following exactly |
+| Undo / redo | **Pass.** Three undos walk back delete, duplicate and split — one entry each — and redo returns |
+| Playhead outside history | **Pass.** 0:05.100 unchanged across every edit and undo above |
+| Autoscroll | **Pass.** A drag held at the edge carries the view across a seam into window 1/3 |
+| Background / resume | **Pass.** Home and relaunch, playback resumes, no fatal logs |
+| One texture, one `SkImage` | **Pass.** Never recreated across playlist changes, seeks, reorders or aspect changes |
+| Native memory | **Bounded.** 90 MB after the full gate run |
+| Fatal logs | **None** across every gate |
+
+**A hypothesis the instrumentation refuted.** Steady playback logs
+`LegacySurfaceTexture is not attached` at about 15/s. The obvious reading is that
+`updateTexImage` sometimes fails — and because the availability flag was consumed
+*before* the call, a failure would lose the frame outright. `update` now measures
+success by whether the texture's timestamp advanced and puts the signal back if
+it did not, so a failure becomes a one-tick retry instead of a dropped frame, and
+the retries are counted. **The counter reads zero.** Every latch succeeds; the
+log line is platform noise, not frame loss. The retry stays as a safety net that
+has never fired, and the counter stays so the claim remains checkable.
+
+**Honest limitations.**
+
+- **Pinch zoom is unverified on device.** `zoomAbout` is unit-tested for focal
+  stability, but `adb` cannot deliver a true two-finger pinch — injected
+  multitouch under-delivers — so the gesture is verified only in tests.
+- **Trim drag and long-press reorder are unverified on device** for the same
+  reason: both need a sustained gesture `adb` cannot reproduce faithfully. Their
+  *meaning* is unit-tested (`trimAtX`, `reorderTargetIndex`) and their
+  transaction handling is tested in the store.
+- **The position readout during playback is throttled, not frame-accurate.** It
+  polls at 100 ms and `Player.currentPosition` steps by ~51 ms, so the label can
+  trail the picture by ~150 ms. That is the readout, not the picture — this is
+  the same stable-API limit M2 recorded, and the pixels remain the arbiter.
+- **A preview froze once** after pausing deep in a long clip and seeking
+  backwards across two windows. It did not reproduce in any later attempt,
+  including the same operation with two and three clips, so it is recorded as
+  observed-once rather than diagnosed.
+- **Per-clip speed is applied on window transition**, because ExoPlayer's speed
+  belongs to the player rather than the item. It composes with the user's
+  preview rate instead of overwriting it.
+- Photos are not yet drawn — `playlistOf` skips them while preserving their
+  timeline span, so the arithmetic is ready and the compositing is not.
 
 ### V1. Video timeline core — complete
 

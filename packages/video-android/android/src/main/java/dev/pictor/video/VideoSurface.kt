@@ -52,10 +52,41 @@ internal object VideoSurface {
     @JvmStatic
     fun surfaceOf(texture: SurfaceTexture): Surface = Surface(texture)
 
-    /** Pull the newest frame into the texture. GL thread only. */
+    /**
+     * Pull the newest frame into the texture. Returns whether it actually did.
+     *
+     * `updateTexImage` does **not** always throw when it fails. If Skia's GL
+     * context is not current on this thread the platform logs
+     * `LegacySurfaceTexture is not attached` and returns quietly, and a caller
+     * that had already consumed the availability signal has then lost the frame
+     * entirely — the picture holds until the *next* frame arrives, which at 30
+     * fps is a 33 ms stutter with no error to explain it.
+     *
+     * So success is measured rather than assumed: the texture's timestamp
+     * advances only when a buffer was really latched. The caller puts the
+     * availability signal back when this returns false, turning a dropped frame
+     * into a one-tick retry.
+     */
     @JvmStatic
-    fun update(texture: SurfaceTexture) {
-        texture.updateTexImage()
+    fun update(texture: SurfaceTexture): Boolean {
+        val before = texture.timestamp
+        return try {
+            texture.updateTexImage()
+            texture.timestamp != before
+        } catch (error: RuntimeException) {
+            false
+        }
+    }
+
+    /** Failed latches, for diagnostics. A few at startup are normal. */
+    @Volatile
+    @JvmStatic
+    var missedLatches: Long = 0
+        private set
+
+    @JvmStatic
+    fun countMissedLatch() {
+        missedLatches += 1
     }
 
     /** The 4×4 texture transform: crop, flip and rotation, in that encoding. */

@@ -25,7 +25,8 @@
     "react-native-worklets": "0.5.1",
     "@pictor/video-core": "workspace:*",
     "@pictor/video-android": "workspace:*",
-    "@pictor/video-skia": "workspace:*"
+    "@pictor/video-skia": "workspace:*",
+    "@pictor/video-ui": "workspace:*"
   },
   "devDependencies": {
     "@babel/core": "^7.26.0",
