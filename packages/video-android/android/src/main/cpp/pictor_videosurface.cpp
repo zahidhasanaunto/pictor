@@ -184,6 +184,11 @@ public:
             self->sy_ = values[5];
             self->tx_ = values[12];
             self->ty_ = values[13];
+            // The whole matrix, not just the axis-aligned terms. A rotated
+            // source puts its rotation in [1] and [4] and leaves [0] and [5]
+            // at zero, so a transform reading only the diagonal cannot tell a
+            // rotation from an identity — and silently renders the wrong thing.
+            for (int i = 0; i < 16; i++) self->matrix_[i] = values[i];
             e->DeleteLocalRef(array);
 
             // One canonical sample, completed where the frame is consumed.
@@ -221,6 +226,21 @@ public:
             const int index = static_cast<int>(args[0].asNumber());
             if (index < 0 || index >= 16) return jsi::Value(0.0);
             return jsi::Value(static_cast<double>(self->sample_[index]));
+          });
+    }
+
+    if (prop == "matrix") {
+      // The full 4x4, for diagnosing orientation. Diagnostics only: the render
+      // path reads the individual terms and never allocates per frame.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            jsi::Array out(rt, 16);
+            for (size_t i = 0; i < 16; i++) {
+              out.setValueAtIndex(rt, i, jsi::Value(static_cast<double>(self->matrix_[i])));
+            }
+            return out;
           });
     }
 
@@ -291,6 +311,7 @@ private:
   int64_t ptsUs_ = -1;
   /** The canonical sample for the frame on screen. See FrameClock.Field. */
   jlong sample_[16] = {0};
+  jfloat matrix_[16] = {0};
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;
   jclass cls_ = nullptr;

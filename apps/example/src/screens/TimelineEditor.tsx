@@ -58,10 +58,12 @@ const PREVIEW_FRAME = { width: 1080, height: 1920 }
 
 /** Fixtures, so the screen is usable without granting gallery access. */
 const FIXTURES = [
-  {
-    uri: 'android.resource://dev.pictor.example/raw/cliprot',
-    durationUs: 10 * MICROS_PER_SECOND,
-  },
+  // Quadrant fixtures: TL red, TR teal, BL navy, BR sand, each labelled. Any
+  // orientation error is unmistakable rather than a matter of interpretation.
+  { uri: 'android.resource://dev.pictor.example/raw/quad0', durationUs: 6 * MICROS_PER_SECOND },
+  { uri: 'android.resource://dev.pictor.example/raw/quad90', durationUs: 6 * MICROS_PER_SECOND },
+  { uri: 'android.resource://dev.pictor.example/raw/quad180', durationUs: 6 * MICROS_PER_SECOND },
+  { uri: 'android.resource://dev.pictor.example/raw/quad270', durationUs: 6 * MICROS_PER_SECOND },
   {
     uri: 'android.resource://dev.pictor.example/raw/clipodd',
     durationUs: 10 * MICROS_PER_SECOND,
@@ -220,6 +222,7 @@ function Editor() {
   // Throttled read of the renderer's own counters, to tell "the frame never
   // arrived" apart from "the frame arrived and was not painted".
   const [rendered, setRendered] = useState({ ptsUs: 0, frames: 0 })
+  const [matrix, setMatrix] = useState<number[]>([])
   const [thumbs, setThumbs] = useState({
     decoded: 0,
     cancelled: 0,
@@ -230,12 +233,16 @@ function Editor() {
   useEffect(() => {
     const id = setInterval(() => {
       setRendered({ ptsUs: timestampUs.value, frames: frames.value })
+      // The full SurfaceTexture matrix. Cached floats, no allocation on the
+      // render path — this reads what update() already stored.
+      const host = surface as unknown as { matrix?: () => number[] } | undefined
+      if (host?.matrix) setMatrix(host.matrix())
       // Throttled, like everything else read for display. Counting decodes is
       // how "cancellation actually happens" stops being an assertion.
       setThumbs(thumbnailCounters())
     }, 250)
     return () => clearInterval(id)
-  }, [timestampUs, frames])
+  }, [timestampUs, frames, surface])
 
   const clipCount = project.clips.length
 
@@ -397,6 +404,18 @@ function Editor() {
         }`}
       />
       <Row label="format" value={playback.state?.videoFormat || '-'} />
+      <Row
+        label="tex matrix r0"
+        value={matrix.length === 16 ? matrix.slice(0, 4).map((v) => v.toFixed(2)).join(' ') : '-'}
+      />
+      <Row
+        label="tex matrix r1"
+        value={matrix.length === 16 ? matrix.slice(4, 8).map((v) => v.toFixed(2)).join(' ') : '-'}
+      />
+      <Row
+        label="tex matrix r3"
+        value={matrix.length === 16 ? matrix.slice(12, 16).map((v) => v.toFixed(2)).join(' ') : '-'}
+      />
       <Row
         label="decoder / surfGen"
         value={`${playback.state?.decoderName || '-'} · ${playback.state?.surfaceGeneration ?? 0}`}
