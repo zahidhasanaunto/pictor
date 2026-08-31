@@ -113,7 +113,11 @@ function Editor() {
    * one — and the symptom is two clips on the timeline and a player holding
    * nothing, with no error anywhere.
    */
-  const { surface, generation: surfaceGeneration } = useVideoSurface({
+  const {
+    surface,
+    generation: surfaceGeneration,
+    error: surfaceError,
+  } = useVideoSurface({
     width: SURFACE.width,
     height: SURFACE.height,
   })
@@ -380,6 +384,7 @@ function Editor() {
           canRedo={editor.canRedo}
           selected={selection.length}
           surfaceGeneration={surfaceGeneration}
+          surfaceError={surfaceError}
         />
       ) : null}
 
@@ -495,6 +500,7 @@ function DiagnosticsOverlay(props: {
   canRedo: boolean
   selected: number
   surfaceGeneration: number
+  surfaceError: string
 }) {
   const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
@@ -507,7 +513,8 @@ function DiagnosticsOverlay(props: {
           `pinch ${c.pinchStarts.value}/${c.pinchEnds.value}  ?${c.unrecognised.value}`,
         `head ${(props.playhead.value / 1000).toFixed(0)}ms  sel ${props.selected}  ` +
           `undo ${props.canUndo ? 'Y' : 'n'}${props.canRedo ? 'R' : ''}`,
-        `surf g${props.surfaceGeneration} live${m.liveSurfaceGeneration}/att${m.attachedSurfaceGeneration}`,
+        `surf g${props.surfaceGeneration} live${m.liveSurfaceGeneration}/att${m.attachedSurfaceGeneration}` +
+          (props.surfaceError ? ` ERR ${props.surfaceError}` : ''),
         `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
           `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
           `rate ${m.effectiveRate}${m.rateConstrained ? `!${m.rateConstrained}` : ''}`,

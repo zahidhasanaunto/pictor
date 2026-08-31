@@ -36,6 +36,9 @@ import { AndroidVideoPlayer } from './player'
  * @experimental
  */
 
+/** How often to retry creating a surface while there is none, in milliseconds. */
+const CREATE_RETRY_MS = 250
+
 /** @experimental */
 export interface VideoSurfaceOptions {
   /** Backing size of the texture. Frames are scaled into it. */
@@ -53,7 +56,10 @@ export interface VideoSurfaceOptions {
  * @experimental
  */
 export interface VideoSurfaceHandle {
-  create(width: number, height: number): { textureId: number; ok: boolean; generation: number }
+  create(
+    width: number,
+    height: number,
+  ): { textureId: number; ok: boolean; generation: number; error?: string }
   generation(): number
   alive(): boolean
 }
@@ -111,6 +117,7 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
       setError('installVideoSurface failed')
       return
     }
+    setError('')
     const published = (globalThis as unknown as { __pictorVideoSurface?: VideoSurfaceHandle })
       .__pictorVideoSurface
     if (!published) {
@@ -121,7 +128,16 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
 
     // Already live: reuse it. Rebuilding leaks the previous GL texture and makes
     // Media3 drop and re-create its output for no reason.
-    if (published.alive() && published.generation() !== NO_SURFACE) {
+    //
+    // Guarded rather than called blindly: an older adapter's host object has
+    // neither method, and `undefined()` throws inside an effect, which surfaces
+    // as a blank screen rather than as the version mismatch it is.
+    if (
+      typeof published.alive === 'function' &&
+      typeof published.generation === 'function' &&
+      published.alive() &&
+      published.generation() !== NO_SURFACE
+    ) {
       liveRef.current = published.generation()
       setError('')
       setGeneration(published.generation())
@@ -132,19 +148,53 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
       'worklet'
       const created = published.create(width, height)
       textureId.value = created.textureId
+      // `generation` is reported by `create` itself. An adapter built before it
+      // existed returns undefined, which would look like "no surface" forever
+      // rather than like the mismatch it is.
+      if (created.ok && !(created.generation > 0)) {
+        runOnJS(report)(NO_SURFACE, 'adapter too old: create() reports no generation')
+        return
+      }
       // Reported from here, after the texture and the native Surface both
       // exist. This line is the only moment at which saying so is true.
       if (!created.ok || created.textureId <= 0) {
-        runOnJS(report)(NO_SURFACE, 'surface create failed')
+        // The native reason, not a summary of it. The two that actually happen
+        // are "no EGL context current on this thread" and "no JNIEnv", and they
+        // send a reader to completely different places.
+        runOnJS(report)(NO_SURFACE, created.error ? created.error : 'surface create failed')
         return
       }
       runOnJS(report)(created.generation, '')
     })()
   }, [enabled, width, height, textureId, report])
 
+  const [attempt, setAttempt] = useState(0)
+
   useEffect(() => {
     ensure()
-  }, [ensure])
+  }, [ensure, attempt])
+
+  /**
+   * Keep asking until there is a surface.
+   *
+   * `create` needs Skia's GL context current on the UI runtime, and that is only
+   * true once a canvas has drawn — which has not happened when this hook's first
+   * effect runs. Measured on a Pixel 7: the first attempt returns "no EGL
+   * context current on this thread", and the next one succeeds.
+   *
+   * A retry rather than a wait on some readiness signal, because there is no
+   * such signal to wait on: the context becoming current is a side effect of
+   * rendering, not an event anything publishes. Level-triggered for the same
+   * reason everything else here is — the question "is there a surface" has an
+   * answer at every moment, and this asks it again rather than assuming the
+   * first answer was final.
+   */
+  useEffect(() => {
+    if (!enabled) return
+    if (generation !== NO_SURFACE) return
+    const id = setInterval(() => setAttempt((n) => n + 1), CREATE_RETRY_MS)
+    return () => clearInterval(id)
+  }, [enabled, generation])
 
   useEffect(() => {
     if (!enabled) return
