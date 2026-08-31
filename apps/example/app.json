@@ -14,7 +14,14 @@
       "supportsTablet": false
     },
     "android": {
-      "package": "dev.pictor.example"
+      "package": "dev.pictor.example",
+      "blockedPermissions": [
+        "android.permission.READ_MEDIA_IMAGES",
+        "android.permission.READ_MEDIA_VIDEO",
+        "android.permission.READ_EXTERNAL_STORAGE",
+        "android.permission.WRITE_EXTERNAL_STORAGE",
+        "android.permission.CAMERA"
+      ]
     }
   }
 }

@@ -37,10 +37,10 @@ import {
   type TimelineTheme,
 } from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
-import * as ImagePicker from 'expo-image-picker'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { runOnUI, useSharedValue } from 'react-native-reanimated'
+import { useVideoPicker } from '../media/useVideoPicker'
 
 /** A host's own palette, to show the components take one. */
 const THEME: TimelineTheme = {
@@ -192,46 +192,28 @@ function Editor() {
   )
 
   /**
-   * What a picked URI is, without saying which one.
+   * Acquisition, through the one shared host helper.
    *
-   * Scheme, MIME and length only. A picker URI embeds an id and sometimes a
-   * display name, and neither belongs in a log, a screenshot or a bug report —
-   * the shape is what matters for diagnosis, not the identity.
+   * Every failure mode — a missing native module, a lost activity result, a
+   * second press while the picker is up, a result that lands after this screen
+   * is gone — comes back as an outcome and lands in `status`. The previous
+   * `void pick()` discarded the promise, so a rejection produced no clip, no
+   * message and no log: a button that did nothing.
    */
-  const describeUri = useCallback((uri: string, mime?: string | null) => {
-    const scheme = uri.slice(0, Math.max(0, uri.indexOf(':')))
-    const authority = uri.replace(/^[a-z]+:\/\//i, '').split('/')[0] ?? ''
-    return `${scheme}://${authority} · ${mime ?? 'mime?'} · ${uri.length} chars`
-  }, [])
-
-  const pick = useCallback(async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['videos'],
-      allowsMultipleSelection: true,
-      selectionLimit: 8,
-    })
-    if (result.canceled) return
-    const shapes = result.assets.map((a) => describeUri(a.uri, a.mimeType))
-    setStatus(shapes.join(' | '))
-    editor.transact(() => {
-      for (const asset of result.assets) {
-        editor.dispatch({
-          type: 'clip/add',
-          clip: createVideoClip(
-            'video',
-            { kind: 'uri', uri: asset.uri },
-            {
-              duration: asset.duration ? Math.round(asset.duration * 1000) : undefined,
-              size:
-                asset.width && asset.height
-                  ? { width: asset.width, height: asset.height }
-                  : undefined,
-            },
-          ),
-        })
-      }
-    })
-  }, [editor, describeUri])
+  const picker = useVideoPicker({
+    onPicked: (videos) => {
+      setStatus(`picked ${videos.length}`)
+      editor.transact(() => {
+        for (const video of videos) {
+          editor.dispatch({
+            type: 'clip/add',
+            clip: createVideoClip('video', { kind: 'uri', uri: video.uri }, video.metadata),
+          })
+        }
+      })
+    },
+    onError: setStatus,
+  })
 
   // Throttled read of the renderer's own counters, to tell "the frame never
   // arrived" apart from "the frame arrived and was not painted".
@@ -331,7 +313,11 @@ function Editor() {
 
       <View style={styles.row}>
         <Chip label="surface" onPress={createSurface} />
-        <Chip label="pick videos" onPress={() => void pick()} />
+        <Chip
+          label={picker.pending ? "picking…" : "pick videos"}
+          disabled={picker.pending}
+          onPress={picker.onPress}
+        />
         {FIXTURES.map((fixture, index) => (
           <Chip
             key={fixture.uri}
@@ -518,9 +504,13 @@ function Editor() {
   )
 }
 
-function Chip(props: { label: string; onPress: () => void }) {
+function Chip(props: { label: string; onPress: () => void; disabled?: boolean }) {
   return (
-    <Pressable onPress={props.onPress} style={styles.chip}>
+    <Pressable
+      onPress={props.onPress}
+      disabled={props.disabled}
+      style={[styles.chip, props.disabled ? styles.chipDisabled : null]}
+    >
       <Text style={styles.chipText}>{props.label}</Text>
     </Pressable>
   )
@@ -585,6 +575,7 @@ const styles = StyleSheet.create({
     textShadowRadius: 3,
   },
   transport: { marginTop: 4 },
+  chipDisabled: { opacity: 0.4 },
   status: { color: '#7fd67f', fontSize: 12, marginTop: 4 },
   dataRow: { flexDirection: 'row', justifyContent: 'space-between' },
   dataLabel: { color: '#8b949e', fontSize: 12 },

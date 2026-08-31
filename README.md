@@ -1944,11 +1944,31 @@ incomplete. The one native line it writes publishes the presentation surface.
 for this milestone. Two reference states remain unmeasured (Crop, and the
 keyboard reflow), as does the rail-swap animation timing.
 
-**Not yet verified on the device.** Everything above is unit-tested and
-typechecked; none of it has been rendered on the Pixel 7 in this state. The
+**The host boundary owns acquisition.** No `@pictor/*` package may depend on a
+picker, so `apps/example/src/media/pickVideos.ts` is where a platform asset
+becomes `{ kind: 'uri', uri }` plus metadata, for both editor screens. Every way
+a pick can end is a value — picked, cancelled, busy, unavailable, failed, stale —
+rather than an exception, because the previous `void pick()` discarded the
+promise: a rejection was an unhandled rejection with no clip, no message and no
+log, which presents as a button that does nothing. A press awaits and routes,
+one picker runs at a time, and a result that lands after the screen unmounts is
+dropped instead of dispatched. Fifteen tests pin those orderings, and they run
+in `pnpm verify`.
+
+The example requests **no media permissions at all**: `expo-image-picker` uses
+Android's system photo picker, which needs none, so `READ_MEDIA_IMAGES`,
+`READ_MEDIA_VIDEO` and both `*_EXTERNAL_STORAGE` grants are blocked in
+`app.json`. Verified on a clean install — the requested-permission list contains
+no media entry, and both picker buttons still open
+`com.google.android.photopicker`.
+
+**Not yet verified on the device.** Playback and editing are unit-tested and
+typechecked; none of it has been exercised with real media on the Pixel 7. The
 device gates — seamless multi-clip playback, scrub, trim, reorder, speed at
 0.5× and 2×, the extremes, rotation transitions, surface remount, resume, and
-the render/frame/memory counters — are outstanding.
+the render/frame/memory counters — are outstanding. The picker path itself is
+verified: press, launch, cancel, pending-reset and re-press all confirmed from
+the release APK's own log.
 
 
 ## Why

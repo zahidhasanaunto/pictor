@@ -44,10 +44,10 @@ import {
   type VideoToolItem,
 } from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
-import * as ImagePicker from 'expo-image-picker'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { runOnUI, useSharedValue } from 'react-native-reanimated'
+import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
 const THEME: TimelineTheme = {
@@ -173,39 +173,33 @@ function Editor() {
   }, [textureId])
 
   /**
-   * Normalisation: the platform's descriptor becomes Pictor's.
+   * Acquisition, through the one shared host helper.
    *
    * The system picker, not a gallery browser — `expo-image-picker` copies the
    * chosen media into the app's cache and hands back a `file://` URI, so the
    * app needs no broad media permission and never sees anything the user did
-   * not choose.
+   * not choose. Normalisation from the platform's asset shape to Pictor's
+   * `{ kind: 'uri', uri }` happens in `pickVideos`, at the host boundary: no
+   * `@pictor/*` package may depend on a picker.
+   *
+   * Failures are shown rather than swallowed. A press awaits and routes the
+   * outcome; there is no path where a rejected promise leaves a dead button.
    */
-  const pick = useCallback(async () => {
-    const result = await ImagePicker.launchImageLibraryAsync({
-      mediaTypes: ['videos'],
-      allowsMultipleSelection: true,
-      selectionLimit: 8,
-    })
-    if (result.canceled) return
-    editor.transact(() => {
-      for (const asset of result.assets) {
-        editor.dispatch({
-          type: 'clip/add',
-          clip: createVideoClip(
-            'video',
-            { kind: 'uri', uri: asset.uri },
-            {
-              duration: asset.duration ? Math.round(asset.duration * 1000) : undefined,
-              size:
-                asset.width && asset.height
-                  ? { width: asset.width, height: asset.height }
-                  : undefined,
-            },
-          ),
-        })
-      }
-    })
-  }, [editor])
+  const [pickerError, setPickerError] = useState<string | null>(null)
+  const picker = useVideoPicker({
+    onPicked: (videos) => {
+      setPickerError(null)
+      editor.transact(() => {
+        for (const video of videos) {
+          editor.dispatch({
+            type: 'clip/add',
+            clip: createVideoClip('video', { kind: 'uri', uri: video.uri }, video.metadata),
+          })
+        }
+      })
+    },
+    onError: setPickerError,
+  })
 
   const selectedId = selection[0]
   const selectedClip = project.clips.find((clip) => clip.id === selectedId)
@@ -239,7 +233,12 @@ function Editor() {
   }, [rates, previewRate, applyRate])
 
   const globalTools: VideoToolItem[] = [
-    { id: 'add', label: 'Add clip', onPress: () => void pick() },
+    {
+      id: 'add',
+      label: picker.pending ? 'Opening…' : 'Add clip',
+      disabled: picker.pending,
+      onPress: picker.onPress,
+    },
     ...rates.map((rate) => ({
       id: `rate-${rate}`,
       label: `${rate}×`,
@@ -345,6 +344,12 @@ function Editor() {
         )
       }
     >
+      {pickerError ? (
+        <View style={styles.error} pointerEvents="none">
+          <Text style={styles.errorText}>{pickerError}</Text>
+        </View>
+      ) : null}
+
       {tool === 'reorder' ? (
         <View style={StyleSheet.absoluteFill}>
           <VideoReorderSheet theme={THEME} onDone={() => setTool('none')} />
@@ -433,6 +438,16 @@ function Glyph(props: {
 
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  error: {
+    position: 'absolute',
+    left: 12,
+    right: 12,
+    bottom: 8,
+    backgroundColor: '#3a1216',
+    borderRadius: 8,
+    padding: 8,
+  },
+  errorText: { color: '#ffb4b4', fontSize: 12 },
   transport: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
   target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
   glyph: { color: '#f2f2f7', fontSize: 16 },

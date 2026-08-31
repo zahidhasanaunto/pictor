@@ -118,6 +118,9 @@ importers:
       typescript:
         specifier: ^5.8.3
         version: 5.9.3
+      vitest:
+        specifier: ^2.0.0
+        version: 2.1.9(@types/node@26.3.0)(jsdom@26.1.0)(lightningcss@1.33.0)(terser@5.50.0)
 
   packages/core:
     devDependencies:
