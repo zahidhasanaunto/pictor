@@ -29,6 +29,26 @@ namespace jsi = facebook::jsi;
 namespace pictor {
 namespace {
 
+/**
+ * How many host objects have been constructed, ever.
+ *
+ * A façade is cheap and cloning one is harmless, but *constructing* one is a new
+ * backing state unless the state lives elsewhere. This counter is what
+ * distinguishes the two, and it is reported by the probe rather than inferred.
+ */
+std::atomic<int> g_factoryCount{0};
+
+/** Monotonic stamp for the last mutation, so two readers can be ordered. */
+std::atomic<long> g_mutationSeq{0};
+/** Thread id of that mutation, as a small stable number. */
+std::atomic<long> g_mutationThread{0};
+
+long threadTag() {
+  static std::atomic<long> next{1};
+  thread_local long tag = next.fetch_add(1);
+  return tag;
+}
+
 JavaVM *g_vm = nullptr;
 
 /** The UI thread is a Java thread already; this only fetches its env. */
@@ -110,6 +130,8 @@ public:
             jmethodID reg = e->GetStaticMethodID(cls, "register",
                                                  "(Landroid/view/Surface;)I");
             self->generation_.store(e->CallStaticIntMethod(cls, reg, surface));
+            g_mutationSeq.fetch_add(1);
+            g_mutationThread.store(threadTag());
             jclass boolCls = e->FindClass("java/util/concurrent/atomic/AtomicBoolean");
             jobject flag = e->NewObject(
                 boolCls, e->GetMethodID(boolCls, "<init>", "(Z)V"), JNI_FALSE);
@@ -165,6 +187,24 @@ public:
           [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
                  size_t) -> jsi::Value {
             jsi::Object out(rt);
+            // The façade: this host object. May legitimately differ between
+            // runtimes — a clone is harmless.
+            out.setProperty(
+                rt, "facadeId",
+                (double)(reinterpret_cast<uintptr_t>(self) & 0x7fffffff));
+            // The backing state the façade resolves through. **Must** match
+            // across runtimes: if it does not, two independent states exist and
+            // every value read from them is separately plausible and jointly
+            // wrong.
+            out.setProperty(
+                rt, "backingId",
+                (double)(reinterpret_cast<uintptr_t>(&self->generation_) & 0x7fffffff));
+            out.setProperty(rt, "factoryCount",
+                            (double)g_factoryCount.load());
+            out.setProperty(rt, "mutationSeq", (double)g_mutationSeq.load());
+            out.setProperty(rt, "mutationThread",
+                            (double)g_mutationThread.load());
+            out.setProperty(rt, "readThread", (double)threadTag());
             out.setProperty(
                 rt, "surfaceId",
                 (double)(reinterpret_cast<uintptr_t>(self) & 0x7fffffff));
@@ -536,6 +576,21 @@ Java_dev_pictor_video_PictorVideoModule_nativeInstallVideoSurface(
   auto *runtime = reinterpret_cast<jsi::Runtime *>(runtimePtr);
   if (runtime == nullptr) return JNI_FALSE;
   e->GetJavaVM(&pictor::g_vm);
+
+  // Idempotent, and that is the whole point.
+  //
+  // This used to construct a new `SurfaceHostObject` on every call and
+  // overwrite the global with it. A caller that installed once during render
+  // and again from an effect — which is exactly what the hook did — ended up
+  // with two objects: the consumer captured the first, `create` ran on the
+  // second, and the two reported different generations forever. Neither was
+  // wrong about itself. Reinstalling is not a way to obtain the slot; asking
+  // for it is.
+  auto existing =
+      runtime->global().getProperty(*runtime, "__pictorVideoSurface");
+  if (existing.isObject()) return JNI_TRUE;
+
+  pictor::g_factoryCount.fetch_add(1);
   runtime->global().setProperty(
       *runtime, "__pictorVideoSurface",
       jsi::Object::createFromHostObject(

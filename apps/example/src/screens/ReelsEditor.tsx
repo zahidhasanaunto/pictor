@@ -28,6 +28,7 @@ import {
   createAndroidThumbnailProvider,
   useMedia3Playback,
   useVideoSurface,
+  videoSurfaceSlot,
 } from '@pictor/video-android'
 import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
 import {
@@ -89,6 +90,19 @@ type Tool = 'none' | 'reorder' | 'speed'
  * Read on the overlay's timer rather than subscribed to, so the diagnostics
  * cannot cause the renders they exist to measure.
  */
+/** The identity probe's shape, as both runtimes report it. */
+interface SlotIdentity {
+  facadeId: number
+  backingId: number
+  factoryCount: number
+  mutationSeq: number
+  mutationThread: number
+  readThread: number
+  controllerId: number
+  pendingId: number
+  generation: number
+}
+
 interface ConsumerCounters {
   displayTicks: { value: number }
   frames: { value: number }
@@ -99,6 +113,11 @@ interface ConsumerCounters {
   idleNoSurface: { value: number }
   latchAttempted: { value: number }
   arms: { value: number }
+  observedBackingId: { value: number }
+  observedFactoryCount: { value: number }
+  observedMutationSeq: { value: number }
+  observedMutationThread: { value: number }
+  observedReadThread: { value: number }
   observedControllerId: { value: number }
   observedPendingId: { value: number }
   observedGeneration: { value: number }
@@ -234,6 +253,22 @@ function Editor() {
    */
   /** The consumer's counters, published upward by the preview. */
   const [consumer, setConsumer] = useState<ConsumerCounters | null>(null)
+
+  /**
+   * The same identity probe, read on the JS thread.
+   *
+   * Both runtimes have to answer for the comparison to mean anything: a single
+   * reading proves only that *someone* can see a slot.
+   */
+  const [jsIdentity, setJsIdentity] = useState<SlotIdentity | null>(null)
+  useEffect(() => {
+    if (!DIAGNOSTICS) return
+    const id = setInterval(() => {
+      const slot = videoSurfaceSlot() as { identity?: () => SlotIdentity } | undefined
+      setJsIdentity(slot?.identity ? slot.identity() : null)
+    }, 250)
+    return () => clearInterval(id)
+  }, [])
 
   const [pickerError, setPickerError] = useState<string | null>(null)
   const picker = useVideoPicker({
@@ -415,6 +450,7 @@ function Editor() {
           surfaceGeneration={surfaceGeneration}
           surfaceError={surfaceError}
           consumer={consumer}
+          jsIdentity={jsIdentity}
         />
       ) : null}
 
@@ -463,6 +499,11 @@ function Preview(props: {
     idleNoSurface,
     latchAttempted,
     arms,
+    observedBackingId,
+    observedFactoryCount,
+    observedMutationSeq,
+    observedMutationThread,
+    observedReadThread,
     observedControllerId,
     observedPendingId,
     observedGeneration,
@@ -490,6 +531,11 @@ function Preview(props: {
       idleNoSurface,
       latchAttempted,
       arms,
+      observedBackingId,
+      observedFactoryCount,
+      observedMutationSeq,
+      observedMutationThread,
+      observedReadThread,
       observedControllerId,
       observedPendingId,
       observedGeneration,
@@ -506,6 +552,11 @@ function Preview(props: {
     idleNoSurface,
     latchAttempted,
     arms,
+    observedBackingId,
+    observedFactoryCount,
+    observedMutationSeq,
+    observedMutationThread,
+    observedReadThread,
     observedControllerId,
     observedPendingId,
     observedGeneration,
@@ -589,6 +640,8 @@ function DiagnosticsOverlay(props: {
   surfaceGeneration: number
   surfaceError: string
   consumer: ConsumerCounters | null
+  /** The same probe, read on the JS thread. */
+  jsIdentity: SlotIdentity | null
 }) {
   const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
@@ -638,11 +691,30 @@ function DiagnosticsOverlay(props: {
         // ids mean the two halves are holding the same object; unequal means a
         // stale closure, which no count of ticks can reveal because a stale
         // object answers every question consistently and wrongly.
-        props.consumer
-          ? `ids c${props.consumer.observedControllerId.value}/${m.controllerId} ` +
-            `p${props.consumer.observedPendingId.value}/${m.pendingId} ` +
-            `g${props.consumer.observedGeneration.value}`
+        // The identity probe, both runtimes on one line. `ui` is what the frame
+        // callback resolved through; `js` is what this thread sees of the same
+        // slot. Façade addresses may legitimately differ — a clone is harmless —
+        // but the **backing** address must match, and `fac` above 1 means a
+        // second host object was constructed and the two halves are looking at
+        // different state.
+        props.consumer && props.jsIdentity
+          ? `ui f${props.consumer.observedBackingId.value} g${props.consumer.observedGeneration.value} ` +
+            `| js f${props.jsIdentity.backingId} g${props.jsIdentity.generation} ` +
+            `fac${props.jsIdentity.factoryCount} seq${props.jsIdentity.mutationSeq}`
           : 'ids —',
+        props.consumer && props.jsIdentity
+          ? props.consumer.observedBackingId.value === props.jsIdentity.backingId
+            ? 'backing MATCH'
+            : 'backing SPLIT — two states'
+          : 'backing —',
+        props.consumer
+          ? `ctrl ${props.consumer.observedControllerId.value}/${m.controllerId} ` +
+            `pend ${props.consumer.observedPendingId.value}/${m.pendingId} ` +
+            // Which thread wrote last, and which read. Different read threads
+            // with one backing address is the healthy case.
+            `thr w${props.consumer.observedMutationThread.value}` +
+            `r${props.consumer.observedReadThread.value}`
+          : 'ctrl —',
         props.consumer
           ? (props.consumer.latchAttempted.value + props.consumer.idleTicks.value ===
             props.consumer.displayTicks.value

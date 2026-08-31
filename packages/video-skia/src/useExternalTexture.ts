@@ -120,6 +120,16 @@ export interface ExternalTextureSurface {
   pendingDepth?(): number
   /** Who this object is, and who it is talking to. */
   identity?(): {
+    /** This host object. May differ between runtimes; a clone is harmless. */
+    facadeId: number
+    /** The state the façade resolves through. Must match across runtimes. */
+    backingId: number
+    /** Host objects constructed, ever. Above one means a second factory call. */
+    factoryCount: number
+    /** Monotonic stamp of the last mutation, so two readers can be ordered. */
+    mutationSeq: number
+    mutationThread: number
+    readThread: number
     surfaceId: number
     controllerId: number
     pendingId: number
@@ -217,6 +227,13 @@ export interface ExternalTextureFrame {
    * which object *the callback* is holding, and only the callback can answer.
    */
   observedSurfaceId: SharedValue<number>
+  /** The backing state the worklet resolved through. Must equal the JS reading. */
+  observedBackingId: SharedValue<number>
+  /** Host objects constructed. Above one is a second factory call. */
+  observedFactoryCount: SharedValue<number>
+  observedMutationSeq: SharedValue<number>
+  observedMutationThread: SharedValue<number>
+  observedReadThread: SharedValue<number>
   observedControllerId: SharedValue<number>
   observedPendingId: SharedValue<number>
   observedGeneration: SharedValue<number>
@@ -295,6 +312,11 @@ export function useExternalTexture(
   const latchAttempted = useSharedValue(0)
   const arms = useSharedValue(0)
   const observedSurfaceId = useSharedValue(0)
+  const observedBackingId = useSharedValue(0)
+  const observedFactoryCount = useSharedValue(0)
+  const observedMutationSeq = useSharedValue(0)
+  const observedMutationThread = useSharedValue(0)
+  const observedReadThread = useSharedValue(0)
   const observedControllerId = useSharedValue(0)
   const observedPendingId = useSharedValue(0)
   const observedGeneration = useSharedValue(0)
@@ -353,6 +375,11 @@ export function useExternalTexture(
     if (live.identity) {
       const id = live.identity()
       observedSurfaceId.value = id.surfaceId
+      observedBackingId.value = id.backingId
+      observedFactoryCount.value = id.factoryCount
+      observedMutationSeq.value = id.mutationSeq
+      observedMutationThread.value = id.mutationThread
+      observedReadThread.value = id.readThread
       observedControllerId.value = id.controllerId
       observedPendingId.value = id.pendingId
       observedGeneration.value = id.generation
@@ -521,6 +548,11 @@ export function useExternalTexture(
     latchAttempted,
     arms,
     observedSurfaceId,
+    observedBackingId,
+    observedFactoryCount,
+    observedMutationSeq,
+    observedMutationThread,
+    observedReadThread,
     observedControllerId,
     observedPendingId,
     observedGeneration,

@@ -200,12 +200,12 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
 
   const ensure = useCallback(() => {
     if (!enabled) return
-    if (!AndroidVideoPlayer.installVideoSurface()) {
-      setReadiness((prev) => ({ ...prev, error: 'installVideoSurface failed' }))
-      return
-    }
-    const published = (globalThis as unknown as { __pictorVideoSurface?: VideoSurfaceHandle })
-      .__pictorVideoSurface
+    // Through the same accessor the first render used. Calling
+    // `installVideoSurface` again here is what produced two host objects: the
+    // consumer captured the one installed during render, `create` ran on the one
+    // this effect installed over it, and the two reported different generations
+    // forever with neither being wrong about itself.
+    const published = videoSurfaceSlot()
     if (!published) {
       setReadiness((prev) => ({ ...prev, error: '__pictorVideoSurface missing' }))
       return
