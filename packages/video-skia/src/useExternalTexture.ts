@@ -1,10 +1,13 @@
 import { Skia, type SkImage } from '@shopify/react-native-skia'
+import { useEffect, useState } from 'react'
+import { AppState, type AppStateStatus } from 'react-native'
 import {
   useDerivedValue,
   useFrameCallback,
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
+import { frameLoopShouldRun } from './frameLoop'
 import { externalTextureInfo } from './externalTexture'
 import {
   decodeTextureMatrix,
@@ -113,6 +116,15 @@ export interface ExternalTextureOptions {
   displayWidth?: number
   displayHeight?: number
   enabled?: boolean
+  /**
+   * The live surface generation, from `useVideoSurface`.
+   *
+   * Not a boolean, and not optional in practice: the frame loop must stop when
+   * there is no surface and start again when one arrives, and a generation is
+   * the only thing that expresses both. Omitting it leaves the loop gated on
+   * `surface` alone, which is the pre-generation behaviour.
+   */
+  surfaceGeneration?: number
 }
 
 /** @experimental */
@@ -138,6 +150,20 @@ export interface ExternalTextureFrame {
   /** The newest sample, for a readout. The same object the ring received. */
   latest: SharedValue<FrameTimings | null>
   generation: SharedValue<number>
+  /**
+   * UI display-frame callbacks entered. The consumer's own heartbeat.
+   *
+   * Separate from {@link ExternalTextureFrame.frames}, which counts only the
+   * ticks that found something. The difference is the whole diagnosis: ticks
+   * flat with frames arriving means the consumer died; ticks rising with nothing
+   * arriving means the producer or the listener did. One number cannot say
+   * which, and from the outside both are "the preview is black".
+   */
+  displayTicks: SharedValue<number>
+  /** Ticks that ran with nothing new waiting. Normal, and most of them. */
+  idleTicks: SharedValue<number>
+  /** Times the loop has been armed. Rises once per foreground. */
+  arms: SharedValue<number>
 }
 
 /**
@@ -181,6 +207,7 @@ export function useExternalTexture(
   options: ExternalTextureOptions,
 ): ExternalTextureFrame {
   const { width, height, enabled = true } = options
+  const surfaceGeneration = options.surfaceGeneration ?? (surface ? 1 : 0)
   // The crop is expressed against whatever rectangle the image is drawn into,
   // so the destination extent has to be known here.
   const displayWidth = options.displayWidth ?? width
@@ -192,6 +219,9 @@ export function useExternalTexture(
   const writes = useSharedValue(0)
   const latest = useSharedValue<FrameTimings | null>(null)
   const generation = useSharedValue(0)
+  const displayTicks = useSharedValue(0)
+  const idleTicks = useSharedValue(0)
+  const arms = useSharedValue(0)
   const rx = useSharedValue(0)
   const ry = useSharedValue(0)
   const sx = useSharedValue(1)
@@ -199,11 +229,20 @@ export function useExternalTexture(
   const tx = useSharedValue(0)
   const ty = useSharedValue(0)
 
-  useFrameCallback(() => {
+  const loop = useFrameCallback(() => {
     'worklet'
+    // Counted before anything can return: this is the heartbeat, and a
+    // heartbeat that only ticks on success cannot show that it stopped.
+    displayTicks.value += 1
     if (!enabled || !surface) return
     const stamp = surface.update()
-    if (stamp < 0) return // nothing new; hold what is shown
+    if (stamp < 0) {
+      // Nothing new; hold what is shown. Counted rather than silent, because
+      // "the loop is running and finding nothing" is a different fault from
+      // "the loop is not running", and they are one branch apart.
+      idleTicks.value += 1
+      return
+    }
 
     // Rebind, never re-import. The fifth argument hands the factory the image
     // it should update in place.
@@ -246,7 +285,48 @@ export function useExternalTexture(
     ry.value = surface.ry()
     timestampUs.value = stamp
     frames.value += 1
-  }, true)
+    // Started stopped and armed by the effect below, which is what makes the
+    // loop level-triggered rather than a one-shot at mount.
+  }, false)
+
+  /**
+   * The app's own foreground state.
+   *
+   * Read here rather than taken as a prop: the loop's lifecycle is the
+   * consumer's, and a host that had to forward this would eventually not.
+   */
+  const [foreground, setForeground] = useState(AppState.currentState === 'active')
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (status: AppStateStatus) =>
+      setForeground(status === 'active'),
+    )
+    return () => subscription.remove()
+  }, [])
+
+  /**
+   * Arm or disarm, from the conditions as they are now.
+   *
+   * `useFrameCallback(fn, true)` starts the loop once at mount and nothing ever
+   * restarts it. Backgrounding for the system picker stops the UI runtime's
+   * rendering, and on return the callback stayed stopped: Media3 played,
+   * `onFrameAvailable` fired, and nothing consumed any of it — no error, no
+   * exception, a black preview and climbing producer counters.
+   *
+   * `setActive` is idempotent, so re-evaluating on every relevant change costs a
+   * comparison and cannot double-arm.
+   */
+  useEffect(() => {
+    const run = frameLoopShouldRun({
+      foreground,
+      // The hook only exists while the canvas that uses it is mounted.
+      mounted: true,
+      surfaceGeneration,
+      enabled,
+    })
+    if (run) arms.value += 1
+    loop.setActive(run)
+    return () => loop.setActive(false)
+  }, [loop, foreground, surfaceGeneration, enabled, arms])
 
   const transform = useDerivedValue(() => {
     // The full affine, including the off-diagonal terms a rotation lives in.
@@ -264,5 +344,17 @@ export function useExternalTexture(
     return textureTransformFor(mapping, displayWidth, displayHeight)
   })
 
-  return { image, transform, timestampUs, frames, timings, writes, latest, generation }
+  return {
+    image,
+    transform,
+    timestampUs,
+    frames,
+    timings,
+    writes,
+    latest,
+    generation,
+    displayTicks,
+    idleTicks,
+    arms,
+  }
 }

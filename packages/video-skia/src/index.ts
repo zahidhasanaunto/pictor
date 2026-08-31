@@ -10,6 +10,14 @@
  */
 
 export {
+  emptyFrameLoopCounters,
+  frameLoopShouldRun,
+  frameLoopTransition,
+  type FrameLoopConditions,
+  type FrameLoopCounters,
+} from './frameLoop'
+
+export {
   useExternalTexture,
   SampleField,
   type FrameTimings,

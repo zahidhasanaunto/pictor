@@ -83,6 +83,19 @@ const DIAGNOSTICS = false
 
 type Tool = 'none' | 'reorder' | 'speed'
 
+/**
+ * The consumer's counters, as shared values.
+ *
+ * Read on the overlay's timer rather than subscribed to, so the diagnostics
+ * cannot cause the renders they exist to measure.
+ */
+interface ConsumerCounters {
+  displayTicks: { value: number }
+  frames: { value: number }
+  idleTicks: { value: number }
+  arms: { value: number }
+}
+
 export function ReelsEditor() {
   return (
     <VideoProvider initialProject={createVideoProject()}>
@@ -210,6 +223,9 @@ function Editor() {
    * Failures are shown rather than swallowed. A press awaits and routes the
    * outcome; there is no path where a rejected promise leaves a dead button.
    */
+  /** The consumer's counters, published upward by the preview. */
+  const [consumer, setConsumer] = useState<ConsumerCounters | null>(null)
+
   const [pickerError, setPickerError] = useState<string | null>(null)
   const picker = useVideoPicker({
     onPicked: (videos) => {
@@ -318,6 +334,8 @@ function Editor() {
               frameWidth={frameWidth}
               frameHeight={frameHeight}
               fitted={fitted}
+              surfaceGeneration={surfaceGeneration}
+              onCounters={DIAGNOSTICS ? setConsumer : undefined}
             />
           )}
         </VideoPreviewStage>
@@ -387,6 +405,7 @@ function Editor() {
           selected={selection.length}
           surfaceGeneration={surfaceGeneration}
           surfaceError={surfaceError}
+          consumer={consumer}
         />
       ) : null}
 
@@ -419,14 +438,24 @@ function Preview(props: {
   frameWidth: number
   frameHeight: number
   fitted: Rect
+  surfaceGeneration: number
+  onCounters?: (counters: ConsumerCounters) => void
 }) {
   const { fitted } = props
-  const { image, transform } = useExternalTexture(props.surface, {
-    width: props.frameWidth,
-    height: props.frameHeight,
-    displayWidth: Math.round(fitted.width),
-    displayHeight: Math.round(fitted.height),
-  })
+  const { image, transform, displayTicks, frames, idleTicks, arms } = useExternalTexture(
+    props.surface,
+    {
+      width: props.frameWidth,
+      height: props.frameHeight,
+      displayWidth: Math.round(fitted.width),
+      displayHeight: Math.round(fitted.height),
+      surfaceGeneration: props.surfaceGeneration,
+    },
+  )
+  // Published so the overlay can read the consumer's own counters alongside the
+  // producer's. Separating those two is what tells a dead frame callback from a
+  // dead SurfaceTexture listener; from outside, both are a black preview.
+  props.onCounters?.({ displayTicks, frames, idleTicks, arms })
   return (
     <Canvas
       style={{
@@ -504,6 +533,7 @@ function DiagnosticsOverlay(props: {
   selected: number
   surfaceGeneration: number
   surfaceError: string
+  consumer: ConsumerCounters | null
 }) {
   const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
@@ -530,9 +560,19 @@ function DiagnosticsOverlay(props: {
         `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
           `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
           `rate ${m.effectiveRate}${m.rateConstrained ? `!${m.rateConstrained}` : ''}`,
+        // The consumer half. `disp` is the UI frame callback's own heartbeat and
+        // `used` the ticks that found a frame; `idle` is the rest, which is most
+        // of them and entirely normal.
+        props.consumer
+          ? `disp ${props.consumer.displayTicks.value} used ${props.consumer.frames.value} ` +
+            `idle ${props.consumer.idleTicks.value} arms ${props.consumer.arms.value}`
+          : 'disp — (no canvas)',
+        // The producer half. `avail` is onFrameAvailable; `offer` is Media3
+        // announcing a frame. If avail rises while disp is flat the consumer
+        // died; if disp rises while avail is flat, the listener did.
+        `avail ${m.framesAvailable} offer ${m.framesOffered} orph ${m.orphaned}`,
         `latch ${m.updatesSucceeded}/${m.updatesAttempted} skip ${m.updatesSkipped} ` +
-          `fail ${m.updatesFailed} miss ${m.missedLatches}  ` +
-          `frames ${m.framesAvailable}/${m.framesOffered} orph ${m.orphaned}`,
+          `fail ${m.updatesFailed} miss ${m.missedLatches}`,
         // Classification inputs from the last touch-down, as the worklet saw
         // them. `down` is where the finger landed, `content` the same point in
         // the track's own coordinates, and the two rects are where the selected

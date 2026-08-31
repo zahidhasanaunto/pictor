@@ -625,18 +625,23 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-23 exported names.
+28 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `Corner` | interface | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
+| `emptyFrameLoopCounters` | function | yes | experimental |
 | `ExternalTextureFrame` | interface | yes | experimental |
 | `externalTextureInfo` | function | yes | pre-1.0 |
 | `ExternalTextureInfo` | interface | yes | pre-1.0 |
 | `ExternalTextureOptions` | interface | yes | experimental |
 | `ExternalTextureSurface` | interface | yes | experimental |
+| `FrameLoopConditions` | interface | yes | experimental |
+| `FrameLoopCounters` | interface | yes | experimental |
+| `frameLoopShouldRun` | function | yes | experimental |
+| `frameLoopTransition` | function | yes | experimental |
 | `FrameTimings` | interface | yes | experimental |
 | `GL_NOT_PROTECTED` | const | yes | pre-1.0 |
 | `GL_RGBA8` | const | — | pre-1.0 |
@@ -763,4 +768,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 684 | 671 | 0 | 459 | 224 | 1 |
+| 689 | 676 | 0 | 459 | 229 | 1 |
