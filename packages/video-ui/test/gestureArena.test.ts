@@ -1,4 +1,5 @@
 import {
+  centeredClipRect,
   createVideoClip,
   createVideoProject,
   createVideoStore,
@@ -9,6 +10,8 @@ import {
 import { describe, expect, it } from 'vitest'
 import {
   TOUCH_SLOP,
+  scrubTimeAt,
+  trackTranslateX,
   addPointer,
   decideGesture,
   handleRectFor,
@@ -44,10 +47,17 @@ const context = (over: Partial<GestureContext> = {}): GestureContext => ({
   ...over,
 })
 
-/** A selected clip's two handles, at 0 s and 4 s. */
+/**
+ * A selected clip's two handles, in content space.
+ *
+ * Built the way the hook builds them — `centeredClipRect` with `scrollPx: 0`,
+ * then out by a handle width at each end — so the numbers here are the ones the
+ * renderer would have drawn. A clip at 0–4 s: content x runs from `width/2` to
+ * `width/2 + 160`.
+ */
 const HANDLES: HandleAnchor[] = [
-  { clipId: 'a', edge: 'start', timeUs: 0 },
-  { clipId: 'a', edge: 'end', timeUs: 4_000_000 },
+  { clipId: 'a', edge: 'start', contentX: WIDTH / 2 - TRIM_HANDLE_WIDTH, width: TRIM_HANDLE_WIDTH },
+  { clipId: 'a', edge: 'end', contentX: WIDTH / 2 + 160, width: TRIM_HANDLE_WIDTH },
 ]
 
 /** Drive a whole touch through the arena, as the recognisers would. */
@@ -198,23 +208,25 @@ describe('interruption', () => {
 
 describe('handle geometry follows the live playhead', () => {
   it('places a handle relative to the centre', () => {
-    expect(handleRectFor(HANDLES[0]!, { widthPx: WIDTH, pxPerSecond: PX_PER_SECOND, playheadUs: 0 }))
-      .toEqual({ x: WIDTH / 2 - TRIM_HANDLE_WIDTH, width: TRIM_HANDLE_WIDTH })
+    expect(handleRectFor(HANDLES[0]!, { pxPerSecond: PX_PER_SECOND, playheadUs: 0 })).toEqual({
+      x: WIDTH / 2 - TRIM_HANDLE_WIDTH,
+      width: TRIM_HANDLE_WIDTH,
+    })
   })
 
-  it('moves it as the playhead advances', () => {
-    // Handles are stored as times for this reason: a pixel position computed at
-    // render time is stale by however far playback advanced since, and a trim
-    // would begin on whatever was under the finger a frame ago.
+  it('slides it by exactly the track transform as the playhead advances', () => {
+    // Screen x is content x minus the transform, and nothing else — the same
+    // arithmetic the renderer's `translateX` uses.
     const at2s = handleRectFor(HANDLES[1]!, {
-      widthPx: WIDTH,
       pxPerSecond: PX_PER_SECOND,
       playheadUs: 2_000_000,
     })
-    expect(at2s.x).toBe(WIDTH / 2 + 80)
+    expect(at2s.x).toBe(WIDTH / 2 + 160 - 80)
+    expect(at2s.x).toBe(HANDLES[1]!.contentX - trackTranslateX(2_000_000, PX_PER_SECOND))
   })
 
   it('hit-tests against where it is drawn now, not where it was', () => {
+    // The end handle's drawn left edge at a 2 s playhead is width/2 + 80.
     const advanced = context({ handles: HANDLES, playheadUs: 2_000_000, x: WIDTH / 2 + 85 })
     expect(decideGesture(advanced).mode).toBe('trim')
     // The same x, with the playhead where it was, is over the track instead.
@@ -225,6 +237,65 @@ describe('handle geometry follows the live playhead', () => {
     const edge = WIDTH / 2 // exactly the start handle's right edge
     expect(decideGesture(context({ handles: HANDLES, x: edge })).mode).toBe('scrub')
     expect(decideGesture(context({ handles: HANDLES, x: edge - 1 })).mode).toBe('trim')
+  })
+
+  it('recognises a drag from the visual centre of either handle', () => {
+    // The acceptance condition, stated as a test: aiming at the middle of the
+    // drawn handle must lock as trim, both ends.
+    for (const handle of HANDLES) {
+      const rect = handleRectFor(handle, { pxPerSecond: PX_PER_SECOND, playheadUs: 0 })
+      const centre = rect.x + rect.width / 2
+      const decision = decideGesture(context({ handles: HANDLES, x: centre }))
+      expect(decision.mode).toBe('trim')
+      expect(decision.handle?.edge).toBe(handle.edge)
+    }
+  })
+
+  it('recognises both handles after the track has scrolled', () => {
+    // The failure this pins: after any playback or scrub the track has moved,
+    // and a hit test that forgot the transform lands on the neighbouring clip.
+    for (const playheadUs of [1_500_000, 3_200_000, 4_000_000]) {
+      for (const handle of HANDLES) {
+        const rect = handleRectFor(handle, { pxPerSecond: PX_PER_SECOND, playheadUs })
+        const centre = rect.x + rect.width / 2
+        const decision = decideGesture(context({ handles: HANDLES, playheadUs, x: centre }))
+        expect(decision.mode).toBe('trim')
+        expect(decision.handle?.edge).toBe(handle.edge)
+      }
+    }
+  })
+
+  it('recognises a handle with the playhead at the timeline end', () => {
+    // At the end the track has slid its whole length, so both handles sit left
+    // of centre. Nothing about the test changes, which is the point.
+    const END = 4_000_000
+    for (const handle of HANDLES) {
+      const rect = handleRectFor(handle, { pxPerSecond: PX_PER_SECOND, playheadUs: END })
+      const decision = decideGesture(
+        context({ handles: HANDLES, playheadUs: END, x: rect.x + rect.width / 2 }),
+      )
+      expect(decision.mode).toBe('trim')
+      expect(decision.handle?.edge).toBe(handle.edge)
+    }
+  })
+
+  it('agrees with the renderer about where a handle is', () => {
+    // Both sides derive from `centeredClipRect`; this asserts they still do.
+    // A real clip: `centeredClipRect` takes its width from `clipDuration`, so a
+    // stub gives NaN and the comparison passes for the wrong reason.
+    const clip = createVideoClip(
+      'video',
+      { kind: 'uri', uri: 'file:///a.mp4' },
+      { duration: 4_000_000 },
+    )
+    const placement = { clip, index: 0, start: 0, end: 4_000_000 }
+    const rect = centeredClipRect(placement, {
+      pxPerSecond: PX_PER_SECOND,
+      widthPx: WIDTH,
+      scrollPx: 0,
+    })
+    expect(HANDLES[0]!.contentX).toBe(rect.x - TRIM_HANDLE_WIDTH)
+    expect(HANDLES[1]!.contentX).toBe(rect.x + rect.width)
   })
 })
 
@@ -306,5 +377,72 @@ describe('selection and history, against a real store', () => {
     store.dispatch({ type: 'history/beginBatch' })
     store.dispatch({ type: 'history/endBatch' })
     expect(store.getState().canUndo).toBe(false)
+  })
+})
+
+describe('a scrub is one value, used three times', () => {
+  const DURATION = 20_000_000
+  const PPS = 40
+
+  it('drags from the timeline end back into the second clip', () => {
+    // Clip 1 is 0–8 s, clip 2 is 8–20 s. Starting at the end and dragging right
+    // — the direction that moves time back — must land inside clip 2.
+    const landed = scrubTimeAt(DURATION, 200, PPS, DURATION)
+    expect(landed).toBe(DURATION - 5_000_000)
+    expect(landed).toBeGreaterThan(8_000_000)
+    expect(landed).toBeLessThan(DURATION)
+  })
+
+  it('cannot be dragged past either end', () => {
+    expect(scrubTimeAt(DURATION, 10_000, PPS, DURATION)).toBe(0)
+    expect(scrubTimeAt(0, -10_000, PPS, DURATION)).toBe(DURATION)
+  })
+
+  it('is inverted: dragging the track right moves time back', () => {
+    const from = 10_000_000
+    expect(scrubTimeAt(from, 40, PPS, DURATION)).toBe(from - 1_000_000)
+    expect(scrubTimeAt(from, -40, PPS, DURATION)).toBe(from + 1_000_000)
+  })
+
+  it('gives the store, the player and the line the same number', () => {
+    // The three consumers read one expression rather than each rounding the
+    // drag themselves — which is how they used to end up at three times.
+    const startUs = 12_345_678
+    const translation = -37.5
+    const canonical = scrubTimeAt(startUs, translation, PPS, DURATION)
+
+    const forThePlayer = Math.round(canonical)
+    const forTheStore = Math.round(canonical)
+    expect(forThePlayer).toBe(canonical)
+    expect(forTheStore).toBe(canonical)
+    expect(Number.isInteger(canonical)).toBe(true)
+  })
+
+  it('is integer microseconds, so no consumer has to round differently', () => {
+    for (const translation of [1, 7, 13.3, -21.7, 0.5]) {
+      expect(Number.isInteger(scrubTimeAt(5_000_000, translation, PPS, DURATION))).toBe(true)
+    }
+  })
+})
+
+describe('a trim stays a trim', () => {
+  it('after the finger has left the handle entirely', () => {
+    // Recognition happens once. `decideGesture` would say scrub at the new
+    // position, and it is never asked again — the arena is locked.
+    let state = touchDown(idleArena(), context({ x: WIDTH / 2 - 15, handles: HANDLES }))
+    state = recognise(state, 'pan', context({ handles: HANDLES }))
+    expect(state.mode).toBe('trim')
+
+    const farAway = context({ handles: HANDLES, x: WIDTH - 1 })
+    expect(decideGesture(farAway).mode).toBe('scrub')
+    expect(recognise(state, 'pan', farAway).mode).toBe('trim')
+    expect(recognise(state, 'pan', farAway).handle).toEqual(state.handle)
+  })
+
+  it('after the track has scrolled out from under it', () => {
+    let state = touchDown(idleArena(), context({ x: WIDTH / 2 - 15, handles: HANDLES }))
+    state = recognise(state, 'pan', context({ handles: HANDLES }))
+    const later = recognise(state, 'pan', context({ handles: HANDLES, playheadUs: 4_000_000 }))
+    expect(later.mode).toBe('trim')
   })
 })

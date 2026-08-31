@@ -1,4 +1,5 @@
 import {
+  centeredClipRect,
   clampMicros,
   clipDuration,
   layout as layoutClips,
@@ -14,6 +15,7 @@ import {
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Gesture, type ComposedGesture } from 'react-native-gesture-handler'
 import { runOnJS, useSharedValue, type SharedValue } from 'react-native-reanimated'
+import type { AnimatedPlayhead } from './useAnimatedPlayhead'
 import { TRIM_HANDLE_WIDTH } from './VideoCenteredTimeline'
 
 /**
@@ -79,20 +81,27 @@ export const SEEK_INTERVAL_MS = 60
 export type TimelineGestureMode = 'idle' | 'scrub' | 'trim' | 'zoom'
 
 /**
- * A trim handle, in the time domain rather than in pixels.
+ * A trim handle, in the track's **content** coordinates.
  *
- * Stored as a time because the scroll moves on the UI thread between React
- * renders: a pixel position computed at render time is stale by however far
- * playback has advanced since, and a trim would start on whatever happened to be
- * under the finger a frame ago.
+ * Not a time, and not a screen position. The renderer lays clips out in content
+ * space with `centeredClipRect` and then slides the whole track with one
+ * transform; a handle's screen position is therefore `contentX` minus that
+ * transform, and nothing else. Storing the content x — from the very same
+ * function the renderer called — means the hit test cannot drift from the
+ * drawing, which is what a second, hand-written expression did.
+ *
+ * A time would have been re-derived into pixels twice, with two chances to
+ * disagree about the half-viewport offset. A screen position would have been
+ * stale the moment the track moved, which on the UI thread is every frame.
  *
  * @experimental
  */
 export interface HandleAnchor {
   clipId: string
   edge: 'start' | 'end'
-  /** Where the edge sits on the timeline. */
-  timeUs: Micros
+  /** Left edge in content space, as the renderer positioned it. */
+  contentX: number
+  width: number
 }
 
 /**
@@ -112,6 +121,20 @@ export interface GestureContext {
   handles: readonly HandleAnchor[]
 }
 
+/**
+ * How far the track is slid, in pixels.
+ *
+ * The single expression shared by the renderer's transform and the hit test.
+ * Written out rather than calling `usToPx` because it runs in a worklet, and a
+ * `'worklet'` function from another package is not linked at the call site.
+ *
+ * @experimental
+ */
+export function trackTranslateX(playheadUs: Micros, pxPerSecond: number): number {
+  'worklet'
+  return (playheadUs * pxPerSecond) / 1_000_000
+}
+
 /** What a touch-down resolved to. @experimental */
 export interface GestureDecision {
   mode: 'scrub' | 'trim'
@@ -126,14 +149,12 @@ export interface GestureDecision {
  */
 export function handleRectFor(
   handle: HandleAnchor,
-  context: Pick<GestureContext, 'widthPx' | 'pxPerSecond' | 'playheadUs'>,
+  context: Pick<GestureContext, 'pxPerSecond' | 'playheadUs'>,
 ): { x: number; width: number } {
   'worklet'
-  const offsetPx = ((handle.timeUs - context.playheadUs) * context.pxPerSecond) / 1_000_000
-  const edgeX = context.widthPx / 2 + offsetPx
   return {
-    x: handle.edge === 'start' ? edgeX - TRIM_HANDLE_WIDTH : edgeX,
-    width: TRIM_HANDLE_WIDTH,
+    x: handle.contentX - (context.playheadUs * context.pxPerSecond) / 1_000_000,
+    width: handle.width,
   }
 }
 
@@ -151,16 +172,37 @@ export function handleRectFor(
  */
 export function decideGesture(context: GestureContext): GestureDecision {
   'worklet'
+  const translateX = (context.playheadUs * context.pxPerSecond) / 1_000_000
   for (let i = 0; i < context.handles.length; i += 1) {
     const handle = context.handles[i]!
-    const offsetPx = ((handle.timeUs - context.playheadUs) * context.pxPerSecond) / 1_000_000
-    const edgeX = context.widthPx / 2 + offsetPx
-    const left = handle.edge === 'start' ? edgeX - TRIM_HANDLE_WIDTH : edgeX
-    if (context.x >= left && context.x < left + TRIM_HANDLE_WIDTH) {
+    const left = handle.contentX - translateX
+    if (context.x >= left && context.x < left + handle.width) {
       return { mode: 'trim', handle }
     }
   }
   return { mode: 'scrub', handle: null }
+}
+
+/**
+ * Where a scrub has dragged to.
+ *
+ * One expression, used by the worklet that writes the playhead each frame, by
+ * the throttled player seek and by the commit on release — so the line, the
+ * picture and the store cannot end up at three different times. Inverted:
+ * dragging the track right moves time back.
+ *
+ * @experimental
+ */
+export function scrubTimeAt(
+  startPlayheadUs: Micros,
+  translationX: number,
+  pxPerSecond: number,
+  durationUs: Micros,
+): Micros {
+  'worklet'
+  const next = startPlayheadUs - (translationX * 1_000_000) / pxPerSecond
+  if (!(next > 0)) return 0
+  return next > durationUs ? durationUs : Math.round(next)
 }
 
 /**
@@ -226,14 +268,15 @@ export function recognise(
       startPlayheadUs: state.startPlayheadUs,
     }
   }
-  // Decided from the touch-down x, never the current one.
+  // Decided from the touch-down x, never the current one, and against the
+  // playhead as it was at touch-down — which `startPlayheadUs` holds precisely
+  // so a track that has since moved cannot change what the touch meant.
   let decided: GestureDecision = { mode: 'scrub', handle: null }
+  const translateX = (state.startPlayheadUs * context.pxPerSecond) / 1_000_000
   for (let i = 0; i < context.handles.length; i += 1) {
     const handle = context.handles[i]!
-    const offsetPx = ((handle.timeUs - context.playheadUs) * context.pxPerSecond) / 1_000_000
-    const edgeX = context.widthPx / 2 + offsetPx
-    const left = handle.edge === 'start' ? edgeX - TRIM_HANDLE_WIDTH : edgeX
-    if (state.startX >= left && state.startX < left + TRIM_HANDLE_WIDTH) {
+    const left = handle.contentX - translateX
+    if (state.startX >= left && state.startX < left + handle.width) {
       decided = { mode: 'trim', handle }
       break
     }
@@ -314,10 +357,19 @@ export interface TimelineGestureOptions {
   widthPx: number
   /** Horizontal scale. Pinch changes it through {@link TimelineGestureOptions.onZoom}. */
   pxPerSecond: number
-  /** The playhead, on the UI thread. A scrub writes to it directly. */
-  playhead: SharedValue<Micros>
+  /**
+   * The playhead, and its ownership.
+   *
+   * The whole hook rather than a bare shared value: a scrub has to *claim* the
+   * playhead for the duration of the drag, or the clock's frame callback
+   * overwrites every update from its stale anchor and the track snaps back on
+   * release. See `useAnimatedPlayhead`.
+   */
+  playhead: AnimatedPlayhead
   /** Seek the player. Called on a throttle during a scrub, and once at the end. */
   onSeek?: (timeUs: Micros) => void
+  /** Called once with the committed time when a scrub finishes. */
+  onScrubEnd?: (timeUs: Micros) => void
   /** Called once when a scrub begins, so a host can pause. */
   onScrubStart?: () => void
   /** Called with a new scale during a pinch. Omit to leave zoom inert. */
@@ -342,11 +394,13 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const editor = useVideoEditor()
   const [selection, select] = useVideoSelection()
 
-  const { playhead, widthPx, pxPerSecond } = options
+  const { playhead: clock, widthPx, pxPerSecond } = options
+  const playhead = clock.value
 
   const placements = useMemo(() => layoutClips(project), [project])
   const durationUs = useMemo(() => projectDuration(project), [project])
 
+  const held = clock.held
   const arena = useSharedValue<ArenaState>(idleArena())
   const mode = useSharedValue<TimelineGestureMode>('idle')
   const lastSeekMs = useSharedValue(0)
@@ -379,13 +433,32 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
    */
   const handles = useSharedValue<HandleAnchor[]>([])
   useEffect(() => {
+    // `centeredClipRect` with `scrollPx: 0` is exactly what the renderer calls,
+    // and the handles are drawn at `rect.x - TRIM_HANDLE_WIDTH` and
+    // `rect.x + rect.width`. Reusing the function rather than restating it is
+    // the point: the hit test and the drawing cannot disagree about the
+    // half-viewport offset if only one of them computes it.
+    const view = { pxPerSecond, widthPx, scrollPx: 0 }
     handles.value = placements
       .filter((placement) => selection.includes(placement.clip.id))
-      .flatMap((placement) => [
-        { clipId: placement.clip.id, edge: 'start' as const, timeUs: placement.start },
-        { clipId: placement.clip.id, edge: 'end' as const, timeUs: placement.end },
-      ])
-  }, [placements, selection, handles])
+      .flatMap((placement) => {
+        const rect = centeredClipRect(placement, view)
+        return [
+          {
+            clipId: placement.clip.id,
+            edge: 'start' as const,
+            contentX: rect.x - TRIM_HANDLE_WIDTH,
+            width: TRIM_HANDLE_WIDTH,
+          },
+          {
+            clipId: placement.clip.id,
+            edge: 'end' as const,
+            contentX: rect.x + rect.width,
+            width: TRIM_HANDLE_WIDTH,
+          },
+        ]
+      })
+  }, [placements, selection, handles, pxPerSecond, widthPx])
 
   const width = useSharedValue(widthPx)
   width.value = widthPx
@@ -425,6 +498,18 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     callbacks.current.onScrubStart?.()
   }, [])
 
+  /**
+   * One commit, from one value.
+   *
+   * `timeUs` is whatever the scrub worklet last wrote — the canonical scrub
+   * value. It goes to the store's playhead (which is not undoable), to the
+   * player, and back to the clock, which re-anchors and releases ownership. All
+   * three therefore agree by construction rather than by three separate
+   * roundings of the same drag.
+   *
+   * Ownership is released *last*. Releasing first would let one frame render
+   * from the pre-scrub anchor, which is the snap-back this replaced.
+   */
   const endScrub = useCallback(
     (timeUs: number) => {
       const target = clampMicros(
@@ -434,8 +519,10 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       )
       store.seek(target)
       callbacks.current.onSeek?.(target)
+      callbacks.current.onScrubEnd?.(target)
+      clock.set(target)
     },
-    [store],
+    [store, clock],
   )
 
   const startTrim = useCallback(
@@ -484,14 +571,16 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
             projectDuration(next),
           )
           store.seek(target)
-          playhead.value = target
           callbacks.current.onSeek?.(target)
+          // Through the clock, not straight into the shared value: a bare write
+          // is overwritten by the next frame callback from the old anchor.
+          clock.set(target)
           return
         }
         cursor += span
       }
     },
-    [closeBatch, store, playhead],
+    [closeBatch, store, clock],
   )
 
   const applyZoom = useCallback((next: number) => {
@@ -550,6 +639,10 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         arena.value = next
         mode.value = next.mode
         if (next.mode === 'scrub') {
+          // Claimed here, on the UI thread, in the same frame the first update
+          // will write. A `runOnJS` hop would let the clock win a frame or two
+          // of the drag, which reads as the track refusing to move.
+          held.value = true
           scrubStarts.value += 1
           runOnJS(beginScrub)()
         } else if (next.mode === 'trim' && next.handle) {
@@ -561,12 +654,17 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         'worklet'
         const state = arena.value
         if (state.mode === 'scrub') {
-          // Inverted: dragging the track right moves time back. Written here, on
-          // the UI thread, so the line tracks the finger at display rate.
-          const deltaUs = (event.translationX * 1_000_000) / scale.value
-          let next = state.startPlayheadUs - deltaUs
-          if (next < 0) next = 0
-          if (next > duration.value) next = duration.value
+          // The canonical scrub value: this expression, and nothing else,
+          // decides where the line, the player and the store end up.
+          const next = scrubTimeAt(
+            state.startPlayheadUs,
+            event.translationX,
+            scale.value,
+            duration.value,
+          )
+          // Written every update, on the UI thread — the track moves with the
+          // finger rather than with the ten-hertz sampler.
+          held.value = true
           playhead.value = next
 
           const now = Date.now()
@@ -590,6 +688,8 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         const state = arena.value
         if (state.mode === 'scrub') {
           scrubEnds.value += 1
+          // The last value the drag wrote. `endScrub` releases ownership after
+          // it has re-anchored, so no frame renders from the pre-scrub anchor.
           runOnJS(endScrub)(playhead.value)
         } else if (state.mode === 'trim' && state.handle) {
           trimEnds.value += 1
@@ -664,6 +764,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     pinchStarts,
     pinchEnds,
     unrecognised,
+    held,
   ])
 
   return { gesture, mode, counters }

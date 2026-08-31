@@ -21,6 +21,21 @@ import type { Micros } from '@pictor/video-core'
  * sample replaces the anchor, so the value is corrected against the player
  * roughly ten times a second and never accumulates error.
  *
+ * ## One writer at a time
+ *
+ * A gesture also writes the playhead, and two writers to one value means the
+ * faster one wins. The frame callback runs every frame; a scrub's worklet runs
+ * on touch samples — so the clock overwrote every scrub update from its stale
+ * anchor before the next paint, and the track barely moved and snapped back on
+ * release. `held` is the ownership flag: while it is set the clock yields
+ * entirely and whoever set it owns the value, and {@link AnimatedPlayhead.set}
+ * hands ownership back by re-anchoring to the committed time.
+ *
+ * The sampler yields too. **The player owns the playhead while playing; the
+ * editor owns it while paused.** Re-anchoring from a paused player would undo a
+ * scrub or a trim the moment the position was next read — the player is still
+ * reporting where it was before the seek landed.
+ *
  * ## What this is not
  *
  * It is not a second clock, and it does not run ahead. {@link advancePlayhead}
@@ -115,6 +130,14 @@ export interface AnimatedPlayhead {
   /** Project time, updated every frame on the UI thread. */
   value: SharedValue<Micros>
   /**
+   * While true, this hook writes nothing: something else owns the playhead.
+   *
+   * A `SharedValue` rather than a function so a gesture worklet can claim
+   * ownership on the UI thread, in the same frame it starts writing, without a
+   * round trip to JS that the next frame callback would win.
+   */
+  held: SharedValue<boolean>
+  /**
    * The current time, on the JS thread.
    *
    * For the moments React genuinely needs the number — committing the position
@@ -133,6 +156,7 @@ export function useAnimatedPlayhead(options: AnimatedPlayheadOptions): AnimatedP
   const rate = options.rate ?? 1
 
   const value = useSharedValue<Micros>(0)
+  const held = useSharedValue(false)
   const anchor = useSharedValue<PlayheadAnchor>({
     projectUs: 0,
     atMs: 0,
@@ -166,18 +190,26 @@ export function useAnimatedPlayhead(options: AnimatedPlayheadOptions): AnimatedP
   useEffect(() => {
     if (!enabled) return
     const tick = () => {
+      // Held means a gesture owns the playhead. Sampling the player then would
+      // re-anchor to where playback was before the seek landed, and the next
+      // frame would drag the line back to it.
+      if (held.value) return
       const sampled = sampleRef.current()
       if (sampled === null) return
       setAnchor({ projectUs: sampled, atMs: Date.now(), rate, playing })
     }
-    tick()
+    // While paused the editor owns the position: a scrub, a trim commit or a
+    // replay-from-end put it there deliberately, and the player is not the
+    // authority on any of them.
     if (!playing) return
+    tick()
     const id = setInterval(tick, pollMs)
     return () => clearInterval(id)
-  }, [enabled, playing, rate, pollMs, setAnchor])
+  }, [enabled, playing, rate, pollMs, setAnchor, held])
 
   const frame = useFrameCallback(() => {
     'worklet'
+    if (held.value) return
     value.value = advancePlayhead(anchor.value, Date.now(), duration.value)
   }, false)
 
@@ -191,11 +223,21 @@ export function useAnimatedPlayhead(options: AnimatedPlayheadOptions): AnimatedP
 
   return {
     value,
-    read: () => advancePlayhead(jsAnchor.current, Date.now(), durationRef.current),
+    held,
+    read: () => {
+      // While held, the shared value *is* the truth — a gesture is writing it
+      // every frame and the anchor is deliberately stale.
+      if (held.value) return value.value
+      return advancePlayhead(jsAnchor.current, Date.now(), durationRef.current)
+    },
     set: (timeUs) => {
       const next = { projectUs: timeUs, atMs: Date.now(), rate, playing: false }
       setAnchor(next)
-      value.value = advancePlayhead(next, Date.now(), durationRef.current)
+      const resolved = advancePlayhead(next, Date.now(), durationRef.current)
+      value.value = resolved
+      // Ownership returns here, and only after the value agrees with the anchor.
+      // Clearing it first would let one frame render from the old anchor.
+      held.value = false
     },
   }
 }

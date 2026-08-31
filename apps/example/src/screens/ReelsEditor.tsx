@@ -182,7 +182,10 @@ function Editor() {
   const gestures = useTimelineGestures({
     widthPx: trackWidth,
     pxPerSecond,
-    playhead: clock.value,
+    // The whole clock, not its value: a scrub has to claim ownership of the
+    // playhead for the length of the drag, or the clock's own frame callback
+    // overwrites every update from a stale anchor.
+    playhead: clock,
     onSeek: playback.seek,
     onScrubStart: () => {
       // Measured: the track pauses on touch and does not resume on release.
