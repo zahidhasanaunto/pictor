@@ -25,6 +25,7 @@ import {
 } from '@pictor/video-core'
 import {
   AndroidVideoPlayer,
+  Media3,
   createAndroidThumbnailProvider,
   useMedia3Playback,
 } from '@pictor/video-android'
@@ -372,7 +373,15 @@ function Editor() {
         )
       }
     >
-      {DIAGNOSTICS ? <GestureCounters counters={gestures.counters} /> : null}
+      {DIAGNOSTICS ? (
+        <DiagnosticsOverlay
+          counters={gestures.counters}
+          playhead={clock.value}
+          canUndo={editor.canUndo}
+          canRedo={editor.canRedo}
+          selected={selection.length}
+        />
+      ) : null}
 
       {pickerError ? (
         <View style={styles.error} pointerEvents="none">
@@ -467,27 +476,62 @@ function Glyph(props: {
 }
 
 /**
- * Recognised gestures, counted.
+ * Everything a gesture pass needs to read off one screen.
  *
- * Reads the shared values on a timer rather than deriving from them, so the
- * overlay cannot itself cause the renders it is there to help diagnose.
+ * Gesture recognitions, history, the playhead, the Media3 window and the latch
+ * counters, sampled together on one timer so the numbers on a given frame of a
+ * screen recording describe the same instant. Correlating a video against
+ * separately-sampled sources is how a tap that registered as a scrub gets
+ * mistaken for a scrub that seeked wrongly.
+ *
+ * Reads shared values rather than deriving from them, so the overlay cannot
+ * cause the renders it exists to diagnose — and it costs four renders a second
+ * while it is on, which is why it is off.
  */
-function GestureCounters(props: { counters: TimelineGestureCounters }) {
-  const [text, setText] = useState('')
+function DiagnosticsOverlay(props: {
+  counters: TimelineGestureCounters
+  playhead: { value: number }
+  canUndo: boolean
+  canRedo: boolean
+  selected: number
+}) {
+  const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
     const id = setInterval(() => {
       const c = props.counters
-      setText(
+      const m = Media3.state()
+      setLines([
         `tap ${c.taps.value}  scrub ${c.scrubStarts.value}/${c.scrubEnds.value}  ` +
           `trim ${c.trimStarts.value}/${c.trimEnds.value}  ` +
           `pinch ${c.pinchStarts.value}/${c.pinchEnds.value}  ?${c.unrecognised.value}`,
-      )
+        `head ${(props.playhead.value / 1000).toFixed(0)}ms  sel ${props.selected}  ` +
+          `undo ${props.canUndo ? 'Y' : 'n'}${props.canRedo ? 'R' : ''}`,
+        `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
+          `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
+          `rate ${m.effectiveRate}${m.rateConstrained ? `!${m.rateConstrained}` : ''}`,
+        `latch ${m.updatesSucceeded}/${m.updatesAttempted} skip ${m.updatesSkipped} ` +
+          `fail ${m.updatesFailed} miss ${m.missedLatches}  ` +
+          `frames ${m.framesAvailable}/${m.framesOffered} orph ${m.orphaned}`,
+        m.errorCount > 0
+          ? `ERR ${m.errorCount} ${m.errorCode} ${m.errorMessage}`.slice(0, 70)
+          : `seeks ${m.seeksAccepted}/${m.seeksRequested}  seams ${m.transitions}`,
+      ])
     }, 250)
     return () => clearInterval(id)
-  }, [props.counters])
+  }, [props])
   return (
     <View style={styles.counters} pointerEvents="none">
-      <Text style={styles.countersText}>{text}</Text>
+      {/*
+        Labelled on screen because a diagnostic APK and a normal one are
+        otherwise indistinguishable, and a measurement taken from the wrong
+        build is worse than no measurement.
+      */}
+      <Text style={styles.countersBanner}>DIAGNOSTIC BUILD — not for release</Text>
+      {lines.map((line, index) => (
+        <Text key={index} style={styles.countersText}>
+          {line}
+        </Text>
+      ))}
     </View>
   )
 }
@@ -505,6 +549,7 @@ const styles = StyleSheet.create({
     paddingVertical: 3,
   },
   countersText: { color: '#8f8', fontSize: 10, fontVariant: ['tabular-nums'] },
+  countersBanner: { color: '#fc6', fontSize: 10, fontWeight: '700', marginBottom: 2 },
   error: {
     position: 'absolute',
     left: 12,
