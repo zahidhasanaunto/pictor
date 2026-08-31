@@ -72,9 +72,13 @@ export {
 export {
   availablePreviewRates,
   composeRate,
+  playIntent,
+  END_EPSILON_US,
   MAX_PLAYBACK_RATE,
   MIN_PLAYBACK_RATE,
+  PLAYBACK_STATE,
   type ComposedRate,
+  type PlayIntent,
 } from './playbackRate'
 
 export { createVideoId } from './id'

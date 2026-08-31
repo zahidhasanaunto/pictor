@@ -72,3 +72,81 @@ export function availablePreviewRates(
 ): number[] {
   return rates.filter((rate) => !composeRate(clipSpeed, rate).constrained)
 }
+
+/**
+ * Media3's own playback-state constants, so a host never hard-codes a 4.
+ *
+ * Mirrors `androidx.media3.common.Player.State`. Named here rather than in the
+ * adapter because the decision they feed — whether a Play press should replay —
+ * is timeline arithmetic, and this package is where that is testable in Node.
+ *
+ * @experimental
+ */
+export const PLAYBACK_STATE = {
+  idle: 1,
+  buffering: 2,
+  ready: 3,
+  ended: 4,
+} as const
+
+/**
+ * How close to the end still counts as the end, in microseconds.
+ *
+ * A player rarely stops on exactly the last microsecond: it stops on the last
+ * *frame*, which at 24 fps is 41 666 us wide. Requiring exactness would leave
+ * Play doing nothing at the one moment a user is most likely to press it. One
+ * frame at 12 fps is the widest any real source needs, and it is far too narrow
+ * to swallow a deliberate pause near the end.
+ *
+ * @experimental
+ */
+export const END_EPSILON_US = 83_333
+
+/** What pressing Play should do. @experimental */
+export interface PlayIntent {
+  /** Seek here first. Null when playback should simply resume. */
+  seekToUs: number | null
+  /** Whether the player should be told to play at all. */
+  play: boolean
+  /** Why, for a counter or a log. */
+  reason: 'resume' | 'replay' | 'empty'
+}
+
+/**
+ * Decide what a Play press means.
+ *
+ * The case that matters is the end. A player that has finished reports `ended`
+ * and sits at the last frame; telling it to play again does nothing, because
+ * there is nothing after where it is. The transport then looks broken at
+ * exactly the moment someone wants to watch their edit again — which is most of
+ * the times they will press Play at all.
+ *
+ * Being at the end is decided from *either* signal: the player's own `ended`
+ * state, or a position within {@link END_EPSILON_US} of the timeline's length.
+ * They disagree in practice — a paused player parked on the final frame is not
+ * `ended`, and a player that has ended after a seek may still report a stale
+ * position — and the union is right because both mean "there is nothing left to
+ * play from here".
+ *
+ * An empty timeline plays nothing at all rather than seeking into a project
+ * with no clips.
+ *
+ * @experimental
+ */
+export function playIntent(input: {
+  positionUs: number
+  durationUs: number
+  playbackState?: number
+  ended?: boolean
+}): PlayIntent {
+  const { positionUs, durationUs } = input
+  if (!(durationUs > 0)) return { seekToUs: null, play: false, reason: 'empty' }
+
+  const atEnd =
+    input.ended === true ||
+    input.playbackState === PLAYBACK_STATE.ended ||
+    positionUs >= durationUs - END_EPSILON_US
+
+  if (atEnd) return { seekToUs: 0, play: true, reason: 'replay' }
+  return { seekToUs: null, play: true, reason: 'resume' }
+}

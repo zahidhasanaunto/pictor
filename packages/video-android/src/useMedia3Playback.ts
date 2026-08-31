@@ -1,9 +1,11 @@
 import {
+  playIntent,
   playableDuration,
   playlistOf,
   projectDuration,
   projectTimeToWindow,
   windowToProjectTime,
+  type PlayIntent,
   type PlaylistItem,
   type UnsupportedSource,
   type VideoProject,
@@ -47,7 +49,13 @@ export interface UseMedia3PlaybackOptions {
 /** @experimental */
 export interface Media3Playback {
   playing: boolean
-  play(): void
+  /**
+   * Start or resume playback, replaying from zero when there is nothing left.
+   *
+   * Returns what it decided, so a host can show it or count it. See
+   * `playIntent` in `@pictor/video-core` for why the end is a special case.
+   */
+  play(): PlayIntent
   pause(): void
   setRate(rate: number): void
   /** Seek in project time. Mapped to the player's own coordinates. */
@@ -210,14 +218,46 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     )
   }, [])
 
+  const durationUsRef = useRef(0)
+  durationUsRef.current = projectDuration(project)
+
+  /**
+   * Play, replaying from the start if there is nothing left to play.
+   *
+   * The decision is `playIntent` in `@pictor/video-core`, not an `if` here: it
+   * is the same question a host's own transport has to answer, and two answers
+   * would eventually disagree. Read fresh from the player rather than from
+   * `state`, which only re-renders on a change of meaning and can be a poll
+   * behind at the moment of the press.
+   */
+  const play = useCallback(() => {
+    const snapshot = Media3.state()
+    const intent = playIntent({
+      positionUs:
+        windowToProjectTime(
+          itemsRef.current,
+          snapshot.windowIndex,
+          snapshot.windowPositionUs,
+        ) ?? 0,
+      durationUs: durationUsRef.current,
+      playbackState: snapshot.playbackState,
+      ended: snapshot.ended,
+    })
+    if (intent.seekToUs !== null) {
+      const target = projectTimeToWindow(itemsRef.current, intent.seekToUs)
+      if (target) Media3.seekToWindow(target.windowIndex, target.positionUs)
+    }
+    if (!intent.play) return intent
+    Media3.play()
+    setPlaying(true)
+    return intent
+  }, [])
+
   return {
     playing,
+    play,
     positionUs,
     effectiveRate: state?.effectiveRate ?? 1,
-    play: useCallback(() => {
-      Media3.play()
-      setPlaying(true)
-    }, []),
     pause: useCallback(() => {
       Media3.pause()
       setPlaying(false)
