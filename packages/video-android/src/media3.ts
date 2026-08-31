@@ -101,6 +101,16 @@ export interface Media3State {
    */
   framesOffered: number
   framesAvailable: number
+  /**
+   * Frames waiting to be latched, right now.
+   *
+   * A level rather than an edge, so it survives the consumer being disarmed.
+   * Usually 0 or 1; larger after a background, and it must fall to 0 within a
+   * tick of the consumer re-arming.
+   */
+  pendingDepth: number
+  /** Availability announced for a generation already retired. Should stay 0. */
+  framesRejected: number
   orphaned: number
   /** `mime WxH rotN @fps` for the active item. Empty when there is no video. */
   videoFormat: string
@@ -189,6 +199,8 @@ const EMPTY: Media3State = {
   effectiveRate: 1,
   framesOffered: 0,
   framesAvailable: 0,
+  pendingDepth: 0,
+  framesRejected: 0,
   orphaned: 0,
   videoFormat: '',
   decoderName: '',

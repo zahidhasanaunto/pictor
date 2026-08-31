@@ -452,10 +452,14 @@ function Preview(props: {
       surfaceGeneration: props.surfaceGeneration,
     },
   )
-  // Published so the overlay can read the consumer's own counters alongside the
-  // producer's. Separating those two is what tells a dead frame callback from a
-  // dead SurfaceTexture listener; from outside, both are a black preview.
-  props.onCounters?.({ displayTicks, frames, idleTicks, arms })
+  // Published in an effect, not during render. Calling a parent's setState while
+  // rendering is a side effect in render: React recovers by re-rendering the
+  // whole root synchronously and warns each time, which is a diagnostics overlay
+  // degrading the thing it is measuring.
+  const { onCounters } = props
+  useEffect(() => {
+    onCounters?.({ displayTicks, frames, idleTicks, arms })
+  }, [onCounters, displayTicks, frames, idleTicks, arms])
   return (
     <Canvas
       style={{
@@ -570,7 +574,8 @@ function DiagnosticsOverlay(props: {
         // The producer half. `avail` is onFrameAvailable; `offer` is Media3
         // announcing a frame. If avail rises while disp is flat the consumer
         // died; if disp rises while avail is flat, the listener did.
-        `avail ${m.framesAvailable} offer ${m.framesOffered} orph ${m.orphaned}`,
+        `avail ${m.framesAvailable} offer ${m.framesOffered} orph ${m.orphaned} ` +
+          `pend ${m.pendingDepth}${m.framesRejected ? ` rej ${m.framesRejected}` : ''}`,
         `latch ${m.updatesSucceeded}/${m.updatesAttempted} skip ${m.updatesSkipped} ` +
           `fail ${m.updatesFailed} miss ${m.missedLatches}`,
         // Classification inputs from the last touch-down, as the worklet saw

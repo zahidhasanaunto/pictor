@@ -1,0 +1,203 @@
+package dev.pictor.video
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/**
+ * Availability has to outlive the consumer that was not listening.
+ *
+ * The device failure: the app backgrounds for the system picker, the frame
+ * callback stops, frames arrive and their `onFrameAvailable` edges are announced
+ * to nobody, and on return the consumer waits for the *next* edge. A paused
+ * player never produces one. The preview stays black with every producer counter
+ * healthy and nothing in logcat.
+ */
+class FramePendingTest {
+
+    private fun live(generation: Int = 1) = FramePending().apply { adopt(generation) }
+
+    @Test
+    fun `availability that arrives while inactive is still pending on return`() {
+        val pending = live()
+
+        // The consumer is disarmed — backgrounded for the picker. Nothing here
+        // knows or cares: availability is a level, not a notification.
+        pending.mark(1)
+
+        // Foreground. The frame is taken without a second announcement, which is
+        // the whole point: a paused player will not send one.
+        assertTrue(pending.pending(1))
+        pending.consumeAll(1)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `many frames arriving while inactive are consumed by one latch`() {
+        val pending = live()
+        repeat(30) { pending.mark(1) }
+
+        assertTrue(pending.pending(1))
+        assertEquals(30, pending.depth())
+
+        // A SurfaceTexture holds one buffer: updateTexImage latches the newest
+        // and drops the rest. Counting each latch as one frame would leave the
+        // difference positive forever and the consumer spinning on frames that
+        // no longer exist.
+        pending.consumeAll(1)
+        assertFalse(pending.pending(1))
+        assertEquals(0, pending.depth())
+    }
+
+    @Test
+    fun `disarm and re-arm with nothing waiting stays idle`() {
+        val pending = live()
+        assertFalse(pending.pending(1))
+        // Whatever the consumer does, an empty level is empty.
+        repeat(5) { assertFalse(pending.pending(1)) }
+        pending.consumeAll(1)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `a failed latch leaves the frame pending`() {
+        val pending = live()
+        pending.mark(1)
+
+        // A failure consumes nothing, so it accounts for nothing. Leaving the
+        // counter alone *is* the restore: there is no window in which the frame
+        // is neither pending nor latched.
+        assertTrue(pending.pending(1))
+        assertTrue(pending.pending(1))
+
+        pending.consumeAll(1)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `a frame pending for a retired generation is rejected`() {
+        val pending = live(2)
+        pending.mark(2)
+        assertTrue(pending.pending(2))
+
+        pending.retire(2)
+
+        // The texture it belongs to is gone; latching would pull from one
+        // nobody is drawing.
+        assertFalse(pending.pending(2))
+        assertEquals(0, pending.depth())
+    }
+
+    @Test
+    fun `an announcement for a retired generation is counted and dropped`() {
+        val pending = live(2)
+        pending.retire(2)
+
+        // A listener detached late can still fire once.
+        pending.mark(2)
+        assertFalse(pending.pending(2))
+        assertEquals(1, pending.rejected)
+    }
+
+    @Test
+    fun `retirement is the only thing that discards a pending frame`() {
+        val pending = live()
+        pending.mark(1)
+
+        // Everything a disarm/re-arm cycle could plausibly call.
+        assertTrue(pending.pending(1))
+        pending.adopt(1) // same generation: a no-op, not a reset
+        assertTrue(pending.pending(1))
+
+        pending.retire(1)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `adopting the same generation twice does not lose a pending frame`() {
+        // `adopt` runs on every foreground. Resetting there would throw away the
+        // frame that arrived while backgrounded — the exact bug, reintroduced.
+        val pending = live()
+        pending.mark(1)
+        pending.adopt(1)
+        pending.adopt(1)
+        assertTrue(pending.pending(1))
+    }
+
+    @Test
+    fun `a new generation starts empty`() {
+        val pending = live(1)
+        pending.mark(1)
+        pending.adopt(2)
+        assertFalse(pending.pending(2))
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `foreground before availability`() {
+        // Ordinary playback: the consumer is running and a frame turns up.
+        val pending = live()
+        assertFalse(pending.pending(1))
+        pending.mark(1)
+        assertTrue(pending.pending(1))
+        pending.consumeAll(1)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `availability before foreground`() {
+        // The picker case: the frame arrives first and waits.
+        val pending = live()
+        pending.mark(1)
+        assertTrue(pending.pending(1))
+        pending.consumeAll(1)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `the two orders reach the same state`() {
+        val first = live()
+        first.mark(1)
+        first.consumeAll(1)
+
+        val second = live()
+        second.consumeAll(1)
+        second.mark(1)
+
+        // Consuming before anything arrived must not swallow what comes next.
+        assertFalse(first.pending(1))
+        assertTrue(second.pending(1))
+    }
+
+    @Test
+    fun `a frame arriving during a latch is not lost`() {
+        // `consumeAll` reads `available` once. A frame announced between the
+        // read and the write would be consumed without ever being shown, so the
+        // read has to happen after the latch — which is what the caller does.
+        val pending = live()
+        pending.mark(1)
+        pending.consumeAll(1)
+        pending.mark(1)
+        assertTrue(pending.pending(1))
+    }
+
+    @Test
+    fun `pending is false for a generation that is not the live one`() {
+        val pending = live(3)
+        pending.mark(3)
+        assertFalse(pending.pending(2))
+        assertFalse(pending.pending(4))
+        assertFalse(pending.pending(SurfaceAttachment.NONE))
+        assertTrue(pending.pending(3))
+    }
+
+    @Test
+    fun `announced survives a generation change, so the overlay keeps counting`() {
+        val pending = live(1)
+        pending.mark(1)
+        pending.adopt(2)
+        pending.mark(2)
+        assertEquals(2, pending.announced)
+    }
+}

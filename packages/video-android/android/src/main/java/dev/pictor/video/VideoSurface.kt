@@ -33,6 +33,16 @@ internal object VideoSurface {
     val attachment = SurfaceAttachment()
 
     /**
+     * Whether a frame is waiting, as a level rather than an edge.
+     *
+     * `onFrameAvailable` fires once and is gone; a consumer that was disarmed at
+     * that instant — backgrounded for the system picker — never learns it
+     * happened, and a paused player produces no second edge. See [FramePending].
+     */
+    @JvmStatic
+    val framePending = FramePending()
+
+    /**
      * Notified the instant a surface becomes live.
      *
      * This is what makes attachment the adapter's responsibility rather than a
@@ -60,6 +70,7 @@ internal object VideoSurface {
     fun register(surface: Surface): Int {
         current = surface
         val generation = attachment.surfaceLive()
+        framePending.adopt(generation)
         // Attach here, not at the next playlist change: between the two the
         // player would be rendering into the previous texture.
         onSurfaceLive?.invoke()
@@ -122,7 +133,17 @@ internal object VideoSurface {
             // when the context is not current, and the timestamp only advances
             // when a buffer was really latched.
             val latched = texture.timestamp != before
-            if (latched) updatesSucceeded += 1 else updatesFailed += 1
+            if (latched) {
+                updatesSucceeded += 1
+                // Coalesced to the newest, after the latch rather than before:
+                // one buffer was taken and everything it skipped is gone, but a
+                // frame announced *during* the call is still waiting.
+                framePending.consumeAll(generation)
+            } else {
+                // Nothing was taken, so nothing is accounted for. Leaving the
+                // counter alone is the restore.
+                updatesFailed += 1
+            }
             latched
         } catch (error: RuntimeException) {
             updatesFailed += 1
@@ -166,6 +187,10 @@ internal object VideoSurface {
         // would detach what is actually on screen — the very defect this
         // machinery exists to prevent. Idempotent for the same reason.
         if (attachment.retire(generation)) current = null
+        // The only thing permitted to discard a pending frame: the texture it
+        // belongs to is going away, so latching it would pull from one nobody
+        // is drawing. Disarming the consumer must never do this.
+        framePending.retire(generation)
         // Listener first: nothing may arrive once the surface is gone.
         runCatching { texture.setOnFrameAvailableListener(null) }
         runCatching { surface.release() }
@@ -193,17 +218,41 @@ internal object VideoSurface {
     fun watch(texture: SurfaceTexture, flag: java.util.concurrent.atomic.AtomicBoolean) {
         val thread = frames ?: HandlerThread("pictor-frame-available")
             .also { it.start(); frames = it }
+        val generation = attachment.live
         texture.setOnFrameAvailableListener(
             {
                 // Records availability and signals; nothing more. updateTexImage
                 // and every Skia call stay on the UI/GL runtime, because that is
                 // where the context lives.
                 FrameClock.markAvailable()
+                // Tagged with the generation this listener was attached for. A
+                // listener detached late can still fire once, and that frame
+                // belongs to a texture that no longer exists.
+                framePending.mark(generation)
                 flag.set(true)
             },
             Handler(thread.looper),
         )
     }
+
+    /** Whether a frame is waiting for [generation]. Level-triggered. */
+    @JvmStatic
+    fun hasPendingFrame(generation: Int): Boolean = framePending.pending(generation)
+
+    /** Frames announced, ever. For the overlay. */
+    @JvmStatic
+    val framesAnnounced: Long
+        get() = framePending.announced
+
+    /** Announcements dropped because their generation was already retired. */
+    @JvmStatic
+    val framesRejected: Long
+        get() = framePending.rejected
+
+    /** Frames waiting right now. Usually 0 or 1; larger after a background. */
+    @JvmStatic
+    val pendingDepth: Long
+        get() = framePending.depth()
 
     /**
      * Stop callbacks before anything they touch goes away.

@@ -266,6 +266,10 @@ internal class Media3Player private constructor(
             "updatesFailed" to VideoSurface.updatesFailed,
             "framesOffered" to FrameClock.offered,
             "framesAvailable" to FrameClock.available,
+            // The level, not the edge. `pendingDepth` is what a consumer that
+            // was disarmed when the frame arrived can still see.
+            "pendingDepth" to VideoSurface.pendingDepth,
+            "framesRejected" to VideoSurface.framesRejected,
             "orphaned" to FrameClock.orphaned,
             "seeksRequested" to seeksRequested,
             "seeksAccepted" to seeksAccepted,

@@ -174,13 +174,24 @@ public:
             if (e == nullptr || self->surfaceTexture_ == nullptr) {
               return jsi::Value(-1.0);
             }
-            // The listener raises the Java flag; this clears it. Reading the
-            // same object both sides is the point — a separate native atomic
-            // would never be set and every frame would look stale.
-            if (self->flag_ == nullptr) return jsi::Value(-1.0);
-            jclass boolCls = e->GetObjectClass(self->flag_);
-            jmethodID getAndSet = e->GetMethodID(boolCls, "getAndSet", "(Z)Z");
-            if (e->CallBooleanMethod(self->flag_, getAndSet, JNI_FALSE) == JNI_FALSE) {
+            // Asked as a level, not read as an edge.
+            //
+            // The old path did `getAndSet(false)` on a Java AtomicBoolean: it
+            // *consumed* the signal to test it, so a tick that then failed to
+            // latch had to put it back by hand, and a consumer that was disarmed
+            // when the edge arrived never saw it at all. A frame that turned up
+            // while the app was in the system picker was therefore announced to
+            // nobody, and a paused player produces no second announcement — the
+            // preview stayed black with every producer counter healthy.
+            //
+            // `hasPendingFrame` compares two monotonic counters, so asking does
+            // not consume, and the answer is the same however long ago the frame
+            // arrived or who was listening. `VideoSurface.update` advances the
+            // consumed counter itself, and only on a latch that really happened.
+            jmethodID hasPending = e->GetStaticMethodID(self->cls_,
+                                                        "hasPendingFrame", "(I)Z");
+            if (e->CallStaticBooleanMethod(self->cls_, hasPending,
+                                           self->generation_) == JNI_FALSE) {
               return jsi::Value(-1.0);
             }
 
@@ -193,11 +204,8 @@ public:
               return jsi::Value(-1.0);
             }
             if (latched == JNI_FALSE) {
-              // The buffer is still queued and the availability signal has
-              // already been consumed, so put it back: the next tick retries
-              // rather than the frame being lost until another one arrives.
-              jmethodID set = e->GetMethodID(boolCls, "set", "(Z)V");
-              e->CallVoidMethod(self->flag_, set, JNI_TRUE);
+              // Nothing to put back: a failed latch consumed nothing, so the
+              // level is still raised and the next tick retries by itself.
               return jsi::Value(-1.0);
             }
 
