@@ -147,7 +147,8 @@ describe('one value reaches all three consumers', () => {
 
     expect(target).toBe(15_000_000)
     expect(store.getState().playheadUs).toBe(target)
-    expect(seekPlayer).toHaveBeenCalledExactlyOnceWith(target)
+    expect(seekPlayer).toHaveBeenCalledTimes(1)
+    expect(seekPlayer).toHaveBeenCalledWith(target)
     expect(c.value).toBe(target)
   })
 

@@ -566,10 +566,11 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-32 exported names.
+44 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `afterPrepare` | function | yes | experimental |
 | `AndroidThumbnailOptions` | interface | yes | experimental |
 | `AndroidVideoPlayer` | const | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
@@ -584,17 +585,24 @@ only when someone deliberately marks it.
 | `distribution` | function | — | pre-1.0 |
 | `Distribution` | interface | — | pre-1.0 |
 | `expectedPtsAt` | function | yes | pre-1.0 |
+| `idlePlaylistSession` | function | yes | experimental |
+| `isCurrentGeneration` | function | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `Media3` | const | yes | experimental |
 | `Media3Playback` | interface | yes | experimental |
 | `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
+| `NO_SURFACE` | const | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
 | `observeMemory` | function | yes | pre-1.0 |
 | `Phase` | type | yes | pre-1.0 |
 | `PhaseState` | interface | — | pre-1.0 |
+| `PlaylistIntent` | interface | yes | experimental |
+| `PlaylistSession` | interface | yes | experimental |
 | `recordTick` | unknown | unknown | unknown |
 | `recoveryFrames` | function | yes | pre-1.0 |
+| `retireSurface` | function | yes | experimental |
+| `shouldPrepare` | function | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
 | `SyncTrace` | interface | — | pre-1.0 |
@@ -602,6 +610,10 @@ only when someone deliberately marks it.
 | `TickSample` | interface | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
+| `useVideoSurface` | function | yes | experimental |
+| `VideoSurface` | interface | yes | experimental |
+| `VideoSurfaceHandle` | interface | yes | experimental |
+| `VideoSurfaceOptions` | interface | yes | experimental |
 
 ## @pictor/video-skia
 
@@ -740,4 +752,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 661 | 648 | 0 | 458 | 202 | 1 |
+| 673 | 660 | 0 | 459 | 213 | 1 |

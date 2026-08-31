@@ -12,6 +12,12 @@ import {
 } from '@pictor/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Media3, type Media3State } from './media3'
+import {
+  NO_SURFACE,
+  afterPrepare,
+  idlePlaylistSession,
+  shouldPrepare,
+} from './playlistSession'
 
 /**
  * Keep a Media3 playlist in step with a project, and the playhead with playback.
@@ -43,6 +49,15 @@ export interface UseMedia3PlaybackOptions {
   onPositionUs?: (timeUs: number) => void
   /** How often to poll the player, in milliseconds. */
   pollMs?: number
+  /**
+   * The live presentation surface generation, from `useVideoSurface`.
+   *
+   * Not a boolean. A playlist prepared against a retired surface renders into
+   * something nobody is watching — the player decodes, releases frames and
+   * reports no error — so the question is *which* surface, not whether one
+   * exists. Every change is a reason to reconcile, including the change to 0.
+   */
+  surfaceGeneration?: number
   enabled?: boolean
 }
 
@@ -92,9 +107,13 @@ export interface Media3Playback {
 
 const DEFAULT_POLL_MS = 100
 
+/** How often a refused preparation is retried, in milliseconds. */
+const RETRY_INTERVAL_MS = 250
+
 /** @experimental */
 export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Playback {
   const { project, playheadUs, enabled = true } = options
+  const surfaceGeneration = options.surfaceGeneration ?? NO_SURFACE
   const pollMs = options.pollMs ?? DEFAULT_POLL_MS
   const [state, setState] = useState<Media3State | null>(null)
   const [playing, setPlaying] = useState(false)
@@ -127,35 +146,66 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     [items, playlist.unsupported],
   )
 
-  const lastSignature = useRef<string | null>(null)
   const playheadRef = useRef(playheadUs)
   playheadRef.current = playheadUs
   const itemsRef = useRef(items)
   itemsRef.current = items
 
+  const session = useRef(idlePlaylistSession())
+  /** Bumped by the retry timer, purely to run the reconciliation again. */
+  const [retry, setRetry] = useState(0)
+
+  /**
+   * Reconcile what Media3 holds with what the document and the surface imply.
+   *
+   * Level-triggered. The old version fired on the playlist *changing*, which is
+   * the one moment it must not rely on: clips are added while the system picker
+   * is closing and there is no surface to prepare against, so the change has
+   * already happened by the time preparation becomes possible. See
+   * `playlistSession.ts`.
+   */
   useEffect(() => {
     if (!enabled) return
-    if (lastSignature.current === signature) return
-    lastSignature.current = signature
-    if (playlist.unsupported.length > 0) {
-      // Deliberately not loaded. The host is told why through `unsupported`,
-      // and the timeline keeps drawing — what it must not do is play something
-      // shorter than what it shows and call that working.
-      Media3.setPlaylist({ items: [], unsupported: [] })
-      return
+    const intent = { signature, generation: surfaceGeneration }
+    if (!shouldPrepare(session.current, intent)) return
+
+    let ok: boolean
+    try {
+      if (playlist.unsupported.length > 0 || items.length === 0) {
+        // Deliberately not loaded. The host is told why through `unsupported`,
+        // and the timeline keeps drawing — what it must not do is play
+        // something shorter than what it shows and call that working.
+        ok = Media3.setPlaylist({ items: [], unsupported: [] }) !== false
+      } else {
+        // Preserve project time, not window index. The window that held the
+        // playhead may not be the same window — or may not exist — after the
+        // edit.
+        const start = projectTimeToWindow(items, playheadRef.current) ?? {
+          windowIndex: 0,
+          positionUs: 0,
+        }
+        ok = Media3.setPlaylist(playlist, start) !== false
+      }
+    } catch {
+      // A refusal, not a crash. Recording it as applied is what left an editor
+      // waiting for an edit the user had already made.
+      ok = false
     }
-    if (items.length === 0) {
-      Media3.setPlaylist({ items: [], unsupported: [] })
-      return
-    }
-    // Preserve project time, not window index. The window that held the
-    // playhead may not be the same window — or may not exist — after the edit.
-    const start = projectTimeToWindow(items, playheadRef.current) ?? {
-      windowIndex: 0,
-      positionUs: 0,
-    }
-    Media3.setPlaylist(playlist, start)
-  }, [signature, items, playlist, enabled])
+    session.current = afterPrepare(session.current, intent, ok)
+  }, [signature, items, playlist, enabled, surfaceGeneration, retry])
+
+  /**
+   * Retry a refused preparation without waiting for anything else to move.
+   *
+   * A surface can arrive without its generation changing again, and a user who
+   * has added their clips will not add them a second time to prod it.
+   */
+  useEffect(() => {
+    if (!enabled) return
+    if (!session.current.pending) return
+    const id = setInterval(() => setRetry((n) => n + 1), RETRY_INTERVAL_MS)
+    return () => clearInterval(id)
+  }, [enabled, retry, surfaceGeneration, signature])
 
   const lastMeaning = useRef('')
 

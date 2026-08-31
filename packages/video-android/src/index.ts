@@ -44,6 +44,24 @@ export { AndroidVideoPlayer } from './player'
 export { Media3, type Media3State } from './media3'
 
 export {
+  NO_SURFACE,
+  afterPrepare,
+  idlePlaylistSession,
+  isCurrentGeneration,
+  retireSurface,
+  shouldPrepare,
+  type PlaylistIntent,
+  type PlaylistSession,
+} from './playlistSession'
+
+export {
+  useVideoSurface,
+  type VideoSurface,
+  type VideoSurfaceHandle,
+  type VideoSurfaceOptions,
+} from './useVideoSurface'
+
+export {
   useMedia3Playback,
   type Media3Playback,
   type UseMedia3PlaybackOptions,

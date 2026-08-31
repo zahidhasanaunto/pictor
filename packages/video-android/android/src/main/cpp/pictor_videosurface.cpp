@@ -120,8 +120,36 @@ public:
             out.setProperty(rt, "textureId", (double)self->texture_);
             out.setProperty(rt, "glError", (double)error);
             out.setProperty(rt, "ok", self->surfaceTexture_ != nullptr);
+            // Reported so readiness can be generation-aware. A caller that only
+            // knows "a surface exists" cannot tell the one it prepared against
+            // from the one that replaced it while the picker was open.
+            out.setProperty(rt, "generation", (double)self->generation_);
             out.setProperty(rt, "error", jsi::String::createFromUtf8(rt, ""));
             return jsi::Value(std::move(out));
+          });
+    }
+
+    if (prop == "generation") {
+      // The generation this instance registered under, or 0 before `create`.
+      // Read-only: nothing here decides anything, it only lets a caller say
+      // which surface it means.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            return jsi::Value(static_cast<double>(self->generation_));
+          });
+    }
+
+    if (prop == "alive") {
+      // Whether this instance still holds a SurfaceTexture. False before
+      // `create` and after `release`, which is what lets a host reuse a live
+      // surface instead of building a second one on every foreground.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            return jsi::Value(self->surfaceTexture_ != nullptr);
           });
     }
 

@@ -24,10 +24,10 @@ import {
   VideoProvider,
 } from '@pictor/video-core'
 import {
-  AndroidVideoPlayer,
   Media3,
   createAndroidThumbnailProvider,
   useMedia3Playback,
+  useVideoSurface,
 } from '@pictor/video-android'
 import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
 import {
@@ -48,9 +48,8 @@ import {
 import { clampZoom } from '@pictor/video-core'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { runOnJS, runOnUI, useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -105,28 +104,27 @@ function Editor() {
   useEffect(() => () => provider.release(), [provider])
 
   /**
-   * The presentation surface, published only once it genuinely exists.
+   * The presentation surface, and which generation of it is live.
    *
-   * `create()` has to run on the UI runtime, where Skia's GL context lives, and
-   * `runOnUI` *schedules* that — it does not perform it. Setting the state
-   * beside the call declared the surface ready a frame or two early, and a
-   * playlist built in that window was refused outright:
-   *
-   *     media3SetPlaylist failed: no presentation surface
-   *
-   * which on screen is two clips on the timeline and a player that never loads
-   * them. So readiness is reported *from* the worklet, after the texture is
-   * real.
+   * The whole handshake belongs to the adapter: creating the texture on the UI
+   * runtime, reporting readiness from inside that worklet rather than beside it,
+   * marking the surface unavailable when the app backgrounds for the picker, and
+   * rebuilding on return. A host that had to remember any of that would forget
+   * one — and the symptom is two clips on the timeline and a player holding
+   * nothing, with no error anywhere.
    */
-  const [surfaceReady, setSurfaceReady] = useState(false)
-  const surfaceRef = useRef<ExternalTextureSurface | undefined>(undefined)
-  const surface = surfaceReady ? surfaceRef.current : undefined
-  const textureId = useSharedValue(0)
+  const { surface, generation: surfaceGeneration } = useVideoSurface({
+    width: SURFACE.width,
+    height: SURFACE.height,
+  })
 
   const playback = useMedia3Playback({
     project,
     playheadUs,
-    enabled: surface !== undefined,
+    // The generation, not a boolean: the playlist is reconciled against the
+    // surface that is live now, whenever either side moves.
+    surfaceGeneration,
+    enabled: true,
     // Deliberately no `onPositionUs`: the position drives a shared value, not
     // React. The store is told where the playhead ended up when playback stops
     // or a gesture starts, which is when its value is actually read.
@@ -144,7 +142,7 @@ function Editor() {
     playing: playback.playing,
     rate: playback.effectiveRate,
     durationUs,
-    enabled: surface !== undefined,
+    enabled: surfaceGeneration > 0,
   })
 
   /** Put the store back in step with the clock, for the code that reads it. */
@@ -193,28 +191,6 @@ function Editor() {
     },
     onZoom: (next) => setPxPerSecond(clampZoom(next)),
   })
-
-  /** The one native step a host takes: publish the presentation surface. */
-  useEffect(() => {
-    if (!AndroidVideoPlayer.installVideoSurface()) return
-    const published = (globalThis as unknown as { __pictorVideoSurface?: ExternalTextureSurface })
-      .__pictorVideoSurface
-    if (!published) return
-    surfaceRef.current = published
-    runOnUI(() => {
-      'worklet'
-      const created = (
-        published as unknown as {
-          create: (w: number, h: number) => { textureId: number; ok: boolean }
-        }
-      ).create(SURFACE.width, SURFACE.height)
-      textureId.value = created.textureId
-      // Reported from here, not from beside the `runOnUI` call: this line runs
-      // after the texture exists, and that is the only moment at which saying so
-      // is true.
-      runOnJS(setSurfaceReady)(created.textureId > 0)
-    })()
-  }, [textureId])
 
   /**
    * Acquisition, through the one shared host helper.
@@ -333,7 +309,7 @@ function Editor() {
         <VideoPreviewStage rect={rect} theme={THEME} sourceAspect={sourceAspect}>
           {(fitted: Rect) => (
             <Preview
-              surface={surface}
+              surface={surface as ExternalTextureSurface | undefined}
               frameWidth={frameWidth}
               frameHeight={frameHeight}
               fitted={fitted}
@@ -403,6 +379,7 @@ function Editor() {
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
           selected={selection.length}
+          surfaceGeneration={surfaceGeneration}
         />
       ) : null}
 
@@ -517,6 +494,7 @@ function DiagnosticsOverlay(props: {
   canUndo: boolean
   canRedo: boolean
   selected: number
+  surfaceGeneration: number
 }) {
   const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
@@ -529,6 +507,7 @@ function DiagnosticsOverlay(props: {
           `pinch ${c.pinchStarts.value}/${c.pinchEnds.value}  ?${c.unrecognised.value}`,
         `head ${(props.playhead.value / 1000).toFixed(0)}ms  sel ${props.selected}  ` +
           `undo ${props.canUndo ? 'Y' : 'n'}${props.canRedo ? 'R' : ''}`,
+        `surf g${props.surfaceGeneration} live${m.liveSurfaceGeneration}/att${m.attachedSurfaceGeneration}`,
         `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
           `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
           `rate ${m.effectiveRate}${m.rateConstrained ? `!${m.rateConstrained}` : ''}`,
