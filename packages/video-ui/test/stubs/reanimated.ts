@@ -9,3 +9,4 @@ export const useFrameCallback = (_fn: () => void, _auto?: boolean) => ({
   setActive: (_on: boolean) => {},
 })
 export const withTiming = <T,>(value: T) => value
+export const runOnJS = <T extends (...args: never[]) => unknown>(fn: T) => fn

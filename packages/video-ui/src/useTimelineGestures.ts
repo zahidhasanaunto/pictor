@@ -1,86 +1,338 @@
 import {
-  centeredClipRect,
-  centeredScrollPx,
   clampMicros,
-  panToTime,
+  clipDuration,
+  layout as layoutClips,
   projectDuration,
   trimTo,
   useVideoEditor,
   useVideoProject,
   useVideoSelection,
   useVideoStore,
-  type ClipPlacement,
   type Micros,
-  type TimelineViewport,
   type VideoClip,
 } from '@pictor/video-core'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { Gesture, type ComposedGesture } from 'react-native-gesture-handler'
+import { runOnJS, useSharedValue, type SharedValue } from 'react-native-reanimated'
 import { TRIM_HANDLE_WIDTH } from './VideoCenteredTimeline'
 
 /**
  * What a finger on the centred timeline means.
  *
- * Two gestures share one track, and the measurements say exactly how they
- * differ:
+ * Four gestures share one track:
  *
- * | | scrub | trim |
- * | --- | --- | --- |
- * | Starts on | the track | a selected clip's handle |
- * | Moves | the track, time inversely | the dragged edge only |
- * | Readout | position, ordinary colour | clip length, accent colour |
- * | Neighbours | — | untouched until commit |
- * | History | none | one entry per drag |
+ * | | tap | scrub | trim | zoom |
+ * | --- | --- | --- | --- | --- |
+ * | Recognised by | lift within slop | drag past slop | drag past slop from a selected handle | two fingers |
+ * | Changes | the selection | the playhead | one clip's edge | the scale |
+ * | Neighbours | — | — | untouched until commit | — |
+ * | History | none | none | one entry per drag | none |
  *
- * The pair is decided at touch-down and never re-decided, because a gesture that
- * changes meaning halfway is one that does the wrong thing to whichever
- * interpretation the user had in mind.
+ * ## Meaning is decided once, and then locked
  *
- * **Scrubbing pauses playback and does not resume.** Measured: the transport
- * showed pause while playing, and play after the scrub. Resuming would fight
- * someone who is scrubbing precisely in order to look at a frame.
+ * `Gesture.Race` lets exactly one recogniser win, and the losers are told to
+ * fail for the rest of the touch. That is what stops a second finger converting
+ * a scrub into something else: once Pan has activated, Pinch cannot start, and
+ * the extra pointer only moves Pan's centroid. The arena below enforces the same
+ * rule independently — {@link addPointer} changes nothing once locked — because
+ * a recogniser configuration is easy to alter by accident and awkward to test,
+ * and the rule is the part that matters.
  *
- * **A trim is one transaction**, opened at touch-down and closed on release,
- * cancelled if the gesture is interrupted or the component unmounts. Undo on the
- * device reversed a whole drag in one tap rather than stepping through it.
+ * A pan resolves to scrub or trim by where it **started**. A trim that began on
+ * a handle stays a trim when the finger has travelled well past the neighbouring
+ * clip, which is the entire point of a drag.
+ *
+ * ## Coordinates never leave the UI thread
+ *
+ * A scrub reads finger positions at display rate and writes the playhead shared
+ * value in the worklet. The *player* is a JS call, so it is seeked on a throttle
+ * — {@link SEEK_INTERVAL_MS} — rather than sixty times a second: the line leads
+ * the picture during a fast drag and they converge when the finger stops.
+ * Trimming is different, because it edits the document, so every update crosses
+ * to JS. That is what live-apply costs, and only trim pays it.
+ *
+ * ## What replaced the responder
+ *
+ * This was `onStartShouldSetResponder` and friends. That could not express a
+ * slop threshold, a second pointer, a pinch, or "this touch is a trim and will
+ * stay a trim" — each had to be re-derived from raw coordinates on every move,
+ * on the JS thread.
  *
  * @experimental
  */
+
+/**
+ * How far a finger may travel before it stops being a tap, in dp.
+ *
+ * Android's own value. Below it a tap on a clip becomes a one-microsecond scrub
+ * and the clip is never selected; well above it a deliberate small nudge does
+ * nothing at all.
+ *
+ * @experimental
+ */
+export const TOUCH_SLOP = 8
+
+/** How often a scrub may seek the player, in milliseconds. @experimental */
+export const SEEK_INTERVAL_MS = 60
+
+/** What a touch is doing. @experimental */
+export type TimelineGestureMode = 'idle' | 'scrub' | 'trim' | 'zoom'
+
+/**
+ * A trim handle, in the time domain rather than in pixels.
+ *
+ * Stored as a time because the scroll moves on the UI thread between React
+ * renders: a pixel position computed at render time is stale by however far
+ * playback has advanced since, and a trim would start on whatever happened to be
+ * under the finger a frame ago.
+ *
+ * @experimental
+ */
+export interface HandleAnchor {
+  clipId: string
+  edge: 'start' | 'end'
+  /** Where the edge sits on the timeline. */
+  timeUs: Micros
+}
+
+/**
+ * Everything a decision needs, as plain numbers.
+ *
+ * Passed rather than closed over, so the same call can be made from a worklet
+ * and from a test.
+ *
+ * @experimental
+ */
+export interface GestureContext {
+  /** Viewport x of the touch. */
+  x: number
+  widthPx: number
+  pxPerSecond: number
+  playheadUs: Micros
+  handles: readonly HandleAnchor[]
+}
+
+/** What a touch-down resolved to. @experimental */
+export interface GestureDecision {
+  mode: 'scrub' | 'trim'
+  /** The handle being dragged, when this is a trim. */
+  handle: HandleAnchor | null
+}
+
+/**
+ * Where a handle sits in the viewport, given the live playhead.
+ *
+ * @experimental
+ */
+export function handleRectFor(
+  handle: HandleAnchor,
+  context: Pick<GestureContext, 'widthPx' | 'pxPerSecond' | 'playheadUs'>,
+): { x: number; width: number } {
+  'worklet'
+  const offsetPx = ((handle.timeUs - context.playheadUs) * context.pxPerSecond) / 1_000_000
+  const edgeX = context.widthPx / 2 + offsetPx
+  return {
+    x: handle.edge === 'start' ? edgeX - TRIM_HANDLE_WIDTH : edgeX,
+    width: TRIM_HANDLE_WIDTH,
+  }
+}
+
+/**
+ * What this touch is going to be.
+ *
+ * A handle wins over the track beneath it: handles are drawn *over* their
+ * neighbours by design, so a touch inside one is unambiguous even though the
+ * neighbouring clip's body is there too.
+ *
+ * Self-contained, and it has to stay that way — it is called from a worklet, and
+ * a `'worklet'` function that calls another one is undefined on the JS thread.
+ *
+ * @experimental
+ */
+export function decideGesture(context: GestureContext): GestureDecision {
+  'worklet'
+  for (let i = 0; i < context.handles.length; i += 1) {
+    const handle = context.handles[i]!
+    const offsetPx = ((handle.timeUs - context.playheadUs) * context.pxPerSecond) / 1_000_000
+    const edgeX = context.widthPx / 2 + offsetPx
+    const left = handle.edge === 'start' ? edgeX - TRIM_HANDLE_WIDTH : edgeX
+    if (context.x >= left && context.x < left + TRIM_HANDLE_WIDTH) {
+      return { mode: 'trim', handle }
+    }
+  }
+  return { mode: 'scrub', handle: null }
+}
+
+/**
+ * The arena, as a value.
+ *
+ * Separated from the recognisers so the rules that matter — slop, locking, a
+ * second pointer, an interruption — are testable without a touchscreen. The
+ * recognisers drive this; they are not consulted about what it means.
+ *
+ * @experimental
+ */
+export interface ArenaState {
+  mode: TimelineGestureMode
+  /** True once a recogniser has won. Nothing may change the mode afterwards. */
+  locked: boolean
+  handle: HandleAnchor | null
+  pointers: number
+  /** Viewport x at touch-down. */
+  startX: number
+  /** Playhead at touch-down. Every scrub update measures from this. */
+  startPlayheadUs: Micros
+}
+
+/** @experimental */
+export function idleArena(): ArenaState {
+  'worklet'
+  return { mode: 'idle', locked: false, handle: null, pointers: 0, startX: 0, startPlayheadUs: 0 }
+}
+
+/** A finger went down. Nothing is decided yet — that needs movement. @experimental */
+export function touchDown(state: ArenaState, context: GestureContext): ArenaState {
+  'worklet'
+  if (state.locked) return state
+  return {
+    mode: state.mode,
+    locked: false,
+    handle: null,
+    pointers: state.pointers + 1,
+    startX: context.x,
+    startPlayheadUs: context.playheadUs,
+  }
+}
+
+/**
+ * A recogniser won. From here the meaning cannot change.
+ *
+ * @experimental
+ */
+export function recognise(
+  state: ArenaState,
+  gesture: 'pan' | 'pinch',
+  context: GestureContext,
+): ArenaState {
+  'worklet'
+  if (state.locked) return state
+  if (gesture === 'pinch') {
+    return {
+      mode: 'zoom',
+      locked: true,
+      handle: null,
+      pointers: state.pointers,
+      startX: state.startX,
+      startPlayheadUs: state.startPlayheadUs,
+    }
+  }
+  // Decided from the touch-down x, never the current one.
+  let decided: GestureDecision = { mode: 'scrub', handle: null }
+  for (let i = 0; i < context.handles.length; i += 1) {
+    const handle = context.handles[i]!
+    const offsetPx = ((handle.timeUs - context.playheadUs) * context.pxPerSecond) / 1_000_000
+    const edgeX = context.widthPx / 2 + offsetPx
+    const left = handle.edge === 'start' ? edgeX - TRIM_HANDLE_WIDTH : edgeX
+    if (state.startX >= left && state.startX < left + TRIM_HANDLE_WIDTH) {
+      decided = { mode: 'trim', handle }
+      break
+    }
+  }
+  return {
+    mode: decided.mode,
+    locked: true,
+    handle: decided.handle,
+    pointers: state.pointers,
+    startX: state.startX,
+    startPlayheadUs: state.startPlayheadUs,
+  }
+}
+
+/**
+ * Another finger arrived.
+ *
+ * Once locked this changes the mode not at all. The failure it prevents is
+ * specific: a second pointer landing on a trim handle mid-scrub, and the scrub
+ * silently becoming a trim on a clip the user never meant to touch.
+ *
+ * @experimental
+ */
+export function addPointer(state: ArenaState): ArenaState {
+  'worklet'
+  return {
+    mode: state.mode,
+    locked: state.locked,
+    handle: state.handle,
+    pointers: state.pointers + 1,
+    startX: state.startX,
+    startPlayheadUs: state.startPlayheadUs,
+  }
+}
+
+/** A finger lifted. @experimental */
+export function removePointer(state: ArenaState): ArenaState {
+  'worklet'
+  return {
+    mode: state.mode,
+    locked: state.locked,
+    handle: state.handle,
+    pointers: state.pointers > 0 ? state.pointers - 1 : 0,
+    startX: state.startX,
+    startPlayheadUs: state.startPlayheadUs,
+  }
+}
+
+/** The touch ended or was interrupted. @experimental */
+export function releaseArena(): ArenaState {
+  'worklet'
+  return { mode: 'idle', locked: false, handle: null, pointers: 0, startX: 0, startPlayheadUs: 0 }
+}
+
+/**
+ * Counters for a development overlay. Never shown by default.
+ *
+ * Recognitions rather than raw touches: the question these answer is "did the
+ * arena decide what I meant", which a stream of coordinates cannot tell you.
+ *
+ * @experimental
+ */
+export interface GestureCounters {
+  taps: SharedValue<number>
+  scrubStarts: SharedValue<number>
+  scrubEnds: SharedValue<number>
+  trimStarts: SharedValue<number>
+  trimEnds: SharedValue<number>
+  pinchStarts: SharedValue<number>
+  pinchEnds: SharedValue<number>
+  /** Touches that ended with no recogniser having won. */
+  unrecognised: SharedValue<number>
+}
 
 /** @experimental */
 export interface TimelineGestureOptions {
   /** Track width, for the viewport. */
   widthPx: number
+  /** Horizontal scale. Pinch changes it through {@link TimelineGestureOptions.onZoom}. */
   pxPerSecond: number
-  playheadUs: Micros
-  /**
-   * Read the live playhead at touch-down, when it is not React's to know.
-   *
-   * With a UI-thread playhead the store's value is whatever it was when
-   * playback started, so a scrub beginning from `playheadUs` would jump back to
-   * there on the first finger sample. This returns where the playhead actually
-   * is. See `useAnimatedPlayhead`.
-   */
-  readPlayheadUs?: () => Micros
-  /** Seek, so a host can drive its player. Called for scrubs and after a trim. */
+  /** The playhead, on the UI thread. A scrub writes to it directly. */
+  playhead: SharedValue<Micros>
+  /** Seek the player. Called on a throttle during a scrub, and once at the end. */
   onSeek?: (timeUs: Micros) => void
   /** Called once when a scrub begins, so a host can pause. */
   onScrubStart?: () => void
+  /** Called with a new scale during a pinch. Omit to leave zoom inert. */
+  onZoom?: (pxPerSecond: number) => void
+  /** Called when a tap changes the selection, so a host can reveal the clip rail. */
+  onSelect?: (clipId: string | null) => void
 }
-
-/** What a gesture is currently doing. @experimental */
-export type TimelineGestureMode = 'idle' | 'scrub' | 'trim'
 
 /** @experimental */
 export interface TimelineGestures {
-  readonly mode: TimelineGestureMode
-  /** Touch-down at a viewport x. Decides which gesture this is. */
-  begin(x: number): TimelineGestureMode
-  /** Finger moved to a viewport x. */
-  move(x: number): void
-  /** Finger lifted. Commits a trim; a scrub has nothing to commit. */
-  end(): void
-  /** Interrupted — a second pointer, a cancel, an unmount. */
-  cancel(): void
+  /** Hand to a `<GestureDetector>`. */
+  gesture: ComposedGesture
+  /** What the touch is currently doing, readable from the UI thread. */
+  mode: SharedValue<TimelineGestureMode>
+  counters: GestureCounters
 }
 
 /** @experimental */
@@ -88,53 +340,67 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const store = useVideoStore()
   const project = useVideoProject()
   const editor = useVideoEditor()
-  const [selection] = useVideoSelection()
+  const [selection, select] = useVideoSelection()
 
+  const { playhead, widthPx, pxPerSecond } = options
+
+  const placements = useMemo(() => layoutClips(project), [project])
   const durationUs = useMemo(() => projectDuration(project), [project])
 
-  const view: TimelineViewport = useMemo(() => {
-    const base = { pxPerSecond: options.pxPerSecond, widthPx: options.widthPx, scrollPx: 0 }
-    return { ...base, scrollPx: centeredScrollPx(options.playheadUs, base) }
-  }, [options.pxPerSecond, options.widthPx, options.playheadUs])
+  const arena = useSharedValue<ArenaState>(idleArena())
+  const mode = useSharedValue<TimelineGestureMode>('idle')
+  const lastSeekMs = useSharedValue(0)
+  const pinchBase = useSharedValue(pxPerSecond)
+
+  const taps = useSharedValue(0)
+  const scrubStarts = useSharedValue(0)
+  const scrubEnds = useSharedValue(0)
+  const trimStarts = useSharedValue(0)
+  const trimEnds = useSharedValue(0)
+  const pinchStarts = useSharedValue(0)
+  const pinchEnds = useSharedValue(0)
+  const unrecognised = useSharedValue(0)
+  const counters: GestureCounters = {
+    taps,
+    scrubStarts,
+    scrubEnds,
+    trimStarts,
+    trimEnds,
+    pinchStarts,
+    pinchEnds,
+    unrecognised,
+  }
 
   /**
-   * The viewport as it is at this instant, for hit-testing.
+   * The selected clip's handles, as times.
    *
-   * `view` is memoised on React's playhead, which a UI-thread playhead leaves
-   * behind during playback. Trim handles are hit-tested against where they are
-   * drawn, so the scroll has to come from the same place the track's transform
-   * does — otherwise a handle that looks under the finger is 200 px away.
+   * Recomputed only when the selection or the layout changes — never on a
+   * playhead tick, which is what keeps a scrub free of React.
    */
-  const liveView = useCallback((): TimelineViewport => {
-    const base = { pxPerSecond: options.pxPerSecond, widthPx: options.widthPx, scrollPx: 0 }
-    const now = options.readPlayheadUs?.() ?? options.playheadUs
-    return { ...base, scrollPx: centeredScrollPx(now, base) }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [options.pxPerSecond, options.widthPx, options.playheadUs, options.readPlayheadUs])
+  const handles = useSharedValue<HandleAnchor[]>([])
+  useEffect(() => {
+    handles.value = placements
+      .filter((placement) => selection.includes(placement.clip.id))
+      .flatMap((placement) => [
+        { clipId: placement.clip.id, edge: 'start' as const, timeUs: placement.start },
+        { clipId: placement.clip.id, edge: 'end' as const, timeUs: placement.end },
+      ])
+  }, [placements, selection, handles])
 
-  const viewRef = useRef(view)
-  viewRef.current = view
+  const width = useSharedValue(widthPx)
+  width.value = widthPx
+  const scale = useSharedValue(pxPerSecond)
+  scale.value = pxPerSecond
+  const duration = useSharedValue(durationUs)
+  duration.value = durationUs
 
-  const mode = useRef<TimelineGestureMode>('idle')
-  const startX = useRef(0)
-  const startTime = useRef(0)
-  /** The clip as it was at touch-down. Every update measures from this. */
-  const trimOrigin = useRef<{ clip: VideoClip; edge: 'start' | 'end' } | null>(null)
+  // Read through a ref so the worklets never need rebuilding when a callback
+  // changes identity. A gesture rebuilt mid-touch is a dropped touch.
+  const callbacks = useRef(options)
+  callbacks.current = options
+
   const batchOpen = useRef(false)
-
-  const placements = useRef<ClipPlacement[]>([])
-  placements.current = useMemo(() => {
-    // Local import avoided: layout is already computed by the component, but the
-    // gesture needs it at touch-down and must not depend on render timing.
-    const out: ClipPlacement[] = []
-    let cursor = 0
-    project.clips.forEach((clip, index) => {
-      const span = Math.max(0, Math.round((clip.sourceOut - clip.sourceIn) / (clip.speed > 0 ? clip.speed : 1)))
-      out.push({ clip, index, start: cursor, end: cursor + span })
-      cursor += span
-    })
-    return out
-  }, [project])
+  const trimOrigin = useRef<{ clip: VideoClip; edge: 'start' | 'end' } | null>(null)
 
   const closeBatch = useCallback(
     (cancelled: boolean) => {
@@ -149,100 +415,256 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   // would join it and one undo would walk back two things.
   useEffect(() => () => closeBatch(true), [closeBatch])
 
-  /** Which handle, if any, a touch-down landed on. */
-  const handleAt = useCallback(
-    (x: number): { placement: ClipPlacement; edge: 'start' | 'end' } | null => {
-      const view = liveView()
-      for (const placement of placements.current) {
-        if (!selection.includes(placement.clip.id)) continue
-        const rect = centeredClipRect(placement, view)
-        if (x >= rect.x - TRIM_HANDLE_WIDTH && x < rect.x) {
-          return { placement, edge: 'start' }
-        }
-        if (x >= rect.x + rect.width && x < rect.x + rect.width + TRIM_HANDLE_WIDTH) {
-          return { placement, edge: 'end' }
-        }
-      }
-      return null
+  const seekPlayer = useCallback((timeUs: number) => {
+    callbacks.current.onSeek?.(timeUs)
+  }, [])
+
+  const beginScrub = useCallback(() => {
+    // Measured on the reference: touching the track pauses, and release does not
+    // resume. Resuming would fight someone scrubbing to look at a frame.
+    callbacks.current.onScrubStart?.()
+  }, [])
+
+  const endScrub = useCallback(
+    (timeUs: number) => {
+      const target = clampMicros(
+        Math.round(timeUs),
+        0,
+        projectDuration(store.getState().project),
+      )
+      store.seek(target)
+      callbacks.current.onSeek?.(target)
     },
-    [selection, liveView],
+    [store],
   )
 
-  return {
-    get mode() {
-      return mode.current
+  const startTrim = useCallback(
+    (clipId: string) => {
+      const clip = store.getState().project.clips.find((c) => c.id === clipId)
+      if (!clip) return
+      trimOrigin.current = { clip, edge: 'start' }
+      batchOpen.current = true
+      store.dispatch({ type: 'history/beginBatch' })
     },
+    [store],
+  )
 
-    begin(x) {
-      startX.current = x
-      startTime.current = options.readPlayheadUs?.() ?? options.playheadUs
-
-      const handle = handleAt(x)
-      if (handle) {
-        mode.current = 'trim'
-        trimOrigin.current = { clip: handle.placement.clip, edge: handle.edge }
-        batchOpen.current = true
-        store.dispatch({ type: 'history/beginBatch' })
-        return 'trim'
-      }
-
-      mode.current = 'scrub'
-      // Measured: touching the track pauses, and release does not resume.
-      options.onScrubStart?.()
-      return 'scrub'
+  const updateTrim = useCallback(
+    (clipId: string, edge: 'start' | 'end', deltaPx: number, currentScale: number) => {
+      const origin = trimOrigin.current
+      if (!origin || origin.clip.id !== clipId) return
+      const clip = origin.clip
+      const speed = clip.speed > 0 ? clip.speed : 1
+      // Measured from the clip as it was at touch-down, never from the clip as
+      // it is becoming: applying each frame to the previous result makes the
+      // handle creep away from the finger.
+      const deltaUs = Math.round((deltaPx / currentScale) * 1_000_000 * speed)
+      const sourceTime = edge === 'start' ? clip.sourceIn + deltaUs : clip.sourceOut + deltaUs
+      editor.trim(clip.id, trimTo(clip, edge === 'start' ? 'left' : 'right', sourceTime))
     },
+    [editor],
+  )
 
-    move(x) {
-      if (mode.current === 'scrub') {
-        // Inverted: dragging the track right moves time back. Measured 0:16 to
-        // 0:12 over 340 px to the right.
-        const next = panToTime(
-          startTime.current,
-          x - startX.current,
-          viewRef.current,
-          durationUs,
-        )
-        store.seek(next)
-        options.onSeek?.(next)
-        return
-      }
-
-      if (mode.current === 'trim' && trimOrigin.current) {
-        const { clip, edge } = trimOrigin.current
-        const speed = clip.speed > 0 ? clip.speed : 1
-        // Measured from the clip as it was at touch-down, never from the clip as
-        // it is becoming: applying each frame to the previous result makes the
-        // handle creep away from the finger.
-        const deltaUs = Math.round(((x - startX.current) / viewRef.current.pxPerSecond) * 1_000_000 * speed)
-        const sourceTime =
-          edge === 'start' ? clip.sourceIn + deltaUs : clip.sourceOut + deltaUs
-        editor.trim(clip.id, trimTo(clip, edge === 'start' ? 'left' : 'right', sourceTime))
-      }
-    },
-
-    end() {
-      if (mode.current === 'trim' && trimOrigin.current) {
-        const { clip, edge } = trimOrigin.current
-        closeBatch(false)
-        // Measured: on release the edited edge is scrolled to the playhead.
-        // Under a centred playhead that is not decoration — the edited edge is
-        // the frame that should be showing.
-        const placement = placements.current.find((p) => p.clip.id === clip.id)
-        if (placement) {
-          const edgeTime = edge === 'start' ? placement.start : placement.end
-          const target = clampMicros(edgeTime, 0, projectDuration(store.getState().project))
+  const endTrim = useCallback(
+    (clipId: string, edge: 'start' | 'end', cancelled: boolean) => {
+      closeBatch(cancelled)
+      trimOrigin.current = null
+      if (cancelled) return
+      // Measured: on release the edited edge is scrolled to the playhead. Under
+      // a centred playhead that is not decoration — the edited edge is the frame
+      // that should be showing.
+      const next = store.getState().project
+      let cursor = 0
+      for (const clip of next.clips) {
+        const span = clipDuration(clip)
+        if (clip.id === clipId) {
+          const target = clampMicros(
+            edge === 'start' ? cursor : cursor + span,
+            0,
+            projectDuration(next),
+          )
           store.seek(target)
-          options.onSeek?.(target)
+          playhead.value = target
+          callbacks.current.onSeek?.(target)
+          return
         }
+        cursor += span
       }
-      trimOrigin.current = null
-      mode.current = 'idle'
     },
+    [closeBatch, store, playhead],
+  )
 
-    cancel() {
-      closeBatch(true)
-      trimOrigin.current = null
-      mode.current = 'idle'
+  const applyZoom = useCallback((next: number) => {
+    callbacks.current.onZoom?.(next)
+  }, [])
+
+  /** A tap selects whatever clip is under it, or clears the selection. */
+  const tapAt = useCallback(
+    (x: number, atPlayheadUs: number) => {
+      const timeUs = clampMicros(
+        Math.round(atPlayheadUs + ((x - widthPx / 2) / pxPerSecond) * 1_000_000),
+        0,
+        durationUs,
+      )
+      const hit = placements.find((p) => timeUs >= p.start && timeUs < p.end)
+      const id = hit ? hit.clip.id : null
+      select(id ? [id] : [])
+      callbacks.current.onSelect?.(id)
     },
-  }
+    [placements, pxPerSecond, widthPx, durationUs, select],
+  )
+
+  const gesture = useMemo(() => {
+    const tap = Gesture.Tap()
+      .maxDistance(TOUCH_SLOP)
+      .onEnd((event, success) => {
+        'worklet'
+        if (!success) return
+        taps.value += 1
+        runOnJS(tapAt)(event.x, playhead.value)
+      })
+
+    const pan = Gesture.Pan()
+      // The slop threshold, told to the recogniser rather than re-derived from
+      // coordinates on every move. Below it the touch is still a tap.
+      .minDistance(TOUCH_SLOP)
+      .onBegin((event) => {
+        'worklet'
+        arena.value = touchDown(idleArena(), {
+          x: event.x,
+          widthPx: width.value,
+          pxPerSecond: scale.value,
+          playheadUs: playhead.value,
+          handles: handles.value,
+        })
+      })
+      .onStart(() => {
+        'worklet'
+        const next = recognise(arena.value, 'pan', {
+          x: arena.value.startX,
+          widthPx: width.value,
+          pxPerSecond: scale.value,
+          playheadUs: playhead.value,
+          handles: handles.value,
+        })
+        arena.value = next
+        mode.value = next.mode
+        if (next.mode === 'scrub') {
+          scrubStarts.value += 1
+          runOnJS(beginScrub)()
+        } else if (next.mode === 'trim' && next.handle) {
+          trimStarts.value += 1
+          runOnJS(startTrim)(next.handle.clipId)
+        }
+      })
+      .onUpdate((event) => {
+        'worklet'
+        const state = arena.value
+        if (state.mode === 'scrub') {
+          // Inverted: dragging the track right moves time back. Written here, on
+          // the UI thread, so the line tracks the finger at display rate.
+          const deltaUs = (event.translationX * 1_000_000) / scale.value
+          let next = state.startPlayheadUs - deltaUs
+          if (next < 0) next = 0
+          if (next > duration.value) next = duration.value
+          playhead.value = next
+
+          const now = Date.now()
+          if (now - lastSeekMs.value >= SEEK_INTERVAL_MS) {
+            lastSeekMs.value = now
+            runOnJS(seekPlayer)(Math.round(next))
+          }
+          return
+        }
+        if (state.mode === 'trim' && state.handle) {
+          runOnJS(updateTrim)(
+            state.handle.clipId,
+            state.handle.edge,
+            event.translationX,
+            scale.value,
+          )
+        }
+      })
+      .onFinalize((_event, success) => {
+        'worklet'
+        const state = arena.value
+        if (state.mode === 'scrub') {
+          scrubEnds.value += 1
+          runOnJS(endScrub)(playhead.value)
+        } else if (state.mode === 'trim' && state.handle) {
+          trimEnds.value += 1
+          // A gesture that did not succeed was interrupted — a call arriving, a
+          // navigation. Rolling the batch back is the same as Cancel, and better
+          // than leaving half a drag in the history.
+          runOnJS(endTrim)(state.handle.clipId, state.handle.edge, success !== true)
+        } else {
+          unrecognised.value += 1
+        }
+        arena.value = releaseArena()
+        mode.value = 'idle'
+      })
+
+    const pinch = Gesture.Pinch()
+      .onStart(() => {
+        'worklet'
+        const next = recognise(arena.value, 'pinch', {
+          x: 0,
+          widthPx: width.value,
+          pxPerSecond: scale.value,
+          playheadUs: playhead.value,
+          handles: handles.value,
+        })
+        arena.value = next
+        if (next.mode !== 'zoom') return
+        mode.value = 'zoom'
+        pinchBase.value = scale.value
+        pinchStarts.value += 1
+      })
+      .onUpdate((event) => {
+        'worklet'
+        if (arena.value.mode !== 'zoom') return
+        // Zoom about the playhead, which is the centre: the time under the line
+        // is the one being looked at, and it must not move.
+        runOnJS(applyZoom)(pinchBase.value * event.scale)
+      })
+      .onFinalize(() => {
+        'worklet'
+        if (arena.value.mode === 'zoom') pinchEnds.value += 1
+        arena.value = releaseArena()
+        mode.value = 'idle'
+      })
+
+    // Race, not Simultaneous. Exactly one wins and the others are told to fail
+    // for the rest of the touch, which is what makes the meaning stick: a scrub
+    // in progress cannot be turned into a pinch by a second finger landing.
+    return Gesture.Race(pinch, pan, tap)
+  }, [
+    tapAt,
+    beginScrub,
+    startTrim,
+    updateTrim,
+    endTrim,
+    endScrub,
+    seekPlayer,
+    applyZoom,
+    arena,
+    mode,
+    playhead,
+    handles,
+    width,
+    scale,
+    duration,
+    lastSeekMs,
+    pinchBase,
+    taps,
+    scrubStarts,
+    scrubEnds,
+    trimStarts,
+    trimEnds,
+    pinchStarts,
+    pinchEnds,
+    unrecognised,
+  ])
+
+  return { gesture, mode, counters }
 }

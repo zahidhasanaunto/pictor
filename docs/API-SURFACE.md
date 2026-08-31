@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-140 exported names.
+144 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -456,6 +456,7 @@ only when someone deliberately marks it.
 | `deserializeVideo` | function | yes | pre-1.0 |
 | `DurationPolicy` | type | yes | pre-1.0 |
 | `durationPolicyOf` | function | yes | pre-1.0 |
+| `END_EPSILON_US` | const | yes | experimental |
 | `equalValue` | function | yes | pre-1.0 |
 | `formatMicros` | function | yes | pre-1.0 |
 | `frameToMicros` | function | yes | pre-1.0 |
@@ -483,10 +484,13 @@ only when someone deliberately marks it.
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
 | `panToTime` | function | yes | pre-1.0 |
 | `playableDuration` | function | yes | pre-1.0 |
+| `PLAYBACK_STATE` | const | yes | experimental |
 | `PlaybackClock` | interface | yes | pre-1.0 |
 | `PlaybackState` | type | yes | pre-1.0 |
 | `PlayheadClip` | interface | yes | pre-1.0 |
 | `playheadX` | function | yes | experimental |
+| `playIntent` | function | yes | experimental |
+| `PlayIntent` | interface | yes | experimental |
 | `PlaylistItem` | interface | yes | pre-1.0 |
 | `playlistOf` | function | yes | pre-1.0 |
 | `PlaylistResult` | interface | yes | pre-1.0 |
@@ -631,17 +635,20 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-81 exported names.
+96 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `addPointer` | function | yes | experimental |
 | `advancePlayhead` | function | yes | experimental |
 | `AnimatedPlayhead` | interface | yes | experimental |
 | `AnimatedPlayheadOptions` | interface | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
+| `ArenaState` | interface | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
 | `createSpeedSession` | function | yes | experimental |
+| `decideGesture` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
 | `durationAtSpeed` | function | yes | experimental |
@@ -653,6 +660,12 @@ only when someone deliberately marks it.
 | `fitInStage` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
 | `fractionAtSpeed` | function | yes | experimental |
+| `GestureContext` | interface | yes | experimental |
+| `GestureCounters` | interface | yes | experimental |
+| `GestureDecision` | interface | yes | experimental |
+| `HandleAnchor` | interface | yes | experimental |
+| `handleRectFor` | function | yes | experimental |
+| `idleArena` | function | yes | experimental |
 | `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
 | `MIN_SPEED` | const | yes | experimental |
@@ -660,13 +673,17 @@ only when someone deliberately marks it.
 | `PlayheadAnchor` | interface | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
 | `PREVIEW_ASPECT` | const | yes | experimental |
+| `recognise` | function | yes | experimental |
 | `Rect` | interface | yes | experimental |
 | `REFERENCE_INSETS` | const | yes | experimental |
 | `REFERENCE_VIEWPORT` | const | yes | experimental |
+| `releaseArena` | function | yes | experimental |
+| `removePointer` | function | yes | experimental |
 | `REORDER_CARD` | const | yes | experimental |
 | `ReorderSession` | interface | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
+| `SEEK_INTERVAL_MS` | const | yes | experimental |
 | `snapEdges` | function | yes | experimental |
 | `SPEED_DETENTS` | const | yes | experimental |
 | `speedAtFraction` | function | yes | experimental |
@@ -677,6 +694,8 @@ only when someone deliberately marks it.
 | `TimelineGestureOptions` | interface | yes | experimental |
 | `TimelineGestures` | interface | yes | experimental |
 | `TimelineTheme` | interface | yes | experimental |
+| `TOUCH_SLOP` | const | yes | experimental |
+| `touchDown` | function | yes | experimental |
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
@@ -721,4 +740,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 642 | 629 | 0 | 458 | 183 | 1 |
+| 661 | 648 | 0 | 458 | 202 | 1 |

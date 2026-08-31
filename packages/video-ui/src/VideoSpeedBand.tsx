@@ -1,5 +1,7 @@
 import { useVideoSelection, useVideoStore } from '@pictor/video-core'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Gesture, GestureDetector } from 'react-native-gesture-handler'
+import { runOnJS } from 'react-native-reanimated'
 import {
   Pressable,
   StyleSheet,
@@ -133,6 +135,32 @@ export function VideoSpeedBand(props: VideoSpeedBandProps) {
     [apply, trackWidth],
   )
 
+  /**
+   * The slider, as a recognised gesture rather than a responder.
+   *
+   * A responder on this view competed with the timeline's arena through the
+   * legacy responder system, which has no way to express "this touch is mine
+   * and will stay mine". Gesture Handler does, and the two now arbitrate in the
+   * same arena instead of racing two different ones.
+   *
+   * `minDistance(0)` because a tap on the track is a legitimate way to set a
+   * value — the slider is a position, not a drag.
+   */
+  const slider = useMemo(
+    () =>
+      Gesture.Pan()
+        .minDistance(0)
+        .onBegin((event) => {
+          'worklet'
+          runOnJS(onTouch)(event.x)
+        })
+        .onUpdate((event) => {
+          'worklet'
+          runOnJS(onTouch)(event.x)
+        }),
+    [onTouch],
+  )
+
   const thumbFraction = fractionAtSpeed(speed)
 
   return (
@@ -149,13 +177,11 @@ export function VideoSpeedBand(props: VideoSpeedBandProps) {
         <View style={[styles.crossB, { backgroundColor: theme.text }]} />
       </Pressable>
 
+      <GestureDetector gesture={slider}>
       <View
         style={styles.track}
+        collapsable={false}
         onLayout={(event: LayoutChangeEvent) => setTrackWidth(event.nativeEvent.layout.width)}
-        onStartShouldSetResponder={() => true}
-        onMoveShouldSetResponder={() => true}
-        onResponderGrant={(event) => onTouch(event.nativeEvent.locationX)}
-        onResponderMove={(event) => onTouch(event.nativeEvent.locationX)}
       >
         <View style={[styles.rail, { backgroundColor: theme.clipBorder }]} />
         <View
@@ -182,6 +208,7 @@ export function VideoSpeedBand(props: VideoSpeedBandProps) {
           ]}
         />
       </View>
+      </GestureDetector>
 
       {props.renderValue ? (
         props.renderValue(speed)

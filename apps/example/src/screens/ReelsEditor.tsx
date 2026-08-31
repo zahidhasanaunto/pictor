@@ -39,11 +39,14 @@ import {
   VideoSpeedBand,
   VideoToolRail,
   VideoTopBar,
+  type GestureCounters as TimelineGestureCounters,
   type Rect,
   type TimelineTheme,
   type VideoToolItem,
 } from '@pictor/video-ui'
+import { clampZoom } from '@pictor/video-core'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
+import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { runOnUI, useSharedValue } from 'react-native-reanimated'
@@ -66,6 +69,16 @@ const PREVIEW_RATES = [0.5, 1, 2]
 const PX_PER_SECOND = 40
 /** Android's gesture handle, which draws over the bottom of the window. */
 const GESTURE_BAR = 24
+
+/**
+ * Whether to show the gesture counters.
+ *
+ * **Off.** They are development instrumentation: they answer "did the arena
+ * decide what I meant", which a stream of coordinates cannot, and they belong on
+ * screen only while that is the question being asked. Flip this by hand for a
+ * gesture pass; it must never be the shipped default.
+ */
+const DIAGNOSTICS = false
 
 type Tool = 'none' | 'reorder' | 'speed'
 
@@ -139,19 +152,26 @@ function Editor() {
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
 
   const [trackWidth, setTrackWidth] = useState(0)
+  const [pxPerSecond, setPxPerSecond] = useState(PX_PER_SECOND)
+
+  /**
+   * The timeline's gesture arena.
+   *
+   * The host supplies the shared playhead and four callbacks. It does not
+   * decide what a touch means, where the slop threshold is, or which of scrub,
+   * trim, tap and zoom a given drag turns out to be — all of that is
+   * `@pictor/video-ui`'s, which is the point of the package.
+   */
   const gestures = useTimelineGestures({
     widthPx: trackWidth,
-    pxPerSecond: PX_PER_SECOND,
-    playheadUs,
-    readPlayheadUs: clock.read,
-    onSeek: (timeUs) => {
-      clock.set(timeUs)
-      playback.seek(timeUs)
-    },
+    pxPerSecond,
+    playhead: clock.value,
+    onSeek: playback.seek,
     onScrubStart: () => {
+      // Measured: the track pauses on touch and does not resume on release.
       playback.pause()
-      commit()
     },
+    onZoom: (next) => setPxPerSecond(clampZoom(next)),
   })
 
   /** The one native step a host takes: publish the presentation surface. */
@@ -302,7 +322,18 @@ function Editor() {
           <Glyph
             label={playback.playing ? 'Pause' : 'Play'}
             mark={playback.playing ? '❚❚' : '▶'}
-            onPress={() => (playback.playing ? playback.pause() : playback.play())}
+            onPress={() => {
+              if (playback.playing) {
+                playback.pause()
+                return
+              }
+              // Replaying from the end is the adapter's decision, not this
+              // screen's: `play()` seeks to zero itself when there is nothing
+              // left. The playhead is told so the line goes back with it —
+              // otherwise it sits at the end until the first poll catches up.
+              const intent = playback.play()
+              if (intent.seekToUs !== null) clock.set(intent.seekToUs)
+            }}
           />
           <Text style={styles.time} accessibilityLabel="Timeline length">
             {formatMicros(durationUs)}
@@ -312,25 +343,22 @@ function Editor() {
         </View>
       )}
       track={(rect) => (
-        <View
-          style={StyleSheet.absoluteFill}
-          onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
-          onStartShouldSetResponder={() => true}
-          onMoveShouldSetResponder={() => true}
-          onResponderGrant={(event) => gestures.begin(event.nativeEvent.locationX)}
-          onResponderMove={(event) => gestures.move(event.nativeEvent.locationX)}
-          onResponderRelease={() => gestures.end()}
-          onResponderTerminate={() => gestures.cancel()}
-        >
-          <VideoCenteredTimeline
-            rect={rect}
-            pxPerSecond={PX_PER_SECOND}
-            playheadUs={playheadUs}
-            playheadValue={clock.value}
-            provider={provider}
-            theme={THEME}
-          />
-        </View>
+        <GestureDetector gesture={gestures.gesture}>
+          <View
+            style={StyleSheet.absoluteFill}
+            collapsable={false}
+            onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
+          >
+            <VideoCenteredTimeline
+              rect={rect}
+              pxPerSecond={pxPerSecond}
+              playheadUs={playheadUs}
+              playheadValue={clock.value}
+              provider={provider}
+              theme={THEME}
+            />
+          </View>
+        </GestureDetector>
       )}
       rail={(rect) =>
         tool === 'speed' ? (
@@ -344,6 +372,8 @@ function Editor() {
         )
       }
     >
+      {DIAGNOSTICS ? <GestureCounters counters={gestures.counters} /> : null}
+
       {pickerError ? (
         <View style={styles.error} pointerEvents="none">
           <Text style={styles.errorText}>{pickerError}</Text>
@@ -436,8 +466,45 @@ function Glyph(props: {
   )
 }
 
+/**
+ * Recognised gestures, counted.
+ *
+ * Reads the shared values on a timer rather than deriving from them, so the
+ * overlay cannot itself cause the renders it is there to help diagnose.
+ */
+function GestureCounters(props: { counters: TimelineGestureCounters }) {
+  const [text, setText] = useState('')
+  useEffect(() => {
+    const id = setInterval(() => {
+      const c = props.counters
+      setText(
+        `tap ${c.taps.value}  scrub ${c.scrubStarts.value}/${c.scrubEnds.value}  ` +
+          `trim ${c.trimStarts.value}/${c.trimEnds.value}  ` +
+          `pinch ${c.pinchStarts.value}/${c.pinchEnds.value}  ?${c.unrecognised.value}`,
+      )
+    }, 250)
+    return () => clearInterval(id)
+  }, [props.counters])
+  return (
+    <View style={styles.counters} pointerEvents="none">
+      <Text style={styles.countersText}>{text}</Text>
+    </View>
+  )
+}
+
 const styles = StyleSheet.create({
   root: { flex: 1 },
+  counters: {
+    position: 'absolute',
+    left: 8,
+    right: 8,
+    top: 56,
+    backgroundColor: '#0009',
+    borderRadius: 6,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  countersText: { color: '#8f8', fontSize: 10, fontVariant: ['tabular-nums'] },
   error: {
     position: 'absolute',
     left: 12,

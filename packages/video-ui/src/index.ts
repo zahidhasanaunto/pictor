@@ -59,7 +59,22 @@ export {
 } from './useAnimatedPlayhead'
 
 export {
+  SEEK_INTERVAL_MS,
+  TOUCH_SLOP,
+  addPointer,
+  decideGesture,
+  handleRectFor,
+  idleArena,
+  recognise,
+  releaseArena,
+  removePointer,
+  touchDown,
   useTimelineGestures,
+  type ArenaState,
+  type GestureContext,
+  type GestureCounters,
+  type GestureDecision,
+  type HandleAnchor,
   type TimelineGestureMode,
   type TimelineGestureOptions,
   type TimelineGestures,
