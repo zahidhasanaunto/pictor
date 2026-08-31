@@ -270,6 +270,7 @@ internal class Media3Player private constructor(
             // was disarmed when the frame arrived can still see.
             "pendingDepth" to VideoSurface.pendingDepth,
             "framesRejected" to VideoSurface.framesRejected,
+            "pendingGeneration" to VideoSurface.pendingGeneration,
             "orphaned" to FrameClock.orphaned,
             "seeksRequested" to seeksRequested,
             "seeksAccepted" to seeksAccepted,

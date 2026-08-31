@@ -129,6 +129,46 @@ public:
           });
     }
 
+    if (prop == "pending") {
+      // Whether a frame is waiting, asked of the *same* `FramePending` instance
+      // the listener updates. Deliberately a call across JNI on every tick
+      // rather than a value mirrored into JS: a mirror is a copy, a copy is
+      // stale between updates, and the whole failure being fixed here was a
+      // consumer acting on its own idea of availability rather than the
+      // producer's.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            JNIEnv *e = env();
+            if (e == nullptr || self->cls_ == nullptr) return jsi::Value(false);
+            jmethodID has = e->GetStaticMethodID(self->cls_, "hasPendingFrame",
+                                                 "(I)Z");
+            return jsi::Value(e->CallStaticBooleanMethod(
+                                  self->cls_, has, self->generation_) == JNI_TRUE);
+          });
+    }
+
+    if (prop == "pendingGeneration") {
+      // Which generation the counters are keeping for. Pending for 2 while the
+      // worklet asks about 3 is a different fault from nothing having arrived.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            JNIEnv *e = env();
+            if (e == nullptr || self->cls_ == nullptr) return jsi::Value(0.0);
+            jmethodID getter = e->GetStaticMethodID(
+                self->cls_, "getPendingGeneration", "()I");
+            if (getter == nullptr) {
+              e->ExceptionClear();
+              return jsi::Value(0.0);
+            }
+            return jsi::Value(static_cast<double>(
+                e->CallStaticIntMethod(self->cls_, getter)));
+          });
+    }
+
     if (prop == "generation") {
       // The generation this instance registered under, or 0 before `create`.
       // Read-only: nothing here decides anything, it only lets a caller say

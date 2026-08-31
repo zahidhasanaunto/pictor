@@ -43,6 +43,25 @@ internal object VideoSurface {
     val framePending = FramePending()
 
     /**
+     * The texture the live generation belongs to.
+     *
+     * The listener resolves its generation *through* this, at callback time. A
+     * generation captured when the listener was registered is a snapshot of a
+     * value that moves: if `watch` were ever called before `register`, or the
+     * surface replaced between them, every subsequent frame would be tagged
+     * with a number that was already wrong — and `mark` would reject them all,
+     * silently, as belonging to a retired generation.
+     *
+     * Resolving from the texture also gets the late case right for free. A
+     * listener detached a moment too late fires on a texture that is no longer
+     * the live one, so it is rejected — which is what should happen, and what
+     * reading a bare "current generation" at callback time would get backwards
+     * by crediting the frame to whatever replaced it.
+     */
+    @Volatile
+    private var liveTexture: SurfaceTexture? = null
+
+    /**
      * Notified the instant a surface becomes live.
      *
      * This is what makes attachment the adapter's responsibility rather than a
@@ -191,6 +210,7 @@ internal object VideoSurface {
         // belongs to is going away, so latching it would pull from one nobody
         // is drawing. Disarming the consumer must never do this.
         framePending.retire(generation)
+        if (texture === liveTexture) liveTexture = null
         // Listener first: nothing may arrive once the surface is gone.
         runCatching { texture.setOnFrameAvailableListener(null) }
         runCatching { surface.release() }
@@ -218,26 +238,48 @@ internal object VideoSurface {
     fun watch(texture: SurfaceTexture, flag: java.util.concurrent.atomic.AtomicBoolean) {
         val thread = frames ?: HandlerThread("pictor-frame-available")
             .also { it.start(); frames = it }
-        val generation = attachment.live
+        liveTexture = texture
         texture.setOnFrameAvailableListener(
-            {
+            { arrived ->
                 // Records availability and signals; nothing more. updateTexImage
                 // and every Skia call stay on the UI/GL runtime, because that is
                 // where the context lives.
                 FrameClock.markAvailable()
-                // Tagged with the generation this listener was attached for. A
-                // listener detached late can still fire once, and that frame
-                // belongs to a texture that no longer exists.
-                framePending.mark(generation)
+                // Resolved now, from the texture the frame actually arrived on —
+                // never from a number captured when the listener was registered.
+                framePending.mark(generationOf(arrived))
                 flag.set(true)
             },
             Handler(thread.looper),
         )
     }
 
+    /**
+     * Which generation a texture belongs to, at the moment of asking.
+     *
+     * [SurfaceAttachment.NONE] for anything that is not the live texture, which
+     * is how a late listener's frame is rejected rather than credited to the
+     * surface that replaced it.
+     */
+    @JvmStatic
+    fun generationOf(texture: SurfaceTexture): Int =
+        if (texture === liveTexture) attachment.live else SurfaceAttachment.NONE
+
     /** Whether a frame is waiting for [generation]. Level-triggered. */
     @JvmStatic
     fun hasPendingFrame(generation: Int): Boolean = framePending.pending(generation)
+
+    /**
+     * The generation the pending counters are keeping for.
+     *
+     * Published so a consumer can see *why* it is idle: pending for generation 2
+     * while the worklet asks about 3 is a completely different fault from
+     * nothing having arrived, and the two are indistinguishable from a single
+     * idle count.
+     */
+    @JvmStatic
+    val pendingGeneration: Int
+        get() = framePending.generation
 
     /** Frames announced, ever. For the overlay. */
     @JvmStatic

@@ -93,6 +93,11 @@ interface ConsumerCounters {
   displayTicks: { value: number }
   frames: { value: number }
   idleTicks: { value: number }
+  idleNoPending: { value: number }
+  idleGenerationMismatch: { value: number }
+  idleInactive: { value: number }
+  idleNoSurface: { value: number }
+  latchAttempted: { value: number }
   arms: { value: number }
 }
 
@@ -442,24 +447,54 @@ function Preview(props: {
   onCounters?: (counters: ConsumerCounters) => void
 }) {
   const { fitted } = props
-  const { image, transform, displayTicks, frames, idleTicks, arms } = useExternalTexture(
-    props.surface,
-    {
+  const {
+    image,
+    transform,
+    displayTicks,
+    frames,
+    idleTicks,
+    idleNoPending,
+    idleGenerationMismatch,
+    idleInactive,
+    idleNoSurface,
+    latchAttempted,
+    arms,
+  } = useExternalTexture(props.surface, {
       width: props.frameWidth,
       height: props.frameHeight,
       displayWidth: Math.round(fitted.width),
       displayHeight: Math.round(fitted.height),
-      surfaceGeneration: props.surfaceGeneration,
-    },
-  )
+    surfaceGeneration: props.surfaceGeneration,
+  })
   // Published in an effect, not during render. Calling a parent's setState while
   // rendering is a side effect in render: React recovers by re-rendering the
   // whole root synchronously and warns each time, which is a diagnostics overlay
   // degrading the thing it is measuring.
   const { onCounters } = props
   useEffect(() => {
-    onCounters?.({ displayTicks, frames, idleTicks, arms })
-  }, [onCounters, displayTicks, frames, idleTicks, arms])
+    onCounters?.({
+      displayTicks,
+      frames,
+      idleTicks,
+      idleNoPending,
+      idleGenerationMismatch,
+      idleInactive,
+      idleNoSurface,
+      latchAttempted,
+      arms,
+    })
+  }, [
+    onCounters,
+    displayTicks,
+    frames,
+    idleTicks,
+    idleNoPending,
+    idleGenerationMismatch,
+    idleInactive,
+    idleNoSurface,
+    latchAttempted,
+    arms,
+  ])
   return (
     <Canvas
       style={{
@@ -568,14 +603,33 @@ function DiagnosticsOverlay(props: {
         // `used` the ticks that found a frame; `idle` is the rest, which is most
         // of them and entirely normal.
         props.consumer
-          ? `disp ${props.consumer.displayTicks.value} used ${props.consumer.frames.value} ` +
-            `idle ${props.consumer.idleTicks.value} arms ${props.consumer.arms.value}`
+          ? `disp ${props.consumer.displayTicks.value} try ${props.consumer.latchAttempted.value} ` +
+            `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}`
           : 'disp — (no canvas)',
+        // Why a tick did nothing. `gen` must stay zero: a frame pending for a
+        // generation the consumer is not asking about is one nobody will ever
+        // take, and under a single idle count it is indistinguishable from
+        // "nothing arrived".
+        props.consumer
+          ? `idle ${props.consumer.idleTicks.value} = none ${props.consumer.idleNoPending.value} ` +
+            `gen ${props.consumer.idleGenerationMismatch.value} ` +
+            `off ${props.consumer.idleInactive.value} ` +
+            `nosurf ${props.consumer.idleNoSurface.value}`
+          : 'idle —',
+        // The invariant, checked on screen rather than inferred: every display
+        // tick either attempted a latch or recorded exactly one idle reason.
+        props.consumer
+          ? props.consumer.latchAttempted.value + props.consumer.idleTicks.value ===
+            props.consumer.displayTicks.value
+            ? 'inv ok'
+            : 'inv BROKEN: ticks unaccounted'
+          : 'inv —',
         // The producer half. `avail` is onFrameAvailable; `offer` is Media3
         // announcing a frame. If avail rises while disp is flat the consumer
         // died; if disp rises while avail is flat, the listener did.
         `avail ${m.framesAvailable} offer ${m.framesOffered} orph ${m.orphaned} ` +
-          `pend ${m.pendingDepth}${m.framesRejected ? ` rej ${m.framesRejected}` : ''}`,
+          `pend ${m.pendingDepth}@g${m.pendingGeneration}` +
+          `${m.framesRejected ? ` rej ${m.framesRejected}` : ''}`,
         `latch ${m.updatesSucceeded}/${m.updatesAttempted} skip ${m.updatesSkipped} ` +
           `fail ${m.updatesFailed} miss ${m.missedLatches}`,
         // Classification inputs from the last touch-down, as the worklet saw

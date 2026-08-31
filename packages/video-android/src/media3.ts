@@ -111,6 +111,13 @@ export interface Media3State {
   pendingDepth: number
   /** Availability announced for a generation already retired. Should stay 0. */
   framesRejected: number
+  /**
+   * The generation the pending counters are keeping for.
+   *
+   * Must equal the consumer's generation. A frame pending for a different one
+   * is a frame nobody will ever take.
+   */
+  pendingGeneration: number
   orphaned: number
   /** `mime WxH rotN @fps` for the active item. Empty when there is no video. */
   videoFormat: string
@@ -201,6 +208,7 @@ const EMPTY: Media3State = {
   framesAvailable: 0,
   pendingDepth: 0,
   framesRejected: 0,
+  pendingGeneration: 0,
   orphaned: 0,
   videoFormat: '',
   decoderName: '',

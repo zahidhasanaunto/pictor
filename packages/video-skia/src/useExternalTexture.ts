@@ -105,6 +105,17 @@ export interface ExternalTextureSurface {
    * 22 ms is how a measurement bug hid once already.
    */
   field(index: number): number
+  /**
+   * Whether a frame is waiting, from the producer's own counters.
+   *
+   * Asked on every tick rather than mirrored into a JS value: a mirror is a
+   * copy, a copy is stale between updates, and a consumer acting on its own
+   * idea of availability instead of the producer's is precisely the failure
+   * this replaced. Optional so an older adapter still runs.
+   */
+  pending?(): boolean
+  /** The generation the pending counters are keeping for. */
+  pendingGeneration?(): number
 }
 
 /** @experimental */
@@ -160,8 +171,36 @@ export interface ExternalTextureFrame {
    * which, and from the outside both are "the preview is black".
    */
   displayTicks: SharedValue<number>
-  /** Ticks that ran with nothing new waiting. Normal, and most of them. */
+  /**
+   * Ticks that ran without attempting a latch, and why.
+   *
+   * One generic idle count cannot distinguish "nothing has arrived" from "a
+   * frame is waiting for a generation I am not asking about", and those need
+   * completely different fixes. Split so a screen recording can say which.
+   */
   idleTicks: SharedValue<number>
+  /** Idle because the producer reports nothing waiting. The normal case. */
+  idleNoPending: SharedValue<number>
+  /**
+   * Idle because a frame is pending for a *different* generation.
+   *
+   * Should be zero. Non-zero means the consumer and the producer disagree about
+   * which surface is live — a frame is waiting and nobody will ever take it.
+   */
+  idleGenerationMismatch: SharedValue<number>
+  /** Ticks entered while the host had switched the texture off. */
+  idleInactive: SharedValue<number>
+  /** Ticks entered with no surface object at all. */
+  idleNoSurface: SharedValue<number>
+  /**
+   * Latches attempted.
+   *
+   * The invariant: while active, a tick that sees `pending` true must increment
+   * exactly this and never a generic idle. Asserted by comparing it to the
+   * adapter's own `updatesAttempted`, which counts the far side of the same
+   * call.
+   */
+  latchAttempted: SharedValue<number>
   /** Times the loop has been armed. Rises once per foreground. */
   arms: SharedValue<number>
 }
@@ -221,6 +260,11 @@ export function useExternalTexture(
   const generation = useSharedValue(0)
   const displayTicks = useSharedValue(0)
   const idleTicks = useSharedValue(0)
+  const idleNoPending = useSharedValue(0)
+  const idleGenerationMismatch = useSharedValue(0)
+  const idleInactive = useSharedValue(0)
+  const idleNoSurface = useSharedValue(0)
+  const latchAttempted = useSharedValue(0)
   const arms = useSharedValue(0)
   const rx = useSharedValue(0)
   const ry = useSharedValue(0)
@@ -234,13 +278,47 @@ export function useExternalTexture(
     // Counted before anything can return: this is the heartbeat, and a
     // heartbeat that only ticks on success cannot show that it stopped.
     displayTicks.value += 1
-    if (!enabled || !surface) return
+    if (!enabled) {
+      idleInactive.value += 1
+      idleTicks.value += 1
+      return
+    }
+    if (!surface) {
+      idleNoSurface.value += 1
+      idleTicks.value += 1
+      return
+    }
+
+    // The invariant, made structural rather than asserted afterwards: ask the
+    // producer whether a frame is waiting, and if it is, the only path out of
+    // this tick is a latch attempt. There is deliberately no branch between the
+    // question and the call — a tick that sees `pending` true cannot reach any
+    // idle counter.
+    if (surface.pending) {
+      if (!surface.pending()) {
+        // Nothing waiting. Distinguished from "waiting for someone else"
+        // below, because those need different fixes.
+        const pendingFor = surface.pendingGeneration ? surface.pendingGeneration() : 0
+        if (pendingFor > 0 && pendingFor !== surfaceGeneration) {
+          idleGenerationMismatch.value += 1
+        } else {
+          idleNoPending.value += 1
+        }
+        idleTicks.value += 1
+        return
+      }
+      latchAttempted.value += 1
+    }
+
     const stamp = surface.update()
     if (stamp < 0) {
-      // Nothing new; hold what is shown. Counted rather than silent, because
-      // "the loop is running and finding nothing" is a different fault from
-      // "the loop is not running", and they are one branch apart.
-      idleTicks.value += 1
+      // A latch that was attempted and did not take. Counted as an attempt
+      // above, never as idle: `updateTexImage` returns quietly when the context
+      // is not current, and the frame is still pending for the next tick.
+      if (!surface.pending) {
+        idleNoPending.value += 1
+        idleTicks.value += 1
+      }
       return
     }
 
@@ -355,6 +433,11 @@ export function useExternalTexture(
     generation,
     displayTicks,
     idleTicks,
+    idleNoPending,
+    idleGenerationMismatch,
+    idleInactive,
+    idleNoSurface,
+    latchAttempted,
     arms,
   }
 }
