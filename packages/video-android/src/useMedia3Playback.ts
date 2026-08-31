@@ -103,6 +103,16 @@ export interface Media3Playback {
    * clamped by the adapter. A host showing a rate should show this one.
    */
   effectiveRate: number
+  /**
+   * The last seek this hook actually issued.
+   *
+   * Global time in, and the `{windowIndex, localUs}` it was converted to. A
+   * player reporting an unexpected position is either being sent the wrong
+   * thing or mishandling the right thing, and those need different fixes — this
+   * is what tells them apart instead of leaving it to arithmetic on a
+   * screenshot.
+   */
+  lastSeek: { globalUs: number; windowIndex: number; localUs: number } | null
 }
 
 const DEFAULT_POLL_MS = 100
@@ -252,9 +262,25 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, pollMs])
 
+  const lastSeekRef = useRef<Media3Playback['lastSeek']>(null)
+
+  /**
+   * Seek in **global** timeline time.
+   *
+   * The store's playhead is global and stays global; the conversion to a window
+   * and a position inside it happens here, once, through `projectTimeToWindow` —
+   * the same mapping `play` and the playlist load use. Handing a player a global
+   * time as though it were window-local is silent: it clamps to the end of
+   * whichever clip it is in and reports a perfectly plausible position.
+   */
   const seek = useCallback((timeUs: number) => {
     const target = projectTimeToWindow(itemsRef.current, timeUs)
     if (!target) return
+    lastSeekRef.current = {
+      globalUs: Math.round(timeUs),
+      windowIndex: target.windowIndex,
+      localUs: target.positionUs,
+    }
     Media3.seekToWindow(target.windowIndex, target.positionUs)
   }, [])
 
@@ -306,6 +332,9 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
   return {
     playing,
     play,
+    get lastSeek() {
+      return lastSeekRef.current
+    },
     positionUs,
     effectiveRate: state?.effectiveRate ?? 1,
     pause: useCallback(() => {
