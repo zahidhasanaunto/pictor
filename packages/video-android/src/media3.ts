@@ -82,6 +82,15 @@ export interface Media3State {
   updatesSkipped: number
   updatesFailed: number
   /**
+   * Times a requested rate exceeded the range and had to be clamped.
+   *
+   * Should stay zero: the UI only offers rates that compose within range. A
+   * non-zero value means the picture and the timeline are counting differently.
+   */
+  rateConstrained: number
+  /** The rate actually in force: clip speed times preview rate, clamped. */
+  effectiveRate: number
+  /**
    * The two halves of frame delivery, counted separately.
    *
    * `framesOffered` is Media3 telling us a frame is about to be released;
@@ -176,6 +185,8 @@ const EMPTY: Media3State = {
   updatesSucceeded: 0,
   updatesSkipped: 0,
   updatesFailed: 0,
+  rateConstrained: 0,
+  effectiveRate: 1,
   framesOffered: 0,
   framesAvailable: 0,
   orphaned: 0,

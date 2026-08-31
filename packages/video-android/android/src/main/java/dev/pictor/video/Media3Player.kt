@@ -274,6 +274,8 @@ internal class Media3Player private constructor(
             "videoFormat" to videoFormat,
             "decoderName" to decoderName,
             "surfaceGeneration" to surfaceGeneration,
+            "rateConstrained" to rateConstrained,
+            "effectiveRate" to (windowSpeeds?.getOrNull(currentWindow)?.times(userRate)?.toDouble() ?: 1.0),
             "surfaceAttachments" to VideoSurface.attachment.attachments.toLong(),
             "attachedSurfaceGeneration" to VideoSurface.attachment.attached,
             "liveSurfaceGeneration" to VideoSurface.attachment.live,
@@ -432,11 +434,22 @@ internal class Media3Player private constructor(
     private fun applyWindowSpeed(windowIndex: Int) {
         val speeds = windowSpeeds ?: return
         val speed = speeds.getOrNull(windowIndex) ?: return
-        val effective = speed * userRate
+        val requested = speed * userRate
+        // Clamped to the same range `composeRate` uses in @pictor/video-core.
+        // The two must agree: if the player quietly refused a rate the timeline
+        // still counted at, the picture would advance at one speed while the
+        // playhead moved at another — a drift that reads as a broken clock and
+        // is really an unreported refusal. Counted so it is visible rather than
+        // inferred.
+        val effective = requested.coerceIn(MIN_RATE, MAX_RATE)
+        if (effective != requested) rateConstrained += 1
         if (player.playbackParameters.speed != effective) {
             player.playbackParameters = PlaybackParameters(effective)
         }
     }
+
+    /** Times a requested rate had to be clamped. Should stay zero in the UI. */
+    @Volatile private var rateConstrained = 0L
 
     /**
      * Point the player at the surface that is live now.
@@ -538,6 +551,10 @@ internal class Media3Player private constructor(
 
         /** Clipping start, clipping end, speed, muted — per playlist entry. */
         private const val FIELDS_PER_ITEM = 4
+
+        /** Mirrors MIN/MAX_PLAYBACK_RATE in @pictor/video-core. */
+        private const val MIN_RATE = 0.1f
+        private const val MAX_RATE = 10f
 
         /**
          * How often the position anchor is refreshed.

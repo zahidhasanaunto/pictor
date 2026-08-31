@@ -69,6 +69,14 @@ export {
   type TimelineViewport,
 } from './geometry'
 
+export {
+  availablePreviewRates,
+  composeRate,
+  MAX_PLAYBACK_RATE,
+  MIN_PLAYBACK_RATE,
+  type ComposedRate,
+} from './playbackRate'
+
 export { createVideoId } from './id'
 
 export {
