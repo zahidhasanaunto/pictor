@@ -451,6 +451,7 @@ function Editor() {
           surfaceError={surfaceError}
           consumer={consumer}
           jsIdentity={jsIdentity}
+          playback={playback}
         />
       ) : null}
 
@@ -642,6 +643,7 @@ function DiagnosticsOverlay(props: {
   consumer: ConsumerCounters | null
   /** The same probe, read on the JS thread. */
   jsIdentity: SlotIdentity | null
+  playback: { lastSeek: { globalUs: number; windowIndex: number; localUs: number } | null }
 }) {
   const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
@@ -665,6 +667,14 @@ function DiagnosticsOverlay(props: {
             ? ' MISMATCH'
             : '') +
           (props.surfaceError ? ` ERR ${props.surfaceError}` : ''),
+        // What the app actually asked for, beside what the player reports. A
+        // player at an unexpected position is either being sent the wrong thing
+        // or mishandling the right thing, and only this tells them apart.
+        props.playback.lastSeek
+          ? `seek g${(props.playback.lastSeek.globalUs / 1000).toFixed(0)} → ` +
+            `w${props.playback.lastSeek.windowIndex}@` +
+            `${(props.playback.lastSeek.localUs / 1000).toFixed(0)}ms`
+          : 'seek —',
         `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
           `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
           `rate ${m.effectiveRate}${m.rateConstrained ? `!${m.rateConstrained}` : ''}`,

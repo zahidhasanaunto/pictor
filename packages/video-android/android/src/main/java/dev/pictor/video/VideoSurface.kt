@@ -287,6 +287,10 @@ internal object VideoSurface {
     @JvmStatic
     fun hasPendingFrame(generation: Int): Boolean = framePending.pending(generation)
 
+    /** Pending-ness, depth and generation as one reading. See [FramePending.snapshot]. */
+    @JvmStatic
+    fun pendingSnapshot(generation: Int): Long = framePending.snapshot(generation)
+
     /**
      * The generation the pending counters are keeping for.
      *

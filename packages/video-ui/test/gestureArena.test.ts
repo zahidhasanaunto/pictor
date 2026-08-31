@@ -14,6 +14,7 @@ import {
   trackTranslateX,
   addPointer,
   decideGesture,
+  handleAtViewportX,
   handleRectFor,
   idleArena,
   recognise,
@@ -444,5 +445,64 @@ describe('a trim stays a trim', () => {
     state = recognise(state, 'pan', context({ handles: HANDLES }))
     const later = recognise(state, 'pan', context({ handles: HANDLES, playheadUs: 4_000_000 }))
     expect(later.mode).toBe('trim')
+  })
+})
+
+describe('the overlay and the classifier use one coordinate space', () => {
+  it('classifies down=470 against L[455..486] as a left trim, not a scrub', () => {
+    // The measured report, in the numbers the overlay printed. Under the old
+    // probe those rects were content-space while `down` was viewport-space, so a
+    // touch genuinely 300 px away from the handle looked like a direct hit on
+    // its centre — and the recogniser, which was right, took the blame.
+    expect(
+      handleAtViewportX(470, [
+        { left: 455, right: 486, edge: 'start' },
+        { left: 860, right: 891, edge: 'end' },
+      ]),
+    ).toBe('start')
+  })
+
+  it('classifies the right handle from its own reported interval', () => {
+    expect(
+      handleAtViewportX(875, [
+        { left: 455, right: 486, edge: 'start' },
+        { left: 860, right: 891, edge: 'end' },
+      ]),
+    ).toBe('end')
+  })
+
+  it('returns null between the two, which is a scrub', () => {
+    expect(
+      handleAtViewportX(600, [
+        { left: 455, right: 486, edge: 'start' },
+        { left: 860, right: 891, edge: 'end' },
+      ]),
+    ).toBeNull()
+  })
+
+  it('agrees with decideGesture for the same touch', () => {
+    // The two must reduce to the same comparison. A probe that reported one
+    // thing while the arena decided another is the failure being closed.
+    const playheadUs = 3_000_000
+    const shift = trackTranslateX(playheadUs, PX_PER_SECOND)
+    const viewport = HANDLES.map((handle) => ({
+      left: handle.contentX - shift,
+      right: handle.contentX - shift + handle.width,
+      edge: handle.edge,
+    }))
+
+    for (const rect of viewport) {
+      const centre = rect.left + (rect.right - rect.left) / 2
+      expect(handleAtViewportX(centre, viewport)).toBe(rect.edge)
+      expect(decideGesture(context({ handles: HANDLES, playheadUs, x: centre })).handle?.edge).toBe(
+        rect.edge,
+      )
+    }
+  })
+
+  it('excludes the right edge in both, so neither claims a point the other does not', () => {
+    const rects = [{ left: 455, right: 486, edge: 'start' as const }]
+    expect(handleAtViewportX(486, rects)).toBeNull()
+    expect(handleAtViewportX(485, rects)).toBe('start')
   })
 })

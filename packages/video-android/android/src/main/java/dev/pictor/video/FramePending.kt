@@ -97,6 +97,30 @@ internal class FramePending {
             available.get() > consumed.get()
 
     /**
+     * Pending-ness, depth and generation as **one** reading.
+     *
+     * Three separate calls are three separate instants. A consumer that asked
+     * "is anything pending" (no), then "how deep is it" (one, because a frame
+     * arrived in between), concluded the two halves disagreed — when in fact
+     * both answers were true when given. That is a sampling artefact, and
+     * suppressing the counter would have hidden a check that has real work to
+     * do.
+     *
+     * Packed rather than returned as an object so it crosses JNI as one value
+     * and cannot be torn: depth in the high bits, generation in the middle, and
+     * pending in the low bit.
+     */
+    fun snapshot(generation: Int): Long {
+        val available = this.available.get()
+        val consumed = this.consumed.get()
+        val current = this.generation
+        val matches = generation == current && generation != SurfaceAttachment.NONE
+        val depth = (available - consumed).coerceAtLeast(0).coerceAtMost(0xffff)
+        val pending = if (matches && available > consumed) 1L else 0L
+        return (depth shl 32) or ((current.toLong() and 0xffff) shl 1) or pending
+    }
+
+    /**
      * A latch succeeded: everything announced so far is now accounted for.
      *
      * Coalesced to the newest deliberately — see the note above.

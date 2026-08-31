@@ -232,6 +232,28 @@ public:
           });
     }
 
+    if (prop == "pendingSnapshot") {
+      // One reading of three facts. Asking separately means asking at three
+      // different instants, and a frame arriving between two of them makes the
+      // consumer look like it disagrees with the producer when both answers were
+      // true when given.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            JNIEnv *e = env();
+            if (e == nullptr || self->cls_ == nullptr) return jsi::Value(0.0);
+            jmethodID snap =
+                e->GetStaticMethodID(self->cls_, "pendingSnapshot", "(I)J");
+            if (snap == nullptr) {
+              e->ExceptionClear();
+              return jsi::Value(0.0);
+            }
+            return jsi::Value(static_cast<double>(e->CallStaticLongMethod(
+                self->cls_, snap, self->generation_.load())));
+          });
+    }
+
     if (prop == "pendingDepth") {
       // How many frames are outstanding, from the producer's own counters.
       // Needed for the strengthened invariant: depth above zero for the

@@ -206,6 +206,28 @@ export function scrubTimeAt(
 }
 
 /**
+ * Which handle a viewport x falls in, given the handles already in viewport space.
+ *
+ * The canonical comparison, exported so a test can state a case in the numbers a
+ * reader sees on the overlay — `down 470` against `L[455..486]` — rather than in
+ * content coordinates nobody can observe. `decideGesture` and the probe both
+ * reduce to this.
+ *
+ * @experimental
+ */
+export function handleAtViewportX(
+  x: number,
+  rects: readonly { left: number; right: number; edge: 'start' | 'end' }[],
+): 'start' | 'end' | null {
+  'worklet'
+  for (let i = 0; i < rects.length; i += 1) {
+    const rect = rects[i]!
+    if (x >= rect.left && x < rect.right) return rect.edge
+  }
+  return null
+}
+
+/**
  * The arena, as a value.
  *
  * Separated from the recognisers so the rules that matter — slop, locking, a
@@ -368,7 +390,15 @@ export interface GestureProbe {
   downContentX: SharedValue<number>
   /** Track offset in force at touch-down. */
   translateX: SharedValue<number>
-  /** The selected clip's handle rects in content space, left then right. */
+  /**
+   * The selected clip's handle rects **in viewport space**, left then right.
+   *
+   * The same space as {@link GestureProbe.downX}, and the same numbers the
+   * classifier compared against — not content space. Reporting one in content
+   * coordinates and the other in viewport coordinates made a touch that was
+   * genuinely outside a handle look like a direct hit on its centre, and sent
+   * the reader after a recogniser that was behaving correctly.
+   */
   startHandle: SharedValue<{ left: number; right: number }>
   endHandle: SharedValue<{ left: number; right: number }>
   /** How many handles the arena had to test against. Zero means no selection. */
@@ -714,13 +744,15 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         probeTranslateX.value = shift
         probeDownContentX.value = arena.value.startX + shift
         probeHandleCount.value = handles.value.length
+        // Viewport space, through the same shift the classifier used, so the
+        // overlay and the decision cannot disagree about where a handle is.
         const first = handles.value[0]
         const second = handles.value[1]
         probeStartHandle.value = first
-          ? { left: first.contentX, right: first.contentX + first.width }
+          ? { left: first.contentX - shift, right: first.contentX - shift + first.width }
           : { left: 0, right: 0 }
         probeEndHandle.value = second
-          ? { left: second.contentX, right: second.contentX + second.width }
+          ? { left: second.contentX - shift, right: second.contentX - shift + second.width }
           : { left: 0, right: 0 }
         probeChosen.value = next.mode
 

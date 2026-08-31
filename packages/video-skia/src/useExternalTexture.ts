@@ -118,6 +118,14 @@ export interface ExternalTextureSurface {
   pendingGeneration?(): number
   /** Frames outstanding, from the producer's own counters. */
   pendingDepth?(): number
+  /**
+   * Pending-ness, depth and generation as one packed reading.
+   *
+   * Depth in the high bits, generation in the middle, pending in the low bit.
+   * Three separate calls are three separate instants, and a frame arriving
+   * between two of them is what produced a disagreement where none existed.
+   */
+  pendingSnapshot?(): number
   /** Who this object is, and who it is talking to. */
   identity?(): {
     /** This host object. May differ between runtimes; a clone is harmless. */
@@ -390,23 +398,34 @@ export function useExternalTexture(
     // this tick is a latch attempt. There is deliberately no branch between the
     // question and the call — a tick that sees `pending` true cannot reach any
     // idle counter.
-    if (live.pending) {
-      const ready = live.pending()
+    if (live.pending || live.pendingSnapshot) {
+      // One reading, so pending-ness and depth describe the same instant.
+      let ready: boolean
+      let depth: number
+      let pendingFor: number
+      if (live.pendingSnapshot) {
+        const snapshot = live.pendingSnapshot()
+        ready = (snapshot & 1) === 1
+        pendingFor = (snapshot >>> 1) & 0xffff
+        depth = Math.floor(snapshot / 4294967296)
+      } else {
+        ready = live.pending!()
+        depth = live.pendingDepth ? live.pendingDepth() : 0
+        pendingFor = live.pendingGeneration ? live.pendingGeneration() : 0
+      }
 
-      // The strengthened invariant. A frame outstanding for the generation this
-      // consumer is asking about *must* make its own query return true; if it
-      // does not, the two are not looking at the same counters, and no tally of
-      // ticks and idles would ever say so.
-      if (!ready && live.pendingDepth && live.pendingGeneration) {
-        if (live.pendingDepth() > 0 && live.pendingGeneration() === surfaceGeneration) {
-          disagreements.value += 1
-        }
+      // The strengthened invariant, now over one snapshot rather than three
+      // samples. A frame outstanding for the generation this consumer is asking
+      // about must make its own query return true; if it does not, the two are
+      // not looking at the same counters, and no tally of ticks and idles would
+      // ever say so.
+      if (!ready && depth > 0 && pendingFor === surfaceGeneration) {
+        disagreements.value += 1
       }
 
       if (!ready) {
         // Nothing waiting. Distinguished from "waiting for someone else"
         // below, because those need different fixes.
-        const pendingFor = live.pendingGeneration ? live.pendingGeneration() : 0
         if (pendingFor > 0 && pendingFor !== surfaceGeneration) {
           idleGenerationMismatch.value += 1
         } else {

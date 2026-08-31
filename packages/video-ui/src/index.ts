@@ -65,6 +65,7 @@ export {
   decideGesture,
   scrubTimeAt,
   trackTranslateX,
+  handleAtViewportX,
   handleRectFor,
   idleArena,
   recognise,

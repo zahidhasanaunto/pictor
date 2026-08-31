@@ -193,6 +193,52 @@ class FramePendingTest {
     }
 
     @Test
+    fun `a snapshot reports pending, depth and generation as one reading`() {
+        // Three separate calls are three separate instants: asking "pending?"
+        // (no) and then "depth?" (one, because a frame arrived in between) made
+        // a consumer look like it disagreed with the producer when both answers
+        // were true when given.
+        val pending = live()
+        repeat(3) { pending.mark(1) }
+
+        val snapshot = pending.snapshot(1)
+        assertEquals(1L, snapshot and 1L)
+        assertEquals(1, ((snapshot shr 1) and 0xffff).toInt())
+        assertEquals(3L, snapshot shr 32)
+    }
+
+    @Test
+    fun `a snapshot reports not-pending with the generation still readable`() {
+        val pending = live(4)
+        val snapshot = pending.snapshot(4)
+        assertEquals(0L, snapshot and 1L)
+        assertEquals(4, ((snapshot shr 1) and 0xffff).toInt())
+        assertEquals(0L, snapshot shr 32)
+    }
+
+    @Test
+    fun `a snapshot for the wrong generation is not pending but still names the live one`() {
+        // The mismatch case has to stay distinguishable from "nothing arrived":
+        // a frame waiting for a generation nobody is asking about is one that
+        // will never be taken.
+        val pending = live(2)
+        pending.mark(2)
+        val snapshot = pending.snapshot(3)
+        assertEquals(0L, snapshot and 1L)
+        assertEquals(2, ((snapshot shr 1) and 0xffff).toInt())
+        assertEquals(1L, snapshot shr 32)
+    }
+
+    @Test
+    fun `snapshot and pending agree whenever both are asked`() {
+        val pending = live()
+        for (marks in 0..3) {
+            if (marks > 0) pending.mark(1)
+            assertEquals(pending.pending(1), (pending.snapshot(1) and 1L) == 1L)
+        }
+    }
+
+    @Test
     fun `announced survives a generation change, so the overlay keeps counting`() {
         val pending = live(1)
         pending.mark(1)
