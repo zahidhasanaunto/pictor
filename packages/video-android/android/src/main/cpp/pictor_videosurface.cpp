@@ -149,6 +149,69 @@ public:
           });
     }
 
+    if (prop == "identity") {
+      // Who this object is, and who it is talking to.
+      //
+      // `self` is the host object the consumer captured; `controllerId` and
+      // `pendingId` are the producer's. A consumer holding a stale object is
+      // invisible in the values — a captured `undefined` surface and a live one
+      // both report "nothing pending" — so identity is the only thing that can
+      // tell them apart, and it is recorded from inside the worklet rather than
+      // sampled from JS, which would only prove what JS can see.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            jsi::Object out(rt);
+            out.setProperty(
+                rt, "surfaceId",
+                (double)(reinterpret_cast<uintptr_t>(self) & 0x7fffffff));
+            out.setProperty(rt, "controllerId", 0.0);
+            out.setProperty(rt, "pendingId", 0.0);
+            out.setProperty(rt, "generation", (double)self->generation_);
+            JNIEnv *e = env();
+            if (e == nullptr || self->cls_ == nullptr) {
+              return jsi::Value(std::move(out));
+            }
+            jmethodID controller =
+                e->GetStaticMethodID(self->cls_, "getControllerId", "()I");
+            jmethodID pending =
+                e->GetStaticMethodID(self->cls_, "getPendingId", "()I");
+            if (controller != nullptr) {
+              out.setProperty(rt, "controllerId",
+                              (double)e->CallStaticIntMethod(self->cls_, controller));
+            }
+            if (pending != nullptr) {
+              out.setProperty(rt, "pendingId",
+                              (double)e->CallStaticIntMethod(self->cls_, pending));
+            }
+            e->ExceptionClear();
+            return jsi::Value(std::move(out));
+          });
+    }
+
+    if (prop == "pendingDepth") {
+      // How many frames are outstanding, from the producer's own counters.
+      // Needed for the strengthened invariant: depth above zero for the
+      // consumer's generation must make the consumer's own query return true,
+      // and if it does not, the two are holding different objects.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            JNIEnv *e = env();
+            if (e == nullptr || self->cls_ == nullptr) return jsi::Value(0.0);
+            jmethodID getter =
+                e->GetStaticMethodID(self->cls_, "getPendingDepth", "()J");
+            if (getter == nullptr) {
+              e->ExceptionClear();
+              return jsi::Value(0.0);
+            }
+            return jsi::Value(
+                static_cast<double>(e->CallStaticLongMethod(self->cls_, getter)));
+          });
+    }
+
     if (prop == "pendingGeneration") {
       // Which generation the counters are keeping for. Pending for 2 while the
       // worklet asks about 3 is a different fault from nothing having arrived.

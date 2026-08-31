@@ -118,6 +118,9 @@ export interface Media3State {
    * is a frame nobody will ever take.
    */
   pendingGeneration: number
+  /** Producer identity, for proving which object a consumer is holding. */
+  controllerId: number
+  pendingId: number
   orphaned: number
   /** `mime WxH rotN @fps` for the active item. Empty when there is no video. */
   videoFormat: string
@@ -209,6 +212,8 @@ const EMPTY: Media3State = {
   pendingDepth: 0,
   framesRejected: 0,
   pendingGeneration: 0,
+  controllerId: 0,
+  pendingId: 0,
   orphaned: 0,
   videoFormat: '',
   decoderName: '',

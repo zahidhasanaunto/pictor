@@ -265,6 +265,24 @@ internal object VideoSurface {
     fun generationOf(texture: SurfaceTexture): Int =
         if (texture === liveTexture) attachment.live else SurfaceAttachment.NONE
 
+    /**
+     * Stable identity of the producer side, for proving who is talking to whom.
+     *
+     * A consumer holding a stale object cannot be detected by comparing
+     * *values*: a captured surface that was `undefined` and a live one both
+     * answer "no frame pending", and every counter stays consistent while the
+     * two halves talk past each other. Identity is the only thing that
+     * distinguishes them, so it is published and recorded on both sides.
+     */
+    @JvmStatic
+    val controllerId: Int
+        get() = System.identityHashCode(this)
+
+    /** Identity of the pending counters the listener writes to. */
+    @JvmStatic
+    val pendingId: Int
+        get() = System.identityHashCode(framePending)
+
     /** Whether a frame is waiting for [generation]. Level-triggered. */
     @JvmStatic
     fun hasPendingFrame(generation: Int): Boolean = framePending.pending(generation)

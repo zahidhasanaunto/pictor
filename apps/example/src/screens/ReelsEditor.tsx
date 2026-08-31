@@ -99,6 +99,10 @@ interface ConsumerCounters {
   idleNoSurface: { value: number }
   latchAttempted: { value: number }
   arms: { value: number }
+  observedControllerId: { value: number }
+  observedPendingId: { value: number }
+  observedGeneration: { value: number }
+  disagreements: { value: number }
 }
 
 export function ReelsEditor() {
@@ -459,6 +463,10 @@ function Preview(props: {
     idleNoSurface,
     latchAttempted,
     arms,
+    observedControllerId,
+    observedPendingId,
+    observedGeneration,
+    disagreements,
   } = useExternalTexture(props.surface, {
       width: props.frameWidth,
       height: props.frameHeight,
@@ -482,6 +490,10 @@ function Preview(props: {
       idleNoSurface,
       latchAttempted,
       arms,
+      observedControllerId,
+      observedPendingId,
+      observedGeneration,
+      disagreements,
     })
   }, [
     onCounters,
@@ -494,6 +506,10 @@ function Preview(props: {
     idleNoSurface,
     latchAttempted,
     arms,
+    observedControllerId,
+    observedPendingId,
+    observedGeneration,
+    disagreements,
   ])
   return (
     <Canvas
@@ -618,11 +634,28 @@ function DiagnosticsOverlay(props: {
           : 'idle —',
         // The invariant, checked on screen rather than inferred: every display
         // tick either attempted a latch or recorded exactly one idle reason.
+        // Identity, recorded by the worklet, against the producer's own. Equal
+        // ids mean the two halves are holding the same object; unequal means a
+        // stale closure, which no count of ticks can reveal because a stale
+        // object answers every question consistently and wrongly.
         props.consumer
-          ? props.consumer.latchAttempted.value + props.consumer.idleTicks.value ===
+          ? `ids c${props.consumer.observedControllerId.value}/${m.controllerId} ` +
+            `p${props.consumer.observedPendingId.value}/${m.pendingId} ` +
+            `g${props.consumer.observedGeneration.value}`
+          : 'ids —',
+        props.consumer
+          ? (props.consumer.latchAttempted.value + props.consumer.idleTicks.value ===
             props.consumer.displayTicks.value
-            ? 'inv ok'
-            : 'inv BROKEN: ticks unaccounted'
+              ? 'inv ok'
+              : 'inv BROKEN: ticks unaccounted') +
+            (props.consumer.disagreements.value > 0
+              ? `  DISAGREE ${props.consumer.disagreements.value}`
+              : '') +
+            (props.consumer.observedControllerId.value > 0 &&
+            m.controllerId > 0 &&
+            props.consumer.observedControllerId.value !== m.controllerId
+              ? '  STALE OBJECT'
+              : '')
           : 'inv —',
         // The producer half. `avail` is onFrameAvailable; `offer` is Media3
         // announcing a frame. If avail rises while disp is flat the consumer

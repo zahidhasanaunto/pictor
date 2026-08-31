@@ -271,6 +271,8 @@ internal class Media3Player private constructor(
             "pendingDepth" to VideoSurface.pendingDepth,
             "framesRejected" to VideoSurface.framesRejected,
             "pendingGeneration" to VideoSurface.pendingGeneration,
+            "controllerId" to VideoSurface.controllerId.toLong(),
+            "pendingId" to VideoSurface.pendingId.toLong(),
             "orphaned" to FrameClock.orphaned,
             "seeksRequested" to seeksRequested,
             "seeksAccepted" to seeksAccepted,

@@ -100,9 +100,15 @@ function counters() {
  * The same branch structure as `useExternalTexture`: ask the producer, and if a
  * frame is waiting the only way out is a latch attempt.
  */
+interface Consumable {
+  pending(): boolean
+  pendingGeneration(): number
+  update(): number
+}
+
 function tick(
   c: ReturnType<typeof counters>,
-  handle: ReturnType<typeof producer>['handle'] | null,
+  handle: Consumable | null,
   options: { enabled: boolean; surfaceGeneration: number },
 ) {
   c.displayTicks += 1
@@ -320,5 +326,162 @@ describe('generations', () => {
     tick(c, p.handle, { enabled: true, surfaceGeneration: p.generation })
     expect(c.latchAttempted).toBe(1)
     expect(c.frames).toBe(1)
+  })
+})
+
+/**
+ * The callback starts before the surface exists, which is the ordinary order.
+ *
+ * `create` needs Skia's GL context current on the UI runtime, and that is only
+ * true once a canvas has drawn — so on every cold start the frame callback is
+ * built while the surface is still `undefined`. A callback that *captured* that
+ * `undefined` keeps it for life: re-arming does nothing, because a stopped loop
+ * and a running loop holding nothing behave identically. Every counter stays
+ * self-consistent and the preview is black.
+ *
+ * The box is what fixes it: the callback dereferences a UI-runtime holder on
+ * each tick, so it sees whatever is in it *now*.
+ */
+
+/** A tick that reads its surface out of a holder rather than a closure. */
+function boxedTick(
+  c: ReturnType<typeof counters>,
+  box: { value: Consumable | null },
+  options: { enabled: boolean; surfaceGeneration: number },
+) {
+  return tick(c, box.value, options)
+}
+
+describe('a callback built before the surface', () => {
+  it('latches once a surface is installed, with no remount', () => {
+    const c = counters()
+    // The box is empty: this is every cold start.
+    const box: { value: Consumable | null } = { value: null }
+
+    // The loop runs and finds nothing to consume, correctly.
+    for (let i = 0; i < 5; i += 1) boxedTick(c, box, { enabled: true, surfaceGeneration: 0 })
+    expect(c.idleNoSurface).toBe(5)
+    expect(c.latchAttempted).toBe(0)
+
+    // The surface arrives. Nothing is reinstalled and nothing remounts — the
+    // holder is written, and that is the whole of it.
+    const p = producer()
+    box.value = p.handle
+
+    // A frame is announced.
+    p.onFrameAvailable()
+
+    // The very next tick must latch it.
+    boxedTick(c, box, active)
+    expect(c.latchAttempted).toBe(1)
+    expect(c.frames).toBe(1)
+    expect(p.depth).toBe(0)
+  })
+
+  it('a captured surface would never latch, which is the bug', () => {
+    // The same sequence against a closure that captured the empty box's
+    // contents. It runs forever, reports no error, and consumes nothing.
+    const c = counters()
+    const capturedAtFirstRender: Consumable | null = null
+
+    const p = producer()
+    p.onFrameAvailable()
+
+    for (let i = 0; i < 60; i += 1) {
+      tick(c, capturedAtFirstRender, active)
+    }
+
+    expect(c.latchAttempted).toBe(0)
+    expect(c.frames).toBe(0)
+    // Self-consistent the whole way, which is why the tick invariant stayed
+    // green: try + idle == disp holds perfectly while nothing is consumed.
+    expect(c.latchAttempted + c.idleTicks).toBe(c.displayTicks)
+    // And the producer still has the frame nobody took.
+    expect(p.depth).toBe(1)
+  })
+
+  it('picks up a replacement surface without being rebuilt', () => {
+    const c = counters()
+    const first = producer()
+    const box: { value: Consumable | null } = { value: first.handle }
+
+    first.onFrameAvailable()
+    boxedTick(c, box, active)
+    expect(c.frames).toBe(1)
+
+    // The surface is replaced — a background, a remount, a retry that won.
+    const second = producer()
+    second.replace() // generation 2
+    box.value = second.handle
+    second.onFrameAvailable()
+
+    boxedTick(c, box, { enabled: true, surfaceGeneration: second.generation })
+    expect(c.frames).toBe(2)
+  })
+})
+
+describe('the strengthened invariant', () => {
+  /** A producer whose query answers from a *different* instance: the stale case. */
+  function splitBrain() {
+    const real = producer()
+    return {
+      real,
+      handle: {
+        // The consumer's query, wired to an object that knows nothing.
+        pending: () => false,
+        pendingGeneration: () => real.generation,
+        pendingDepth: () => real.depth,
+        update: () => -1,
+      },
+    }
+  }
+
+  it('catches a consumer whose query disagrees with the producer', () => {
+    // The tick invariant cannot see this: every tick is accounted for, and the
+    // consumer's own numbers are perfectly consistent. Only comparing the
+    // producer's depth against the consumer's answer reveals it.
+    const split = splitBrain()
+    split.real.onFrameAvailable()
+
+    let disagreements = 0
+    const c = counters()
+    for (let i = 0; i < 10; i += 1) {
+      const ready = split.handle.pending()
+      if (!ready && split.handle.pendingDepth() > 0 && split.handle.pendingGeneration() === 1) {
+        disagreements += 1
+      }
+      tick(c, split.handle, active)
+    }
+
+    expect(disagreements).toBe(10)
+    // Meanwhile the weaker invariant is entirely happy.
+    expect(c.latchAttempted + c.idleTicks).toBe(c.displayTicks)
+  })
+
+  it('stays at zero when both halves share one instance', () => {
+    const p = producer()
+    const c = counters()
+    let disagreements = 0
+
+    for (let i = 0; i < 50; i += 1) {
+      if (i % 3 === 0) p.onFrameAvailable()
+      const ready = p.handle.pending()
+      if (!ready && p.depth > 0 && p.handle.pendingGeneration() === 1) disagreements += 1
+      tick(c, p.handle, active)
+    }
+
+    expect(disagreements).toBe(0)
+    expect(c.frames).toBeGreaterThan(0)
+  })
+
+  it('does not fire when the depth belongs to another generation', () => {
+    // Pending for a surface the consumer is not asking about is a mismatch, not
+    // a disagreement — a different fault with a different fix.
+    const p = producer()
+    p.onFrameAvailable()
+    let disagreements = 0
+    const ready = p.handle.pending()
+    if (!ready && p.depth > 0 && p.handle.pendingGeneration() === 99) disagreements += 1
+    expect(disagreements).toBe(0)
   })
 })

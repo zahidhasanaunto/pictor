@@ -116,6 +116,15 @@ export interface ExternalTextureSurface {
   pending?(): boolean
   /** The generation the pending counters are keeping for. */
   pendingGeneration?(): number
+  /** Frames outstanding, from the producer's own counters. */
+  pendingDepth?(): number
+  /** Who this object is, and who it is talking to. */
+  identity?(): {
+    surfaceId: number
+    controllerId: number
+    pendingId: number
+    generation: number
+  }
 }
 
 /** @experimental */
@@ -201,6 +210,25 @@ export interface ExternalTextureFrame {
    * call.
    */
   latchAttempted: SharedValue<number>
+  /**
+   * Identity, recorded from inside the worklet.
+   *
+   * Sampling this from JS would only prove what JS can see; the question is
+   * which object *the callback* is holding, and only the callback can answer.
+   */
+  observedSurfaceId: SharedValue<number>
+  observedControllerId: SharedValue<number>
+  observedPendingId: SharedValue<number>
+  observedGeneration: SharedValue<number>
+  /**
+   * Ticks where the producer had a frame for the consumer's generation and the
+   * consumer's own query said otherwise.
+   *
+   * Must be zero. Non-zero is the two halves holding different objects — which
+   * no count of ticks or idles can reveal, because a stale object answers every
+   * question consistently and wrongly.
+   */
+  disagreements: SharedValue<number>
   /** Times the loop has been armed. Rises once per foreground. */
   arms: SharedValue<number>
 }
@@ -266,6 +294,31 @@ export function useExternalTexture(
   const idleNoSurface = useSharedValue(0)
   const latchAttempted = useSharedValue(0)
   const arms = useSharedValue(0)
+  const observedSurfaceId = useSharedValue(0)
+  const observedControllerId = useSharedValue(0)
+  const observedPendingId = useSharedValue(0)
+  const observedGeneration = useSharedValue(0)
+  const disagreements = useSharedValue(0)
+
+  /**
+   * The surface, in a box the worklet opens on every tick.
+   *
+   * **Not captured.** `useFrameCallback` closes over its arguments once, and the
+   * first render has no surface — `create` needs Skia's GL context current,
+   * which is not true until a canvas has drawn. So the callback captured
+   * `undefined`, and re-arming it later changed nothing: a stopped loop and a
+   * running loop holding `undefined` behave identically, and every counter stays
+   * self-consistent while the two halves talk past each other. That is why
+   * `try + idle == disp` could read `ok` forever with a black preview.
+   *
+   * A shared value is a box the UI runtime dereferences each tick, so the
+   * callback sees whatever is in it *now* rather than what was there when it was
+   * built. The box is written when readiness changes; nothing is reinstalled.
+   */
+  const held = useSharedValue<ExternalTextureSurface | null>(null)
+  useEffect(() => {
+    held.value = surface ?? null
+  }, [surface, held])
   const rx = useSharedValue(0)
   const ry = useSharedValue(0)
   const sx = useSharedValue(1)
@@ -283,10 +336,23 @@ export function useExternalTexture(
       idleTicks.value += 1
       return
     }
-    if (!surface) {
+    // Read out of the box, never from the closure.
+    const live = held.value
+    if (!live) {
       idleNoSurface.value += 1
       idleTicks.value += 1
       return
+    }
+
+    // Recorded here, on the runtime that holds it. Identity is the only thing
+    // that can show a consumer talking to a stale object: the values it reports
+    // are consistent either way.
+    if (live.identity) {
+      const id = live.identity()
+      observedSurfaceId.value = id.surfaceId
+      observedControllerId.value = id.controllerId
+      observedPendingId.value = id.pendingId
+      observedGeneration.value = id.generation
     }
 
     // The invariant, made structural rather than asserted afterwards: ask the
@@ -294,11 +360,23 @@ export function useExternalTexture(
     // this tick is a latch attempt. There is deliberately no branch between the
     // question and the call — a tick that sees `pending` true cannot reach any
     // idle counter.
-    if (surface.pending) {
-      if (!surface.pending()) {
+    if (live.pending) {
+      const ready = live.pending()
+
+      // The strengthened invariant. A frame outstanding for the generation this
+      // consumer is asking about *must* make its own query return true; if it
+      // does not, the two are not looking at the same counters, and no tally of
+      // ticks and idles would ever say so.
+      if (!ready && live.pendingDepth && live.pendingGeneration) {
+        if (live.pendingDepth() > 0 && live.pendingGeneration() === surfaceGeneration) {
+          disagreements.value += 1
+        }
+      }
+
+      if (!ready) {
         // Nothing waiting. Distinguished from "waiting for someone else"
         // below, because those need different fixes.
-        const pendingFor = surface.pendingGeneration ? surface.pendingGeneration() : 0
+        const pendingFor = live.pendingGeneration ? live.pendingGeneration() : 0
         if (pendingFor > 0 && pendingFor !== surfaceGeneration) {
           idleGenerationMismatch.value += 1
         } else {
@@ -310,12 +388,12 @@ export function useExternalTexture(
       latchAttempted.value += 1
     }
 
-    const stamp = surface.update()
+    const stamp = live.update()
     if (stamp < 0) {
       // A latch that was attempted and did not take. Counted as an attempt
       // above, never as idle: `updateTexImage` returns quietly when the context
       // is not current, and the frame is still pending for the next tick.
-      if (!surface.pending) {
+      if (!live.pending) {
         idleNoPending.value += 1
         idleTicks.value += 1
       }
@@ -326,7 +404,7 @@ export function useExternalTexture(
     // it should update in place.
     const existing = image.value
     image.value = Skia.Image.MakeImageFromNativeTextureUnstable(
-      externalTextureInfo(surface.textureId()),
+      externalTextureInfo(live.textureId()),
       width,
       height,
       false,
@@ -334,33 +412,33 @@ export function useExternalTexture(
     )
     // Every number below comes from the one canonical sample. Nothing is
     // recomputed, so a readout cannot disagree with a percentile.
-    const pts = surface.field(SampleField.PtsUs)
-    const releaseNs = surface.field(SampleField.ReleaseNs)
-    const availableNs = surface.field(SampleField.AvailableNs)
-    const consumedNs = surface.field(SampleField.ConsumedNs)
+    const pts = live.field(SampleField.PtsUs)
+    const releaseNs = live.field(SampleField.ReleaseNs)
+    const availableNs = live.field(SampleField.AvailableNs)
+    const consumedNs = live.field(SampleField.ConsumedNs)
     const sample: FrameTimings = {
-      sampleId: surface.field(SampleField.Id),
-      schedulingUs: pts - surface.field(SampleField.PositionAtReleaseUs),
+      sampleId: live.field(SampleField.Id),
+      schedulingUs: pts - live.field(SampleField.PositionAtReleaseUs),
       deliveryUs: (availableNs - releaseNs) / 1000,
       consumptionUs: (consumedNs - availableNs) / 1000,
-      displayUs: pts - surface.field(SampleField.PositionAtConsumptionUs),
-      anchorAgeUs: surface.field(SampleField.AnchorAgeNs) / 1000,
+      displayUs: pts - live.field(SampleField.PositionAtConsumptionUs),
+      anchorAgeUs: live.field(SampleField.AnchorAgeNs) / 1000,
     }
     const ring = timings.value
     ring[writes.value % OFFSET_RING] = sample
     writes.value += 1
     latest.value = sample
-    generation.value = surface.field(SampleField.Generation)
+    generation.value = live.field(SampleField.Generation)
 
-    sx.value = surface.sx()
-    sy.value = surface.sy()
-    tx.value = surface.tx()
-    ty.value = surface.ty()
+    sx.value = live.sx()
+    sy.value = live.sy()
+    tx.value = live.tx()
+    ty.value = live.ty()
     // Read every latched frame, not once: a source change can alter the
     // transform — a playlist that moves from an upright clip to a rotated one
     // changes it mid-stream, and a cached transform would keep the old one.
-    rx.value = surface.rx()
-    ry.value = surface.ry()
+    rx.value = live.rx()
+    ry.value = live.ry()
     timestampUs.value = stamp
     frames.value += 1
     // Started stopped and armed by the effect below, which is what makes the
@@ -439,5 +517,10 @@ export function useExternalTexture(
     idleNoSurface,
     latchAttempted,
     arms,
+    observedSurfaceId,
+    observedControllerId,
+    observedPendingId,
+    observedGeneration,
+    disagreements,
   }
 }
