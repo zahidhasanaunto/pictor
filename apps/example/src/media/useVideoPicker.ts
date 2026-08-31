@@ -11,8 +11,10 @@ import {
  * The picker, bound to a component's lifetime.
  *
  * `press` is what an `onPress` should call. It **awaits and routes** — there is
- * no path where a rejected promise leaves the screen: an unobserved
- * `void pick()` is how a failing picker looked like a dead button.
+ * no path where a rejected promise leaves the screen. An unobserved
+ * `void pick()` is how a failing picker *would* look like a dead button; see
+ * `pickVideos.ts` on why that is a class of failure closed rather than a
+ * specific one diagnosed.
  *
  * On unmount the picker is disposed, so a result that lands afterwards reports
  * `'stale'` and adds nothing.

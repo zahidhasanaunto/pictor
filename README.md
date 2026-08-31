@@ -1944,16 +1944,50 @@ incomplete. The one native line it writes publishes the presentation surface.
 for this milestone. Two reference states remain unmeasured (Crop, and the
 keyboard reflow), as does the rail-swap animation timing.
 
+**Build settings come from config plugins, not from hand edits.** Installing
+`@pictor/video-android` raises a host's `minSdkVersion` to 29, and the package
+now says so itself through an `app.plugin.js` that a prebuild applies. It had
+been a hand edit to `android/gradle.properties` — a generated, git-ignored file —
+which worked until the next `expo prebuild --clean` removed it, and the build
+then failed in the Android Gradle Plugin rather than anywhere that named this
+package. The plugin **raises and never lowers**: a host already targeting 31 has
+a reason for it, and resetting that to 29 would widen its support matrix without
+asking.
+
+The adapter's plugin touches no manifest. It needs no permission — it opens
+whatever URI the host hands it — and adding one would give every consumer a
+grant most of them do not want. `<profileable android:shell="true"/>`, which
+lets Perfetto attach to a *release* build, is not required at runtime and lets
+any shell user profile the process, so it lives in the example's own plugin and
+cannot arrive with the adapter.
+
+Both are pinned by tests over the pure transform, and by a gate that reads the
+generated project when there is one. That split matters: the plugin unit tests
+pass for a plugin that is correct but unresolvable, which is exactly what
+happened — `require('expo/config-plugins')` does not resolve from inside a pnpm
+workspace package, so `@expo/config-plugins` is required directly and declared
+as an optional peer.
+
 **The host boundary owns acquisition.** No `@pictor/*` package may depend on a
 picker, so `apps/example/src/media/pickVideos.ts` is where a platform asset
 becomes `{ kind: 'uri', uri }` plus metadata, for both editor screens. Every way
 a pick can end is a value — picked, cancelled, busy, unavailable, failed, stale —
 rather than an exception, because the previous `void pick()` discarded the
-promise: a rejection was an unhandled rejection with no clip, no message and no
-log, which presents as a button that does nothing. A press awaits and routes,
+promise: a rejection there is an unhandled rejection with no clip, no message
+and no log, which would present as a button that does nothing. A press awaits
+and routes,
 one picker runs at a time, and a result that lands after the screen unmounts is
 dropped instead of dispatched. Fifteen tests pin those orderings, and they run
 in `pnpm verify`.
+
+**A class of failure was closed, not a specific one diagnosed.** The discarded
+promise is a real defect, visible by reading the code, and it is fixed. But no
+original rejection was ever captured — the picker was not observed failing
+before the rewrite, and has not been observed failing since — so whether that
+path was ever taken is unknown, and it is equally possible nothing rejected and
+the reported fault lay elsewhere. What is now certain is that a failure would be
+visible, which is the part that was missing and the reason no diagnosis was
+possible.
 
 The example requests **no media permissions at all**: `expo-image-picker` uses
 Android's system photo picker, which needs none, so `READ_MEDIA_IMAGES`,

@@ -22,6 +22,10 @@
         "android.permission.WRITE_EXTERNAL_STORAGE",
         "android.permission.CAMERA"
       ]
-    }
+    },
+    "plugins": [
+      "@pictor/video-android",
+      "./plugins/withProfileable"
+    ]
   }
 }

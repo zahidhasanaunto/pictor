@@ -17,6 +17,15 @@ import type { MediaMetadata } from '@pictor/video-core'
  * button that does nothing. So every path here returns a {@link PickOutcome},
  * and the one place that can still throw is wrapped.
  *
+ * **This fixed a class of silent failure, not a diagnosed one.** The discarded
+ * promise is a defect visible by reading the code, and it is genuinely fixed.
+ * But no original rejection was ever captured: the picker was not observed
+ * failing before the rewrite, and it has not been observed failing since, so
+ * whether that path was ever taken is unknown. It is equally possible nothing
+ * ever rejected and the reported fault lay elsewhere. What changed for certain
+ * is that a failure can now be seen — which is the part that was missing, and
+ * the reason a diagnosis was impossible in the first place.
+ *
  * ## One picker at a time
  *
  * A second press while the system UI is up gets `'busy'` and does not launch
