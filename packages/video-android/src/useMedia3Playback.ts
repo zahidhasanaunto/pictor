@@ -67,6 +67,19 @@ export interface Media3Playback {
    * everything is playable, and asserted by the device gates.
    */
   divergenceUs: number
+  /**
+   * The player's position in project time, read now, without rendering.
+   *
+   * For a host driving a UI-thread playhead: it samples this a few times a
+   * second and advances between samples itself. Returns `null` when the player
+   * has no position to give — before a playlist is loaded, or after release.
+   */
+  positionUs(): number | null
+  /**
+   * The rate actually in force: clip speed and preview rate, composed and
+   * clamped by the adapter. A host showing a rate should show this one.
+   */
+  effectiveRate: number
 }
 
 const DEFAULT_POLL_MS = 100
@@ -136,12 +149,37 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     Media3.setPlaylist(playlist, start)
   }, [signature, items, playlist, enabled])
 
+  const lastMeaning = useRef('')
+
   useEffect(() => {
     if (!enabled) return
     const id = setInterval(() => {
       const snapshot = Media3.state()
-      setState(snapshot)
-      setPlaying(snapshot.playing)
+      // Position is not part of this. Replacing the state object on every tick
+      // re-renders the whole editor ten times a second to move a line, which is
+      // both wasteful and — because it lands at ten hertz — visibly steppy. The
+      // meaning of the state changes far less often than its numbers do, so
+      // only a change in meaning is worth a render, and a host that wants the
+      // position drives it from `positionUs()` on the UI thread.
+      const meaning = [
+        snapshot.playing,
+        snapshot.ready,
+        snapshot.buffering,
+        snapshot.ended,
+        snapshot.released,
+        snapshot.width,
+        snapshot.height,
+        snapshot.windowIndex,
+        snapshot.windowCount,
+        snapshot.errorCount,
+        snapshot.errorMessage,
+        snapshot.rateConstrained,
+      ].join('|')
+      if (meaning !== lastMeaning.current) {
+        lastMeaning.current = meaning
+        setState(snapshot)
+        setPlaying(snapshot.playing)
+      }
       if (!snapshot.playing) return
       const projectUs = windowToProjectTime(
         itemsRef.current,
@@ -162,8 +200,20 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     Media3.seekToWindow(target.windowIndex, target.positionUs)
   }, [])
 
+  const positionUs = useCallback((): number | null => {
+    const snapshot = Media3.state()
+    if (snapshot.released || itemsRef.current.length === 0) return null
+    return windowToProjectTime(
+      itemsRef.current,
+      snapshot.windowIndex,
+      snapshot.windowPositionUs,
+    )
+  }, [])
+
   return {
     playing,
+    positionUs,
+    effectiveRate: state?.effectiveRate ?? 1,
     play: useCallback(() => {
       Media3.play()
       setPlaying(true)

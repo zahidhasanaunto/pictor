@@ -52,6 +52,15 @@ export interface TimelineGestureOptions {
   widthPx: number
   pxPerSecond: number
   playheadUs: Micros
+  /**
+   * Read the live playhead at touch-down, when it is not React's to know.
+   *
+   * With a UI-thread playhead the store's value is whatever it was when
+   * playback started, so a scrub beginning from `playheadUs` would jump back to
+   * there on the first finger sample. This returns where the playhead actually
+   * is. See `useAnimatedPlayhead`.
+   */
+  readPlayheadUs?: () => Micros
   /** Seek, so a host can drive its player. Called for scrubs and after a trim. */
   onSeek?: (timeUs: Micros) => void
   /** Called once when a scrub begins, so a host can pause. */
@@ -87,6 +96,21 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     const base = { pxPerSecond: options.pxPerSecond, widthPx: options.widthPx, scrollPx: 0 }
     return { ...base, scrollPx: centeredScrollPx(options.playheadUs, base) }
   }, [options.pxPerSecond, options.widthPx, options.playheadUs])
+
+  /**
+   * The viewport as it is at this instant, for hit-testing.
+   *
+   * `view` is memoised on React's playhead, which a UI-thread playhead leaves
+   * behind during playback. Trim handles are hit-tested against where they are
+   * drawn, so the scroll has to come from the same place the track's transform
+   * does — otherwise a handle that looks under the finger is 200 px away.
+   */
+  const liveView = useCallback((): TimelineViewport => {
+    const base = { pxPerSecond: options.pxPerSecond, widthPx: options.widthPx, scrollPx: 0 }
+    const now = options.readPlayheadUs?.() ?? options.playheadUs
+    return { ...base, scrollPx: centeredScrollPx(now, base) }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [options.pxPerSecond, options.widthPx, options.playheadUs, options.readPlayheadUs])
 
   const viewRef = useRef(view)
   viewRef.current = view
@@ -128,9 +152,10 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   /** Which handle, if any, a touch-down landed on. */
   const handleAt = useCallback(
     (x: number): { placement: ClipPlacement; edge: 'start' | 'end' } | null => {
+      const view = liveView()
       for (const placement of placements.current) {
         if (!selection.includes(placement.clip.id)) continue
-        const rect = centeredClipRect(placement, viewRef.current)
+        const rect = centeredClipRect(placement, view)
         if (x >= rect.x - TRIM_HANDLE_WIDTH && x < rect.x) {
           return { placement, edge: 'start' }
         }
@@ -140,7 +165,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       }
       return null
     },
-    [selection],
+    [selection, liveView],
   )
 
   return {
@@ -150,7 +175,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
 
     begin(x) {
       startX.current = x
-      startTime.current = options.playheadUs
+      startTime.current = options.readPlayheadUs?.() ?? options.playheadUs
 
       const handle = handleAt(x)
       if (handle) {

@@ -4,4 +4,8 @@ const AnimatedView = ({ children }: { children?: React.ReactNode }) =>
 export default { View: AnimatedView }
 export const useSharedValue = <T,>(value: T) => ({ value })
 export const useDerivedValue = <T,>(fn: () => T) => ({ value: fn() })
+export const useAnimatedStyle = <T,>(fn: () => T) => fn()
+export const useFrameCallback = (_fn: () => void, _auto?: boolean) => ({
+  setActive: (_on: boolean) => {},
+})
 export const withTiming = <T,>(value: T) => value

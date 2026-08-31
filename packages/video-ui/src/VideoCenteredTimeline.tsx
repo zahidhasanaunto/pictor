@@ -16,6 +16,7 @@ import {
 } from '@pictor/video-core'
 import React, { useMemo, type ReactNode } from 'react'
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
+import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated'
 import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
 
@@ -38,6 +39,19 @@ import type { Rect } from './editorLayout'
  * neighbour, would shift every position downstream of a selection and make the
  * playhead mapping depend on what happens to be selected.
  *
+ * ## The scroll can live on the UI thread
+ *
+ * Pass `playheadValue` and the track is translated by a Reanimated style rather
+ * than by React's `left`. A player's position is sampled ten times a second, and
+ * re-rendering the whole editor at that rate to move a track is both wasteful
+ * and visibly steppy; with a shared value the clips are laid out once, in
+ * content coordinates, and the container slides every frame.
+ *
+ * The one thing that costs: **off-screen clips are no longer skipped**, because
+ * React does not know the scroll offset any more. For the eight-clip projects
+ * this editor is built for that is a few extra views; a host with a hundred
+ * clips should leave `playheadValue` unset and accept the renders.
+ *
  * ## No expanded state
  *
  * The reference has no collapsed/expanded timeline to animate between: it is
@@ -56,6 +70,13 @@ export interface VideoCenteredTimelineProps {
   /** Horizontal scale. The one number a zoom gesture changes. */
   pxPerSecond?: number
   playheadUs: Micros
+  /**
+   * Drive the scroll from the UI thread.
+   *
+   * When set, `playheadUs` is used only for the initial layout and the value
+   * here decides where the track sits on each frame. See the note above.
+   */
+  playheadValue?: SharedValue<Micros>
   provider?: ThumbnailProvider
   theme?: TimelineTheme
   style?: StyleProp<ViewStyle>
@@ -87,19 +108,27 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const placements = useMemo(() => layoutClips(project), [project])
   const durationUs = useMemo(() => projectDuration(project), [project])
 
+  const animated = props.playheadValue !== undefined
+
   const view: TimelineViewport = useMemo(
     () => ({
       pxPerSecond: props.pxPerSecond ?? DEFAULT_PX_PER_SECOND,
       widthPx: props.rect.width,
       // Derived, never tracked separately: two values that must agree can
       // disagree, and the symptom is a playhead drifting off centre.
-      scrollPx: centeredScrollPx(props.playheadUs, {
-        pxPerSecond: props.pxPerSecond ?? DEFAULT_PX_PER_SECOND,
-        widthPx: props.rect.width,
-        scrollPx: 0,
-      }),
+      //
+      // When the container carries the scroll, this is zero: the clips are laid
+      // out in content coordinates and the transform supplies the offset, so
+      // adding it here as well would apply it twice.
+      scrollPx: animated
+        ? 0
+        : centeredScrollPx(props.playheadUs, {
+            pxPerSecond: props.pxPerSecond ?? DEFAULT_PX_PER_SECOND,
+            widthPx: props.rect.width,
+            scrollPx: 0,
+          }),
     }),
-    [props.pxPerSecond, props.rect.width, props.playheadUs],
+    [props.pxPerSecond, props.rect.width, props.playheadUs, animated],
   )
 
   const contentWidth = centeredContentWidthPx(durationUs, view)
@@ -107,13 +136,18 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
 
   return (
     <View style={[styles.root, props.style]} pointerEvents="box-none">
+      <Track
+        playheadValue={props.playheadValue}
+        pxPerSecond={view.pxPerSecond}
+      >
       {placements.map((placement) => {
         const rect = centeredClipRect(placement, view)
         const selected = selection.includes(placement.clip.id)
 
         // Off-screen by more than a viewport: nothing to draw, and a long
-        // project should not mount a hundred thumbnail strips.
-        if (rect.x > view.widthPx || rect.x + rect.width < 0) return null
+        // project should not mount a hundred thumbnail strips. Only possible
+        // when React knows the scroll; see the note on `playheadValue`.
+        if (!animated && (rect.x > view.widthPx || rect.x + rect.width < 0)) return null
 
         return (
           <View key={placement.clip.id} pointerEvents="box-none">
@@ -182,6 +216,7 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
           </View>
         )
       })}
+      </Track>
 
       {/* The line that never moves. */}
       <View
@@ -195,6 +230,41 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
       {/* Referenced so a host reading content width for a scrollbar has it. */}
       {contentWidth < 0 ? <View /> : null}
     </View>
+  )
+}
+
+/**
+ * The sliding container, or a plain view when nothing is driving it.
+ *
+ * The conversion is written out here rather than calling `usToPx`: a
+ * `'worklet'` function imported from another package is not linked at the call
+ * site and throws at runtime, so anything the UI thread evaluates has to be
+ * local. It is the same expression `usToPx` uses — multiply before dividing, so
+ * a whole number of seconds does not come back as 7.000000000000001 — and
+ * `centeredTimeline.test.ts` pins the two against each other.
+ */
+function Track(props: {
+  playheadValue?: SharedValue<Micros>
+  pxPerSecond: number
+  children: ReactNode
+}) {
+  const { playheadValue, pxPerSecond } = props
+  const style = useAnimatedStyle(() => {
+    if (!playheadValue) return { transform: [{ translateX: 0 }] }
+    return { transform: [{ translateX: -((playheadValue.value * pxPerSecond) / 1_000_000) }] }
+  }, [pxPerSecond])
+
+  if (!playheadValue) {
+    return (
+      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+        {props.children}
+      </View>
+    )
+  }
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, style]} pointerEvents="box-none">
+      {props.children}
+    </Animated.View>
   )
 }
 
