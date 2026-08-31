@@ -121,7 +121,12 @@ export function createVideoStore(initial: VideoProject = createVideoProject()): 
     return (
       before.project !== state.project ||
       before.playheadUs !== state.playheadUs ||
-      before.selection !== state.selection
+      before.selection !== state.selection ||
+      // Undo availability is part of the snapshot, not a derived extra. Closing
+      // a batch moves it without moving the project, and a comparison that
+      // ignored it reverted the refreshed state and left the flag stale.
+      before.canUndo !== state.canUndo ||
+      before.canRedo !== state.canRedo
     )
   }
 
@@ -143,7 +148,17 @@ export function createVideoStore(initial: VideoProject = createVideoProject()): 
       // still need reconciling when it did, so refresh runs either way and the
       // emit is decided by comparing snapshots.
       const applied = history.apply(command)
-      if (!applied && before.project === history.present) return
+      // Closing a batch changes what undo can do without changing the present
+      // project: `endBatch` pushes the pre-batch project onto the past and
+      // reports that it applied nothing. Returning early on that shape left
+      // `canUndo` as it was before the gesture — the edit was in the history and
+      // the store said there was nothing to undo, so Undo stayed greyed out
+      // after every trim, speed change and reorder. `transact` was unaffected
+      // because it calls `history.apply` and `refresh` directly, which is how
+      // this survived a suite that tests batching.
+      const availabilityMoved =
+        before.canUndo !== history.canUndo || before.canRedo !== history.canRedo
+      if (!applied && before.project === history.present && !availabilityMoved) return
       refresh()
       if (!changed(before)) state = before
     },

@@ -1,3 +1,4 @@
+import { equalValue } from './json'
 import { reduceVideo } from './reducer'
 import { type VideoCommand, type VideoProject } from './types'
 
@@ -80,7 +81,15 @@ export function createVideoHistory(
           if (batchDepth === 0) return false
           batchDepth--
           if (batchDepth === 0) {
-            if (batchBase && batchBase !== present) push(batchBase)
+            // Structural, not by reference. Every intermediate command produced
+            // a fresh project object, so a drag that ended where it started is
+            // reference-different and content-identical — and recording that
+            // gives the user an undo step that visibly does nothing. Reference
+            // equality is the reducer's promise about a *single* no-op command;
+            // it says nothing about the net effect of twenty.
+            if (batchBase && batchBase !== present && !equalValue(batchBase, present)) {
+              push(batchBase)
+            }
             batchBase = null
           }
           return false
