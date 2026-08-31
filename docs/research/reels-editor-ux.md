@@ -259,11 +259,89 @@ accent colour** and commits an undo entry, while a scrub shows the **position in
 the ordinary colour** and commits nothing. Same track, same finger, two states
 told apart by what the readout says.
 
-#### 4, 10, 11, 12 — remaining
+#### 10 — Tool "sheets" are not sheets
 
-The tool sheets, keyboard reflow and the Cancel/Done/Next flows still need
-capture. There is no separate expanded-timeline state to measure: the timeline is
-always visible.
+The most useful finding of the whole exercise, because it removes a component
+rather than adding one. Opening **Speed** from the selected-clip rail does not
+present a bottom sheet. There is no scrim, no drag handle, no corner radius and
+no title. **The tool replaces the rail band in place**, and nothing else on the
+screen moves:
+
+| | while a tool is open |
+| --- | --- |
+| Preview | unchanged — 277 × 492 at 67,52 |
+| Ruler, track, utility rows | all still visible and unchanged |
+| Rail band (dp y 826–890) | replaced by the tool's own controls |
+
+So the "shared tool-sheet contract" is the rail-swap contract already measured
+for the global and clip rails, applied a third time. Same band, same geometry,
+different contents.
+
+##### Speed
+
+| Element | dp `x,y` | dp `w × h` |
+| --- | --- | --- |
+| Cancel (**×** glyph) | 0,826 | 51 × 64 |
+| Slider | 51,842 | 272 × 32 |
+| Value label | 323,851 | 26 × 18 |
+| Done (**✓** glyph) | 360,826 | 51 × 64 |
+
+Cancel and Done are **glyphs, not words** — an × and a tick.
+
+**Range 0.1× to 10.0×, continuous**, with a large round thumb and detent dots
+marked on the track. Measured points, thumb x in px against the reported value:
+
+| thumb x | value |
+| ---: | --- |
+| 150 (far left) | 0.1× |
+| 350 | 1.0× |
+| 493 (first dot) | 1.9× dragging, **2.0×** as confirmed |
+| 639 (second dot) | 4.8× |
+| 790 (far right) | 10.0× |
+
+The mapping is **not linear** — 200 px covers 0.1→1.0 while 143 px covers
+1.0→1.9 and 151 px covers 4.8→10.0 — so control is finer near 1× where it
+matters. The exact curve is *unverified*; five sample points suggest something
+close to piecewise-logarithmic with a different rate either side of 1×. The
+dots do not snap: dragging past one lands on 1.9× rather than 2.0×.
+
+**Changes apply live.** Dragging to ~4.9× took the project from 0:27 to 0:11
+while the finger was still down, and the clip visibly shrank in the track.
+
+**Cancel reverts completely.** A clip at 18.86 s, dragged to ~2×, cancelled,
+returned to 18.86 s.
+
+**Done commits one undo entry.** 18.86 → 9.43 (exactly half, so the confirmed
+detent is a true 2.0×), and a single Undo restored 18.86.
+
+**System back does not dismiss the tool.** With Speed open and a pending change,
+back went straight to the editor-exit confirmation — see below — and a second
+back returned to the still-open tool with its pending value intact. So the tool
+band is not a back-dismissible surface; Cancel is the only way out of it.
+
+*Unverified:* swipe-to-dismiss, and the animation duration and easing of the rail
+swap. Neither is obtainable from the hierarchy, and measuring them needs frame
+capture, which changes the timing it would be measuring.
+
+#### 12 — Leaving the editor
+
+Backing out of the editor raises a confirmation rather than leaving:
+
+> **Discard edits?** — If you choose discard, you'll lose the edits you just made.
+> `Discard` · `Save edits`
+
+Two destinations, and neither is a plain dismiss. Pressing back again cancels the
+dialog and returns to the editor with everything intact.
+
+*Not measured:* the `Next` flow beyond this point. Proceeding would leave the
+editor for publishing, sharing, account selection or caption entry, which is out
+of bounds.
+
+#### 4, 11 — remaining
+
+Crop was not opened, because it was not possible to confirm in advance that it
+stays inside the editor. Keyboard reflow is unmeasured for the same reason: it
+requires a text tool.
 
 ## Pictor's response — component specification
 
