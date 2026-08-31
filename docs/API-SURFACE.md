@@ -626,21 +626,27 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-59 exported names.
+75 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `applyAutoscroll` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
+| `createSpeedSession` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
+| `durationAtSpeed` | function | yes | experimental |
 | `EditorInsets` | interface | yes | experimental |
 | `editorLayout` | function | yes | experimental |
 | `EditorLayout` | interface | yes | experimental |
 | `EditorLayoutInput` | interface | yes | experimental |
 | `EditorSpacing` | interface | yes | experimental |
 | `fitInStage` | function | yes | experimental |
+| `formatSpeed` | function | yes | experimental |
+| `fractionAtSpeed` | function | yes | experimental |
+| `MAX_SPEED` | const | yes | experimental |
+| `MIN_SPEED` | const | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
 | `PREVIEW_ASPECT` | const | yes | experimental |
@@ -652,14 +658,22 @@ only when someone deliberately marks it.
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
 | `snapEdges` | function | yes | experimental |
+| `SPEED_DETENTS` | const | yes | experimental |
+| `speedAtFraction` | function | yes | experimental |
+| `SpeedSession` | interface | yes | experimental |
 | `ThumbnailMap` | type | yes | experimental |
 | `timeAtX` | function | yes | experimental |
+| `TimelineGestureMode` | type | yes | experimental |
+| `TimelineGestureOptions` | interface | yes | experimental |
+| `TimelineGestures` | interface | yes | experimental |
 | `TimelineTheme` | interface | yes | experimental |
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
+| `UNITY_FRACTION` | const | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
 | `UseThumbnailsOptions` | interface | yes | experimental |
+| `useTimelineGestures` | function | yes | experimental |
 | `VideoCenteredTimeline` | function | yes | experimental |
 | `VideoCenteredTimelineProps` | interface | yes | experimental |
 | `VideoClipItem` | function | yes | experimental |
@@ -672,6 +686,8 @@ only when someone deliberately marks it.
 | `VideoPreviewStageProps` | interface | yes | experimental |
 | `VideoReorderSheet` | function | yes | experimental |
 | `VideoReorderSheetProps` | interface | yes | experimental |
+| `VideoSpeedBand` | function | yes | experimental |
+| `VideoSpeedBandProps` | interface | yes | experimental |
 | `VideoThumbnailStrip` | function | yes | experimental |
 | `VideoThumbnailStripProps` | interface | yes | experimental |
 | `VideoTimeline` | function | yes | experimental |
@@ -694,4 +710,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 615 | 603 | 0 | 456 | 158 | 1 |
+| 631 | 619 | 0 | 456 | 174 | 1 |

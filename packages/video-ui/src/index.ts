@@ -32,6 +32,31 @@ export {
 export { VideoEditorShell, type VideoEditorShellProps } from './VideoEditorShell'
 
 export {
+  MAX_SPEED,
+  MIN_SPEED,
+  SPEED_DETENTS,
+  UNITY_FRACTION,
+  formatSpeed,
+  fractionAtSpeed,
+  speedAtFraction,
+} from './speedCurve'
+
+export {
+  createSpeedSession,
+  durationAtSpeed,
+  type SpeedSession,
+} from './speedSession'
+
+export { VideoSpeedBand, type VideoSpeedBandProps } from './VideoSpeedBand'
+
+export {
+  useTimelineGestures,
+  type TimelineGestureMode,
+  type TimelineGestureOptions,
+  type TimelineGestures,
+} from './useTimelineGestures'
+
+export {
   REORDER_CARD,
   VideoReorderSheet,
   type VideoReorderSheetProps,
