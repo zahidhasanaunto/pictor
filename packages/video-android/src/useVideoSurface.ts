@@ -101,7 +101,20 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
    */
   const liveRef = useRef(NO_SURFACE)
 
+  /**
+   * A create scheduled and not yet reported on.
+   *
+   * `runOnUI` then `runOnJS` is a two-hop round trip, and the retry below fires
+   * on a timer: without this, a second attempt starts before the first has
+   * answered. Every attempt registers a **new** generation and leaks the
+   * previous GL texture, so the symptom is the hook reporting `g2` while the
+   * adapter has already moved on to `live3` — the same counter, two surfaces
+   * apart, with the extra one abandoned.
+   */
+  const inFlight = useRef(false)
+
   const report = useCallback((next: number, message: string) => {
+    inFlight.current = false
     if (message) setError(message)
     if (next === NO_SURFACE) return
     // A late report from a surface that has since been replaced.
@@ -113,6 +126,7 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
 
   const ensure = useCallback(() => {
     if (!enabled) return
+    if (inFlight.current) return
     if (!AndroidVideoPlayer.installVideoSurface()) {
       setError('installVideoSurface failed')
       return
@@ -144,6 +158,7 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
       return
     }
 
+    inFlight.current = true
     runOnUI(() => {
       'worklet'
       const created = published.create(width, height)
