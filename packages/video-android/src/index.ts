@@ -67,6 +67,7 @@ export {
 
 export {
   useVideoSurface,
+  videoSurfaceSlot,
   type VideoSurface,
   type VideoSurfaceHandle,
   type VideoSurfaceOptions,

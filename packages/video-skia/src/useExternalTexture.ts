@@ -1,5 +1,5 @@
 import { Skia, type SkImage } from '@shopify/react-native-skia'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import {
   useDerivedValue,
@@ -301,24 +301,27 @@ export function useExternalTexture(
   const disagreements = useSharedValue(0)
 
   /**
-   * The surface, in a box the worklet opens on every tick.
+   * The slot, captured once.
    *
-   * **Not captured.** `useFrameCallback` closes over its arguments once, and the
-   * first render has no surface — `create` needs Skia's GL context current,
-   * which is not true until a canvas has drawn. So the callback captured
-   * `undefined`, and re-arming it later changed nothing: a stopped loop and a
-   * running loop holding `undefined` behave identically, and every counter stays
-   * self-consistent while the two halves talk past each other. That is why
-   * `try + idle == disp` could read `ok` forever with a black preview.
+   * `surface` is a **stable native slot**, not a surface: one host object,
+   * installed before anything captures it, whose C++ target is filled in place
+   * by `create` and cleared by retirement. So capturing it is correct — every
+   * call resolves through whatever the slot points at now.
    *
-   * A shared value is a box the UI runtime dereferences each tick, so the
-   * callback sees whatever is in it *now* rather than what was there when it was
-   * built. The box is written when readiness changes; nothing is reinstalled.
+   * That is why this is a plain capture and not an indirection of its own. The
+   * previous shape passed a *replaceable* object, which is undefined on the
+   * first render because `create` needs Skia's GL context current and that is
+   * not true until a canvas has drawn. The callback kept that undefined for
+   * life; re-arming changed nothing, because a stopped loop and a running loop
+   * holding nothing behave identically, and `try + idle == disp` held perfectly
+   * while nothing was ever consumed.
+   *
+   * Held in a ref so a re-render cannot swap it: the slot is installed once and
+   * the first one seen is the only one there will be.
    */
-  const held = useSharedValue<ExternalTextureSurface | null>(null)
-  useEffect(() => {
-    held.value = surface ?? null
-  }, [surface, held])
+  const slotRef = useRef<ExternalTextureSurface | undefined>(undefined)
+  if (!slotRef.current && surface) slotRef.current = surface
+  const slot = slotRef.current
   const rx = useSharedValue(0)
   const ry = useSharedValue(0)
   const sx = useSharedValue(1)
@@ -336,8 +339,8 @@ export function useExternalTexture(
       idleTicks.value += 1
       return
     }
-    // Read out of the box, never from the closure.
-    const live = held.value
+    // The slot, which is stable; emptiness is a *state* of it, not its absence.
+    const live = slot
     if (!live) {
       idleNoSurface.value += 1
       idleTicks.value += 1

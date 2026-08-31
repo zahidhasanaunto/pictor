@@ -566,7 +566,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-52 exported names.
+53 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -622,6 +622,7 @@ only when someone deliberately marks it.
 | `VideoSurface` | interface | yes | experimental |
 | `VideoSurfaceHandle` | interface | yes | experimental |
 | `VideoSurfaceOptions` | interface | yes | experimental |
+| `videoSurfaceSlot` | function | yes | experimental |
 
 ## @pictor/video-skia
 
@@ -768,4 +769,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 689 | 676 | 0 | 459 | 229 | 1 |
+| 690 | 677 | 0 | 459 | 230 | 1 |

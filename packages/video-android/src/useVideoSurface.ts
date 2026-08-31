@@ -48,6 +48,29 @@ import { nextOwnerToken, surfaceOwner, type SurfaceCreateResult } from './surfac
 /** How often to retry creating a surface while there is none, in milliseconds. */
 const CREATE_RETRY_MS = 250
 
+/**
+ * The one stable slot, installed on first ask.
+ *
+ * Synchronous, and callable during a render, because the consumer has to be able
+ * to capture it *before* any surface exists. An effect is too late: the frame
+ * callback is built on the first render, and anything it captures then is what
+ * it keeps.
+ *
+ * The object never changes. `create` fills its target in place and retirement
+ * clears it, so every call through it resolves to whatever the slot points at
+ * now. There is deliberately nothing replaceable to hold.
+ *
+ * @experimental
+ */
+export function videoSurfaceSlot(): VideoSurfaceHandle | undefined {
+  const published = (globalThis as unknown as { __pictorVideoSurface?: VideoSurfaceHandle })
+    .__pictorVideoSurface
+  if (published) return published
+  if (!AndroidVideoPlayer.installVideoSurface()) return undefined
+  return (globalThis as unknown as { __pictorVideoSurface?: VideoSurfaceHandle })
+    .__pictorVideoSurface
+}
+
 /** @experimental */
 export interface VideoSurfaceOptions {
   /** Backing size of the texture. Frames are scaled into it. */
@@ -78,10 +101,12 @@ export interface VideoSurfaceHandle {
 /** @experimental */
 export interface VideoSurface {
   /**
-   * The published host object, or undefined until one is live.
+   * The stable slot.
    *
-   * Pass to `useExternalTexture`. Deliberately undefined rather than a dead
-   * object while there is no surface, so a renderer cannot draw from one.
+   * Available from the first render and never replaced, so a consumer captures
+   * it once and reads through it. It answers `generation() === 0` while empty,
+   * which is how a renderer knows there is nothing to draw — a null would have
+   * to be captured, and a captured null is what it stays.
    */
   surface: unknown | undefined
   /**
@@ -99,7 +124,10 @@ export interface VideoSurface {
 export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
   const { width, height, enabled = true } = options
   const [readiness, setReadiness] = useState({ generation: NO_SURFACE, error: '' })
+  // Resolved during render, not in an effect: a consumer building a frame
+  // callback on its first render must have the slot to capture by then.
   const handleRef = useRef<VideoSurfaceHandle | undefined>(undefined)
+  if (!handleRef.current) handleRef.current = videoSurfaceSlot()
   const textureId = useSharedValue(0)
 
   /** This hook instance's identity, so the owner can tell it from a remount. */
@@ -245,7 +273,9 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
   useEffect(() => () => owner.retireOwner(token), [owner, token])
 
   return {
-    surface: readiness.generation === NO_SURFACE ? undefined : handleRef.current,
+    // Always the slot, never undefined once installed. Gating this on readiness
+    // is what put a null into the consumer's closure and kept it there.
+    surface: handleRef.current,
     generation: readiness.generation,
     error: readiness.error,
   }

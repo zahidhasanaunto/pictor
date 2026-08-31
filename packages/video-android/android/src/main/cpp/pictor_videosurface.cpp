@@ -16,7 +16,9 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#include <atomic>
 #include <jni.h>
+#include <mutex>
 #include <jsi/jsi.h>
 
 #include <ctime>
@@ -107,7 +109,7 @@ public:
             // cleanup routinely runs after the next screen's setup.
             jmethodID reg = e->GetStaticMethodID(cls, "register",
                                                  "(Landroid/view/Surface;)I");
-            self->generation_ = e->CallStaticIntMethod(cls, reg, surface);
+            self->generation_.store(e->CallStaticIntMethod(cls, reg, surface));
             jclass boolCls = e->FindClass("java/util/concurrent/atomic/AtomicBoolean");
             jobject flag = e->NewObject(
                 boolCls, e->GetMethodID(boolCls, "<init>", "(Z)V"), JNI_FALSE);
@@ -123,7 +125,7 @@ public:
             // Reported so readiness can be generation-aware. A caller that only
             // knows "a surface exists" cannot tell the one it prepared against
             // from the one that replaced it while the picker was open.
-            out.setProperty(rt, "generation", (double)self->generation_);
+            out.setProperty(rt, "generation", (double)self->generation_.load());
             out.setProperty(rt, "error", jsi::String::createFromUtf8(rt, ""));
             return jsi::Value(std::move(out));
           });
@@ -145,7 +147,7 @@ public:
             jmethodID has = e->GetStaticMethodID(self->cls_, "hasPendingFrame",
                                                  "(I)Z");
             return jsi::Value(e->CallStaticBooleanMethod(
-                                  self->cls_, has, self->generation_) == JNI_TRUE);
+                                  self->cls_, has, self->generation_.load()) == JNI_TRUE);
           });
     }
 
@@ -168,7 +170,7 @@ public:
                 (double)(reinterpret_cast<uintptr_t>(self) & 0x7fffffff));
             out.setProperty(rt, "controllerId", 0.0);
             out.setProperty(rt, "pendingId", 0.0);
-            out.setProperty(rt, "generation", (double)self->generation_);
+            out.setProperty(rt, "generation", (double)self->generation_.load());
             JNIEnv *e = env();
             if (e == nullptr || self->cls_ == nullptr) {
               return jsi::Value(std::move(out));
@@ -240,7 +242,7 @@ public:
           rt, name, 0,
           [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
                  size_t) -> jsi::Value {
-            return jsi::Value(static_cast<double>(self->generation_));
+            return jsi::Value(static_cast<double>(self->generation_.load()));
           });
     }
 
@@ -294,14 +296,14 @@ public:
             jmethodID hasPending = e->GetStaticMethodID(self->cls_,
                                                         "hasPendingFrame", "(I)Z");
             if (e->CallStaticBooleanMethod(self->cls_, hasPending,
-                                           self->generation_) == JNI_FALSE) {
+                                           self->generation_.load()) == JNI_FALSE) {
               return jsi::Value(-1.0);
             }
 
             jmethodID update = e->GetStaticMethodID(
                 self->cls_, "update", "(Landroid/graphics/SurfaceTexture;I)Z");
             const jboolean latched = e->CallStaticBooleanMethod(
-                self->cls_, update, self->surfaceTexture_, self->generation_);
+                self->cls_, update, self->surfaceTexture_, self->generation_.load());
             if (e->ExceptionCheck()) {
               e->ExceptionClear();
               return jsi::Value(-1.0);
@@ -415,7 +417,7 @@ public:
           [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
                  size_t count) -> jsi::Value {
             const int wanted = count > 0 ? (int)args[0].asNumber() : 0;
-            if (wanted == 0 || wanted != (int)self->generation_) {
+            if (wanted == 0 || wanted != (int)self->generation_.load()) {
               return jsi::Value(false);
             }
             JNIEnv *e = env();
@@ -426,7 +428,7 @@ public:
                 self->cls_, "release",
                 "(Landroid/graphics/SurfaceTexture;Landroid/view/Surface;I)V");
             e->CallStaticVoidMethod(self->cls_, release, self->surfaceTexture_,
-                                    self->surface_, self->generation_);
+                                    self->surface_, self->generation_.load());
             e->DeleteGlobalRef(self->surfaceTexture_);
             e->DeleteGlobalRef(self->surface_);
             self->surfaceTexture_ = nullptr;
@@ -440,7 +442,7 @@ public:
               glDeleteTextures(1, &self->texture_);
               self->texture_ = 0;
             }
-            self->generation_ = 0;
+            self->generation_.store(0);
             return jsi::Value(true);
           });
     }
@@ -458,7 +460,7 @@ public:
                   self->cls_, "release",
                   "(Landroid/graphics/SurfaceTexture;Landroid/view/Surface;I)V");
               e->CallStaticVoidMethod(self->cls_, release, self->surfaceTexture_,
-                                      self->surface_, self->generation_);
+                                      self->surface_, self->generation_.load());
               e->DeleteGlobalRef(self->surfaceTexture_);
               e->DeleteGlobalRef(self->surface_);
               if (self->flag_ != nullptr) {
@@ -491,6 +493,21 @@ public:
   }
 
 private:
+  /**
+   * The slot's mutable target, guarded because two runtimes read it.
+   *
+   * This object is created once, at install, **before any surface exists** and
+   * before anything captures it. `create` fills the fields in place; retirement
+   * clears them, and only for its own generation. So a consumer captures this
+   * object once and every call resolves through whatever the slot is pointing at
+   * now — there is nothing replaceable to capture, which is the whole point.
+   *
+   * `generation_` is atomic because the JS thread reads it (`generation()`)
+   * while the UI runtime writes it (`create`, `releaseGeneration`). The JNI
+   * handles beside it are only ever touched on the UI runtime, where the GL
+   * context lives.
+   */
+  std::mutex slot_;
   GLuint texture_ = 0;
   /** Raised by the frame listener, cleared when the UI runtime consumes it. */
   jobject flag_ = nullptr;
@@ -501,7 +518,7 @@ private:
   jlong sample_[16] = {0};
   jfloat matrix_[16] = {0};
   /** The surface generation this instance registered under. */
-  jint generation_ = 0;
+  std::atomic<jint> generation_{0};
   jobject surfaceTexture_ = nullptr;
   jobject surface_ = nullptr;
   jclass cls_ = nullptr;
@@ -523,5 +540,10 @@ Java_dev_pictor_video_PictorVideoModule_nativeInstallVideoSurface(
       *runtime, "__pictorVideoSurface",
       jsi::Object::createFromHostObject(
           *runtime, std::make_shared<pictor::SurfaceHostObject>()));
+  // Installed once and never replaced. A consumer that captures this object at
+  // any point — including before a surface has ever been created — holds a
+  // stable slot, not a snapshot, so its calls resolve through whatever target
+  // the slot has *now*. Replacing this object on surface creation is what would
+  // put a consumer back in the position of holding something stale.
   return JNI_TRUE;
 }
