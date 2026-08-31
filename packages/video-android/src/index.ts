@@ -55,6 +55,17 @@ export {
 } from './playlistSession'
 
 export {
+  createSurfaceOwner,
+  nextOwnerToken,
+  resetSurfaceOwnerForTests,
+  surfaceOwner,
+  type SurfaceCreateResult,
+  type SurfaceOwner,
+  type SurfaceOwnerEffects,
+  type SurfaceReadiness,
+} from './surfaceOwner'
+
+export {
   useVideoSurface,
   type VideoSurface,
   type VideoSurfaceHandle,

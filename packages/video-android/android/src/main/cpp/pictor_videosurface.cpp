@@ -291,6 +291,49 @@ public:
           });
     }
 
+    if (prop == "releaseGeneration") {
+      // Release, but only if this instance still holds the generation named.
+      //
+      // A superseded create that succeeded has to free what it made, and by the
+      // time it can it may no longer be the current surface — releasing "the
+      // current one" would then tear down its replacement. Naming the
+      // generation makes that impossible: a late attempt either frees its own
+      // surface or does nothing.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 1,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *args,
+                 size_t count) -> jsi::Value {
+            const int wanted = count > 0 ? (int)args[0].asNumber() : 0;
+            if (wanted == 0 || wanted != (int)self->generation_) {
+              return jsi::Value(false);
+            }
+            JNIEnv *e = env();
+            if (e == nullptr || self->surfaceTexture_ == nullptr) {
+              return jsi::Value(false);
+            }
+            jmethodID release = e->GetStaticMethodID(
+                self->cls_, "release",
+                "(Landroid/graphics/SurfaceTexture;Landroid/view/Surface;I)V");
+            e->CallStaticVoidMethod(self->cls_, release, self->surfaceTexture_,
+                                    self->surface_, self->generation_);
+            e->DeleteGlobalRef(self->surfaceTexture_);
+            e->DeleteGlobalRef(self->surface_);
+            self->surfaceTexture_ = nullptr;
+            self->surface_ = nullptr;
+            if (self->flag_ != nullptr) {
+              e->DeleteGlobalRef(self->flag_);
+              self->flag_ = nullptr;
+            }
+            if (self->texture_ != 0 &&
+                eglGetCurrentContext() != EGL_NO_CONTEXT) {
+              glDeleteTextures(1, &self->texture_);
+              self->texture_ = 0;
+            }
+            self->generation_ = 0;
+            return jsi::Value(true);
+          });
+    }
+
     if (prop == "release") {
       // Order matters and is explicit: Surface, SurfaceTexture, then the GL
       // texture, on the thread whose context owns it.

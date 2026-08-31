@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import { runOnJS, runOnUI, useSharedValue } from 'react-native-reanimated'
-import { NO_SURFACE, isCurrentGeneration } from './playlistSession'
+import { NO_SURFACE } from './playlistSession'
 import { AndroidVideoPlayer } from './player'
+import { nextOwnerToken, surfaceOwner, type SurfaceCreateResult } from './surfaceOwner'
 
 /**
  * The presentation surface, and whether it is usable *right now*.
@@ -15,23 +16,31 @@ import { AndroidVideoPlayer } from './player'
  * editor shows clips on the timeline with a player holding nothing.
  *
  * Readiness is therefore reported from *inside* the worklet, after the texture
- * and the native Surface both exist, and it carries a **generation**. Without a
- * generation a caller only knows that *a* surface exists, which cannot
- * distinguish the one it prepared against from the one that replaced it while
- * the system picker was open.
+ * and the native `Surface` both exist, and it carries **the generation native
+ * assigned**. This hook keeps no counter of its own: a second counter is a
+ * second answer to "which surface is live", and the fault it replaced was
+ * exactly two answers disagreeing.
  *
  * ## Level-triggered, not one-shot
  *
- * The surface is re-examined whenever the app comes back to the foreground, and
+ * The surface is re-examined whenever the app returns to the foreground, and
  * marked unavailable when it leaves. Backgrounding is the ordinary case, not an
- * edge case: choosing media means going to another activity and coming back,
- * and the clips arrive in the document *while there is no surface to prepare
+ * edge case: choosing media means going to another activity and coming back, and
+ * the clips arrive in the document *while there is no surface to prepare
  * against*. Anything that only reacts to the document changing has already
  * missed its chance by the time it returns.
  *
- * An existing live surface is reused rather than rebuilt. Rebuilding leaks the
- * previous GL texture and makes Media3 drop and re-create its output, which
- * costs frames for nothing.
+ * ## Serialisation is process-wide
+ *
+ * Creation is arbitrated by {@link surfaceOwner}, a module-level singleton,
+ * because the thing it guards — the one external texture — is one per process.
+ * A lock held per hook instance is no lock at all: a remount brings a fresh one,
+ * two creates overlap, and the second overwrites the native handles the first is
+ * still holding. Nor does unmounting release it: the earlier attempt is still
+ * out on the UI runtime and will still come back.
+ *
+ * A surface built by an attempt whose owner has since gone is **released**, not
+ * ignored. It exists, it is registered, and Media3 could attach to it.
  *
  * @experimental
  */
@@ -62,6 +71,8 @@ export interface VideoSurfaceHandle {
   ): { textureId: number; ok: boolean; generation: number; error?: string }
   generation(): number
   alive(): boolean
+  /** Release a named generation. Does nothing if it is not the one held. */
+  releaseGeneration(generation: number): boolean
 }
 
 /** @experimental */
@@ -69,12 +80,12 @@ export interface VideoSurface {
   /**
    * The published host object, or undefined until one is live.
    *
-   * Pass to `useExternalTexture`. It is deliberately undefined rather than a
-   * dead object while there is no surface, so a renderer cannot draw from one.
+   * Pass to `useExternalTexture`. Deliberately undefined rather than a dead
+   * object while there is no surface, so a renderer cannot draw from one.
    */
   surface: unknown | undefined
   /**
-   * The live surface generation, or 0 when there is none.
+   * The live generation, exactly as native reported it. 0 when there is none.
    *
    * Feed to `useMedia3Playback`. Every change is a reason to reconcile the
    * playlist, including the change back to 0.
@@ -87,103 +98,108 @@ export interface VideoSurface {
 /** @experimental */
 export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
   const { width, height, enabled = true } = options
-  const [generation, setGeneration] = useState(NO_SURFACE)
-  const [error, setError] = useState('')
+  const [readiness, setReadiness] = useState({ generation: NO_SURFACE, error: '' })
   const handleRef = useRef<VideoSurfaceHandle | undefined>(undefined)
   const textureId = useSharedValue(0)
 
-  /**
-   * The newest generation this hook has asked for.
-   *
-   * A create scheduled before a background can land after the foreground that
-   * replaced it, looking exactly like a valid result. Compared rather than
-   * trusted.
-   */
-  const liveRef = useRef(NO_SURFACE)
+  /** This hook instance's identity, so the owner can tell it from a remount. */
+  const tokenRef = useRef(0)
+  if (tokenRef.current === 0) tokenRef.current = nextOwnerToken()
+  const token = tokenRef.current
+
+  const [attempt, setAttempt] = useState(0)
+
+  const ownerRef = useRef<ReturnType<typeof surfaceOwner> | undefined>(undefined)
 
   /**
-   * A create scheduled and not yet reported on.
+   * Resolve an attempt on the process-wide owner.
    *
-   * `runOnUI` then `runOnJS` is a two-hop round trip, and the retry below fires
-   * on a timer: without this, a second attempt starts before the first has
-   * answered. Every attempt registers a **new** generation and leaks the
-   * previous GL texture, so the symptom is the hook reporting `g2` while the
-   * adapter has already moved on to `live3` — the same counter, two surfaces
-   * apart, with the extra one abandoned.
+   * Reached through `runOnJS` from inside the worklet, which is the only place
+   * that can honestly say the texture and the `Surface` exist.
    */
-  const inFlight = useRef(false)
-
-  const report = useCallback((next: number, message: string) => {
-    inFlight.current = false
-    if (message) setError(message)
-    if (next === NO_SURFACE) return
-    // A late report from a surface that has since been replaced.
-    if (liveRef.current !== NO_SURFACE && !isCurrentGeneration(next, liveRef.current)) return
-    liveRef.current = next
-    setError('')
-    setGeneration(next)
+  const complete = useCallback((result: SurfaceCreateResult) => {
+    ownerRef.current?.complete(result)
   }, [])
+
+  const owner = surfaceOwner({
+    create() {
+      const published = handleRef.current
+      if (!published) {
+        complete({ ok: false, generation: 0, textureId: 0, error: '__pictorVideoSurface missing' })
+        return
+      }
+      runOnUI(() => {
+        'worklet'
+        const created = published.create(width, height)
+        textureId.value = created.textureId
+        if (created.ok && !(created.generation > 0)) {
+          runOnJS(complete)({
+            ok: false,
+            generation: 0,
+            textureId: created.textureId,
+            error: 'adapter too old: create() reports no generation',
+          })
+          return
+        }
+        runOnJS(complete)({
+          ok: created.ok && created.textureId > 0,
+          generation: created.generation,
+          textureId: created.textureId,
+          // The native reason, not a summary of it. "No EGL context current on
+          // this thread" and "no JNIEnv" send a reader to different places.
+          error: created.ok ? '' : created.error || 'surface create failed',
+        })
+      })()
+    },
+    retire(generation: number) {
+      const published = handleRef.current
+      if (!published || typeof published.releaseGeneration !== 'function') return
+      // On the UI runtime, because deleting a GL texture needs the context that
+      // owns it to be current — which is true on exactly one thread.
+      runOnUI(() => {
+        'worklet'
+        published.releaseGeneration(generation)
+      })()
+    },
+  })
+  ownerRef.current = owner
+
+  useEffect(() => {
+    const unsubscribe = owner.subscribe(() => setReadiness(owner.readiness))
+    setReadiness(owner.readiness)
+    return unsubscribe
+  }, [owner])
 
   const ensure = useCallback(() => {
     if (!enabled) return
-    if (inFlight.current) return
     if (!AndroidVideoPlayer.installVideoSurface()) {
-      setError('installVideoSurface failed')
+      setReadiness((prev) => ({ ...prev, error: 'installVideoSurface failed' }))
       return
     }
-    setError('')
     const published = (globalThis as unknown as { __pictorVideoSurface?: VideoSurfaceHandle })
       .__pictorVideoSurface
     if (!published) {
-      setError('__pictorVideoSurface missing')
+      setReadiness((prev) => ({ ...prev, error: '__pictorVideoSurface missing' }))
       return
     }
     handleRef.current = published
 
-    // Already live: reuse it. Rebuilding leaks the previous GL texture and makes
-    // Media3 drop and re-create its output for no reason.
-    //
-    // Guarded rather than called blindly: an older adapter's host object has
-    // neither method, and `undefined()` throws inside an effect, which surfaces
-    // as a blank screen rather than as the version mismatch it is.
+    // Already live: adopt it rather than build a second. Guarded because an
+    // adapter built before these accessors answers `undefined`, and calling that
+    // throws inside an effect — which presents as a blank screen rather than as
+    // the version mismatch it is.
     if (
       typeof published.alive === 'function' &&
       typeof published.generation === 'function' &&
       published.alive() &&
       published.generation() !== NO_SURFACE
     ) {
-      liveRef.current = published.generation()
-      setError('')
-      setGeneration(published.generation())
+      owner.adopt(published.generation(), token)
       return
     }
 
-    inFlight.current = true
-    runOnUI(() => {
-      'worklet'
-      const created = published.create(width, height)
-      textureId.value = created.textureId
-      // `generation` is reported by `create` itself. An adapter built before it
-      // existed returns undefined, which would look like "no surface" forever
-      // rather than like the mismatch it is.
-      if (created.ok && !(created.generation > 0)) {
-        runOnJS(report)(NO_SURFACE, 'adapter too old: create() reports no generation')
-        return
-      }
-      // Reported from here, after the texture and the native Surface both
-      // exist. This line is the only moment at which saying so is true.
-      if (!created.ok || created.textureId <= 0) {
-        // The native reason, not a summary of it. The two that actually happen
-        // are "no EGL context current on this thread" and "no JNIEnv", and they
-        // send a reader to completely different places.
-        runOnJS(report)(NO_SURFACE, created.error ? created.error : 'surface create failed')
-        return
-      }
-      runOnJS(report)(created.generation, '')
-    })()
-  }, [enabled, width, height, textureId, report])
-
-  const [attempt, setAttempt] = useState(0)
+    owner.request(token)
+  }, [enabled, owner, token])
 
   useEffect(() => {
     ensure()
@@ -195,43 +211,42 @@ export function useVideoSurface(options: VideoSurfaceOptions): VideoSurface {
    * `create` needs Skia's GL context current on the UI runtime, and that is only
    * true once a canvas has drawn — which has not happened when this hook's first
    * effect runs. Measured on a Pixel 7: the first attempt returns "no EGL
-   * context current on this thread", and the next one succeeds.
+   * context current on this thread", and a later one succeeds.
    *
    * A retry rather than a wait on some readiness signal, because there is no
-   * such signal to wait on: the context becoming current is a side effect of
-   * rendering, not an event anything publishes. Level-triggered for the same
-   * reason everything else here is — the question "is there a surface" has an
-   * answer at every moment, and this asks it again rather than assuming the
-   * first answer was final.
+   * such signal: the context becoming current is a side effect of rendering, not
+   * an event anything publishes. The owner refuses to overlap attempts, so
+   * asking often is safe.
    */
   useEffect(() => {
     if (!enabled) return
-    if (generation !== NO_SURFACE) return
+    if (readiness.generation !== NO_SURFACE) return
     const id = setInterval(() => setAttempt((n) => n + 1), CREATE_RETRY_MS)
     return () => clearInterval(id)
-  }, [enabled, generation])
+  }, [enabled, readiness.generation])
 
   useEffect(() => {
     if (!enabled) return
     const onChange = (status: AppStateStatus) => {
       if (status === 'active') {
-        // Level-triggered: ask again rather than assuming the answer survived.
+        // Level-triggered: ask again rather than assume the answer survived.
         ensure()
         return
       }
-      // Marked unavailable rather than left stale. A player attached to a
-      // surface nobody is watching decodes, releases frames and reports no
-      // error, which is the hardest possible thing to notice.
-      liveRef.current = NO_SURFACE
-      setGeneration(NO_SURFACE)
+      // This owner is gone for now. The lock is deliberately not released — an
+      // attempt on the UI runtime is still out there — and a surface it produces
+      // will be retired rather than published to nobody.
+      owner.retireOwner(token)
     }
     const subscription = AppState.addEventListener('change', onChange)
     return () => subscription.remove()
-  }, [enabled, ensure])
+  }, [enabled, ensure, owner, token])
+
+  useEffect(() => () => owner.retireOwner(token), [owner, token])
 
   return {
-    surface: generation === NO_SURFACE ? undefined : handleRef.current,
-    generation,
-    error,
+    surface: readiness.generation === NO_SURFACE ? undefined : handleRef.current,
+    generation: readiness.generation,
+    error: readiness.error,
   }
 }

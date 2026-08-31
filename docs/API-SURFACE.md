@@ -566,7 +566,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-44 exported names.
+52 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -577,6 +577,7 @@ only when someone deliberately marks it.
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `createAndroidThumbnailProvider` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
+| `createSurfaceOwner` | function | yes | experimental |
 | `createSyncTrace` | function | — | pre-1.0 |
 | `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
 | `DEFAULT_RISE_BYTES` | const | yes | pre-1.0 |
@@ -592,6 +593,7 @@ only when someone deliberately marks it.
 | `Media3Playback` | interface | yes | experimental |
 | `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
+| `nextOwnerToken` | function | yes | experimental |
 | `NO_SURFACE` | const | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
 | `observeMemory` | function | yes | pre-1.0 |
@@ -601,8 +603,14 @@ only when someone deliberately marks it.
 | `PlaylistSession` | interface | yes | experimental |
 | `recordTick` | unknown | unknown | unknown |
 | `recoveryFrames` | function | yes | pre-1.0 |
+| `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
+| `SurfaceCreateResult` | interface | yes | experimental |
+| `surfaceOwner` | function | yes | experimental |
+| `SurfaceOwner` | interface | yes | experimental |
+| `SurfaceOwnerEffects` | interface | yes | experimental |
+| `SurfaceReadiness` | interface | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
 | `SyncTrace` | interface | — | pre-1.0 |
@@ -755,4 +763,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 676 | 663 | 0 | 459 | 216 | 1 |
+| 684 | 671 | 0 | 459 | 224 | 1 |
