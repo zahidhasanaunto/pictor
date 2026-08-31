@@ -351,6 +351,32 @@ export interface GestureCounters {
   unrecognised: SharedValue<number>
 }
 
+/**
+ * What the arena saw at the last touch-down, for a development overlay.
+ *
+ * Written by the worklet at the moment of classification, from the very numbers
+ * it classified with. A separate reconstruction on the JS side would be a third
+ * expression for the same geometry, and the whole reason handle hit-testing went
+ * wrong was having a second one.
+ *
+ * @experimental
+ */
+export interface GestureProbe {
+  /** Viewport x of the touch, as the recogniser reported it. */
+  downX: SharedValue<number>
+  /** The same point in content space: `downX + translateX`. */
+  downContentX: SharedValue<number>
+  /** Track offset in force at touch-down. */
+  translateX: SharedValue<number>
+  /** The selected clip's handle rects in content space, left then right. */
+  startHandle: SharedValue<{ left: number; right: number }>
+  endHandle: SharedValue<{ left: number; right: number }>
+  /** How many handles the arena had to test against. Zero means no selection. */
+  handleCount: SharedValue<number>
+  /** What the touch was classified as. */
+  chosen: SharedValue<TimelineGestureMode>
+}
+
 /** @experimental */
 export interface TimelineGestureOptions {
   /** Track width, for the viewport. */
@@ -385,6 +411,8 @@ export interface TimelineGestures {
   /** What the touch is currently doing, readable from the UI thread. */
   mode: SharedValue<TimelineGestureMode>
   counters: GestureCounters
+  /** Classification inputs from the last touch-down. Development only. */
+  probe: GestureProbe
 }
 
 /** @experimental */
@@ -406,6 +434,32 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const lastSeekMs = useSharedValue(0)
   const pinchBase = useSharedValue(pxPerSecond)
 
+  /**
+   * The scrub's origin, captured when the drag *activates*.
+   *
+   * Two numbers, and both matter. The playhead is read from the shared value
+   * that rendered the line — not a render-time prop, which lags, and not a
+   * closure captured when the gesture was built, which is older still. The
+   * translation is captured with it because Pan reports its total travel
+   * including the slop already crossed; measuring from zero would double-count
+   * that first eight dp.
+   *
+   * Every update is then origin + delta. Not previous + delta: applying each
+   * frame to the last result accumulates rounding and drifts away from the
+   * finger, and a second gesture that measured from anywhere but the current
+   * playhead would restart from wherever the first one began.
+   */
+  const scrubOriginUs = useSharedValue(0)
+  const scrubOriginTranslation = useSharedValue(0)
+
+  const probeDownX = useSharedValue(0)
+  const probeDownContentX = useSharedValue(0)
+  const probeTranslateX = useSharedValue(0)
+  const probeStartHandle = useSharedValue({ left: 0, right: 0 })
+  const probeEndHandle = useSharedValue({ left: 0, right: 0 })
+  const probeHandleCount = useSharedValue(0)
+  const probeChosen = useSharedValue<TimelineGestureMode>('idle')
+
   const taps = useSharedValue(0)
   const scrubStarts = useSharedValue(0)
   const scrubEnds = useSharedValue(0)
@@ -414,6 +468,16 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const pinchStarts = useSharedValue(0)
   const pinchEnds = useSharedValue(0)
   const unrecognised = useSharedValue(0)
+  const probe: GestureProbe = {
+    downX: probeDownX,
+    downContentX: probeDownContentX,
+    translateX: probeTranslateX,
+    startHandle: probeStartHandle,
+    endHandle: probeEndHandle,
+    handleCount: probeHandleCount,
+    chosen: probeChosen,
+  }
+
   const counters: GestureCounters = {
     taps,
     scrubStarts,
@@ -627,7 +691,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           handles: handles.value,
         })
       })
-      .onStart(() => {
+      .onStart((event) => {
         'worklet'
         const next = recognise(arena.value, 'pan', {
           x: arena.value.startX,
@@ -638,6 +702,28 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         })
         arena.value = next
         mode.value = next.mode
+
+        // The origin, from the shared value that drew the line, at the instant
+        // the drag became a drag.
+        scrubOriginUs.value = playhead.value
+        scrubOriginTranslation.value = event.translationX
+
+        // The classification's own inputs, recorded rather than reconstructed.
+        const shift = (arena.value.startPlayheadUs * scale.value) / 1_000_000
+        probeDownX.value = arena.value.startX
+        probeTranslateX.value = shift
+        probeDownContentX.value = arena.value.startX + shift
+        probeHandleCount.value = handles.value.length
+        const first = handles.value[0]
+        const second = handles.value[1]
+        probeStartHandle.value = first
+          ? { left: first.contentX, right: first.contentX + first.width }
+          : { left: 0, right: 0 }
+        probeEndHandle.value = second
+          ? { left: second.contentX, right: second.contentX + second.width }
+          : { left: 0, right: 0 }
+        probeChosen.value = next.mode
+
         if (next.mode === 'scrub') {
           // Claimed here, on the UI thread, in the same frame the first update
           // will write. A `runOnJS` hop would let the clock win a frame or two
@@ -657,8 +743,8 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           // The canonical scrub value: this expression, and nothing else,
           // decides where the line, the player and the store end up.
           const next = scrubTimeAt(
-            state.startPlayheadUs,
-            event.translationX,
+            scrubOriginUs.value,
+            event.translationX - scrubOriginTranslation.value,
             scale.value,
             duration.value,
           )
@@ -765,7 +851,16 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     pinchEnds,
     unrecognised,
     held,
+    scrubOriginUs,
+    scrubOriginTranslation,
+    probeDownX,
+    probeDownContentX,
+    probeTranslateX,
+    probeStartHandle,
+    probeEndHandle,
+    probeHandleCount,
+    probeChosen,
   ])
 
-  return { gesture, mode, counters }
+  return { gesture, mode, counters, probe }
 }

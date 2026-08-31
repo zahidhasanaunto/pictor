@@ -647,7 +647,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-96 exported names.
+99 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -675,6 +675,7 @@ only when someone deliberately marks it.
 | `GestureContext` | interface | yes | experimental |
 | `GestureCounters` | interface | yes | experimental |
 | `GestureDecision` | interface | yes | experimental |
+| `GestureProbe` | interface | yes | experimental |
 | `HandleAnchor` | interface | yes | experimental |
 | `handleRectFor` | function | yes | experimental |
 | `idleArena` | function | yes | experimental |
@@ -695,6 +696,7 @@ only when someone deliberately marks it.
 | `ReorderSession` | interface | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
+| `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
 | `snapEdges` | function | yes | experimental |
 | `SPEED_DETENTS` | const | yes | experimental |
@@ -708,6 +710,7 @@ only when someone deliberately marks it.
 | `TimelineTheme` | interface | yes | experimental |
 | `TOUCH_SLOP` | const | yes | experimental |
 | `touchDown` | function | yes | experimental |
+| `trackTranslateX` | function | yes | experimental |
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
@@ -752,4 +755,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 673 | 660 | 0 | 459 | 213 | 1 |
+| 676 | 663 | 0 | 459 | 216 | 1 |

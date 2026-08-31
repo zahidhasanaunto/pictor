@@ -199,3 +199,129 @@ describe('one value reaches all three consumers', () => {
     expect(Math.abs(c.value - 14_970_000)).toBeLessThanOrEqual(41_667)
   })
 })
+
+/**
+ * A drag samples one origin and adds a delta to it — every time, including the
+ * second time.
+ *
+ * The reported failure: scrub 0 → 4 s, lift, then drag another 2 s, and the
+ * playhead finishes at 2 s. Two seconds is the second delta on its own, which is
+ * what a baseline of zero produces: the second gesture measured from where the
+ * *first* one started rather than from where the playhead now is.
+ *
+ * So the origin is read at activation from the shared value that renders the
+ * line, and the store is proven to hold the committed value before the next
+ * gesture may begin.
+ */
+
+/** One whole gesture: activate, drag, release, commit. */
+function drag(
+  c: ReturnType<typeof clock>,
+  store: ReturnType<typeof createVideoStore>,
+  pixels: number,
+) {
+  // Activation. Pan reports total travel including the slop already crossed, so
+  // the origin captures both the playhead and that travel.
+  const originUs = c.value
+  const originTranslation = 8 // the slop
+  c.hold()
+
+  let last = originUs
+  for (let step = 1; step <= 10; step += 1) {
+    const translation = originTranslation + (pixels * step) / 10
+    last = scrubTimeAt(originUs, translation - originTranslation, PPS, DURATION)
+    c.write(last)
+  }
+
+  const target = clampMicros(last, 0, projectDuration(store.getState().project))
+  store.seek(target)
+  c.set(target, 1000)
+  return target
+}
+
+function twoClipStore() {
+  return createVideoStore(
+    createVideoProject({
+      clips: [
+        createVideoClip('video', { kind: 'uri', uri: 'file:///a.mp4' }, { duration: 8_000_000 }),
+        createVideoClip('video', { kind: 'uri', uri: 'file:///b.mp4' }, { duration: 12_000_000 }),
+      ],
+    }),
+  )
+}
+
+describe('consecutive gestures accumulate', () => {
+  it('0 → 4 s, then another 2 s, finishes at 6 s', () => {
+    const store = twoClipStore()
+    const c = clock()
+
+    // Dragging left moves time forward: -160 px at 40 px/s is +4 s.
+    expect(drag(c, store, -160)).toBe(4_000_000)
+    // Proven before the next gesture begins, which is the point of the check.
+    expect(store.getState().playheadUs).toBe(4_000_000)
+    expect(c.value).toBe(4_000_000)
+
+    expect(drag(c, store, -80)).toBe(6_000_000)
+    expect(store.getState().playheadUs).toBe(6_000_000)
+    // Not 2 s, which is what measuring the second drag from zero would give.
+    expect(store.getState().playheadUs).not.toBe(2_000_000)
+  })
+
+  it('runs backwards the same way: 10 s → 6 s, then → 3 s', () => {
+    const store = twoClipStore()
+    const c = clock()
+    c.hold()
+    c.write(10_000_000)
+    c.set(10_000_000, 0)
+    store.seek(10_000_000)
+
+    expect(drag(c, store, 160)).toBe(6_000_000)
+    expect(store.getState().playheadUs).toBe(6_000_000)
+
+    expect(drag(c, store, 120)).toBe(3_000_000)
+    expect(store.getState().playheadUs).toBe(3_000_000)
+  })
+
+  it('crosses the seam in both directions across three gestures', () => {
+    // Clip 1 is 0–8 s, clip 2 is 8–20 s. Each drag starts where the last ended,
+    // so a seam is nothing special — which is exactly what has to be true.
+    const store = twoClipStore()
+    const c = clock()
+
+    expect(drag(c, store, -240)).toBe(6_000_000) // inside clip 1
+    expect(drag(c, store, -160)).toBe(10_000_000) // over the seam into clip 2
+    expect(drag(c, store, 120)).toBe(7_000_000) // back over it into clip 1
+    expect(store.getState().playheadUs).toBe(7_000_000)
+  })
+
+  it('starting a drag on the seam itself accumulates from the seam', () => {
+    const store = twoClipStore()
+    const c = clock()
+    c.hold()
+    c.write(8_000_000)
+    c.set(8_000_000, 0)
+    store.seek(8_000_000)
+
+    expect(drag(c, store, -40)).toBe(9_000_000)
+    expect(drag(c, store, 80)).toBe(7_000_000)
+  })
+
+  it('does not double-count the slop already travelled', () => {
+    // Pan reports total travel, including the eight dp crossed before it
+    // activated. Subtracting the origin's translation is what makes the first
+    // update a no-op; measuring from zero would move a fifth of a second that
+    // nobody dragged.
+    const origin = 5_000_000
+    expect(scrubTimeAt(origin, 8 - 8, PPS, DURATION)).toBe(origin)
+    expect(scrubTimeAt(origin, 8, PPS, DURATION)).toBe(origin - 200_000)
+  })
+
+  it('ten drags in a row land where ten drags should', () => {
+    // Accumulated rounding is the other way this fails, quietly: applying each
+    // update to the previous *result* rather than to the origin drifts.
+    const store = twoClipStore()
+    const c = clock()
+    for (let i = 0; i < 10; i += 1) drag(c, store, -40)
+    expect(store.getState().playheadUs).toBe(10_000_000)
+  })
+})

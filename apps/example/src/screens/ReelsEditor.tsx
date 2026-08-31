@@ -41,6 +41,7 @@ import {
   VideoToolRail,
   VideoTopBar,
   type GestureCounters as TimelineGestureCounters,
+  type GestureProbe as TimelineGestureProbe,
   type Rect,
   type TimelineTheme,
   type VideoToolItem,
@@ -379,6 +380,7 @@ function Editor() {
       {DIAGNOSTICS ? (
         <DiagnosticsOverlay
           counters={gestures.counters}
+          probe={gestures.probe}
           playhead={clock.value}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
@@ -495,6 +497,7 @@ function Glyph(props: {
  */
 function DiagnosticsOverlay(props: {
   counters: TimelineGestureCounters
+  probe: TimelineGestureProbe
   playhead: { value: number }
   canUndo: boolean
   canRedo: boolean
@@ -506,6 +509,7 @@ function DiagnosticsOverlay(props: {
   useEffect(() => {
     const id = setInterval(() => {
       const c = props.counters
+      const p = props.probe
       const m = Media3.state()
       setLines([
         `tap ${c.taps.value}  scrub ${c.scrubStarts.value}/${c.scrubEnds.value}  ` +
@@ -513,7 +517,15 @@ function DiagnosticsOverlay(props: {
           `pinch ${c.pinchStarts.value}/${c.pinchEnds.value}  ?${c.unrecognised.value}`,
         `head ${(props.playhead.value / 1000).toFixed(0)}ms  sel ${props.selected}  ` +
           `undo ${props.canUndo ? 'Y' : 'n'}${props.canRedo ? 'R' : ''}`,
-        `surf g${props.surfaceGeneration} live${m.liveSurfaceGeneration}/att${m.attachedSurfaceGeneration}` +
+        // One namespace: `create()` returns what `VideoSurface.register` got
+        // from `SurfaceAttachment.surfaceLive()`, and `liveSurfaceGeneration`
+        // *is* `SurfaceAttachment.live`. So these three must agree once a
+        // player exists, and `att` trailing `live` means the player is
+        // rendering into a surface nobody is watching.
+        `surf hook${props.surfaceGeneration} live${m.liveSurfaceGeneration} att${m.attachedSurfaceGeneration}` +
+          (props.surfaceGeneration !== m.liveSurfaceGeneration && m.liveSurfaceGeneration > 0
+            ? ' MISMATCH'
+            : '') +
           (props.surfaceError ? ` ERR ${props.surfaceError}` : ''),
         `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
           `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
@@ -521,6 +533,18 @@ function DiagnosticsOverlay(props: {
         `latch ${m.updatesSucceeded}/${m.updatesAttempted} skip ${m.updatesSkipped} ` +
           `fail ${m.updatesFailed} miss ${m.missedLatches}  ` +
           `frames ${m.framesAvailable}/${m.framesOffered} orph ${m.orphaned}`,
+        // Classification inputs from the last touch-down, as the worklet saw
+        // them. `down` is where the finger landed, `content` the same point in
+        // the track's own coordinates, and the two rects are where the selected
+        // clip's handles are. If `down` sits inside a rect and the mode is not
+        // trim, the fault is in the arena; if it does not, the fault is in the
+        // rects.
+        `down ${p.downX.value.toFixed(0)} content ${p.downContentX.value.toFixed(0)} ` +
+          `shift ${p.translateX.value.toFixed(0)} → ${p.chosen.value}`,
+        p.handleCount.value === 0
+          ? 'handles none (nothing selected)'
+          : `handles L[${p.startHandle.value.left.toFixed(0)}..${p.startHandle.value.right.toFixed(0)}] ` +
+            `R[${p.endHandle.value.left.toFixed(0)}..${p.endHandle.value.right.toFixed(0)}]`,
         m.errorCount > 0
           ? `ERR ${m.errorCount} ${m.errorCode} ${m.errorMessage}`.slice(0, 70)
           : `seeks ${m.seeksAccepted}/${m.seeksRequested}  seams ${m.transitions}`,

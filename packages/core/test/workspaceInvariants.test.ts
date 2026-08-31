@@ -134,7 +134,13 @@ describe('surface attachment belongs to the adapter, not the host', () => {
     const offenders: string[] = []
     for (const file of walk(screens)) {
       if (!file.endsWith('.tsx')) continue
+      // Comments stripped first. The rule is about what the example *does*, and
+      // a screen that explains why the adapter owns attachment is doing the
+      // opposite of breaking it — this check failed on a doc comment saying
+      // exactly that.
       const text = readFileSync(file, 'utf8')
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/\/\/.*$/gm, '')
       for (const banned of ['attachSurface', 'surfaceLive', 'SurfaceAttachment', 'isStale']) {
         if (text.includes(banned)) offenders.push(`${file.slice(ROOT.length + 1)} → ${banned}`)
       }
