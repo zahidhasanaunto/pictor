@@ -48,9 +48,9 @@ import {
 import { clampZoom } from '@pictor/video-core'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { runOnUI, useSharedValue } from 'react-native-reanimated'
+import { runOnJS, runOnUI, useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -104,7 +104,23 @@ function Editor() {
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])
 
-  const [surface, setSurface] = useState<ExternalTextureSurface | undefined>(undefined)
+  /**
+   * The presentation surface, published only once it genuinely exists.
+   *
+   * `create()` has to run on the UI runtime, where Skia's GL context lives, and
+   * `runOnUI` *schedules* that — it does not perform it. Setting the state
+   * beside the call declared the surface ready a frame or two early, and a
+   * playlist built in that window was refused outright:
+   *
+   *     media3SetPlaylist failed: no presentation surface
+   *
+   * which on screen is two clips on the timeline and a player that never loads
+   * them. So readiness is reported *from* the worklet, after the texture is
+   * real.
+   */
+  const [surfaceReady, setSurfaceReady] = useState(false)
+  const surfaceRef = useRef<ExternalTextureSurface | undefined>(undefined)
+  const surface = surfaceReady ? surfaceRef.current : undefined
   const textureId = useSharedValue(0)
 
   const playback = useMedia3Playback({
@@ -181,6 +197,7 @@ function Editor() {
     const published = (globalThis as unknown as { __pictorVideoSurface?: ExternalTextureSurface })
       .__pictorVideoSurface
     if (!published) return
+    surfaceRef.current = published
     runOnUI(() => {
       'worklet'
       const created = (
@@ -189,8 +206,11 @@ function Editor() {
         }
       ).create(SURFACE.width, SURFACE.height)
       textureId.value = created.textureId
+      // Reported from here, not from beside the `runOnUI` call: this line runs
+      // after the texture exists, and that is the only moment at which saying so
+      // is true.
+      runOnJS(setSurfaceReady)(created.textureId > 0)
     })()
-    setSurface(published)
   }, [textureId])
 
   /**
