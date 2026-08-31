@@ -50,6 +50,15 @@ export {
 export { VideoSpeedBand, type VideoSpeedBandProps } from './VideoSpeedBand'
 
 export {
+  MAX_AHEAD_MS,
+  advancePlayhead,
+  useAnimatedPlayhead,
+  type AnimatedPlayhead,
+  type AnimatedPlayheadOptions,
+  type PlayheadAnchor,
+} from './useAnimatedPlayhead'
+
+export {
   useTimelineGestures,
   type TimelineGestureMode,
   type TimelineGestureOptions,

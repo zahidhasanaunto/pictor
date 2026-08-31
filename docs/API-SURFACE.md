@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-135 exported names.
+140 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -425,6 +425,7 @@ only when someone deliberately marks it.
 | `audioDuration` | function | yes | pre-1.0 |
 | `AudioItem` | interface | yes | pre-1.0 |
 | `autoscrollVelocity` | function | yes | pre-1.0 |
+| `availablePreviewRates` | function | yes | experimental |
 | `canHoldClip` | function | yes | pre-1.0 |
 | `centeredClipRect` | function | yes | pre-1.0 |
 | `centeredContentWidthPx` | function | yes | pre-1.0 |
@@ -438,6 +439,8 @@ only when someone deliberately marks it.
 | `clipDuration` | function | yes | pre-1.0 |
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
+| `ComposedRate` | interface | yes | experimental |
+| `composeRate` | function | yes | experimental |
 | `createAudioItem` | function | yes | pre-1.0 |
 | `createThumbnailPolicy` | function | yes | pre-1.0 |
 | `createVideoClip` | function | yes | pre-1.0 |
@@ -465,6 +468,7 @@ only when someone deliberately marks it.
 | `layout` | function | yes | pre-1.0 |
 | `MAX_AUTOSCROLL_PX_PER_SECOND` | const | yes | experimental |
 | `MAX_JSON_DEPTH` | const | yes | pre-1.0 |
+| `MAX_PLAYBACK_RATE` | const | — | pre-1.0 |
 | `MAX_PX_PER_SECOND` | const | — | pre-1.0 |
 | `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
 | `MediaMetadata` | interface | yes | pre-1.0 |
@@ -475,6 +479,7 @@ only when someone deliberately marks it.
 | `microsToFrame` | function | yes | pre-1.0 |
 | `microsToSeconds` | function | yes | pre-1.0 |
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
+| `MIN_PLAYBACK_RATE` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
 | `panToTime` | function | yes | pre-1.0 |
 | `playableDuration` | function | yes | pre-1.0 |
@@ -626,10 +631,13 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-75 exported names.
+81 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `advancePlayhead` | function | yes | experimental |
+| `AnimatedPlayhead` | interface | yes | experimental |
+| `AnimatedPlayheadOptions` | interface | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
@@ -645,9 +653,11 @@ only when someone deliberately marks it.
 | `fitInStage` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
 | `fractionAtSpeed` | function | yes | experimental |
+| `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
 | `MIN_SPEED` | const | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
+| `PlayheadAnchor` | interface | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
 | `PREVIEW_ASPECT` | const | yes | experimental |
 | `Rect` | interface | yes | experimental |
@@ -671,6 +681,7 @@ only when someone deliberately marks it.
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
 | `UNITY_FRACTION` | const | yes | experimental |
+| `useAnimatedPlayhead` | function | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
 | `UseThumbnailsOptions` | interface | yes | experimental |
 | `useTimelineGestures` | function | yes | experimental |
@@ -710,4 +721,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 631 | 619 | 0 | 456 | 174 | 1 |
+| 642 | 629 | 0 | 458 | 183 | 1 |

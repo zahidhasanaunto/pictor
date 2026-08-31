@@ -33,7 +33,7 @@ exists, how it is built, and what was actually verified.
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
-| M4 | Reels-style editor UI v1 | In progress. Research and specification first, then the reusable shell |
+| M4 | Reels-style editor UI v1 | In progress. Shell, centred timeline, gestures, reorder and speed are built and unit-tested; the production example screen is wired and awaits device verification |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1898,6 +1898,57 @@ it. The demo screen's clips are synthetic descriptors for that reason.
 ±3 rather than a strict `0..1`, because an item dragged half off the edge is a
 normal composition and the bound exists to catch the mistake that actually
 happens — storing pixels where normalized units belong.
+
+### M4. Reels-style editor UI v1 — in progress
+
+**Capabilities.** `@pictor/video-ui` now carries a whole editor rather than a
+strip of clips: a full-screen shell whose every region is a slot, a preview stage,
+a centred timeline that scrolls under a stationary playhead, scrub and trim
+gestures, a reorder modal and a speed band. The example app's **Reels Editor**
+screen composes them into the product, and the **Timeline Editor (dev)** screen
+stays as diagnostic scaffolding with its counters and fixtures.
+
+**What the example is allowed to do.** Pick media, choose a theme, and fill slots.
+It contains no timeline arithmetic, no gesture state, no history batching and no
+speed mapping — if any of those had to live in a host, the library would be
+incomplete. The one native line it writes publishes the presentation surface.
+
+**Key decisions.**
+
+- **The playhead advances on the UI thread.** A player's position can only be
+  read, and reading it is a JSI call from the JS thread, so it arrives about ten
+  times a second. Feeding that into React re-rendered the whole editor at 10 Hz
+  to move a line; feeding it straight into a shared value made the line advance
+  in visible steps. `useAnimatedPlayhead` takes each sample as an *anchor* — a
+  position, when it was read, and the rate in force — and the UI thread advances
+  from it every frame, re-anchoring on the next sample. It refuses to advance
+  more than 150 ms past its anchor, so a stalled JS thread freezes the playhead
+  rather than inventing playback that did not happen.
+- **`useMedia3Playback` renders only on a change of meaning.** It used to replace
+  its state object on every poll, which guaranteed a render ten times a second.
+  Now `playing`, `ready`, dimensions, window index and the error fields decide
+  whether React hears about it; the position is read separately through
+  `positionUs()`, which renders nothing.
+- **Effective speed is composed in one place.** Clip speed and preview rate
+  multiply, and the player's range is finite — a 5× clip previewed at 2× is 10×.
+  `composeRate` in `@pictor/video-core` clamps the product and *reports* that it
+  clamped; the Kotlin adapter clamps to the same constants and counts each time
+  it has to. The rail offers only the rates that compose within range, because a
+  button that is accepted and quietly does something else is how a playback clock
+  and a timeline end up disagreeing. `rateConstrained` should stay zero.
+- **Accessibility without moving anything.** Labels, roles and selected state on
+  every control, and 44 dp minimum targets built from padding and `hitSlop` — the
+  target grew, the measured geometry did not.
+
+**Not done.** Text, stickers, audio tools, Crop and publishing are out of scope
+for this milestone. Two reference states remain unmeasured (Crop, and the
+keyboard reflow), as does the rail-swap animation timing.
+
+**Not yet verified on the device.** Everything above is unit-tested and
+typechecked; none of it has been rendered on the Pixel 7 in this state. The
+device gates — seamless multi-clip playback, scrub, trim, reorder, speed at
+0.5× and 2×, the extremes, rotation transitions, surface remount, resume, and
+the render/frame/memory counters — are outstanding.
 
 
 ## Why

@@ -8,10 +8,12 @@ import { TimelineEditor } from './src/screens/TimelineEditor'
 import { HeadlessVideo } from './src/screens/HeadlessVideo'
 import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
+import { ReelsEditor } from './src/screens/ReelsEditor'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
 
 const SCREENS = {
+  reels: { title: 'Reels Editor', component: ReelsEditor },
   postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
   storyEditor: { title: 'Story Editor', component: StoryEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },
@@ -19,7 +21,8 @@ const SCREENS = {
   headlessVideo: { title: 'Headless Video (timeline only)', component: HeadlessVideo },
   pipelineCheck: { title: 'Pipeline Check', component: PipelineCheck },
   media3: { title: 'Media3 One-Clip', component: Media3Lab },
-  timeline: { title: 'Timeline Editor', component: TimelineEditor },
+  // Diagnostic scaffolding: counters, fixtures and probes. Not the product.
+  timeline: { title: 'Timeline Editor (dev)', component: TimelineEditor },
 } as const
 
 type ScreenKey = keyof typeof SCREENS

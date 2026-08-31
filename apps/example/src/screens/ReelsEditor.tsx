@@ -1,0 +1,441 @@
+/**
+ * The production editor, composed from published components only.
+ *
+ * This screen owns three things: getting media from the platform, a theme, and
+ * which slots to fill. It contains no timeline arithmetic, no gesture state, no
+ * history batching, no speed mapping, and no Media3 call beyond the published
+ * playback hook and the one line that publishes the presentation surface. If any
+ * of that had to be written here, the library would be incomplete — so the
+ * absence is the point.
+ *
+ * The diagnostic Timeline Editor stays separate and development-only: this
+ * screen shows no counters, and reads none.
+ */
+import {
+  availablePreviewRates,
+  createVideoClip,
+  createVideoProject,
+  formatMicros,
+  projectDuration,
+  useVideoEditor,
+  useVideoPlayhead,
+  useVideoProject,
+  useVideoSelection,
+  VideoProvider,
+} from '@pictor/video-core'
+import {
+  AndroidVideoPlayer,
+  createAndroidThumbnailProvider,
+  useMedia3Playback,
+} from '@pictor/video-android'
+import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
+import {
+  useAnimatedPlayhead,
+  useTimelineGestures,
+  VideoCenteredTimeline,
+  VideoEditorShell,
+  VideoPreviewStage,
+  VideoReorderSheet,
+  VideoSpeedBand,
+  VideoToolRail,
+  VideoTopBar,
+  type Rect,
+  type TimelineTheme,
+  type VideoToolItem,
+} from '@pictor/video-ui'
+import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
+import * as ImagePicker from 'expo-image-picker'
+import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { runOnUI, useSharedValue } from 'react-native-reanimated'
+
+/** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
+const THEME: TimelineTheme = {
+  background: '#000000',
+  clip: '#1c1c1e',
+  clipSelected: '#f5c518',
+  clipBorder: '#3a3a3c',
+  playhead: '#ffffff',
+  handle: '#f5c518',
+  text: '#f2f2f7',
+}
+
+/** The surface's backing size. Frames are scaled into it, not the reverse. */
+const SURFACE = { width: 1080, height: 1920 }
+const PREVIEW_RATES = [0.5, 1, 2]
+const PX_PER_SECOND = 40
+/** Android's gesture handle, which draws over the bottom of the window. */
+const GESTURE_BAR = 24
+
+type Tool = 'none' | 'reorder' | 'speed'
+
+export function ReelsEditor() {
+  return (
+    <VideoProvider initialProject={createVideoProject()}>
+      <Editor />
+    </VideoProvider>
+  )
+}
+
+function Editor() {
+  const project = useVideoProject()
+  const editor = useVideoEditor()
+  const [playheadUs, seek] = useVideoPlayhead()
+  const [selection, select] = useVideoSelection()
+  const [tool, setTool] = useState<Tool>('none')
+  const [previewRate, setPreviewRate] = useState(1)
+
+  const durationUs = useMemo(() => projectDuration(project), [project])
+
+  const provider = useMemo(() => createAndroidThumbnailProvider(), [])
+  useEffect(() => () => provider.release(), [provider])
+
+  const [surface, setSurface] = useState<ExternalTextureSurface | undefined>(undefined)
+  const textureId = useSharedValue(0)
+
+  const playback = useMedia3Playback({
+    project,
+    playheadUs,
+    enabled: surface !== undefined,
+    // Deliberately no `onPositionUs`: the position drives a shared value, not
+    // React. The store is told where the playhead ended up when playback stops
+    // or a gesture starts, which is when its value is actually read.
+  })
+
+  /**
+   * The playhead, advanced on the UI thread between measured samples.
+   *
+   * This is what keeps the editor from re-rendering ten times a second to move
+   * a line. The rate passed here is the composed one — clip speed times preview
+   * rate — so the line and the picture count at the same speed.
+   */
+  const clock = useAnimatedPlayhead({
+    sample: playback.positionUs,
+    playing: playback.playing,
+    rate: playback.effectiveRate,
+    durationUs,
+    enabled: surface !== undefined,
+  })
+
+  /** Put the store back in step with the clock, for the code that reads it. */
+  const commit = useCallback(() => seek(clock.read()), [clock, seek])
+
+  useEffect(() => {
+    if (!playback.playing) commit()
+  }, [playback.playing, commit])
+
+  const frameWidth = playback.state?.width || SURFACE.width
+  const frameHeight = playback.state?.height || SURFACE.height
+  const sourceAspect = frameHeight > 0 ? frameWidth / frameHeight : undefined
+
+  /**
+   * The shell's viewport, measured rather than assumed.
+   *
+   * `VideoEditorShell` falls back to the whole window, and this screen does not
+   * get the whole window — the example's menu chrome takes the top of it. The
+   * measured rect is the honest one, and without it the tool rail is laid out
+   * below the bottom of the container and simply never seen.
+   */
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null)
+
+  const [trackWidth, setTrackWidth] = useState(0)
+  const gestures = useTimelineGestures({
+    widthPx: trackWidth,
+    pxPerSecond: PX_PER_SECOND,
+    playheadUs,
+    readPlayheadUs: clock.read,
+    onSeek: (timeUs) => {
+      clock.set(timeUs)
+      playback.seek(timeUs)
+    },
+    onScrubStart: () => {
+      playback.pause()
+      commit()
+    },
+  })
+
+  /** The one native step a host takes: publish the presentation surface. */
+  useEffect(() => {
+    if (!AndroidVideoPlayer.installVideoSurface()) return
+    const published = (globalThis as unknown as { __pictorVideoSurface?: ExternalTextureSurface })
+      .__pictorVideoSurface
+    if (!published) return
+    runOnUI(() => {
+      'worklet'
+      const created = (
+        published as unknown as {
+          create: (w: number, h: number) => { textureId: number; ok: boolean }
+        }
+      ).create(SURFACE.width, SURFACE.height)
+      textureId.value = created.textureId
+    })()
+    setSurface(published)
+  }, [textureId])
+
+  /**
+   * Normalisation: the platform's descriptor becomes Pictor's.
+   *
+   * The system picker, not a gallery browser — `expo-image-picker` copies the
+   * chosen media into the app's cache and hands back a `file://` URI, so the
+   * app needs no broad media permission and never sees anything the user did
+   * not choose.
+   */
+  const pick = useCallback(async () => {
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['videos'],
+      allowsMultipleSelection: true,
+      selectionLimit: 8,
+    })
+    if (result.canceled) return
+    editor.transact(() => {
+      for (const asset of result.assets) {
+        editor.dispatch({
+          type: 'clip/add',
+          clip: createVideoClip(
+            'video',
+            { kind: 'uri', uri: asset.uri },
+            {
+              duration: asset.duration ? Math.round(asset.duration * 1000) : undefined,
+              size:
+                asset.width && asset.height
+                  ? { width: asset.width, height: asset.height }
+                  : undefined,
+            },
+          ),
+        })
+      }
+    })
+  }, [editor])
+
+  const selectedId = selection[0]
+  const selectedClip = project.clips.find((clip) => clip.id === selectedId)
+
+  /**
+   * Which preview rates are honest for this clip.
+   *
+   * Clip speed and preview rate multiply, and the player's range is finite —
+   * a 5× clip previewed at 2× is 10×, and at 2.5× it is not playable at all.
+   * `availablePreviewRates` filters the buttons rather than letting one be
+   * tapped and quietly do something else, which is the only way the timeline
+   * and the picture cannot end up counting differently.
+   */
+  const rates = useMemo(
+    () => availablePreviewRates(selectedClip?.speed ?? 1, PREVIEW_RATES),
+    [selectedClip?.speed],
+  )
+
+  const applyRate = useCallback(
+    (rate: number) => {
+      setPreviewRate(rate)
+      playback.setRate(rate)
+    },
+    [playback],
+  )
+
+  useEffect(() => {
+    // A speed edit can make the current preview rate unreachable. Falling back
+    // to 1× is visible; leaving a rate the player has silently clamped is not.
+    if (!rates.includes(previewRate)) applyRate(1)
+  }, [rates, previewRate, applyRate])
+
+  const globalTools: VideoToolItem[] = [
+    { id: 'add', label: 'Add clip', onPress: () => void pick() },
+    ...rates.map((rate) => ({
+      id: `rate-${rate}`,
+      label: `${rate}×`,
+      selected: rate === previewRate,
+      onPress: () => applyRate(rate),
+    })),
+  ]
+
+  const clipTools: VideoToolItem[] = selectedId
+    ? [
+        { id: 'back', label: 'Done', onPress: () => select([]) },
+        { id: 'split', label: 'Split', onPress: () => editor.splitAtPlayhead() },
+        { id: 'speed', label: 'Speed', onPress: () => setTool('speed') },
+        { id: 'duplicate', label: 'Duplicate', onPress: () => editor.duplicate(selectedId) },
+        ...(project.clips.length > 1
+          ? [{ id: 'reorder', label: 'Reorder', onPress: () => setTool('reorder') }]
+          : []),
+        { id: 'delete', label: 'Delete', onPress: () => editor.remove(selectedId) },
+      ]
+    : []
+
+  return (
+    <View
+      style={styles.root}
+      onLayout={(event) =>
+        setSize({
+          width: event.nativeEvent.layout.width,
+          height: event.nativeEvent.layout.height,
+        })
+      }
+    >
+      {size ? (
+    <VideoEditorShell
+      theme={THEME}
+      size={size}
+      // The status bar is already accounted for by the container above; what is
+      // left is Android's gesture bar, which draws over the window's bottom.
+      insets={{ top: 0, bottom: GESTURE_BAR, left: 0, right: 0 }}
+      topBar={(rect) => (
+        <VideoTopBar
+          rect={rect}
+          theme={THEME}
+          leading={<Glyph label="Close" mark="✕" />}
+          trailing={<Glyph label="Next" mark="›" size={26} />}
+        />
+      )}
+      preview={(rect) => (
+        <VideoPreviewStage rect={rect} theme={THEME} sourceAspect={sourceAspect}>
+          {(fitted: Rect) => (
+            <Preview
+              surface={surface}
+              frameWidth={frameWidth}
+              frameHeight={frameHeight}
+              fitted={fitted}
+            />
+          )}
+        </VideoPreviewStage>
+      )}
+      transport={() => (
+        <View style={styles.transport}>
+          <Glyph
+            label={playback.playing ? 'Pause' : 'Play'}
+            mark={playback.playing ? '❚❚' : '▶'}
+            onPress={() => (playback.playing ? playback.pause() : playback.play())}
+          />
+          <Text style={styles.time} accessibilityLabel="Timeline length">
+            {formatMicros(durationUs)}
+          </Text>
+          <Glyph label="Undo" mark="↺" disabled={!editor.canUndo} onPress={editor.undo} />
+          <Glyph label="Redo" mark="↻" disabled={!editor.canRedo} onPress={editor.redo} />
+        </View>
+      )}
+      track={(rect) => (
+        <View
+          style={StyleSheet.absoluteFill}
+          onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
+          onStartShouldSetResponder={() => true}
+          onMoveShouldSetResponder={() => true}
+          onResponderGrant={(event) => gestures.begin(event.nativeEvent.locationX)}
+          onResponderMove={(event) => gestures.move(event.nativeEvent.locationX)}
+          onResponderRelease={() => gestures.end()}
+          onResponderTerminate={() => gestures.cancel()}
+        >
+          <VideoCenteredTimeline
+            rect={rect}
+            pxPerSecond={PX_PER_SECOND}
+            playheadUs={playheadUs}
+            playheadValue={clock.value}
+            provider={provider}
+            theme={THEME}
+          />
+        </View>
+      )}
+      rail={(rect) =>
+        tool === 'speed' ? (
+          <VideoSpeedBand rect={rect} theme={THEME} onClose={() => setTool('none')} />
+        ) : (
+          <VideoToolRail
+            rect={rect}
+            theme={THEME}
+            items={selectedId ? clipTools : globalTools}
+          />
+        )
+      }
+    >
+      {tool === 'reorder' ? (
+        <View style={StyleSheet.absoluteFill}>
+          <VideoReorderSheet theme={THEME} onDone={() => setTool('none')} />
+        </View>
+      ) : null}
+    </VideoEditorShell>
+      ) : null}
+    </View>
+  )
+}
+
+/**
+ * The composition. The only place this screen touches Skia.
+ *
+ * Opaque, and nothing is layered over it: a transparent Skia canvas is backed by
+ * a TextureView whose own `SurfaceTexture` RNSkia then updates once per rendered
+ * frame from an unattached thread. Overlays belong inside this canvas.
+ */
+function Preview(props: {
+  surface?: ExternalTextureSurface
+  frameWidth: number
+  frameHeight: number
+  fitted: Rect
+}) {
+  const { fitted } = props
+  const { image, transform } = useExternalTexture(props.surface, {
+    width: props.frameWidth,
+    height: props.frameHeight,
+    displayWidth: Math.round(fitted.width),
+    displayHeight: Math.round(fitted.height),
+  })
+  return (
+    <Canvas
+      style={{
+        position: 'absolute',
+        left: fitted.x,
+        top: fitted.y,
+        width: fitted.width,
+        height: fitted.height,
+      }}
+      opaque
+    >
+      <Group transform={transform}>
+        <SkiaImage
+          image={image}
+          x={0}
+          y={0}
+          width={fitted.width}
+          height={fitted.height}
+          fit="fill"
+        />
+      </Group>
+    </Canvas>
+  )
+}
+
+/**
+ * A control that is 44 dp to a finger and its measured size to the eye.
+ *
+ * The touch target is the padding, not the layout: the glyph keeps the size the
+ * reference gave it and the region around it is what grew.
+ */
+function Glyph(props: {
+  label: string
+  mark: string
+  size?: number
+  disabled?: boolean
+  onPress?: () => void
+}) {
+  return (
+    <Pressable
+      accessibilityLabel={props.label}
+      accessibilityRole="button"
+      accessibilityState={{ disabled: props.disabled === true }}
+      disabled={props.disabled}
+      hitSlop={8}
+      onPress={props.onPress}
+      style={[styles.target, props.disabled ? styles.dim : null]}
+    >
+      <Text style={[styles.glyph, props.size ? { fontSize: props.size } : null]}>
+        {props.mark}
+      </Text>
+    </Pressable>
+  )
+}
+
+const styles = StyleSheet.create({
+  root: { flex: 1 },
+  transport: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
+  target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  glyph: { color: '#f2f2f7', fontSize: 16 },
+  dim: { opacity: 0.35 },
+  time: { flex: 1, color: '#f2f2f7', fontSize: 13, textAlign: 'center' },
+})

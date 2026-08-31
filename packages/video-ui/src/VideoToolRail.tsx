@@ -40,6 +40,13 @@ export interface VideoToolItem {
   label: string
   icon?: ReactNode
   disabled?: boolean
+  /**
+   * Currently in force, for the actions that are states rather than events.
+   *
+   * A preview rate is not a thing you do, it is a thing that is on; a rail that
+   * cannot say which one is on leaves the user to infer it from the picture.
+   */
+  selected?: boolean
   onPress?: () => void
 }
 
@@ -109,11 +116,25 @@ export function VideoToolRail(props: VideoToolRailProps) {
             props.renderItem(item, index)
           ) : (
             <Pressable
+              accessibilityLabel={item.label}
+              accessibilityRole="button"
+              accessibilityState={{
+                disabled: item.disabled === true,
+                selected: item.selected === true,
+              }}
               onPress={item.onPress}
               disabled={item.disabled}
               style={[styles.item, { width: itemWidth, opacity: item.disabled ? 0.4 : 1 }]}
             >
-              <View style={[styles.icon, { backgroundColor: theme.clip }]}>
+              <View
+                style={[
+                  styles.icon,
+                  {
+                    backgroundColor: theme.clip,
+                    borderColor: item.selected ? theme.clipSelected : 'transparent',
+                  },
+                ]}
+              >
                 {item.icon}
               </View>
               <Text style={[styles.label, { color: theme.text }]} numberOfLines={1}>
@@ -165,6 +186,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     alignItems: 'center',
     justifyContent: 'center',
+    // Inset, so a selected item is the same 44 dp as an unselected one and the
+    // rail's pitch does not shift when the selection moves.
+    borderWidth: 1.5,
   },
   label: { fontSize: 11 },
   topBar: {
