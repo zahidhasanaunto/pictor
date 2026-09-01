@@ -89,6 +89,25 @@ export const SEEK_INTERVAL_MS = 60
 export type TimelineGestureMode = 'idle' | 'scrub' | 'trim' | 'zoom'
 
 /**
+ * Which recogniser owns the arena.
+ *
+ * `Gesture.Race` runs every recogniser's `onFinalize`, including the ones that
+ * lost — a loser is finalised precisely *because* it lost. So a finalize that
+ * clears shared state unconditionally destroys the winner's, and the ordering
+ * makes it invisible: pinch's finalize lands between pan's `onBegin` and its
+ * `onStart`, so the touch-down x and playhead recorded a moment earlier are
+ * already gone by the time pan asks what it is.
+ *
+ * Ownership is explicit rather than inferred from the mode. Inferring it means
+ * asking "is the arena in zoom" to decide whether pinch may clear it, which is
+ * false for every touch pinch lost *and* for the window before any recogniser
+ * has won at all.
+ *
+ * @experimental
+ */
+export type GestureOwner = 'none' | 'pan' | 'pinch'
+
+/**
  * A trim handle, in the track's **content** coordinates.
  *
  * Not a time, and not a screen position. The renderer lays clips out in content
@@ -269,6 +288,8 @@ export function canonicalViewportX(absoluteX: number, viewOriginX: number): numb
  * @experimental
  */
 export interface ArenaState {
+  /** The recogniser entitled to mutate this. See {@link GestureOwner}. */
+  owner: GestureOwner
   mode: TimelineGestureMode
   /** True once a recogniser has won. Nothing may change the mode afterwards. */
   locked: boolean
@@ -283,7 +304,15 @@ export interface ArenaState {
 /** @experimental */
 export function idleArena(): ArenaState {
   'worklet'
-  return { mode: 'idle', locked: false, handle: null, pointers: 0, startX: 0, startPlayheadUs: 0 }
+  return {
+    owner: 'none',
+    mode: 'idle',
+    locked: false,
+    handle: null,
+    pointers: 0,
+    startX: 0,
+    startPlayheadUs: 0,
+  }
 }
 
 /** A finger went down. Nothing is decided yet — that needs movement. @experimental */
@@ -291,6 +320,10 @@ export function touchDown(state: ArenaState, context: GestureContext): ArenaStat
   'worklet'
   if (state.locked) return state
   return {
+    // Pan writes the touch-down, so pan owns the arena until a recogniser wins.
+    // Without an owner here the window between `onBegin` and `onStart` belongs
+    // to nobody, and that is exactly where a loser's finalize lands.
+    owner: 'pan',
     mode: state.mode,
     locked: false,
     handle: null,
@@ -314,6 +347,7 @@ export function recognise(
   if (state.locked) return state
   if (gesture === 'pinch') {
     return {
+      owner: 'pinch',
       mode: 'zoom',
       locked: true,
       handle: null,
@@ -336,6 +370,7 @@ export function recognise(
     }
   }
   return {
+    owner: 'pan',
     mode: decided.mode,
     locked: true,
     handle: decided.handle,
@@ -357,6 +392,7 @@ export function recognise(
 export function addPointer(state: ArenaState): ArenaState {
   'worklet'
   return {
+    owner: state.owner,
     mode: state.mode,
     locked: state.locked,
     handle: state.handle,
@@ -370,6 +406,7 @@ export function addPointer(state: ArenaState): ArenaState {
 export function removePointer(state: ArenaState): ArenaState {
   'worklet'
   return {
+    owner: state.owner,
     mode: state.mode,
     locked: state.locked,
     handle: state.handle,
@@ -382,7 +419,32 @@ export function removePointer(state: ArenaState): ArenaState {
 /** The touch ended or was interrupted. @experimental */
 export function releaseArena(): ArenaState {
   'worklet'
-  return { mode: 'idle', locked: false, handle: null, pointers: 0, startX: 0, startPlayheadUs: 0 }
+  return {
+    owner: 'none',
+    mode: 'idle',
+    locked: false,
+    handle: null,
+    pointers: 0,
+    startX: 0,
+    startPlayheadUs: 0,
+  }
+}
+
+/**
+ * Release the arena, but only if `owner` is the one holding it.
+ *
+ * A losing recogniser's finalize is a no-op. `Gesture.Race` finalises every
+ * recogniser including the ones it rejected, so an unconditional release is a
+ * loser destroying the winner's state — and because pinch is finalised between
+ * pan's `onBegin` and `onStart`, what it destroys is the touch-down coordinate
+ * that decides whether the gesture is a trim.
+ *
+ * @experimental
+ */
+export function releaseIfOwner(state: ArenaState, owner: GestureOwner): ArenaState {
+  'worklet'
+  if (state.owner !== owner) return state
+  return releaseArena()
 }
 
 /**
@@ -906,6 +968,9 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       .onFinalize((_event, success) => {
         'worklet'
         const state = arena.value
+        // A pan that lost the race is finalised too. It must touch nothing:
+        // the winner's state is in here.
+        if (state.owner !== 'pan') return
         if (state.mode === 'scrub') {
           scrubEnds.value += 1
           // The last value the drag wrote. `endScrub` releases ownership after
@@ -920,7 +985,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         } else {
           unrecognised.value += 1
         }
-        arena.value = releaseArena()
+        arena.value = releaseIfOwner(arena.value, 'pan')
         mode.value = 'idle'
       })
 
@@ -949,8 +1014,14 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       })
       .onFinalize(() => {
         'worklet'
-        if (arena.value.mode === 'zoom') pinchEnds.value += 1
-        arena.value = releaseArena()
+        // The defect this replaced. Pinch loses the race on every single-finger
+        // touch and is finalised anyway — between pan's `onBegin` and its
+        // `onStart` — so clearing here wiped the touch-down x and playhead pan
+        // had just recorded. Pan then classified from a zeroed arena, which is
+        // a scrub for any touch not on the very left edge.
+        if (arena.value.owner !== 'pinch') return
+        pinchEnds.value += 1
+        arena.value = releaseIfOwner(arena.value, 'pinch')
         mode.value = 'idle'
       })
 
@@ -977,6 +1048,10 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     lastSeekMs,
     pinchBase,
     viewportRef,
+    probeAbsoluteX,
+    probeActivations,
+    probeHitX,
+    probeOriginX,
     taps,
     scrubStarts,
     scrubEnds,

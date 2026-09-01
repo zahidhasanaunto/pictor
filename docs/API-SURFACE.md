@@ -661,7 +661,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-101 exported names.
+103 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -690,6 +690,7 @@ only when someone deliberately marks it.
 | `GestureContext` | interface | yes | experimental |
 | `GestureCounters` | interface | yes | experimental |
 | `GestureDecision` | interface | yes | experimental |
+| `GestureOwner` | type | yes | experimental |
 | `GestureProbe` | interface | yes | experimental |
 | `HandleAnchor` | interface | yes | experimental |
 | `handleAtViewportX` | function | yes | experimental |
@@ -707,6 +708,7 @@ only when someone deliberately marks it.
 | `REFERENCE_INSETS` | const | yes | experimental |
 | `REFERENCE_VIEWPORT` | const | yes | experimental |
 | `releaseArena` | function | yes | experimental |
+| `releaseIfOwner` | function | yes | experimental |
 | `removePointer` | function | yes | experimental |
 | `REORDER_CARD` | const | yes | experimental |
 | `ReorderSession` | interface | yes | experimental |
@@ -771,4 +773,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 692 | 679 | 0 | 459 | 232 | 1 |
+| 694 | 681 | 0 | 459 | 234 | 1 |

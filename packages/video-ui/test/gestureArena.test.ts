@@ -20,6 +20,7 @@ import {
   idleArena,
   recognise,
   releaseArena,
+  releaseIfOwner,
   removePointer,
   touchDown,
   type ArenaState,
@@ -732,5 +733,109 @@ describe('the origin comes from the fixed viewport, not the translated track', (
     const ORIGIN = 24
     expect(canonicalViewportX(132, ORIGIN)).toBe(108)
     expect(handleAtViewportX(canonicalViewportX(132, ORIGIN), [LEFT])).toBe('start')
+  })
+})
+
+describe('a losing recogniser must not clear the winner’s state', () => {
+  /**
+   * `Gesture.Race` finalises every recogniser, including the ones it rejected —
+   * a loser is finalised *because* it lost. The ordering is what made this
+   * invisible: pinch's finalize lands between pan's `onBegin` and its
+   * `onStart`, so a touch-down coordinate recorded a moment earlier was already
+   * gone by the time pan asked what the gesture was. Pan then classified from a
+   * zeroed arena, which is a scrub for every touch except one on the far left.
+   */
+  // The device case: playhead 4 s at 40 px/s shifts the track by 160, and the
+  // overlay reported the handle *drawn* at [175, 206]. So its content x is 335,
+  // and a touch at viewport 190 is inside it — the numbers only line up once
+  // the shift is accounted for, which is the whole point.
+  const PLAYHEAD = 4_000_000
+  const SHIFT = trackTranslateX(PLAYHEAD, PX_PER_SECOND)
+  const HANDLE: HandleAnchor[] = [
+    { clipId: 'd', edge: 'start', contentX: 175 + SHIFT, width: 31 },
+    { clipId: 'd', edge: 'end', contentX: 486 + SHIFT, width: 31 },
+  ]
+
+  it('survives a losing pinch finalize between onBegin and onStart', () => {
+    // 1. Pan records the touch-down.
+    let state = touchDown(idleArena(), context({ x: 190, playheadUs: PLAYHEAD, handles: HANDLE }))
+    expect(state.startX).toBe(190)
+    expect(state.startPlayheadUs).toBe(PLAYHEAD)
+    expect(state.owner).toBe('pan')
+
+    // 2. The losing pinch is finalised. It owns nothing, so it changes nothing.
+    state = releaseIfOwner(state, 'pinch')
+    expect(state.startX).toBe(190)
+    expect(state.startPlayheadUs).toBe(PLAYHEAD)
+
+    // 3. Pan starts and classifies from what it recorded.
+    state = recognise(state, 'pan', context({ handles: HANDLE, playheadUs: PLAYHEAD }))
+
+    // 4. A left trim, not a scrub.
+    expect(state.mode).toBe('trim')
+    expect(state.handle?.edge).toBe('start')
+  })
+
+  it('is a scrub if the loser is allowed to clear, which is the bug', () => {
+    // The same sequence with an unconditional release, reproduced so the fix
+    // has something to be measured against.
+    const recorded = touchDown(
+      idleArena(),
+      context({ x: 190, playheadUs: PLAYHEAD, handles: HANDLE }),
+    )
+    expect(recorded.startX).toBe(190)
+    let state = releaseArena() // what pinch's finalize used to do
+    expect(state.startX).toBe(0)
+    state = recognise(state, 'pan', context({ handles: HANDLE, playheadUs: PLAYHEAD }))
+    expect(state.mode).toBe('scrub')
+  })
+
+  it('lets pinch win, and a losing pan finalize leaves zoom alone', () => {
+    // The symmetric case.
+    let state = touchDown(idleArena(), context({ x: 190, handles: HANDLE }))
+    state = recognise(state, 'pinch', context({ handles: HANDLE }))
+    expect(state.mode).toBe('zoom')
+    expect(state.owner).toBe('pinch')
+
+    // The losing pan is finalised. Zoom survives.
+    state = releaseIfOwner(state, 'pan')
+    expect(state.mode).toBe('zoom')
+    expect(state.owner).toBe('pinch')
+    expect(state.locked).toBe(true)
+  })
+
+  it('lets the owner release, and only the owner', () => {
+    let state = touchDown(idleArena(), context({ x: 190 }))
+    state = recognise(state, 'pan', context({}))
+    expect(releaseIfOwner(state, 'pinch').mode).toBe(state.mode)
+    expect(releaseIfOwner(state, 'pan')).toEqual(idleArena())
+  })
+
+  it('lets pan release a touch that never activated anything', () => {
+    // A tap, or a finger that never crossed the slop. Pan owns the arena from
+    // touch-down, so it can still clean up.
+    const state = touchDown(idleArena(), context({ x: 190 }))
+    expect(state.owner).toBe('pan')
+    expect(releaseIfOwner(state, 'pan')).toEqual(idleArena())
+  })
+
+  it('leaves an already-idle arena alone whoever finalises', () => {
+    expect(releaseIfOwner(idleArena(), 'pan')).toEqual(idleArena())
+    expect(releaseIfOwner(idleArena(), 'pinch')).toEqual(idleArena())
+  })
+
+  it('holds the full ordering: begin, loser finalize, start, update, finalize', () => {
+    let state = touchDown(idleArena(), context({ x: 190, playheadUs: PLAYHEAD, handles: HANDLE }))
+    state = releaseIfOwner(state, 'pinch') // pinch loses
+    state = recognise(state, 'pan', context({ handles: HANDLE, playheadUs: PLAYHEAD }))
+    expect(state.mode).toBe('trim')
+
+    // A second stray finalize from the loser mid-drag changes nothing either.
+    state = releaseIfOwner(state, 'pinch')
+    expect(state.mode).toBe('trim')
+    expect(state.handle?.edge).toBe('start')
+
+    state = releaseIfOwner(state, 'pan')
+    expect(state).toEqual(idleArena())
   })
 })
