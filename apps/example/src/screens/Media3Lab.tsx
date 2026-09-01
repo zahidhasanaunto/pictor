@@ -100,6 +100,15 @@ export function Media3Lab() {
    */
   const guard = useRef(createMemoryGuard())
   const [tripped, setTripped] = useState('')
+  /**
+   * The same fact, where the guard can read it.
+   *
+   * `tripped` is state, for the label. The interval below closes over it once
+   * and would therefore see `''` forever — the cutoff would fire on every tick
+   * rather than once, releasing a player that was already released. A ref is
+   * read at call time, which is what a guard needs.
+   */
+  const trippedRef = useRef('')
 
   /** One frame at 30 fps: what "converged" means here. */
   const BOUND_US = 33_333
@@ -153,7 +162,8 @@ export function Media3Lab() {
       if (!snapshot.released) {
         guard.current = observeMemory(guard.current, snapshot.nativeHeapBytes)
         const trip = describeTrip(guard.current)
-        if (trip && !tripped) {
+        if (trip && !trippedRef.current) {
+          trippedRef.current = trip
           setTripped(trip)
           Media3.release()
         }

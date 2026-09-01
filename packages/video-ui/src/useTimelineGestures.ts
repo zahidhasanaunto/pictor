@@ -701,7 +701,14 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
    * opinion, and the two only have to disagree by a few pixels for a drag from
    * the visible centre of a handle to miss it.
    */
-  const handles = options.drawnHandles ?? computedHandles
+  /**
+   * The published array, named so the memo below can depend on it.
+   *
+   * `options` is a fresh object every render, so depending on `options.x`
+   * silences nothing and rebuilds nothing; the value has to be lifted out.
+   */
+  const publishedHandles = options.drawnHandles
+  const handles = publishedHandles ?? computedHandles
   useEffect(() => {
     // `centeredClipRect` with `scrollPx: 0` is exactly what the renderer calls,
     // and the handles are drawn at `rect.x - TRIM_HANDLE_WIDTH` and
@@ -709,7 +716,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     // the point: the hit test and the drawing cannot disagree about the
     // half-viewport offset if only one of them computes it.
     const view = { pxPerSecond, widthPx, scrollPx: 0 }
-    if (options.drawnHandles) return
+    if (publishedHandles) return
     computedHandles.value = placements
       .filter((placement) => selection.includes(placement.clip.id))
       .flatMap((placement) => {
@@ -722,7 +729,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           ...trimHandleContentX(rect, edge),
         }))
       })
-  }, [placements, selection, computedHandles, pxPerSecond, widthPx, options.drawnHandles])
+  }, [placements, selection, computedHandles, pxPerSecond, widthPx, publishedHandles])
 
   const width = useSharedValue(widthPx)
   width.value = widthPx
@@ -957,7 +964,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         // classification. `drawn` is what the renderer published; `arena` is what
         // this hook classified with. When there is one source they are the same
         // objects and every field below matches, including the sequence.
-        const published = options.drawnHandles ? options.drawnHandles.value : []
+        const published = publishedHandles ? publishedHandles.value : []
         let identical = 0
         for (let i = 0; i < handles.value.length; i += 1) {
           const used = handles.value[i]!
@@ -1126,6 +1133,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     probeDrawnEnd,
     probeArenaEnd,
     probeIdentical,
+    publishedHandles,
     taps,
     scrubStarts,
     scrubEnds,
