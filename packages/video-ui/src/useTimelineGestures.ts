@@ -390,6 +390,14 @@ export interface GestureProbe {
   downContentX: SharedValue<number>
   /** Track offset in force at touch-down. */
   translateX: SharedValue<number>
+  /** Raw absolute x from the recogniser, before any view-local conversion. */
+  absoluteX: SharedValue<number>
+  /** The canonical viewport x the hit test compared. */
+  hitX: SharedValue<number>
+  /** Where the timeline's own origin sits, if the host reported one. */
+  originX: SharedValue<number>
+  /** Rises once per activation, so a stale probe is visible as such. */
+  activations: SharedValue<number>
   /**
    * The selected clip's handle rects **in viewport space**, left then right.
    *
@@ -432,6 +440,18 @@ export interface TimelineGestureOptions {
   onZoom?: (pxPerSecond: number) => void
   /** Called when a tap changes the selection, so a host can reveal the clip rail. */
   onSelect?: (clipId: string | null) => void
+  /**
+   * The handle rects the timeline actually drew, in content coordinates.
+   *
+   * Pass `VideoCenteredTimeline`'s `handleRects` shared value. When present it
+   * is used verbatim and nothing here recomputes a layout: two computations of
+   * where a handle is can differ in viewport width or placement, and then the
+   * hit target sits somewhere other than the yellow rectangle with neither side
+   * obviously wrong.
+   */
+  drawnHandles?: SharedValue<
+    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
+  >
 }
 
 /** @experimental */
@@ -485,6 +505,10 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const probeDownX = useSharedValue(0)
   const probeDownContentX = useSharedValue(0)
   const probeTranslateX = useSharedValue(0)
+  const probeAbsoluteX = useSharedValue(0)
+  const probeHitX = useSharedValue(0)
+  const probeOriginX = useSharedValue(0)
+  const probeActivations = useSharedValue(0)
   const probeStartHandle = useSharedValue({ left: 0, right: 0 })
   const probeEndHandle = useSharedValue({ left: 0, right: 0 })
   const probeHandleCount = useSharedValue(0)
@@ -502,6 +526,10 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     downX: probeDownX,
     downContentX: probeDownContentX,
     translateX: probeTranslateX,
+    absoluteX: probeAbsoluteX,
+    hitX: probeHitX,
+    originX: probeOriginX,
+    activations: probeActivations,
     startHandle: probeStartHandle,
     endHandle: probeEndHandle,
     handleCount: probeHandleCount,
@@ -525,7 +553,15 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
    * Recomputed only when the selection or the layout changes — never on a
    * playhead tick, which is what keeps a scrub free of React.
    */
-  const handles = useSharedValue<HandleAnchor[]>([])
+  const computedHandles = useSharedValue<HandleAnchor[]>([])
+  /**
+   * The rects the renderer drew, when it published them; ours otherwise.
+   *
+   * Reading the drawn ones is the point: a recomputed layout is a second
+   * opinion, and the two only have to disagree by a few pixels for a drag from
+   * the visible centre of a handle to miss it.
+   */
+  const handles = options.drawnHandles ?? computedHandles
   useEffect(() => {
     // `centeredClipRect` with `scrollPx: 0` is exactly what the renderer calls,
     // and the handles are drawn at `rect.x - TRIM_HANDLE_WIDTH` and
@@ -533,7 +569,8 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     // the point: the hit test and the drawing cannot disagree about the
     // half-viewport offset if only one of them computes it.
     const view = { pxPerSecond, widthPx, scrollPx: 0 }
-    handles.value = placements
+    if (options.drawnHandles) return
+    computedHandles.value = placements
       .filter((placement) => selection.includes(placement.clip.id))
       .flatMap((placement) => {
         const rect = centeredClipRect(placement, view)
@@ -552,7 +589,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           },
         ]
       })
-  }, [placements, selection, handles, pxPerSecond, widthPx])
+  }, [placements, selection, computedHandles, pxPerSecond, widthPx, options.drawnHandles])
 
   const width = useSharedValue(widthPx)
   width.value = widthPx
@@ -713,6 +750,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       .minDistance(TOUCH_SLOP)
       .onBegin((event) => {
         'worklet'
+        probeAbsoluteX.value = event.absoluteX
         arena.value = touchDown(idleArena(), {
           x: event.x,
           widthPx: width.value,
@@ -738,9 +776,13 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         scrubOriginUs.value = playhead.value
         scrubOriginTranslation.value = event.translationX
 
-        // The classification's own inputs, recorded rather than reconstructed.
+        // The classification's own inputs, recorded at activation from the
+        // values it classified with — not reconstructed afterwards, and not
+        // cleared on release, so the last completed gesture stays readable.
         const shift = (arena.value.startPlayheadUs * scale.value) / 1_000_000
+        probeActivations.value += 1
         probeDownX.value = arena.value.startX
+        probeHitX.value = arena.value.startX
         probeTranslateX.value = shift
         probeDownContentX.value = arena.value.startX + shift
         probeHandleCount.value = handles.value.length

@@ -77,6 +77,27 @@ export interface VideoCenteredTimelineProps {
    * here decides where the track sits on each frame. See the note above.
    */
   playheadValue?: SharedValue<Micros>
+  /**
+   * Where this component actually drew the selected clip's handles.
+   *
+   * Written during render, in the track's **content** coordinates — the same
+   * numbers the handle views are positioned with, from the same
+   * `centeredClipRect` call, on the same line. A consumer that recomputed them
+   * would be reproducing a layout rather than reading it, and any difference in
+   * viewport width or placement between the two would move the hit target away
+   * from the yellow rectangle without either side being obviously wrong.
+   */
+  handleRects?: SharedValue<
+    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
+  >
+  /**
+   * Draw a hairline at each handle's centre, from the published value.
+   *
+   * Development only. If the line does not bisect the yellow handle, the
+   * published rect and the drawn rect are not the same thing — which is the
+   * whole question, answered by looking rather than by arithmetic.
+   */
+  showHandleProbe?: boolean
   provider?: ThumbnailProvider
   theme?: TimelineTheme
   style?: StyleProp<ViewStyle>
@@ -134,12 +155,41 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const contentWidth = centeredContentWidthPx(durationUs, view)
   const height = props.rect.height
 
+  /**
+   * The handles, as drawn.
+   *
+   * Collected while rendering and published after, so there is exactly one
+   * computation of where a handle is and both the paint and the hit test read
+   * it.
+   */
+  const drawnHandles: {
+    clipId: string
+    edge: 'start' | 'end'
+    contentX: number
+    width: number
+  }[] = []
+
   return (
     <View style={[styles.root, props.style]} pointerEvents="box-none">
       <Track
         playheadValue={props.playheadValue}
         pxPerSecond={view.pxPerSecond}
       >
+        {props.showHandleProbe
+          ? drawnHandles.map((handle) => (
+              // Inside the same container as the handle views, so it is subject
+              // to the same transform. A line that fails to bisect its handle
+              // here means the published rect is not the drawn rect.
+              <View
+                key={`probe-${handle.clipId}-${handle.edge}`}
+                pointerEvents="none"
+                style={[
+                  styles.handleProbe,
+                  { left: handle.contentX + handle.width / 2, height },
+                ]}
+              />
+            ))
+          : null}
       {placements.map((placement) => {
         const rect = centeredClipRect(placement, view)
         const selected = selection.includes(placement.clip.id)
@@ -191,6 +241,13 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
                     edge === 'start'
                       ? rect.x - TRIM_HANDLE_WIDTH
                       : rect.x + rect.width
+                  // Recorded on the same line that positions the view below.
+                  drawnHandles.push({
+                    clipId: placement.clip.id,
+                    edge,
+                    contentX: x,
+                    width: TRIM_HANDLE_WIDTH,
+                  })
                   return props.renderHandle ? (
                     <React.Fragment key={edge}>
                       {props.renderHandle({ edge, x, width: TRIM_HANDLE_WIDTH, height })}
@@ -229,6 +286,8 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
 
       {/* Referenced so a host reading content width for a scrollbar has it. */}
       {contentWidth < 0 ? <View /> : null}
+
+      <PublishHandles rects={drawnHandles} into={props.handleRects} />
     </View>
   )
 }
@@ -245,6 +304,27 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
  */
 function Track(props: {
   playheadValue?: SharedValue<Micros>
+  /**
+   * Where this component actually drew the selected clip's handles.
+   *
+   * Written during render, in the track's **content** coordinates — the same
+   * numbers the handle views are positioned with, from the same
+   * `centeredClipRect` call, on the same line. A consumer that recomputed them
+   * would be reproducing a layout rather than reading it, and any difference in
+   * viewport width or placement between the two would move the hit target away
+   * from the yellow rectangle without either side being obviously wrong.
+   */
+  handleRects?: SharedValue<
+    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
+  >
+  /**
+   * Draw a hairline at each handle's centre, from the published value.
+   *
+   * Development only. If the line does not bisect the yellow handle, the
+   * published rect and the drawn rect are not the same thing — which is the
+   * whole question, answered by looking rather than by arithmetic.
+   */
+  showHandleProbe?: boolean
   pxPerSecond: number
   children: ReactNode
 }) {
@@ -268,6 +348,28 @@ function Track(props: {
   )
 }
 
+/**
+ * Publish the drawn rects after the render that produced them.
+ *
+ * In an effect rather than during render: writing a shared value while
+ * rendering is a side effect in render, and React recovers by re-rendering the
+ * whole root and warning each time.
+ */
+function PublishHandles(props: {
+  rects: { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
+  into?: SharedValue<{ clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]>
+}) {
+  const { rects, into } = props
+  const signature = rects.map((r) => `${r.clipId}${r.edge}${r.contentX}`).join('|')
+  React.useEffect(() => {
+    if (into) into.value = rects
+    // Compared by content: the array is rebuilt every render and its identity
+    // would make this run on every playhead tick.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [signature, into])
+  return null
+}
+
 const DEFAULT_PX_PER_SECOND = 40
 
 const styles = StyleSheet.create({
@@ -289,4 +391,11 @@ const styles = StyleSheet.create({
   },
   grip: { width: 3, height: 16, borderRadius: 2 },
   playhead: { position: 'absolute', top: 0, width: 2, zIndex: 2 },
+  handleProbe: {
+    position: 'absolute',
+    top: 0,
+    width: 1,
+    backgroundColor: '#ff00ff',
+    zIndex: 3,
+  },
 })

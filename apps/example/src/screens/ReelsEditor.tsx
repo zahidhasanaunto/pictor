@@ -52,6 +52,7 @@ import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
+import { useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -216,6 +217,15 @@ function Editor() {
   const [pxPerSecond, setPxPerSecond] = useState(PX_PER_SECOND)
 
   /**
+   * The handle rects the timeline drew, shared with the gesture arena.
+   *
+   * One computation of where a handle is, published by whoever painted it.
+   */
+  const drawnHandles = useSharedValue<
+    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
+  >([])
+
+  /**
    * The timeline's gesture arena.
    *
    * The host supplies the shared playhead and four callbacks. It does not
@@ -236,6 +246,7 @@ function Editor() {
       playback.pause()
     },
     onZoom: (next) => setPxPerSecond(clampZoom(next)),
+    drawnHandles,
   })
 
   /**
@@ -423,6 +434,8 @@ function Editor() {
               playheadValue={clock.value}
               provider={provider}
               theme={THEME}
+              handleRects={drawnHandles}
+              showHandleProbe={DIAGNOSTICS}
             />
           </View>
         </GestureDetector>
@@ -443,6 +456,7 @@ function Editor() {
         <DiagnosticsOverlay
           counters={gestures.counters}
           probe={gestures.probe}
+          drawnHandles={drawnHandles}
           playhead={clock.value}
           canUndo={editor.canUndo}
           canRedo={editor.canRedo}
@@ -634,6 +648,7 @@ function Glyph(props: {
 function DiagnosticsOverlay(props: {
   counters: TimelineGestureCounters
   probe: TimelineGestureProbe
+  drawnHandles: { value: { contentX: number; width: number }[] }
   playhead: { value: number }
   canUndo: boolean
   canRedo: boolean
@@ -753,12 +768,19 @@ function DiagnosticsOverlay(props: {
         // clip's handles are. If `down` sits inside a rect and the mode is not
         // trim, the fault is in the arena; if it does not, the fault is in the
         // rects.
-        `down ${p.downX.value.toFixed(0)} content ${p.downContentX.value.toFixed(0)} ` +
-          `shift ${p.translateX.value.toFixed(0)} → ${p.chosen.value}`,
-        p.handleCount.value === 0
-          ? 'handles none (nothing selected)'
-          : `handles L[${p.startHandle.value.left.toFixed(0)}..${p.startHandle.value.right.toFixed(0)}] ` +
-            `R[${p.endHandle.value.left.toFixed(0)}..${p.endHandle.value.right.toFixed(0)}]`,
+        // The last completed gesture, not the current one: preserved on
+        // release so a classification can be read after the finger has gone.
+        p.activations.value === 0
+          ? 'touch — (no gesture yet)'
+          : `#${p.activations.value} abs ${p.absoluteX.value.toFixed(0)} ` +
+            `local ${p.downX.value.toFixed(0)} hit ${p.hitX.value.toFixed(0)} ` +
+            `shift ${p.translateX.value.toFixed(0)} → ${p.chosen.value}`,
+        p.activations.value === 0
+          ? `handles ${props.drawnHandles.value.length} drawn (no gesture yet)`
+          : p.handleCount.value === 0
+            ? `handles 0 at activation (${props.drawnHandles.value.length} drawn now)`
+            : `handles L[${p.startHandle.value.left.toFixed(0)}..${p.startHandle.value.right.toFixed(0)}] ` +
+              `R[${p.endHandle.value.left.toFixed(0)}..${p.endHandle.value.right.toFixed(0)}]`,
         m.errorCount > 0
           ? `ERR ${m.errorCount} ${m.errorCode} ${m.errorMessage}`.slice(0, 70)
           : `seeks ${m.seeksAccepted}/${m.seeksRequested}  seams ${m.transitions}`,

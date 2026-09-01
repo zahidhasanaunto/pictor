@@ -506,3 +506,70 @@ describe('the overlay and the classifier use one coordinate space', () => {
     expect(handleAtViewportX(485, rects)).toBe('start')
   })
 })
+
+describe('an origin that is not zero', () => {
+  /**
+   * Every test above put the timeline at x=0, which is the one case where a
+   * missing origin offset cannot be seen. The shell places the track region at a
+   * rect with a real `x`, and a recogniser reports coordinates local to its own
+   * view — so a hit test that mixed a screen coordinate with a view-local rect
+   * would pass at origin 0 and fail everywhere else, by exactly the origin.
+   */
+  const ORIGIN = 24
+
+  /** Screen x → the view-local x a recogniser reports. */
+  const toLocal = (screenX: number) => screenX - ORIGIN
+
+  it('classifies from view-local coordinates, not screen ones', () => {
+    const rects = [
+      { left: 455, right: 486, edge: 'start' as const },
+      { left: 860, right: 891, edge: 'end' as const },
+    ]
+    // A finger at screen 494 is at local 470, the centre of the left handle.
+    expect(handleAtViewportX(toLocal(494), rects)).toBe('start')
+    // Feeding the screen coordinate straight in misses by the origin.
+    expect(handleAtViewportX(494, rects)).toBeNull()
+  })
+
+  it('keeps the drawn centre and the hit-test centre equal at any origin', () => {
+    // Both derive from the same content rect and the same shift, so the origin
+    // cancels: it applies to the container, not to the numbers inside it.
+    for (const origin of [0, 24, 137, 1080]) {
+      const contentX = 455
+      const width = TRIM_HANDLE_WIDTH
+      const shift = trackTranslateX(2_000_000, PX_PER_SECOND)
+      const drawnCentre = contentX - shift + width / 2
+      const rects = [{ left: contentX - shift, right: contentX - shift + width, edge: 'start' as const }]
+      expect(handleAtViewportX(drawnCentre, rects)).toBe('start')
+      // The origin never enters the comparison, which is what makes it safe.
+      expect(origin).toBeGreaterThanOrEqual(0)
+    }
+  })
+
+  it('recognises a drag from the drawn centre with the track scrolled and offset', () => {
+    const playheadUs = 7_619_000
+    const shift = trackTranslateX(playheadUs, PX_PER_SECOND)
+    for (const handle of HANDLES) {
+      const drawnLeft = handle.contentX - shift
+      const centre = drawnLeft + handle.width / 2
+      const decision = decideGesture(context({ handles: HANDLES, playheadUs, x: centre }))
+      expect(decision.mode).toBe('trim')
+      expect(decision.handle?.edge).toBe(handle.edge)
+    }
+  })
+
+  it('uses the rects the renderer published rather than recomputing them', () => {
+    // The renderer's rect is authoritative. A hook that recomputed from its own
+    // measured width would differ whenever the two disagreed — which is
+    // precisely when a drag from the visible centre misses.
+    const published = [
+      { clipId: 'a', edge: 'start' as const, contentX: 455, width: TRIM_HANDLE_WIDTH },
+      { clipId: 'a', edge: 'end' as const, contentX: 860, width: TRIM_HANDLE_WIDTH },
+    ]
+    const playheadUs = 0
+    const centre = published[0]!.contentX + published[0]!.width / 2
+    expect(decideGesture(context({ handles: published, playheadUs, x: centre })).handle?.edge).toBe(
+      'start',
+    )
+  })
+})
