@@ -33,7 +33,7 @@ exists, how it is built, and what was actually verified.
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
-| M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle and the gesture arena are device-verified with real media; pinch, reorder, speed and the endurance measurement remain real-finger gates |
+| M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle and the gesture arena are device-verified with real media, and the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering; pinch, reorder and speed remain real-finger gates |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -2052,12 +2052,65 @@ landing between them. It is being replaced with one atomic snapshot — and a te
 that a genuinely missing accounting branch still reports broken, so the fix
 cannot silence the check it was meant to sharpen.
 
-**Still unverified.** The
-remaining gates need real fingers on the glass: pinch-to-zoom about the centred
-playhead, reorder by drag, Speed at 0.5× and 2× including audio pitch by ear, and
-a thirty-second endurance measurement of an edited timeline. Those cannot be
-driven over adb — synthetic multitouch under-delivers, and a gesture that is
-recognised but wrong reads identically to one that was never recognised.
+**The endurance measurement passed.** Three consecutive replays of the same
+32.000s A/B/A/B timeline, without recreating the player, surface, texture,
+playlist or process between them — the point being to isolate *reuse* from
+reallocation. Reloading between runs would have measured setup cost three times
+and said nothing about whether anything accumulates.
+
+Memory, absolute, in KB, sampled at the same lifecycle point before each run and
+after a fixed settle at ENDED:
+
+| Sample | Native | Graphics | EGL | GL | Total PSS |
+| --- | --- | --- | --- | --- | --- |
+| before run 1 | 60 228 | 83 236 | — | — | 257 669 |
+| after run 1 | 73 728 | 117 036 | 94 584 | 22 452 | 316 468 |
+| before run 2 | 72 612 | 117 036 | 94 584 | 22 452 | 313 051 |
+| after run 2 | 73 736 | 117 036 | 94 584 | 22 452 | 307 848 |
+| before run 3 | 73 720 | 117 036 | 94 584 | 22 452 | 304 279 |
+| after run 3 | 71 088 | 117 036 | 94 584 | 22 452 | 297 774 |
+
+The EGL and GL columns for the first sample are absent rather than zero: the
+sampler's column offset was wrong for that one reading and was corrected
+afterwards. Back-filling a plausible number there would make the series look
+tidier than it was measured.
+
+**First-use allocation, then a bounded plateau with reclaim.** Graphics, EGL and
+GL are byte-identical across every sample from the first run onward — one
+surface, one external texture, reused, which is the claim the persistent-texture
+design makes. The +33.8 MB between the first two samples is allocation on first
+use, not accumulation; it never recurs. Native oscillates in a 71–74 MB band and
+ends *below* where run 1 left it, and total PSS declines monotonically after run
+1. That is a sawtooth around a ceiling, which is what acceptance asked for — not
+zero change.
+
+Per run: 2717 / 2681 / 2704 frames at 0.63% / 0.22% / 0.18% jank, p50 5 ms and
+p99 13 / 11 / 12 ms; `latch == used == avail` exactly, with `offer − avail` equal
+to the frames in flight at sample time; zero orphan, skip, fail and miss; zero
+source and fatal errors; `ctrl` and `pend` addresses, `backing MATCH`, `hook1
+live1 att1` and `fac1 seq1` unchanged throughout. Jank *improved* across the
+three runs.
+
+Each replay crosses **four window transitions: three content seams (A|B, B|A,
+A|B) plus one replay-from-end transition** when the playhead wraps from the end
+of the timeline back to the start. The seam counter therefore advances by four
+per replay — 5 → 9 → 13 — and the wrap is not a content seam. Reading the
+counter as three-per-run and calling the remainder a seam would have hidden the
+one transition that is structurally different from the others.
+
+**React renders were measured directly, not inferred.** A counter incremented in
+the component body, sampled once a second: **4.9 renders/s** over 962 renders,
+against 16 098 UI-thread display ticks in the same window. The playhead is
+animated entirely on the UI thread; React re-renders only on semantic state,
+plus the 4 Hz diagnostics timer that this build adds. With diagnostics off it is
+about one per second. Deriving this from display ticks would have proven nothing
+— that number is high precisely because the UI thread is doing the work.
+
+**Still unverified.** The remaining gates need real fingers on the glass:
+pinch-to-zoom about the centred playhead, reorder by drag, and Speed at 0.5× and
+2× including audio pitch by ear. Those cannot be driven over adb — synthetic
+multitouch under-delivers, and a gesture that is recognised but wrong reads
+identically to one that was never recognised.
 
 
 ## Why
