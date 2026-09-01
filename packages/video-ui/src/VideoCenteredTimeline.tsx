@@ -63,6 +63,37 @@ import type { Rect } from './editorLayout'
 /** How far a selection's handles reach beyond the clip, in dp. @experimental */
 export const TRIM_HANDLE_WIDTH = 31
 
+/**
+ * Where a trim handle sits, given the clip it belongs to.
+ *
+ * Handles are drawn **outside** their clip — the start handle to its left, the
+ * end handle to its right — reaching over the neighbours rather than inside the
+ * clip's own body. That is what makes the clip's first and last frames still
+ * touchable, and it is why the two edges are not mirror images of one number:
+ *
+ *     start: [clipLeft - width, clipLeft]
+ *     end:   [clipRight,        clipRight + width]
+ *
+ * One definition, used by the paint, by the published rect and by the hit test.
+ * The offset is easy to state and easy to get subtly wrong in one of three
+ * places, and a start handle published as `[clipLeft, clipLeft + width]` looks
+ * entirely reasonable — it just targets the clip's body instead of the handle a
+ * finger can see.
+ *
+ * @experimental
+ */
+export function trimHandleContentX(
+  clipRect: { x: number; width: number },
+  edge: 'start' | 'end',
+  handleWidth: number = TRIM_HANDLE_WIDTH,
+): { contentX: number; width: number } {
+  'worklet'
+  return {
+    contentX: edge === 'start' ? clipRect.x - handleWidth : clipRect.x + clipRect.width,
+    width: handleWidth,
+  }
+}
+
 /** @experimental */
 export interface VideoCenteredTimelineProps {
   /** The rect the shell allotted to the track. */
@@ -237,16 +268,16 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
             */}
             {selected
               ? (['start', 'end'] as const).map((edge) => {
-                  const x =
-                    edge === 'start'
-                      ? rect.x - TRIM_HANDLE_WIDTH
-                      : rect.x + rect.width
-                  // Recorded on the same line that positions the view below.
+                  // One definition of the edge-specific offset, shared with the
+                  // hit test. See `trimHandleContentX`.
+                  const placed = trimHandleContentX(rect, edge)
+                  const x = placed.contentX
+                  // Recorded from the same value that positions the view below.
                   drawnHandles.push({
                     clipId: placement.clip.id,
                     edge,
-                    contentX: x,
-                    width: TRIM_HANDLE_WIDTH,
+                    contentX: placed.contentX,
+                    width: placed.width,
                   })
                   return props.renderHandle ? (
                     <React.Fragment key={edge}>

@@ -24,7 +24,7 @@ import {
 } from 'react-native-reanimated'
 import type { View } from 'react-native'
 import type { AnimatedPlayhead } from './useAnimatedPlayhead'
-import { TRIM_HANDLE_WIDTH } from './VideoCenteredTimeline'
+import { trimHandleContentX } from './VideoCenteredTimeline'
 
 /**
  * What a finger on the centred timeline means.
@@ -683,20 +683,12 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       .filter((placement) => selection.includes(placement.clip.id))
       .flatMap((placement) => {
         const rect = centeredClipRect(placement, view)
-        return [
-          {
-            clipId: placement.clip.id,
-            edge: 'start' as const,
-            contentX: rect.x - TRIM_HANDLE_WIDTH,
-            width: TRIM_HANDLE_WIDTH,
-          },
-          {
-            clipId: placement.clip.id,
-            edge: 'end' as const,
-            contentX: rect.x + rect.width,
-            width: TRIM_HANDLE_WIDTH,
-          },
-        ]
+        // The same offset the renderer paints with, from the same function.
+        return (['start', 'end'] as const).map((edge) => ({
+          clipId: placement.clip.id,
+          edge,
+          ...trimHandleContentX(rect, edge),
+        }))
       })
   }, [placements, selection, computedHandles, pxPerSecond, widthPx, options.drawnHandles])
 
@@ -910,14 +902,24 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         probeHandleCount.value = handles.value.length
         // Viewport space, through the same shift the classifier used, so the
         // overlay and the decision cannot disagree about where a handle is.
-        const first = handles.value[0]
-        const second = handles.value[1]
-        probeStartHandle.value = first
-          ? { left: first.contentX - shift, right: first.contentX - shift + first.width }
-          : { left: 0, right: 0 }
-        probeEndHandle.value = second
-          ? { left: second.contentX - shift, right: second.contentX - shift + second.width }
-          : { left: 0, right: 0 }
+        //
+        // Selected by **edge**, not by array position. Index order is an
+        // assumption the publisher could break silently, and the failure mode is
+        // an overlay confidently mislabelling which handle is which — which is
+        // the least useful thing a diagnostic can do.
+        let startRect = { left: 0, right: 0 }
+        let endRect = { left: 0, right: 0 }
+        for (let i = 0; i < handles.value.length; i += 1) {
+          const handle = handles.value[i]!
+          const rect = {
+            left: handle.contentX - shift,
+            right: handle.contentX - shift + handle.width,
+          }
+          if (handle.edge === 'start') startRect = rect
+          else endRect = rect
+        }
+        probeStartHandle.value = startRect
+        probeEndHandle.value = endRect
         probeChosen.value = next.mode
 
         if (next.mode === 'scrub') {

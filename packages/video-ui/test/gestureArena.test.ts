@@ -27,7 +27,7 @@ import {
   type GestureContext,
   type HandleAnchor,
 } from '../src/useTimelineGestures'
-import { TRIM_HANDLE_WIDTH } from '../src/VideoCenteredTimeline'
+import { TRIM_HANDLE_WIDTH, trimHandleContentX } from '../src/VideoCenteredTimeline'
 
 /**
  * The rules the arena enforces, exercised as sequences rather than as geometry.
@@ -837,5 +837,104 @@ describe('a losing recogniser must not clear the winner’s state', () => {
 
     state = releaseIfOwner(state, 'pan')
     expect(state).toEqual(idleArena())
+  })
+})
+
+describe('handles sit outside their clip, and the two edges are not mirror images', () => {
+  /**
+   * The reported defect: a start handle published as
+   * `[clipLeft, clipLeft + width]` — the clip's own body — while the yellow
+   * rectangle is drawn to the *left* of the clip. That targets the first frames
+   * of the clip instead of the handle a finger can see, and it looks perfectly
+   * reasonable in isolation: the number is the clip's edge and the width is the
+   * handle's.
+   *
+   * The end handle is the case that hides it. `[clipRight, clipRight + width]`
+   * is correct *and* has the same shape as the wrong start rect, so a
+   * mirror-image mistake passes at one edge and fails at the other.
+   */
+  const CLIP = { x: 200, width: 300 }
+  const W = TRIM_HANDLE_WIDTH
+
+  it('places the start handle entirely to the left of the clip', () => {
+    const handle = trimHandleContentX(CLIP, 'start')
+    expect(handle.contentX).toBe(CLIP.x - W)
+    expect(handle.contentX + handle.width).toBe(CLIP.x)
+    // The rect the bug produced, named so it cannot come back unnoticed.
+    expect(handle.contentX).not.toBe(CLIP.x)
+  })
+
+  it('places the end handle entirely to the right of the clip', () => {
+    const handle = trimHandleContentX(CLIP, 'end')
+    expect(handle.contentX).toBe(CLIP.x + CLIP.width)
+    expect(handle.contentX + handle.width).toBe(CLIP.x + CLIP.width + W)
+  })
+
+  it('leaves the clip body untouched by either handle', () => {
+    // Which is the point of drawing them outside: the first and last frames
+    // stay reachable.
+    const start = trimHandleContentX(CLIP, 'start')
+    const end = trimHandleContentX(CLIP, 'end')
+    expect(start.contentX + start.width).toBeLessThanOrEqual(CLIP.x)
+    expect(end.contentX).toBeGreaterThanOrEqual(CLIP.x + CLIP.width)
+  })
+
+  it('classifies a touch just inside either edge as a scrub', () => {
+    const handles: HandleAnchor[] = (['start', 'end'] as const).map((edge) => ({
+      clipId: 'e',
+      edge,
+      ...trimHandleContentX(CLIP, edge),
+    }))
+    // One dp inside the clip from each edge.
+    expect(decideGesture(context({ handles, x: CLIP.x + 1 })).mode).toBe('scrub')
+    expect(decideGesture(context({ handles, x: CLIP.x + CLIP.width - 1 })).mode).toBe('scrub')
+  })
+
+  it('classifies the visible centre of each handle as that edge’s trim', () => {
+    const handles: HandleAnchor[] = (['start', 'end'] as const).map((edge) => ({
+      clipId: 'e',
+      edge,
+      ...trimHandleContentX(CLIP, edge),
+    }))
+    for (const handle of handles) {
+      const centre = handle.contentX + handle.width / 2
+      const decision = decideGesture(context({ handles, x: centre }))
+      expect(decision.mode).toBe('trim')
+      expect(decision.handle?.edge).toBe(handle.edge)
+    }
+  })
+
+  it('would misclassify the left handle if start mirrored end', () => {
+    // The bug, reproduced: publish the start handle inside the clip and the
+    // visible centre — which is 15 dp to the *left* of the clip — becomes a
+    // scrub, while a touch on the clip's own body becomes a trim.
+    const wrong: HandleAnchor[] = [
+      { clipId: 'e', edge: 'start', contentX: CLIP.x, width: W },
+      { clipId: 'e', edge: 'end', contentX: CLIP.x + CLIP.width, width: W },
+    ]
+    const visibleCentre = CLIP.x - W / 2
+    expect(decideGesture(context({ handles: wrong, x: visibleCentre })).mode).toBe('scrub')
+    expect(decideGesture(context({ handles: wrong, x: CLIP.x + 1 })).mode).toBe('trim')
+  })
+
+  it('holds after the track has scrolled', () => {
+    const playheadUs = 4_000_000
+    const shift = trackTranslateX(playheadUs, PX_PER_SECOND)
+    const handles: HandleAnchor[] = (['start', 'end'] as const).map((edge) => ({
+      clipId: 'e',
+      edge,
+      ...trimHandleContentX(CLIP, edge),
+    }))
+    for (const handle of handles) {
+      const drawnCentre = handle.contentX - shift + handle.width / 2
+      const decision = decideGesture(context({ handles, playheadUs, x: drawnCentre }))
+      expect(decision.mode).toBe('trim')
+      expect(decision.handle?.edge).toBe(handle.edge)
+    }
+  })
+
+  it('respects a custom handle width at both edges', () => {
+    expect(trimHandleContentX(CLIP, 'start', 10).contentX).toBe(CLIP.x - 10)
+    expect(trimHandleContentX(CLIP, 'end', 10).contentX).toBe(CLIP.x + CLIP.width)
   })
 })

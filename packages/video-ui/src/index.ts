@@ -100,6 +100,7 @@ export {
 
 export {
   TRIM_HANDLE_WIDTH,
+  trimHandleContentX,
   VideoCenteredTimeline,
   type VideoCenteredTimelineProps,
 } from './VideoCenteredTimeline'

@@ -661,7 +661,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-103 exported names.
+104 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -732,6 +732,7 @@ only when someone deliberately marks it.
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
+| `trimHandleContentX` | function | yes | experimental |
 | `UNITY_FRACTION` | const | yes | experimental |
 | `useAnimatedPlayhead` | function | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
@@ -773,4 +774,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 694 | 681 | 0 | 459 | 234 | 1 |
+| 695 | 682 | 0 | 459 | 235 | 1 |
