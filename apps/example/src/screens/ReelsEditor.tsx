@@ -96,8 +96,11 @@ const DIAGNOSTICS = false
  * user's.
  */
 const FIXTURE_CLIPS = [
+  // Durations measured from the files, not assumed: a wrong duration puts the
+  // seam somewhere the media is not, and every seam test then measures the
+  // mistake instead of the code.
   { uri: 'android.resource://dev.pictor.example/raw/clipa', durationUs: 10_000_000 },
-  { uri: 'android.resource://dev.pictor.example/raw/quad0', durationUs: 6_000_000 },
+  { uri: 'android.resource://dev.pictor.example/raw/clipb', durationUs: 6_000_000 },
 ]
 
 type Tool = 'none' | 'reorder' | 'speed'

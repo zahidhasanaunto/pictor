@@ -25,7 +25,8 @@
     },
     "plugins": [
       "@pictor/video-android",
-      "./plugins/withProfileable"
+      "./plugins/withProfileable",
+      "./plugins/withVideoFixtures"
     ]
   }
 }
