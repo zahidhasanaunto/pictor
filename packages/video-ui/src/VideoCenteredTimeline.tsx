@@ -206,21 +206,6 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         playheadValue={props.playheadValue}
         pxPerSecond={view.pxPerSecond}
       >
-        {props.showHandleProbe
-          ? drawnHandles.map((handle) => (
-              // Inside the same container as the handle views, so it is subject
-              // to the same transform. A line that fails to bisect its handle
-              // here means the published rect is not the drawn rect.
-              <View
-                key={`probe-${handle.clipId}-${handle.edge}`}
-                pointerEvents="none"
-                style={[
-                  styles.handleProbe,
-                  { left: handle.contentX + handle.width / 2, height },
-                ]}
-              />
-            ))
-          : null}
       {placements.map((placement) => {
         const rect = centeredClipRect(placement, view)
         const selected = selection.includes(placement.clip.id)
@@ -304,6 +289,33 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
           </View>
         )
       })}
+
+        {/*
+          After the map that fills `drawnHandles`, not before it.
+
+          JSX children evaluate in order, so a probe rendered above the clips
+          mapped over an array that was still empty — there were no lines at
+          all, and "the line does not bisect the handle" was true because there
+          was no line. Placed here it witnesses the very entries that get
+          published, inside the same transformed container as the handles, so a
+          line that misses its handle means the published rect and the painted
+          rect genuinely differ.
+        */}
+        {props.showHandleProbe
+          ? drawnHandles.map((handle) => (
+              // Inside the same container as the handle views, so it is subject
+              // to the same transform. A line that fails to bisect its handle
+              // here means the published rect is not the drawn rect.
+              <View
+                key={`probe-${handle.clipId}-${handle.edge}`}
+                pointerEvents="none"
+                style={[
+                  styles.handleProbe,
+                  { left: handle.contentX + handle.width / 2, height },
+                ]}
+              />
+            ))
+          : null}
       </Track>
 
       {/* The line that never moves. */}

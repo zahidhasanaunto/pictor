@@ -938,3 +938,70 @@ describe('handles sit outside their clip, and the two edges are not mirror image
     expect(trimHandleContentX(CLIP, 'end', 10).contentX).toBe(CLIP.x + CLIP.width)
   })
 })
+
+describe('the diagnostic probe is a witness, not decoration', () => {
+  /**
+   * The probe drew its lines from an array the clip map fills — but it was
+   * rendered *above* that map, and JSX children evaluate in order. So it mapped
+   * over an empty array and produced nothing. "The magenta line does not bisect
+   * the yellow handle" was true because there was no line, which is
+   * indistinguishable on screen from a line in the wrong place.
+   *
+   * A diagnostic that can be empty and look like a failure is worse than none:
+   * it sends the reader after geometry that was never wrong.
+   */
+  it('collects a line for every handle it published', () => {
+    // The ordering, as a value: fill, then read. Reading first yields nothing.
+    const collected: { edge: 'start' | 'end'; centre: number }[] = []
+    const clipRect = { x: 200, width: 300 }
+
+    const readFirst = collected.map((h) => h.centre)
+    expect(readFirst).toEqual([])
+
+    for (const edge of ['start', 'end'] as const) {
+      const placed = trimHandleContentX(clipRect, edge)
+      collected.push({ edge, centre: placed.contentX + placed.width / 2 })
+    }
+
+    const readAfter = collected.map((h) => h.centre)
+    expect(readAfter).toHaveLength(2)
+    expect(readAfter).not.toEqual(readFirst)
+  })
+
+  it('puts each line at the centre of its own handle', () => {
+    const clipRect = { x: 200, width: 300 }
+    for (const edge of ['start', 'end'] as const) {
+      const placed = trimHandleContentX(clipRect, edge)
+      const centre = placed.contentX + placed.width / 2
+      // The line bisects: half a width either side, and inside the rect.
+      expect(centre - placed.contentX).toBe(placed.width / 2)
+      expect(centre).toBeGreaterThan(placed.contentX)
+      expect(centre).toBeLessThan(placed.contentX + placed.width)
+    }
+  })
+
+  it('puts the start line outside the clip and the end line outside it too', () => {
+    // If a line lands inside the clip body, the rect it came from is the bug
+    // being looked for.
+    const clipRect = { x: 200, width: 300 }
+    const start = trimHandleContentX(clipRect, 'start')
+    const end = trimHandleContentX(clipRect, 'end')
+    expect(start.contentX + start.width / 2).toBeLessThan(clipRect.x)
+    expect(end.contentX + end.width / 2).toBeGreaterThan(clipRect.x + clipRect.width)
+  })
+
+  it('bisects a handle the hit test also accepts', () => {
+    // The line and the target are the same rect, so the point the line marks is
+    // a point that trims.
+    const clipRect = { x: 200, width: 300 }
+    const handles: HandleAnchor[] = (['start', 'end'] as const).map((edge) => ({
+      clipId: 'p',
+      edge,
+      ...trimHandleContentX(clipRect, edge),
+    }))
+    for (const handle of handles) {
+      const lineAt = handle.contentX + handle.width / 2
+      expect(decideGesture(context({ handles, x: lineAt })).handle?.edge).toBe(handle.edge)
+    }
+  })
+})
