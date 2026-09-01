@@ -2170,6 +2170,61 @@ Pinch direction is the weakest of the three: it is the one failure mode with no
 test behind it at all.
 
 
+### M4.2 Instagram visual fidelity — in progress
+
+**Reorder cards carry their own frame now.** Six flat rectangles with correct
+geometry are six interchangeable objects; the duration was the only thing
+telling them apart, and two clips of the same length were indistinguishable.
+Each card shows the clip's *trimmed in-point*, so a clip trimmed past a black
+leader shows what it will play.
+
+Two details the device settled rather than the design. `overflow: hidden` is
+required or the thumbnail paints square corners over the 8 dp radius — and
+adding it clipped the remove badge into a quarter-circle, which revealed the
+badge offset had been wrong all along: the reference places the card at 144,632
+and the badge at 148,637, so it sits *inside* by 4 × 5 dp rather than hanging
+off the corner. A wrong number that nothing was clipping against looked fine.
+
+**The shell geometry already matched, and the match was not the interesting
+part.** Every measured value, computed by `editorLayout` on the reference
+viewport:
+
+| Element | measured dp | Pictor dp | diff |
+| --- | --- | --- | --- |
+| Preview x / y / w / h | 67 / 52 / 277 / 492 | 67.1 / 52 / 276.8 / 492 | +0.1 / 0 / −0.2 / 0 |
+| Preview centre x | 205.5 | 205.5 | 0 |
+| Transport y, h | 544, 56 | 544, 56 | 0 |
+| Ruler y, h, w | 600, 32, 411 | 600, 32, 411 | 0 |
+| Track y, h | 642, 54 | 642, 54 | 0 |
+| Utility rows y | 699, 739 | 699, 739 | 0 |
+| Rail y | 820 | 820 | 0 |
+| Top bar y, h | 52, 44 | 52, 44 | 0 |
+| Playhead centre | 205.3 | 205.5 | +0.2 |
+| Card w / h / gap / badge | 56 / 99 / 14 / 24 | 56 / 99 / 14 / 24 | 0 |
+
+The three sub-dp deltas are the *measurement* being coarser than the code:
+492 × 9/16 = 276.75 against a document that rounded to 277, and a playhead
+centre found by locating the brightest pixel column, which quantises to ±0.2 dp.
+
+**What the numbers could not see.** A geometry-only comparison scores this as a
+perfect match. The screenshot does not, because several elements are *absent*
+rather than misplaced — `VideoEditorShell` has the slots and `editorLayout`
+reserves their space at exactly the right offsets, and the example screen passes
+nothing into them:
+
+| Reference element | Measured | State |
+| --- | --- | --- |
+| Timebar ruler with tick labels | 0,600 · 411 × 32 | Space reserved, nothing rendered |
+| `Add audio` row | 153,699 · 36 tall | Space reserved, nothing rendered |
+| `Add text` row | 153,739 · 36 tall | Space reserved, nothing rendered |
+| Add media `+` | 363,645 · 48 × 48 | Absent |
+| Tool rail icons | 58 × 28, 70 dp pitch | Rail present, squares empty |
+| Time readout | `0:02 / 0:07` | Duration only, no position |
+| Top bar | Close 16,60 · Next 351,60 | Three controls, different arrangement |
+
+That table is the next slice's work-list. It is recorded because "all
+measurements match" was true and would have been a misleading way to close this.
+
 ## Why
 
 Every "Instagram-like editor" for React Native is either a paid native SDK or an abandoned bridge around 2019-era native libraries. Pictor is pure TypeScript over `@shopify/react-native-skia` — no pods, no gradle edits, no config plugins, New Architecture native, works in Expo.
