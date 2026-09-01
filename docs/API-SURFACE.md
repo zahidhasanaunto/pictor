@@ -661,7 +661,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-104 exported names.
+105 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -678,6 +678,7 @@ only when someone deliberately marks it.
 | `decideGesture` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
+| `DrawnHandle` | interface | yes | experimental |
 | `durationAtSpeed` | function | yes | experimental |
 | `EditorInsets` | interface | yes | experimental |
 | `editorLayout` | function | yes | experimental |
@@ -774,4 +775,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 695 | 682 | 0 | 459 | 235 | 1 |
+| 696 | 683 | 0 | 459 | 236 | 1 |

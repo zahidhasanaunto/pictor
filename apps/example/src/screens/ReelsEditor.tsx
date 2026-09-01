@@ -42,6 +42,7 @@ import {
   VideoToolRail,
   VideoTopBar,
   type GestureCounters as TimelineGestureCounters,
+  type DrawnHandle,
   type GestureProbe as TimelineGestureProbe,
   type Rect,
   type TimelineTheme,
@@ -221,9 +222,7 @@ function Editor() {
    *
    * One computation of where a handle is, published by whoever painted it.
    */
-  const drawnHandles = useSharedValue<
-    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
-  >([])
+  const drawnHandles = useSharedValue<DrawnHandle[]>([])
 
   /**
    * The timeline's gesture arena.
@@ -796,6 +795,16 @@ function DiagnosticsOverlay(props: {
             ? `handles 0 at activation (${props.drawnHandles.value.length} drawn now)`
             : `handles L[${p.startHandle.value.left.toFixed(0)}..${p.startHandle.value.right.toFixed(0)}] ` +
               `R[${p.endHandle.value.left.toFixed(0)}..${p.endHandle.value.right.toFixed(0)}]`,
+        // The right handle, and whether the arena is holding the very objects
+        // the renderer painted from. `same 2` is both entries by identity;
+        // anything less is a copy boundary, whatever the coordinates say.
+        p.activations.value === 0
+          ? 'R —'
+          : `R drawn[${p.drawnEnd.value.left.toFixed(0)}..${p.drawnEnd.value.right.toFixed(0)}]` +
+            `#${p.drawnEnd.value.seq} arena[${p.arenaEnd.value.left.toFixed(0)}..` +
+            `${p.arenaEnd.value.right.toFixed(0)}]#${p.arenaEnd.value.seq} ` +
+            `Δ${(p.arenaEnd.value.left - p.drawnEnd.value.left).toFixed(0)}  ` +
+            `same ${p.identical.value}`,
         m.errorCount > 0
           ? `ERR ${m.errorCount} ${m.errorCode} ${m.errorMessage}`.slice(0, 70)
           : `seeks ${m.seeksAccepted}/${m.seeksRequested}  seams ${m.transitions}`,

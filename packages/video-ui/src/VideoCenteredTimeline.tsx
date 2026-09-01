@@ -60,6 +60,27 @@ import type { Rect } from './editorLayout'
  * @experimental
  */
 
+/**
+ * A handle as the timeline drew it, with the identity of the render that drew it.
+ *
+ * `seq` is what makes "the same entry" checkable rather than inferable. Two
+ * rects that happen to hold equal numbers are not evidence of a shared source;
+ * two rects carrying the same sequence are the same object, published once.
+ *
+ * @experimental
+ */
+export interface DrawnHandle {
+  clipId: string
+  edge: 'start' | 'end'
+  contentX: number
+  width: number
+  /** The publication this entry belongs to. Rises once per change. */
+  seq: number
+}
+
+/** Kept for callers that had the older, unstamped shape. @experimental */
+export type PublishedHandle = DrawnHandle
+
 /** How far a selection's handles reach beyond the clip, in dp. @experimental */
 export const TRIM_HANDLE_WIDTH = 31
 
@@ -118,9 +139,7 @@ export interface VideoCenteredTimelineProps {
    * viewport width or placement between the two would move the hit target away
    * from the yellow rectangle without either side being obviously wrong.
    */
-  handleRects?: SharedValue<
-    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
-  >
+  handleRects?: SharedValue<DrawnHandle[]>
   /**
    * Draw a hairline at each handle's centre, from the published value.
    *
@@ -193,12 +212,17 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
    * computation of where a handle is and both the paint and the hit test read
    * it.
    */
-  const drawnHandles: {
-    clipId: string
-    edge: 'start' | 'end'
-    contentX: number
-    width: number
-  }[] = []
+  const drawnHandles: DrawnHandle[] = []
+
+  /**
+   * The publication this render belongs to.
+   *
+   * Bumped when the rects change, and stamped onto each entry, so a consumer can
+   * say *which* publication it is holding rather than comparing coordinates and
+   * hoping.
+   */
+  const publishSeq = React.useRef(0)
+  const lastSignature = React.useRef('')
 
   return (
     <View style={[styles.root, props.style]} pointerEvents="box-none">
@@ -263,6 +287,7 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
                     edge,
                     contentX: placed.contentX,
                     width: placed.width,
+                    seq: publishSeq.current,
                   })
                   return props.renderHandle ? (
                     <React.Fragment key={edge}>
@@ -318,6 +343,33 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
           : null}
       </Track>
 
+      {/*
+        Published from this render, after the map that fills the array, and by
+        reference.
+
+        Not from an effect: an effect runs after paint, so for at least one frame
+        the array the arena reads is the previous render's while the handles on
+        screen are this one's. They would agree most of the time and differ
+        exactly when something moved — which is when a finger is on the screen.
+
+        The `seq` is stamped onto the entries themselves and the same array is
+        handed over, so a consumer holds the objects this frame painted from
+        rather than a copy of their contents. `drawnHandle === arenaHandle` is
+        then a fact about identity, not a coincidence of coordinates.
+      */}
+      {(() => {
+        const signature = drawnHandles
+          .map((handle) => `${handle.clipId}${handle.edge}${handle.contentX}`)
+          .join('|')
+        if (props.handleRects && signature !== lastSignature.current) {
+          lastSignature.current = signature
+          publishSeq.current += 1
+          for (const handle of drawnHandles) handle.seq = publishSeq.current
+          props.handleRects.value = drawnHandles
+        }
+        return null
+      })()}
+
       {/* The line that never moves. */}
       <View
         pointerEvents="none"
@@ -330,7 +382,7 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
       {/* Referenced so a host reading content width for a scrollbar has it. */}
       {contentWidth < 0 ? <View /> : null}
 
-      <PublishHandles rects={drawnHandles} into={props.handleRects} />
+
     </View>
   )
 }
@@ -357,9 +409,7 @@ function Track(props: {
    * viewport width or placement between the two would move the hit target away
    * from the yellow rectangle without either side being obviously wrong.
    */
-  handleRects?: SharedValue<
-    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
-  >
+  handleRects?: SharedValue<DrawnHandle[]>
   /**
    * Draw a hairline at each handle's centre, from the published value.
    *
@@ -389,28 +439,6 @@ function Track(props: {
       {props.children}
     </Animated.View>
   )
-}
-
-/**
- * Publish the drawn rects after the render that produced them.
- *
- * In an effect rather than during render: writing a shared value while
- * rendering is a side effect in render, and React recovers by re-rendering the
- * whole root and warning each time.
- */
-function PublishHandles(props: {
-  rects: { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
-  into?: SharedValue<{ clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]>
-}) {
-  const { rects, into } = props
-  const signature = rects.map((r) => `${r.clipId}${r.edge}${r.contentX}`).join('|')
-  React.useEffect(() => {
-    if (into) into.value = rects
-    // Compared by content: the array is rebuilt every render and its identity
-    // would make this run on every playhead tick.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [signature, into])
-  return null
 }
 
 const DEFAULT_PX_PER_SECOND = 40

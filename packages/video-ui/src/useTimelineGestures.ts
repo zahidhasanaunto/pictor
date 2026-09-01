@@ -24,7 +24,7 @@ import {
 } from 'react-native-reanimated'
 import type { View } from 'react-native'
 import type { AnimatedPlayhead } from './useAnimatedPlayhead'
-import { trimHandleContentX } from './VideoCenteredTimeline'
+import { trimHandleContentX, type DrawnHandle } from './VideoCenteredTimeline'
 
 /**
  * What a finger on the centred timeline means.
@@ -129,6 +129,15 @@ export interface HandleAnchor {
   /** Left edge in content space, as the renderer positioned it. */
   contentX: number
   width: number
+  /**
+   * The publication this entry belongs to, when the renderer stamped one.
+   *
+   * Zero for rects this hook computed itself. Comparing it against what the
+   * renderer painted is how "the same entry" becomes checkable: equal
+   * coordinates prove nothing about a shared source, and the whole question is
+   * whether there is one.
+   */
+  seq?: number
 }
 
 /**
@@ -493,6 +502,20 @@ export interface GestureProbe {
   /** Rises once per activation, so a stale probe is visible as such. */
   activations: SharedValue<number>
   /**
+   * What the renderer published, and what the arena classified with — both, at
+   * activation, from the entries themselves.
+   *
+   * `drawnSeq` and `arenaSeq` come from the same field of the same objects when
+   * there is one source. A difference is the copy boundary, visible rather than
+   * argued about.
+   */
+  drawnStart: SharedValue<{ left: number; right: number; seq: number }>
+  arenaStart: SharedValue<{ left: number; right: number; seq: number }>
+  drawnEnd: SharedValue<{ left: number; right: number; seq: number }>
+  arenaEnd: SharedValue<{ left: number; right: number; seq: number }>
+  /** Entries the arena and the renderer agree on, by identity. */
+  identical: SharedValue<number>
+  /**
    * The selected clip's handle rects **in viewport space**, left then right.
    *
    * The same space as {@link GestureProbe.downX}, and the same numbers the
@@ -543,9 +566,7 @@ export interface TimelineGestureOptions {
    * hit target sits somewhere other than the yellow rectangle with neither side
    * obviously wrong.
    */
-  drawnHandles?: SharedValue<
-    { clipId: string; edge: 'start' | 'end'; contentX: number; width: number }[]
-  >
+  drawnHandles?: SharedValue<DrawnHandle[]>
 }
 
 /** @experimental */
@@ -618,6 +639,11 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const probeHitX = useSharedValue(0)
   const probeOriginX = useSharedValue(0)
   const probeActivations = useSharedValue(0)
+  const probeDrawnStart = useSharedValue({ left: 0, right: 0, seq: 0 })
+  const probeArenaStart = useSharedValue({ left: 0, right: 0, seq: 0 })
+  const probeDrawnEnd = useSharedValue({ left: 0, right: 0, seq: 0 })
+  const probeArenaEnd = useSharedValue({ left: 0, right: 0, seq: 0 })
+  const probeIdentical = useSharedValue(0)
   const probeStartHandle = useSharedValue({ left: 0, right: 0 })
   const probeEndHandle = useSharedValue({ left: 0, right: 0 })
   const probeHandleCount = useSharedValue(0)
@@ -639,6 +665,11 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     hitX: probeHitX,
     originX: probeOriginX,
     activations: probeActivations,
+    drawnStart: probeDrawnStart,
+    arenaStart: probeArenaStart,
+    drawnEnd: probeDrawnEnd,
+    arenaEnd: probeArenaEnd,
+    identical: probeIdentical,
     startHandle: probeStartHandle,
     endHandle: probeEndHandle,
     handleCount: probeHandleCount,
@@ -662,7 +693,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
    * Recomputed only when the selection or the layout changes — never on a
    * playhead tick, which is what keeps a scrub free of React.
    */
-  const computedHandles = useSharedValue<HandleAnchor[]>([])
+  const computedHandles = useSharedValue<DrawnHandle[]>([])
   /**
    * The rects the renderer drew, when it published them; ours otherwise.
    *
@@ -687,6 +718,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         return (['start', 'end'] as const).map((edge) => ({
           clipId: placement.clip.id,
           edge,
+          seq: 0,
           ...trimHandleContentX(rect, edge),
         }))
       })
@@ -920,6 +952,41 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         }
         probeStartHandle.value = startRect
         probeEndHandle.value = endRect
+
+        // Both sides, recorded from the entries themselves at the moment of
+        // classification. `drawn` is what the renderer published; `arena` is what
+        // this hook classified with. When there is one source they are the same
+        // objects and every field below matches, including the sequence.
+        const published = options.drawnHandles ? options.drawnHandles.value : []
+        let identical = 0
+        for (let i = 0; i < handles.value.length; i += 1) {
+          const used = handles.value[i]!
+          for (let j = 0; j < published.length; j += 1) {
+            if (published[j] === used) identical += 1
+          }
+        }
+        probeIdentical.value = identical
+
+        for (let i = 0; i < published.length; i += 1) {
+          const handle = published[i]!
+          const rect = {
+            left: handle.contentX - shift,
+            right: handle.contentX - shift + handle.width,
+            seq: handle.seq ? handle.seq : 0,
+          }
+          if (handle.edge === 'start') probeDrawnStart.value = rect
+          else probeDrawnEnd.value = rect
+        }
+        for (let i = 0; i < handles.value.length; i += 1) {
+          const handle = handles.value[i]!
+          const rect = {
+            left: handle.contentX - shift,
+            right: handle.contentX - shift + handle.width,
+            seq: handle.seq ? handle.seq : 0,
+          }
+          if (handle.edge === 'start') probeArenaStart.value = rect
+          else probeArenaEnd.value = rect
+        }
         probeChosen.value = next.mode
 
         if (next.mode === 'scrub') {
@@ -1054,6 +1121,11 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     probeActivations,
     probeHitX,
     probeOriginX,
+    probeDrawnStart,
+    probeArenaStart,
+    probeDrawnEnd,
+    probeArenaEnd,
+    probeIdentical,
     taps,
     scrubStarts,
     scrubEnds,
