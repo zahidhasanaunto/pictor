@@ -670,7 +670,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-116 exported names.
+118 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -769,6 +769,8 @@ only when someone deliberately marks it.
 | `VideoPlayheadProps` | interface | yes | experimental |
 | `VideoPreviewStage` | function | yes | experimental |
 | `VideoPreviewStageProps` | interface | yes | experimental |
+| `VideoReorderCard` | function | yes | experimental |
+| `VideoReorderCardProps` | interface | yes | experimental |
 | `VideoReorderSheet` | function | yes | experimental |
 | `VideoReorderSheetProps` | interface | yes | experimental |
 | `VideoSpeedBand` | function | yes | experimental |
@@ -795,4 +797,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 716 | 703 | 0 | 460 | 255 | 1 |
+| 718 | 705 | 0 | 460 | 257 | 1 |

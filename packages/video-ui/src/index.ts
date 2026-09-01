@@ -89,7 +89,9 @@ export {
 
 export {
   REORDER_CARD,
+  VideoReorderCard,
   VideoReorderSheet,
+  type VideoReorderCardProps,
   type VideoReorderSheetProps,
 } from './VideoReorderSheet'
 

@@ -4,10 +4,12 @@ import {
   useVideoEditor,
   useVideoProject,
   useVideoStore,
+  type ThumbnailProvider,
   type VideoClip,
 } from '@pictor/video-core'
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
+  Image,
   Pressable,
   StyleSheet,
   Text,
@@ -19,6 +21,7 @@ import { resolveTheme, type TimelineTheme } from './components'
 import { createReorderDrag } from './reorderDrag'
 import { canonicalRowX, cardUnderRowX, type ReorderRowMetrics } from './reorderGeometry'
 import { createReorderSession } from './reorderSession'
+import { useThumbnails } from './useThumbnails'
 
 /**
  * Reordering, as its own screen.
@@ -57,6 +60,14 @@ export interface VideoReorderSheetProps {
   cardWidth?: number
   cardHeight?: number
   cardGap?: number
+  /**
+   * Decodes the card thumbnails. Injected, exactly as the track's is.
+   *
+   * Optional: without one the cards fall back to a flat fill, which is what
+   * every card looked like before this existed. A package with no native code
+   * cannot make its own frames, and must not crash for want of them.
+   */
+  provider?: ThumbnailProvider
   /** Replace a card, keeping its position, drag and remove behaviour. */
   renderCard?: (state: {
     clip: VideoClip
@@ -71,6 +82,94 @@ export interface VideoReorderSheetProps {
 
 /** Measured on the reference. @experimental */
 export const REORDER_CARD = { width: 56, height: 99, gap: 14, badge: 24 }
+
+/** @experimental */
+export interface VideoReorderCardProps {
+  clip: VideoClip
+  width: number
+  height: number
+  theme: TimelineTheme
+  /** Whether this card is the one under the finger. */
+  dragging: boolean
+  provider?: ThumbnailProvider
+  onRemove?: () => void
+}
+
+/**
+ * One clip, as a uniform 9:16 card with its own frame in it.
+ *
+ * The cards were flat rectangles until now — correct geometry, no imagery — and
+ * on a six-clip timeline that makes them interchangeable: the duration label is
+ * the only thing distinguishing one from another, and two clips of the same
+ * length are then genuinely indistinguishable. Reordering by dragging
+ * identical grey boxes is a memory test.
+ *
+ * **One frame, not a strip.** The card is 56 dp wide; a strip of tiles inside it
+ * would be a row of 56 px-tall slivers that read as noise. The reference shows a
+ * single poster frame, and one decode per card also keeps the modal's cost
+ * proportional to the clip count rather than to its own width.
+ *
+ * The frame is the clip's **trimmed in-point**, not the source's first frame, so
+ * a clip trimmed past a black leader shows what it will actually play.
+ *
+ * @experimental
+ */
+export function VideoReorderCard(props: VideoReorderCardProps) {
+  const { clip, width, height, theme, dragging } = props
+
+  // One tile spanning the whole trimmed window: `thumbnailTimes` then yields the
+  // in-point alone, which is the poster frame.
+  const windowUs = Math.max(1, clip.sourceOut - clip.sourceIn)
+  const { times, images } = useThumbnails({
+    provider: props.provider,
+    source: clip.source,
+    startUs: clip.sourceIn,
+    endUs: clip.sourceOut,
+    everyUs: windowUs,
+    widthPx: Math.max(1, Math.round(width * 3)),
+  })
+
+  const first = times[0]
+  const image = first === undefined ? undefined : images[first]
+
+  return (
+    <View
+      style={[
+        styles.card,
+        {
+          width,
+          height,
+          backgroundColor: theme.clip,
+          borderColor: dragging ? theme.clipSelected : 'transparent',
+        },
+      ]}
+    >
+      {typeof image === 'string' ? (
+        <Image source={{ uri: image }} style={styles.thumbnail} resizeMode="cover" />
+      ) : null}
+      {/* Over the image, so a bright frame cannot swallow the label. */}
+      <View style={styles.scrim} />
+      <Text style={[styles.duration, { color: theme.text }]} numberOfLines={1}>
+        {formatMicros(clipDuration(clip))}
+      </Text>
+      {props.onRemove ? (
+        <Pressable
+          onPress={props.onRemove}
+          style={[
+            styles.badge,
+            {
+              width: REORDER_CARD.badge,
+              height: REORDER_CARD.badge,
+              backgroundColor: theme.background,
+            },
+          ]}
+        >
+          <View style={[styles.minus, { backgroundColor: theme.text }]} />
+        </Pressable>
+      ) : null}
+    </View>
+  )
+}
 
 /** @experimental */
 export function VideoReorderSheet(props: VideoReorderSheetProps) {
@@ -172,37 +271,18 @@ export function VideoReorderSheet(props: VideoReorderSheetProps) {
             {props.renderCard ? (
               props.renderCard({ clip, index, dragging: draggingId === clip.id })
             ) : (
-              // A plain View: the row owns the gesture, so the card needs no
-              // press lifecycle of its own — and having one is what ended every
-              // drag after a single slot.
-              <View
-                style={[
-                  styles.card,
-                  {
-                    width: cardWidth,
-                    height: cardHeight,
-                    backgroundColor: theme.clip,
-                    borderColor: draggingId === clip.id ? theme.clipSelected : 'transparent',
-                  },
-                ]}
-              >
-                <Text style={[styles.duration, { color: theme.text }]} numberOfLines={1}>
-                  {formatMicros(clipDuration(clip))}
-                </Text>
-                <Pressable
-                  onPress={() => editor.remove(clip.id)}
-                  style={[
-                    styles.badge,
-                    {
-                      width: REORDER_CARD.badge,
-                      height: REORDER_CARD.badge,
-                      backgroundColor: theme.background,
-                    },
-                  ]}
-                >
-                  <View style={[styles.minus, { backgroundColor: theme.text }]} />
-                </Pressable>
-              </View>
+              // No press lifecycle of its own: the row owns the gesture, and a
+              // card that handled its own press is what ended every drag after
+              // a single slot.
+              <VideoReorderCard
+                clip={clip}
+                width={cardWidth}
+                height={cardHeight}
+                theme={theme}
+                dragging={draggingId === clip.id}
+                provider={props.provider}
+                onRemove={() => editor.remove(clip.id)}
+              />
             )}
           </View>
         ))}
@@ -226,12 +306,45 @@ export function VideoReorderSheet(props: VideoReorderSheetProps) {
 const styles = StyleSheet.create({
   root: { flex: 1, alignItems: 'center', justifyContent: 'flex-start' },
   row: { flexDirection: 'row', alignItems: 'center', marginTop: 24 },
-  card: { borderRadius: 8, borderWidth: 2, justifyContent: 'flex-end', alignItems: 'center' },
+  card: {
+    borderRadius: 8,
+    borderWidth: 2,
+    justifyContent: 'flex-end',
+    alignItems: 'center',
+    // Clips the thumbnail to the rounded corners; without it the image paints
+    // square corners over the radius and the card reads as a plain rectangle.
+    overflow: 'hidden',
+  },
+  thumbnail: { ...StyleSheet.absoluteFillObject },
+  /**
+   * A dark wash under the label.
+   *
+   * The duration sits on whatever the poster frame happens to be, and white
+   * text on a bright frame is unreadable. A wash over the lower third is what
+   * the reference does and is cheaper than a text shadow.
+   */
+  scrim: {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: 0,
+    height: '40%',
+    backgroundColor: 'rgba(0,0,0,0.45)',
+  },
   duration: { fontSize: 11, marginBottom: 6 },
+  /**
+   * Inset, not hanging off the corner.
+   *
+   * The reference puts the card at 144,632 and the badge at 148,637 — so the
+   * badge is **inside** the card by 4 × 5 dp, overlapping its corner rather than
+   * escaping it. This was `-8, -8`, which the thumbnail's `overflow: hidden`
+   * then clipped into a quarter-circle: a wrong offset that only became visible
+   * once there was something to clip against.
+   */
   badge: {
     position: 'absolute',
-    top: -8,
-    left: -8,
+    top: 5,
+    left: 4,
     borderRadius: 999,
     alignItems: 'center',
     justifyContent: 'center',

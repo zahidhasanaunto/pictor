@@ -33,7 +33,9 @@ exists, how it is built, and what was actually verified.
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
-| M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle and the gesture arena are device-verified with real media, and the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering; pinch, reorder and speed remain real-finger gates |
+| M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle, gesture arena and reorder are device-verified with real media; the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering |
+| M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
+| M4.2 | Instagram visual fidelity | In progress. Thumbnail-backed reorder cards; shell geometry compared against the measurement document |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -2154,11 +2156,18 @@ Verified on device with the unique 17.949 s card: two slots left, then three
 slots right, exact orders both times; Done committed; one Undo reversed a whole
 three-slot drag; one Redo reapplied it. Zero crashes, zero source errors.
 
-**Still unverified.** The remaining gates need real fingers on the glass:
-pinch-to-zoom about the centred playhead, reorder by drag, and Speed at 0.5× and
-2× including audio pitch by ear. Those cannot be driven over adb — synthetic
-multitouch under-delivers, and a gesture that is recognised but wrong reads
-identically to one that was never recognised.
+**Three gates remain open, and they are open because nobody has run them.**
+Not "probably fine" — unrun. They are recorded here rather than waved through
+because a milestone closed on unrun gates is a milestone that lies.
+
+| Gate | Why it cannot be automated here | What is known without it |
+| --- | --- | --- |
+| Pinch direction | Multitouch needs `sendevent` on `/dev/input/event4`; SELinux denies `u:r:shell:s0` and `adbd cannot run as root in production builds`. `input swipe` is single-pointer. There is no synthetic two-finger gesture on this device | Playhead-stays-centred and no-path-to-playback-rate are both unit-tested. Direction is correct only *by construction* — Gesture Handler's pinch `scale` > 1 on spread, and `pinchBase * event.scale` raises px/s. Nothing asserts it |
+| Audio pitch quality | Requires ears | `PlaybackParameters(effective)` sets pitch to 1.0 while changing speed, so Media3's Sonic stretcher preserves pitch by construction. Construction cannot promise the absence of artefacts, which is the actual question |
+| Subjective smoothness | Requires a person | Playback across a seam 0.08% jank p99 10 ms; scrub 0.00% p99 8 ms; trim 0.00% p99 10 ms, against a 16.7 ms budget. A percentile is not an impression |
+
+Pinch direction is the weakest of the three: it is the one failure mode with no
+test behind it at all.
 
 
 ## Why

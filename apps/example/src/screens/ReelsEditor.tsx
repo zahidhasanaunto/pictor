@@ -605,7 +605,11 @@ function Editor() {
 
       {tool === 'reorder' ? (
         <View style={StyleSheet.absoluteFill}>
-          <VideoReorderSheet theme={THEME} onDone={() => setTool('none')} />
+          <VideoReorderSheet
+            theme={THEME}
+            provider={provider}
+            onDone={() => setTool('none')}
+          />
         </View>
       ) : null}
     </VideoEditorShell>
