@@ -122,6 +122,18 @@ export interface AnimatedPlayheadOptions {
   durationUs: Micros
   /** How often to re-anchor, in milliseconds. */
   pollMs?: number
+  /**
+   * Where the playhead already is, at mount.
+   *
+   * Without it a remounted editor starts its clock at zero and immediately
+   * reports zero to whoever is listening — so a store that correctly survived
+   * the remount is overwritten by a clock that did not. The document was right
+   * and the position was lost, which reads as the store failing.
+   *
+   * The store's playhead is the truth at mount; this hook is the truth from
+   * then on.
+   */
+  initialUs?: Micros
   enabled?: boolean
 }
 
@@ -155,10 +167,11 @@ export function useAnimatedPlayhead(options: AnimatedPlayheadOptions): AnimatedP
   const pollMs = options.pollMs ?? 100
   const rate = options.rate ?? 1
 
-  const value = useSharedValue<Micros>(0)
+  const initialUs = options.initialUs ?? 0
+  const value = useSharedValue<Micros>(initialUs)
   const held = useSharedValue(false)
   const anchor = useSharedValue<PlayheadAnchor>({
-    projectUs: 0,
+    projectUs: initialUs,
     atMs: 0,
     rate: 1,
     playing: false,
@@ -166,7 +179,12 @@ export function useAnimatedPlayhead(options: AnimatedPlayheadOptions): AnimatedP
   // Mirrored on the JS side: a shared value can be read from JS, but the
   // anchor is what `read()` must compute from, and doing it from one place
   // keeps the two answers identical.
-  const jsAnchor = useRef<PlayheadAnchor>({ projectUs: 0, atMs: 0, rate: 1, playing: false })
+  const jsAnchor = useRef<PlayheadAnchor>({
+    projectUs: initialUs,
+    atMs: 0,
+    rate: 1,
+    playing: false,
+  })
   const durationRef = useRef(durationUs)
   durationRef.current = durationUs
   // Also a shared value, because the frame callback's closure is captured once

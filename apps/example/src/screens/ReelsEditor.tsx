@@ -49,7 +49,7 @@ import {
 import { clampZoom } from '@pictor/video-core'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
-import React, { useCallback, useEffect, useMemo, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import Animated, { useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
@@ -225,19 +225,42 @@ function Editor() {
    * a line. The rate passed here is the composed one — clip speed times preview
    * rate — so the line and the picture count at the same speed.
    */
+  /**
+   * Seeded from the store, which outlives this screen.
+   *
+   * A remount starts a fresh clock. Starting it at zero and then committing
+   * that back overwrote a playhead the store had correctly preserved — the
+   * document survived and the position did not, which reads as the hoist having
+   * failed when it had not.
+   */
+  const mountedAtUs = useRef(playheadUs)
   const clock = useAnimatedPlayhead({
     sample: playback.positionUs,
     playing: playback.playing,
     rate: playback.effectiveRate,
     durationUs,
+    initialUs: mountedAtUs.current,
     enabled: surfaceGeneration > 0,
   })
 
   /** Put the store back in step with the clock, for the code that reads it. */
   const commit = useCallback(() => seek(clock.read()), [clock, seek])
 
+  /**
+   * Commit only after playback has actually run.
+   *
+   * On mount `playing` is already false, so an unguarded effect committed the
+   * clock's starting value immediately — which is the store's own playhead on a
+   * remount, but zero if the clock was not seeded. Committing is for *after*
+   * playback stops, and this makes that literal.
+   */
+  const hasPlayed = useRef(false)
   useEffect(() => {
-    if (!playback.playing) commit()
+    if (playback.playing) {
+      hasPlayed.current = true
+      return
+    }
+    if (hasPlayed.current) commit()
   }, [playback.playing, commit])
 
   const frameWidth = playback.state?.width || SURFACE.width

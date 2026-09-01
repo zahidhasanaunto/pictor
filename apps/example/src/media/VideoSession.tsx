@@ -130,6 +130,14 @@ export function VideoSessionProvider(props: VideoSessionProps) {
    */
   const [restored, setRestored] = useState<SessionRestore | null>(null)
 
+  /**
+   * Whether the restore seek has happened, for this session.
+   *
+   * Held here because this component is the session: it lives above navigation
+   * and is not remounted by anything below it.
+   */
+  const restoredOnce = useRef(false)
+
   const onRestore = useRef(props.onRestore)
   onRestore.current = props.onRestore
 
@@ -165,6 +173,7 @@ export function VideoSessionProvider(props: VideoSessionProps) {
       <SessionWriter
         storage={storage}
         initialPlayheadUs={restored.status === 'restored' ? restored.playheadUs : 0}
+        restored={restoredOnce}
       />
       {props.children}
     </VideoProvider>
@@ -178,18 +187,32 @@ export function VideoSessionProvider(props: VideoSessionProps) {
  * component that both owns a store and subscribes to it re-renders its whole
  * subtree on every change.
  */
-function SessionWriter(props: { storage: SessionStorage; initialPlayheadUs: number }) {
+function SessionWriter(props: {
+  storage: SessionStorage
+  initialPlayheadUs: number
+  /** Shared with the provider, so a remount of this component cannot rerun it. */
+  restored: { current: boolean }
+}) {
   const project = useVideoProject()
   const [playheadUs, seek] = useVideoPlayhead()
 
-  const restoredPlayhead = useRef(false)
+  /**
+   * The restore seek, at most once per session.
+   *
+   * The flag belongs to the *provider*, not to this component: a ref here would
+   * reset if this ever remounted, and a second restore would drag the playhead
+   * back to where the process started however far the user had since moved.
+   *
+   * A fresh session issues no seek at all. Seeking to zero when the playhead is
+   * already zero is a no-op that still counts as the editor having placed it,
+   * and "nobody has moved the playhead yet" is worth being able to distinguish.
+   */
+  const { restored } = props
   useEffect(() => {
-    if (restoredPlayhead.current) return
-    restoredPlayhead.current = true
-    // Once, and only if there is somewhere to go: seeking to zero on a fresh
-    // session would be a no-op that still marks the playhead as touched.
+    if (restored.current) return
+    restored.current = true
     if (props.initialPlayheadUs > 0) seek(props.initialPlayheadUs)
-  }, [props.initialPlayheadUs, seek])
+  }, [props.initialPlayheadUs, seek, restored])
 
   const latest = useRef({ project, playheadUs })
   latest.current = { project, playheadUs }
