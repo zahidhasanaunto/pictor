@@ -102,3 +102,66 @@ export function frameLoopTransition(
   if (wanted === running) return null
   return wanted ? 'arm' : 'disarm'
 }
+
+/**
+ * One consistent reading of a tick's accounting.
+ *
+ * The three counters were read separately by the overlay — three `.value`
+ * accesses on the JS thread while the worklet incremented them — so a tick
+ * landing between the first and the third made the sum disagree with itself.
+ * `inv BROKEN` then fired for a loop that was accounting correctly, which is a
+ * diagnostic accusing the code of its own defect.
+ *
+ * Written as a single object assignment from inside the worklet, at the top of
+ * the *following* tick. By then the previous tick has run to completion through
+ * whichever branch it took, so the three numbers describe one finished unit of
+ * work rather than a moment in the middle of one.
+ *
+ * @experimental
+ */
+export interface TickAccounting {
+  displayTicks: number
+  latchAttempted: number
+  idleTicks: number
+  /** Ticks that reached neither a latch attempt nor an idle reason. */
+  unaccounted: number
+}
+
+/** @experimental */
+export function emptyTickAccounting(): TickAccounting {
+  'worklet'
+  return { displayTicks: 0, latchAttempted: 0, idleTicks: 0, unaccounted: 0 }
+}
+
+/**
+ * Whether every tick so far is accounted for.
+ *
+ * The invariant: a display tick either attempted a latch or recorded exactly one
+ * reason for not doing so. A shortfall means a branch returns without counting —
+ * a real hole, and the thing this check exists to catch.
+ *
+ * Taken over one snapshot rather than three live reads, so it can only be false
+ * because the accounting is wrong.
+ *
+ * @experimental
+ */
+export function tickAccountingHolds(accounting: TickAccounting): boolean {
+  'worklet'
+  return accounting.latchAttempted + accounting.idleTicks === accounting.displayTicks
+}
+
+/**
+ * How many ticks are unexplained.
+ *
+ * Zero when the invariant holds. Positive is the count of ticks that fell
+ * through every branch without saying why — which is exactly what a new `return`
+ * added to the tick body without a counter beside it would produce.
+ *
+ * @experimental
+ */
+export function unaccountedTicks(accounting: TickAccounting): number {
+  'worklet'
+  const explained = accounting.latchAttempted + accounting.idleTicks
+  const missing = accounting.displayTicks - explained
+  return missing > 0 ? missing : 0
+}

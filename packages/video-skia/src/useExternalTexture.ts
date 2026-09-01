@@ -7,7 +7,12 @@ import {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
-import { frameLoopShouldRun } from './frameLoop'
+import {
+  emptyTickAccounting,
+  frameLoopShouldRun,
+  unaccountedTicks,
+  type TickAccounting,
+} from './frameLoop'
 import { externalTextureInfo } from './externalTexture'
 import {
   decodeTextureMatrix,
@@ -229,6 +234,14 @@ export interface ExternalTextureFrame {
    */
   latchAttempted: SharedValue<number>
   /**
+   * The tick accounting, as one consistent reading.
+   *
+   * Three separate `.value` reads let a tick land between them, so the sum
+   * disagreed with itself and the invariant reported broken for a loop that was
+   * correct. Written as a single assignment from inside the worklet.
+   */
+  accounting: SharedValue<TickAccounting>
+  /**
    * Identity, recorded from inside the worklet.
    *
    * Sampling this from JS would only prove what JS can see; the question is
@@ -318,6 +331,7 @@ export function useExternalTexture(
   const idleInactive = useSharedValue(0)
   const idleNoSurface = useSharedValue(0)
   const latchAttempted = useSharedValue(0)
+  const accounting = useSharedValue<TickAccounting>(emptyTickAccounting())
   const arms = useSharedValue(0)
   const observedSurfaceId = useSharedValue(0)
   const observedBackingId = useSharedValue(0)
@@ -363,6 +377,21 @@ export function useExternalTexture(
     'worklet'
     // Counted before anything can return: this is the heartbeat, and a
     // heartbeat that only ticks on success cannot show that it stopped.
+    // The previous tick, now that it has run to completion through whichever
+    // branch it took. Read here rather than by the overlay so the three numbers
+    // describe one finished unit of work instead of a moment inside one.
+    accounting.value = {
+      displayTicks: displayTicks.value,
+      latchAttempted: latchAttempted.value,
+      idleTicks: idleTicks.value,
+      unaccounted: unaccountedTicks({
+        displayTicks: displayTicks.value,
+        latchAttempted: latchAttempted.value,
+        idleTicks: idleTicks.value,
+        unaccounted: 0,
+      }),
+    }
+
     displayTicks.value += 1
     if (!enabled) {
       idleInactive.value += 1
@@ -565,6 +594,7 @@ export function useExternalTexture(
     idleInactive,
     idleNoSurface,
     latchAttempted,
+    accounting,
     arms,
     observedSurfaceId,
     observedBackingId,

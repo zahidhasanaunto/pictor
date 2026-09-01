@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
   emptyFrameLoopCounters,
+  emptyTickAccounting,
+  tickAccountingHolds,
+  unaccountedTicks,
   frameLoopShouldRun,
   frameLoopTransition,
   type FrameLoopConditions,
@@ -158,5 +161,95 @@ describe('the counters separate the two halves', () => {
     const deadProducer = { displayTicks: 600, framesAvailable: 0 }
     expect(deadConsumer.displayTicks === 0 && deadConsumer.framesAvailable > 0).toBe(true)
     expect(deadProducer.displayTicks > 0 && deadProducer.framesAvailable === 0).toBe(true)
+  })
+})
+
+describe('the tick invariant is taken over one snapshot', () => {
+  /**
+   * The overlay read `latchAttempted`, `idleTicks` and `displayTicks` as three
+   * separate values while the worklet incremented them, so a tick landing
+   * between the first and the third made the sum disagree with itself. `inv
+   * BROKEN` fired for a loop that was accounting correctly — a diagnostic
+   * accusing the code of its own defect.
+   *
+   * Fixing that must not blunt the check. These tests keep both halves: a
+   * consistent snapshot of a correct loop holds, and a snapshot of a loop with a
+   * genuinely missing accounting branch still reports broken.
+   */
+  it('holds for a loop that accounts for every tick', () => {
+    const accounting = {
+      displayTicks: 600,
+      latchAttempted: 120,
+      idleTicks: 480,
+      unaccounted: 0,
+    }
+    expect(tickAccountingHolds(accounting)).toBe(true)
+    expect(unaccountedTicks(accounting)).toBe(0)
+  })
+
+  it('still reports broken when a branch genuinely returns without counting', () => {
+    // The hole this exists to catch: a `return` added to the tick body with no
+    // counter beside it. Three ticks fell through.
+    const accounting = {
+      displayTicks: 600,
+      latchAttempted: 120,
+      idleTicks: 477,
+      unaccounted: 0,
+    }
+    expect(tickAccountingHolds(accounting)).toBe(false)
+    expect(unaccountedTicks(accounting)).toBe(3)
+  })
+
+  it('reports the size of the hole, not just its presence', () => {
+    // A single unexplained tick is a race; a thousand is a branch nobody counts.
+    // The number is what tells them apart.
+    for (const missing of [1, 7, 1000]) {
+      expect(
+        unaccountedTicks({
+          displayTicks: 5000,
+          latchAttempted: 1000,
+          idleTicks: 4000 - missing,
+          unaccounted: 0,
+        }),
+      ).toBe(missing)
+    }
+  })
+
+  it('never reports a negative hole from double counting', () => {
+    // A branch that increments two counters is also a bug, but it is a
+    // different one, and a negative "missing" count would read as fine.
+    const accounting = {
+      displayTicks: 100,
+      latchAttempted: 60,
+      idleTicks: 60,
+      unaccounted: 0,
+    }
+    expect(unaccountedTicks(accounting)).toBe(0)
+    expect(tickAccountingHolds(accounting)).toBe(false)
+  })
+
+  it('holds at rest, before any tick has run', () => {
+    expect(tickAccountingHolds(emptyTickAccounting())).toBe(true)
+  })
+
+  it('is immune to the interleaving that produced the false alarm', () => {
+    // Simulated: the worklet advances while a reader is midway through. With
+    // one snapshot there is no midway — the reader holds a value from before
+    // the tick began or after it finished, and both are internally consistent.
+    let live = { displayTicks: 10, latchAttempted: 4, idleTicks: 6, unaccounted: 0 }
+    const snapshot = live
+
+    // A tick happens: display first, then its branch.
+    live = { ...live, displayTicks: 11 }
+    live = { ...live, idleTicks: 7 }
+
+    // The snapshot taken before is still coherent.
+    expect(tickAccountingHolds(snapshot)).toBe(true)
+    // And so is the state after the tick completes.
+    expect(tickAccountingHolds(live)).toBe(true)
+    // The three-read version would have seen displayTicks 11 with idleTicks 6.
+    expect(
+      tickAccountingHolds({ displayTicks: 11, latchAttempted: 4, idleTicks: 6, unaccounted: 0 }),
+    ).toBe(false)
   })
 })

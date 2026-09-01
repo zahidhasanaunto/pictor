@@ -11,10 +11,14 @@
 
 export {
   emptyFrameLoopCounters,
+  emptyTickAccounting,
   frameLoopShouldRun,
+  tickAccountingHolds,
+  unaccountedTicks,
   frameLoopTransition,
   type FrameLoopConditions,
   type FrameLoopCounters,
+  type TickAccounting,
 } from './frameLoop'
 
 export {
