@@ -2106,6 +2106,54 @@ plus the 4 Hz diagnostics timer that this build adds. With diagnostics off it is
 about one per second. Deriving this from display ticks would have proven nothing
 — that number is high precisely because the UI thread is doing the work.
 
+**Reorder dragged the wrong way, and it was never an input artefact.** On the
+release build, dragging the unique 17.949 s card four slot-pitches *left* moved
+it one slot *right*. The cause was in the source, not the injection:
+
+```js
+session.moveTo(slotFor(event.nativeEvent.locationX - cardWidth / 2, index))
+```
+
+Both operands move while being used as references. `locationX` is measured
+inside the card the drag is reordering, so the origin travels with the thing
+being measured; `index` is that card's live index, which the same reorder
+changes, so each move's result becomes the next move's input. A real finger
+meets identical logic.
+
+This is the timeline's `canonicalViewportX` bug in another costume — there
+`event.x` read 0 for every touch, here the origin drifted — and the fix is the
+same shape: a row origin measured once, a canonical x derived from `pageX`, and
+an anchor (clip id, start index, grab offset) captured once at pick-up. The
+first device attempt also proved a bad test: it dragged a 10.000 s card between
+two other 10.000 s cards, where landing on slot 1 and slot 2 look identical, so
+every assertion afterwards is decorative. Distinct durations and exact indices
+are now the rule.
+
+**Fixing the direction exposed a second defect the unit tests could not see.**
+With the geometry correct, every drag still advanced exactly *one* slot — two
+pitches and three pitches both produced one. Direction right, distance ignored,
+which reads like a sensitivity problem and is not one. `Pressable` ends a press
+as soon as the finger leaves its press rect, so `onPressOut` fired mid-drag, the
+drag committed, and every later move arrived with no anchor to belong to. A
+press lifecycle is the wrong shape for a drag.
+
+The row owns the whole gesture now — start, move, end and cancel — and works out
+which card was picked up from the same geometry (`cardUnderRowX`). The cards are
+plain views. Only the device could find this: a controller that never receives
+the moves is indistinguishable, from inside, from one that handles them
+perfectly, and all 43 unit tests passed through both device rounds. It is the
+same lesson as `try + idle == disp` — self-consistency proves nothing about
+whether the other party is still talking to you.
+
+The paint flag was a third, quieter defect: `dragging.current` was a ref, so
+the dragged card's border never repainted at all. It is state now, changed
+exactly twice per drag — a count the tests assert, because "does not re-render
+per move" is otherwise a claim nobody checks.
+
+Verified on device with the unique 17.949 s card: two slots left, then three
+slots right, exact orders both times; Done committed; one Undo reversed a whole
+three-slot drag; one Redo reapplied it. Zero crashes, zero source errors.
+
 **Still unverified.** The remaining gates need real fingers on the glass:
 pinch-to-zoom about the centred playhead, reorder by drag, and Speed at 0.5× and
 2× including audio pitch by ear. Those cannot be driven over adb — synthetic
