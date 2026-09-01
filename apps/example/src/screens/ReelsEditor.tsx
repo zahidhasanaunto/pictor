@@ -87,6 +87,19 @@ const GESTURE_BAR = 24
  */
 const DIAGNOSTICS = false
 
+/**
+ * Bundled clips, so the editor can be exercised without personal media.
+ *
+ * Behind the diagnostics flag: a shipped editor has no "add two arbitrary
+ * videos" button. They are app resources rather than gallery files, so a gate
+ * that uses them needs no picker, no permission, and captures nothing of the
+ * user's.
+ */
+const FIXTURE_CLIPS = [
+  { uri: 'android.resource://dev.pictor.example/raw/clipa', durationUs: 10_000_000 },
+  { uri: 'android.resource://dev.pictor.example/raw/quad0', durationUs: 6_000_000 },
+]
+
 type Tool = 'none' | 'reorder' | 'speed'
 
 /**
@@ -95,6 +108,22 @@ type Tool = 'none' | 'reorder' | 'speed'
  * Read on the overlay's timer rather than subscribed to, so the diagnostics
  * cannot cause the renders they exist to measure.
  */
+/**
+ * A number, whatever the native side actually sent.
+ *
+ * A diagnostic overlay must never be able to kill the app. `m.requestedRate`
+ * was `undefined` on a release build even though both the built defaults and the
+ * native map declare it, and `undefined.toFixed(2)` is a fatal — so the editor
+ * died the instant a player existed, and the failure looked like the button that
+ * created the player.
+ *
+ * The cause of the absence is still open; this makes it a wrong number on screen
+ * instead of a crash, which is the right trade for an instrument either way.
+ */
+function num(value: unknown): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0
+}
+
 /** The identity probe's shape, as both runtimes report it. */
 interface SlotIdentity {
   facadeId: number
@@ -335,6 +364,21 @@ function Editor() {
     if (!rates.includes(previewRate)) applyRate(1)
   }, [rates, previewRate, applyRate])
 
+  const addFixtures = useCallback(() => {
+    editor.transact(() => {
+      for (const fixture of FIXTURE_CLIPS) {
+        editor.dispatch({
+          type: 'clip/add',
+          clip: createVideoClip(
+            'video',
+            { kind: 'uri', uri: fixture.uri },
+            { duration: fixture.durationUs },
+          ),
+        })
+      }
+    })
+  }, [editor])
+
   const globalTools: VideoToolItem[] = [
     {
       id: 'add',
@@ -342,6 +386,7 @@ function Editor() {
       disabled: picker.pending,
       onPress: picker.onPress,
     },
+    ...(DIAGNOSTICS ? [{ id: 'fixtures', label: 'Fixtures', onPress: addFixtures }] : []),
     ...rates.map((rate) => ({
       id: `rate-${rate}`,
       label: `${rate}×`,
@@ -714,10 +759,39 @@ function DiagnosticsOverlay(props: {
         // must never move the second. `req` beside `eff` says whether a ceiling
         // was selected or merely reached, and `stale` catches a window index
         // with no speed behind it.
-        `scale ${props.pxPerSecond.toFixed(1)}px/s  rate req ${m.requestedRate.toFixed(2)} ` +
-          `eff ${m.effectiveRate.toFixed(2)} ` +
-          `clamp ${m.rateConstrained} stale ${m.staleWindowSpeeds} ` +
-          `spd ${m.windowSpeedCount}`,
+        `scale ${num(props.pxPerSecond).toFixed(1)}px/s  ` +
+          `rate req ${num(m.requestedRate).toFixed(2)} eff ${num(m.effectiveRate).toFixed(2)} ` +
+          `clamp ${num(m.rateConstrained)} stale ${num(m.staleWindowSpeeds)} ` +
+          `spd ${num(m.windowSpeedCount)}`,
+        // Which declared fields the native side did not send. Empty is healthy;
+        // anything listed is a field the type promises and the device does not
+        // have, which is the shape that killed the app.
+        (() => {
+          const absent = [
+            'requestedRate',
+            'effectiveRate',
+            'rateConstrained',
+            'staleWindowSpeeds',
+            'windowSpeedCount',
+            'pendingDepth',
+            'pendingGeneration',
+            'controllerId',
+            'pendingId',
+          ].filter((key) => typeof (m as unknown as Record<string, unknown>)[key] !== 'number')
+          if (absent.length > 0) {
+            // The arriving type, not just the absence. "undefined" is a field
+            // the bridge dropped; anything else is a field it converted to
+            // something a diagnostic cannot format.
+            console.log(
+              `[pictor.state] missing ${absent
+                .map((k) => `${k}=${typeof (m as unknown as Record<string, unknown>)[k]}`)
+                .join(' ')}`,
+            )
+          }
+          return absent.length === 0
+            ? `state ${Object.keys(m).length} keys, all present`
+            : `state MISSING ${absent.join(',')}`
+        })(),
         // The consumer half. `disp` is the UI frame callback's own heartbeat and
         // `used` the ticks that found a frame; `idle` is the rest, which is most
         // of them and entirely normal.

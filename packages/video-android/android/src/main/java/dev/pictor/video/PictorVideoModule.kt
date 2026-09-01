@@ -178,7 +178,19 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                 is Long -> out.putDouble(key, value.toDouble())
                 is Int -> out.putInt(key, value)
                 is Float -> out.putDouble(key, value.toDouble())
-                else -> out.putString(key, value.toString())
+                // Double had no branch, so every one of them fell to the
+                // `else` and arrived in JS as a *string*. `"1.00"` reads as
+                // present, spreads over a numeric default, and kills the app on
+                // the first `.toFixed` — a silent stringification is worse than
+                // a dropped field, because the value looks fine in a log.
+                is Double -> out.putDouble(key, value)
+                is Number -> out.putDouble(key, value.toDouble())
+                is String -> out.putString(key, value)
+                // Anything else is a type this boundary does not know how to
+                // carry. Stringifying it silently is what hid the Doubles, so
+                // it is named instead: a consumer sees the type it got rather
+                // than a plausible-looking string.
+                else -> out.putString(key, "<unconvertible ${value.javaClass.simpleName}>")
             }
         }
         out.putString("error", lastMedia3Error)

@@ -224,6 +224,22 @@ internal class Media3Player private constructor(
      * and waiting. The old version held a latch, which put a thread hop inside
      * anything that called it — including the synchronisation measurement.
      */
+    /**
+     * Every floating-point value the state carries, as a bridge-safe `Double`.
+     *
+     * `Map<String, Any>` boxes whatever it is given, and a Kotlin `Float` boxes
+     * to `java.lang.Float` — which the bridge does not convert. The field then
+     * arrives as `undefined` rather than as a wrong number, so a consumer that
+     * spreads defaults underneath still sees `undefined`, and the first
+     * `.toFixed` on it is fatal.
+     *
+     * Named so the conversion is a decision at the boundary rather than a
+     * `.toDouble()` remembered per call site — the two that were missing had one
+     * and did not survive, which is exactly the kind of thing an audit misses
+     * and a single funnel cannot.
+     */
+    private fun bridgeDouble(value: Float): Double = value.toDouble()
+
     fun state(): Map<String, Any> {
         if (released) return mapOf("released" to true)
         val anchor = PlaybackAnchor.latest()
@@ -237,7 +253,7 @@ internal class Media3Player private constructor(
             "buffering" to anchor.buffering,
             "ended" to ended,
             "ready" to ready,
-            "rate" to anchor.rate,
+            "rate" to bridgeDouble(anchor.rate),
             "width" to videoWidth,
             "height" to videoHeight,
             "generation" to counters[4],
@@ -282,10 +298,12 @@ internal class Media3Player private constructor(
             "decoderName" to decoderName,
             "surfaceGeneration" to surfaceGeneration,
             "rateConstrained" to rateConstrained,
-            "requestedRate" to requestedRate.toDouble(),
+            "requestedRate" to bridgeDouble(requestedRate),
             "staleWindowSpeeds" to staleWindowSpeeds,
             "windowSpeedCount" to (windowSpeeds?.size ?: 0).toLong(),
-            "effectiveRate" to (windowSpeeds?.getOrNull(currentWindow)?.times(userRate)?.toDouble() ?: 1.0),
+            "effectiveRate" to bridgeDouble(
+                windowSpeeds?.getOrNull(currentWindow)?.times(userRate) ?: 1f,
+            ),
             "surfaceAttachments" to VideoSurface.attachment.attachments.toLong(),
             "attachedSurfaceGeneration" to VideoSurface.attachment.attached,
             "liveSurfaceGeneration" to VideoSurface.attachment.live,
