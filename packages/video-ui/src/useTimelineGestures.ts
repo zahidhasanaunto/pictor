@@ -491,14 +491,19 @@ export interface TimelineGestures {
   /** Hand to a `<GestureDetector>`. */
   gesture: ComposedGesture
   /**
-   * Attach to the view the detector wraps.
+   * Attach to the **fixed** timeline viewport — the stationary arena bounds.
    *
-   * Its measured origin is what turns the recogniser's absolute coordinate into
-   * the track's own space. Without it every touch is classified against an
-   * origin of zero, which is right only when the track happens to start at the
-   * screen edge.
+   * Not the track, and not anything inside it. The track carries the scroll as a
+   * transform, so a node within it has a `pageX` that moves with the content:
+   * subtracting that from an absolute coordinate cancels the offset being
+   * measured and lands the touch back at the handle it started from, whatever
+   * the finger did. Measured it read the same number as the touch itself.
+   *
+   * The viewport's origin is a property of the layout, so it changes when the
+   * layout changes and at no other time. Published handle rects are relative to
+   * this same node.
    */
-  viewRef: AnimatedRef<View>
+  viewportRef: AnimatedRef<View>
   /** What the touch is currently doing, readable from the UI thread. */
   mode: SharedValue<TimelineGestureMode>
   counters: GestureCounters
@@ -520,7 +525,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const durationUs = useMemo(() => projectDuration(project), [project])
 
   const held = clock.held
-  const viewRef = useAnimatedRef<View>()
+  const viewportRef = useAnimatedRef<View>()
   const arena = useSharedValue<ArenaState>(idleArena())
   const mode = useSharedValue<TimelineGestureMode>('idle')
   const lastSeekMs = useSharedValue(0)
@@ -783,7 +788,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         'worklet'
         if (!success) return
         taps.value += 1
-        const measured = measure(viewRef)
+        const measured = measure(viewportRef)
         runOnJS(tapAt)(
           canonicalViewportX(event.absoluteX, measured ? measured.pageX : 0),
           playhead.value,
@@ -799,7 +804,8 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         // Measured on the UI runtime, at the moment of the touch: the track's
         // origin moves with the layout, and a value captured at render time
         // would be stale after a rotation or a keyboard.
-        const measured = measure(viewRef)
+        // The fixed viewport, never the translated track.
+        const measured = measure(viewportRef)
         const originX = measured ? measured.pageX : 0
         const viewportX = canonicalViewportX(event.absoluteX, originX)
         probeAbsoluteX.value = event.absoluteX
@@ -970,7 +976,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     duration,
     lastSeekMs,
     pinchBase,
-    viewRef,
+    viewportRef,
     taps,
     scrubStarts,
     scrubEnds,
@@ -991,5 +997,5 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     probeChosen,
   ])
 
-  return { gesture, mode, counters, probe, viewRef }
+  return { gesture, mode, counters, probe, viewportRef }
 }

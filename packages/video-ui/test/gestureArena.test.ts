@@ -646,3 +646,91 @@ describe('the canonical viewport coordinate', () => {
     expect(state.handle?.edge).toBe('start')
   })
 })
+
+describe('the origin comes from the fixed viewport, not the translated track', () => {
+  /**
+   * The measured failure:
+   *
+   *     absoluteX = 108, translated content pageX = 108 → hit 0 → scrub
+   *
+   * The track carries the scroll as a transform, so a node inside it has a
+   * `pageX` that moves with the content. Subtracting it from an absolute
+   * coordinate cancels the very offset being measured, and in this case the two
+   * were equal — so the touch resolved to the origin exactly.
+   *
+   * The viewport's origin is a property of the layout. It changes when the
+   * layout changes and at no other time, which is what makes it subtractable.
+   */
+  const FIXED_VIEWPORT_ORIGIN = 0
+  const LEFT = { left: 100, right: 131, edge: 'start' as const }
+
+  it('derives 108 from the fixed viewport, and trims', () => {
+    const hit = canonicalViewportX(108, FIXED_VIEWPORT_ORIGIN)
+    expect(hit).toBe(108)
+    expect(handleAtViewportX(hit, [LEFT])).toBe('start')
+  })
+
+  it('proves the translated content origin must not be used', () => {
+    // The same touch, against the node whose pageX moved with the content.
+    const translatedContentPageX = 108
+    const wrong = canonicalViewportX(108, translatedContentPageX)
+    expect(wrong).toBe(0)
+    expect(handleAtViewportX(wrong, [LEFT])).toBeNull()
+    // Which is the reported scrub, reproduced exactly.
+    expect(wrong).not.toBe(canonicalViewportX(108, FIXED_VIEWPORT_ORIGIN))
+  })
+
+  it('keeps the fixed origin still while the content origin moves', () => {
+    // After a scrub the track has slid; its pageX has moved by the shift and
+    // the viewport's has not. That difference is the whole point of choosing
+    // one node over the other.
+    const shift = trackTranslateX(2_000_000, PX_PER_SECOND)
+    expect(shift).toBeGreaterThan(0)
+
+    const contentPageXBefore = 0
+    const contentPageXAfter = contentPageXBefore - shift
+    expect(contentPageXAfter).not.toBe(contentPageXBefore)
+
+    // The viewport is unmoved, so the same finger position resolves the same
+    // way before and after.
+    expect(canonicalViewportX(108, FIXED_VIEWPORT_ORIGIN)).toBe(108)
+    expect(canonicalViewportX(108, FIXED_VIEWPORT_ORIGIN)).toBe(108)
+  })
+
+  it('still finds the handle after a scrub, because both sides moved together', () => {
+    // The handle's published rect is viewport-relative and shifts with the
+    // content; the touch coordinate does not. A finger following the handle
+    // therefore lands on it.
+    const playheadUs = 2_000_000
+    const shift = trackTranslateX(playheadUs, PX_PER_SECOND)
+    const handle: HandleAnchor = { clipId: 'c', edge: 'start', contentX: 200, width: 31 }
+    const drawnLeft = handle.contentX - shift
+    const centre = drawnLeft + handle.width / 2
+
+    const decision = decideGesture(
+      context({ handles: [handle], playheadUs, x: canonicalViewportX(centre, 0) }),
+    )
+    expect(decision.mode).toBe('trim')
+    expect(decision.handle?.edge).toBe('start')
+  })
+
+  it('would miss after a scrub if the moving origin were used', () => {
+    // The failure mode, stated: subtracting a content origin that already
+    // contains the shift removes it twice.
+    const playheadUs = 2_000_000
+    const shift = trackTranslateX(playheadUs, PX_PER_SECOND)
+    const handle: HandleAnchor = { clipId: 'c', edge: 'start', contentX: 200, width: 31 }
+    const centre = handle.contentX - shift + handle.width / 2
+
+    const wrong = canonicalViewportX(centre, -shift)
+    expect(wrong).toBe(centre + shift)
+    expect(decideGesture(context({ handles: [handle], playheadUs, x: wrong })).mode).toBe('scrub')
+  })
+
+  it('subtracts a genuine layout offset, which does not move with the scroll', () => {
+    // A track inset from the screen edge: the origin is real and constant.
+    const ORIGIN = 24
+    expect(canonicalViewportX(132, ORIGIN)).toBe(108)
+    expect(handleAtViewportX(canonicalViewportX(132, ORIGIN), [LEFT])).toBe('start')
+  })
+})

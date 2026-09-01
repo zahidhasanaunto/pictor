@@ -421,11 +421,14 @@ function Editor() {
         </View>
       )}
       track={(rect) => (
+        // The stationary arena bounds, outside the detector and outside anything
+        // the timeline transforms. Its origin is a property of the layout, not of
+        // the scroll — measuring a node inside the translated track gives an
+        // origin that moves with the content, and subtracting that from an
+        // absolute coordinate cancels the very offset being measured.
+        <Animated.View ref={gestures.viewportRef} style={StyleSheet.absoluteFill}>
         <GestureDetector gesture={gestures.gesture}>
           <Animated.View
-            // The ref the arena measures. Its screen origin is what turns the
-            // recogniser's absolute coordinate into the track's own space.
-            ref={gestures.viewRef}
             style={StyleSheet.absoluteFill}
             collapsable={false}
             onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
@@ -442,6 +445,7 @@ function Editor() {
             />
           </Animated.View>
         </GestureDetector>
+        </Animated.View>
       )}
       rail={(rect) =>
         tool === 'speed' ? (
@@ -776,8 +780,16 @@ function DiagnosticsOverlay(props: {
         p.activations.value === 0
           ? 'touch — (no gesture yet)'
           : `#${p.activations.value} abs ${p.absoluteX.value.toFixed(0)} ` +
-            `local ${p.downX.value.toFixed(0)} hit ${p.hitX.value.toFixed(0)} ` +
-            `shift ${p.translateX.value.toFixed(0)} → ${p.chosen.value}`,
+            `orig ${p.originX.value.toFixed(0)} hit ${p.hitX.value.toFixed(0)} ` +
+            `shift ${p.translateX.value.toFixed(0)} → ${p.chosen.value}` +
+            // The two failures this line exists to name. `HIT ZERO` is a touch
+            // away from the origin still resolving to zero; `ORIG MOVES` is the
+            // origin tracking the content instead of the viewport, which is
+            // what measuring a transformed node looks like.
+            (p.hitX.value === 0 && p.absoluteX.value !== 0 ? '  HIT ZERO' : '') +
+            (Math.abs(p.originX.value - p.translateX.value) < 1 && p.translateX.value > 1
+              ? '  ORIG MOVES'
+              : ''),
         p.activations.value === 0
           ? `handles ${props.drawnHandles.value.length} drawn (no gesture yet)`
           : p.handleCount.value === 0
