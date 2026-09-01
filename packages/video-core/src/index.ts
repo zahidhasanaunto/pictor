@@ -170,6 +170,14 @@ export {
 } from './history'
 
 export {
+  SESSION_VERSION,
+  deserializeSession,
+  serializeSession,
+  type SessionRestore,
+  type VideoSession,
+} from './session'
+
+export {
   deserializeVideo,
   runVideoMigrations,
   serializeVideo,
