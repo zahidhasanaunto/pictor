@@ -175,6 +175,20 @@ export function ReelsEditor() {
 }
 
 function Editor() {
+  /**
+   * How often React re-renders this screen.
+   *
+   * Incremented in the component body, so it counts *renders* and not effects
+   * or commits — the two differ, and an effect-based count misses a render that
+   * produced identical output. Derived from display ticks it would be worthless
+   * here: the playhead lives on the UI thread precisely so that it does not
+   * render React, and inferring one from the other assumes the answer.
+   *
+   * A ref rather than state, because counting renders must not cause one.
+   */
+  const renders = useRef(0)
+  renders.current += 1
+
   const project = useVideoProject()
   const editor = useVideoEditor()
   const [playheadUs, seek] = useVideoPlayhead()
@@ -324,6 +338,30 @@ function Editor() {
    * Failures are shown rather than swallowed. A press awaits and routes the
    * outcome; there is no path where a rejected promise leaves a dead button.
    */
+  /**
+   * The render rate, sampled on the diagnostics timer.
+   *
+   * Measured over the interval rather than since mount: a rate that averages in
+   * a quiet minute hides a burst, and bursts are what a per-frame render looks
+   * like.
+   */
+  const [rendersPerSecond, setRendersPerSecond] = useState(0)
+  const rendersAtLastTick = useRef(0)
+  useEffect(() => {
+    if (!DIAGNOSTICS) return
+    const started = Date.now()
+    let last = started
+    const id = setInterval(() => {
+      const now = Date.now()
+      const elapsed = (now - last) / 1000
+      last = now
+      const since = renders.current - rendersAtLastTick.current
+      rendersAtLastTick.current = renders.current
+      setRendersPerSecond(elapsed > 0 ? since / elapsed : 0)
+    }, 1000)
+    return () => clearInterval(id)
+  }, [])
+
   /** The consumer's counters, published upward by the preview. */
   const [consumer, setConsumer] = useState<ConsumerCounters | null>(null)
 
@@ -551,6 +589,8 @@ function Editor() {
           surfaceGeneration={surfaceGeneration}
           surfaceError={surfaceError}
           consumer={consumer}
+          renders={renders.current}
+          rendersPerSecond={rendersPerSecond}
           jsIdentity={jsIdentity}
           playback={playback}
           pxPerSecond={pxPerSecond}
@@ -744,6 +784,9 @@ function DiagnosticsOverlay(props: {
   surfaceGeneration: number
   surfaceError: string
   consumer: ConsumerCounters | null
+  /** Component-body render count and rate. Measured, never inferred. */
+  renders: number
+  rendersPerSecond: number
   /** The same probe, read on the JS thread. */
   jsIdentity: SlotIdentity | null
   playback: { lastSeek: { globalUs: number; windowIndex: number; localUs: number } | null }
@@ -821,6 +864,10 @@ function DiagnosticsOverlay(props: {
         // The consumer half. `disp` is the UI frame callback's own heartbeat and
         // `used` the ticks that found a frame; `idle` is the rest, which is most
         // of them and entirely normal.
+        // React renders, counted in the component body. Deliberately beside the
+        // UI-thread tick count, because the whole design is that the second
+        // moves without the first.
+        `react ${props.renders} renders  ${props.rendersPerSecond.toFixed(1)}/s`,
         props.consumer
           ? `disp ${props.consumer.displayTicks.value} try ${props.consumer.latchAttempted.value} ` +
             `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}`
