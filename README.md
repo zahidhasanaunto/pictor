@@ -2018,6 +2018,40 @@ and `try + idle == disp` held perfectly while nothing worked. A tally cannot
 detect two parties that disagree — only identity can, which is why the diagnostics
 carry object addresses and publication sequences rather than only coordinates.
 
+### M4.1 Core editor stabilization — in progress
+
+The first real-finger gate failed, and the failure is recorded here because the
+first diagnosis of it was wrong.
+
+**Corrected finding: pinch did not modify the playback rate.** The recording
+shows `rate 1.0` in every frame up to the moment the app left the foreground.
+What actually happened is that a two-finger gesture near the bottom of the screen
+was taken by Android as a system navigation gesture, the app was backgrounded to
+the launcher, and the editor's document did not survive coming back. `rate 10.0`
+appears only *after* that, with an empty playlist.
+
+The initial report attributed the rate change to the pinch on the strength of two
+observations taken a minute apart, without checking what lay between them. The
+static trace says otherwise — `applyZoom → onZoom → setPxPerSecond(clampZoom)`
+touches nothing but the timeline scale — and so does the recording. A plausible
+story assembled from endpoints is not a diagnosis.
+
+Two genuine defects remain from that run:
+
+- **The document is lost on process or activity recreation.** `VideoProvider`
+  lived inside the editor screen, so anything that unmounted it discarded the
+  project. Hoisting above navigation fixes a remount; it does not fix Android
+  recreating the process, which needs explicit persistence.
+- **A cleared playlist leaves the effective rate at the clamp ceiling.** Rate
+  should return to 1.0 when there are no windows; selecting `MAX_RATE` from a
+  stale window-speed array is the failure mode to close.
+
+`inv BROKEN: ticks unaccounted` also appeared, and is most likely the diagnostic
+rather than the code: three counters read as three separate values, with a tick
+landing between them. It is being replaced with one atomic snapshot — and a test
+that a genuinely missing accounting branch still reports broken, so the fix
+cannot silence the check it was meant to sharpen.
+
 **Still unverified.** The
 remaining gates need real fingers on the glass: pinch-to-zoom about the centred
 playhead, reorder by drag, Speed at 0.5× and 2× including audio pitch by ear, and
