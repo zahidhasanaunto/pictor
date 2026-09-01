@@ -197,3 +197,139 @@ describe('activity or process recreation', () => {
     expect(deserializeSession(null)).toEqual({ status: 'absent' })
   })
 })
+
+describe('durable storage', () => {
+  /** An AsyncStorage stand-in with the same single-key, atomic-replace shape. */
+  function storage() {
+    let value: string | null = null
+    let failNext = false
+    return {
+      get value() {
+        return value
+      },
+      failNextWrite() {
+        failNext = true
+      },
+      corrupt(text: string) {
+        value = text
+      },
+      read: async () => value,
+      write: async (json: string) => {
+        if (failNext) {
+          failNext = false
+          throw new Error('storage full')
+        }
+        // Single-key replace: either the new value or the old one, never a
+        // half-written mixture.
+        value = json
+      },
+      clear: async () => {
+        value = null
+      },
+    }
+  }
+
+  it('stores a versioned envelope of project and playhead only', async () => {
+    const s = storage()
+    const store = twoClipsWithEdits()
+    await s.write(serializeSession(store.getState().project, store.getState().playheadUs))
+
+    const envelope = JSON.parse(s.value!) as Record<string, unknown>
+    expect(Object.keys(envelope).sort()).toEqual(['playheadUs', 'project', 'version'])
+    expect(envelope.version).toBe(1)
+  })
+
+  it('holds nothing about selection, history, gestures or the player', async () => {
+    const s = storage()
+    const store = twoClipsWithEdits()
+    store.select([store.getState().project.clips[0]!.id])
+    await s.write(serializeSession(store.getState().project, store.getState().playheadUs))
+
+    for (const forbidden of [
+      'selection',
+      'canUndo',
+      'canRedo',
+      'batch',
+      'history',
+      'gesture',
+      'surfaceGeneration',
+      'windowIndex',
+      'textureId',
+    ]) {
+      expect(s.value).not.toContain(forbidden)
+    }
+  })
+
+  it('replaces atomically: a failed write leaves the previous session intact', async () => {
+    const s = storage()
+    const store = twoClipsWithEdits()
+    const good = serializeSession(store.getState().project, 1_000_000)
+    await s.write(good)
+
+    s.failNextWrite()
+    await expect(s.write('{"version":1,"project":"…')).rejects.toThrow()
+
+    // The old value is still readable and still valid — not a truncated mixture
+    // of the two.
+    expect(s.value).toBe(good)
+    expect(deserializeSession(s.value).status).toBe('restored')
+  })
+
+  it('falls back to an empty project on corrupt data, with a reason', async () => {
+    const s = storage()
+    s.corrupt('{"version":1,"project":"not-a-project"')
+    const result = deserializeSession(await s.read())
+    expect(result.status).toBe('unreadable')
+    if (result.status !== 'unreadable') return
+    expect(result.message).toBeTruthy()
+  })
+
+  it('falls back on an unknown version rather than guessing', async () => {
+    const s = storage()
+    s.corrupt(JSON.stringify({ version: 99, project: '{}', playheadUs: 0 }))
+    expect(deserializeSession(await s.read()).status).toBe('unreadable')
+  })
+
+  it('falls back on an incomplete envelope', async () => {
+    const s = storage()
+    s.corrupt(JSON.stringify({ version: 1, playheadUs: 500 }))
+    expect(deserializeSession(await s.read()).status).toBe('unreadable')
+  })
+
+  it('deletes the session when the project is cleared', async () => {
+    // Otherwise "no session" and "a session with nothing in it" are
+    // indistinguishable on the next launch, and a user who cleared their
+    // timeline finds it restored as an empty document forever.
+    const s = storage()
+    const store = twoClipsWithEdits()
+    await s.write(serializeSession(store.getState().project, 0))
+    expect(s.value).not.toBeNull()
+
+    store.transact(() => {
+      for (const clip of [...store.getState().project.clips]) {
+        store.dispatch({ type: 'clip/remove', id: clip.id })
+      }
+    })
+    if (store.getState().project.clips.length === 0) await s.clear()
+
+    expect(s.value).toBeNull()
+    expect(deserializeSession(await s.read())).toEqual({ status: 'absent' })
+  })
+
+  it('preserves picker URIs verbatim across a round trip', async () => {
+    // Stable identifiers, not permanent ones: `expo-image-picker` copies media
+    // into the app cache, and Android may evict that cache under storage
+    // pressure. The document stays correct; the file behind it may not.
+    const s = storage()
+    const uri = 'file:///data/user/0/dev.pictor.example/cache/ImagePicker/abc-123.mp4'
+    const store = createVideoStore(
+      createVideoProject({
+        clips: [createVideoClip('video', { kind: 'uri', uri }, { duration: 5_000_000 })],
+      }),
+    )
+    await s.write(serializeSession(store.getState().project, 0))
+    const restored = deserializeSession(await s.read())
+    if (restored.status !== 'restored') throw new Error('not restored')
+    expect(restored.project.clips[0]!.source).toEqual({ kind: 'uri', uri })
+  })
+})

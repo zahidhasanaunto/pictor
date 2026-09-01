@@ -631,7 +631,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-28 exported names.
+32 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -639,6 +639,7 @@ only when someone deliberately marks it.
 | `decodeTextureMatrix` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
 | `emptyFrameLoopCounters` | function | yes | experimental |
+| `emptyTickAccounting` | function | yes | experimental |
 | `ExternalTextureFrame` | interface | yes | experimental |
 | `externalTextureInfo` | function | yes | pre-1.0 |
 | `ExternalTextureInfo` | interface | yes | pre-1.0 |
@@ -662,6 +663,9 @@ only when someone deliberately marks it.
 | `TextureTransform` | type | yes | pre-1.0 |
 | `textureTransformFor` | function | yes | experimental |
 | `TextureTransformList` | type | yes | experimental |
+| `TickAccounting` | interface | yes | experimental |
+| `tickAccountingHolds` | function | yes | experimental |
+| `unaccountedTicks` | function | yes | experimental |
 | `useExternalTexture` | function | yes | experimental |
 
 ## @pictor/video-ui
@@ -780,4 +784,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 701 | 688 | 0 | 460 | 240 | 1 |
+| 705 | 692 | 0 | 460 | 244 | 1 |

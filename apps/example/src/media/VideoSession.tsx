@@ -8,6 +8,7 @@ import {
   type SessionRestore,
   type VideoProject,
 } from '@pictor/video-core'
+import AsyncStorage from '@react-native-async-storage/async-storage'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 
@@ -38,27 +39,66 @@ import { AppState, type AppStateStatus } from 'react-native'
  * two decoder initialisations, and a visible stall.
  */
 
-/** Where a session is kept. Injected so a test can supply its own. */
+/**
+ * Where a session is kept. Injected so a test can supply its own.
+ *
+ * Asynchronous, because durable storage is: a synchronous interface would force
+ * either a blocking read on the JS thread at launch or a lie about when the data
+ * arrived.
+ */
 export interface SessionStorage {
-  read(): string | null
-  write(json: string): void
+  read(): Promise<string | null>
+  /** Replace the stored session. Must not leave a partial value behind. */
+  write(json: string): Promise<void>
+  /** Remove it. Called when the project becomes empty. */
+  clear(): Promise<void>
 }
 
-/**
- * The example's storage.
- *
- * Deliberately in-memory-with-a-global rather than a filesystem: this is a demo,
- * and a host would use its own persistence. What matters for the gate is that it
- * survives a React remount and is restored before the store is built — the
- * mechanism behind it is the host's choice, and swapping in AsyncStorage or
- * MMKV changes nothing above this line.
- */
-const globalStore = globalThis as unknown as { __pictorSession?: string }
+/** The one key. Versioned in the envelope, not in the key. */
+const SESSION_KEY = 'pictor.example.session.v1'
 
+/**
+ * Durable storage for the example.
+ *
+ * `@react-native-async-storage/async-storage` belongs to **this app**, not to
+ * any `@pictor/*` package: persistence is a host's decision, and a library that
+ * chose one would force it on every consumer. The abstraction above is the
+ * seam — a host swapping in MMKV, a file, or its own document store changes
+ * nothing else.
+ *
+ * ## Atomicity
+ *
+ * `setItem` on a single key is the atomic unit here: it either replaces the
+ * value or leaves the previous one. There is no read-modify-write and no second
+ * key that could disagree with the first, which is why the envelope is one
+ * string rather than a project here and a playhead there.
+ *
+ * ## What a stored URI is worth
+ *
+ * The example persists picker-produced `file://` URIs, which are stable
+ * identifiers: `expo-image-picker` copies the chosen media into the app's cache
+ * and hands back a path. Stable is not permanent — **Android may evict the cache
+ * under storage pressure**, and a restored project can then reference a file
+ * that is gone. The document is still correct; the media behind it is not.
+ * Pictor surfaces that as an unsupported source rather than pretending, and a
+ * production host would copy media somewhere it owns instead of trusting a cache
+ * path to outlive a session.
+ */
 export const defaultSessionStorage: SessionStorage = {
-  read: () => globalStore.__pictorSession ?? null,
-  write: (json) => {
-    globalStore.__pictorSession = json
+  async read() {
+    try {
+      return await AsyncStorage.getItem(SESSION_KEY)
+    } catch {
+      // Unreadable storage is the same situation as a corrupt session: an empty
+      // editor with a reason beats a crash on launch.
+      return null
+    }
+  },
+  async write(json) {
+    await AsyncStorage.setItem(SESSION_KEY, json)
+  },
+  async clear() {
+    await AsyncStorage.removeItem(SESSION_KEY)
   },
 }
 
@@ -78,24 +118,47 @@ export function VideoSessionProvider(props: VideoSessionProps) {
   const storage = props.storage ?? defaultSessionStorage
 
   /**
-   * Read once, before anything below renders.
+   * The restore, and whether it has finished.
    *
-   * A `useState` initialiser rather than an effect: an effect runs after the
-   * first render, and by then an editor has already mounted against an empty
-   * project and reconciled a playlist for it.
+   * Nothing below renders until it has. Reading is asynchronous, and mounting an
+   * editor against an empty project while the real one is still in flight is the
+   * double-reconciliation this exists to avoid: a playlist for nothing, then a
+   * playlist for the document, two decoder initialisations, and a visible stall.
+   *
+   * The wait is a storage read on a cold launch — well under a frame in
+   * practice, and correctness here is worth more than saving it.
    */
-  const [restored] = useState<SessionRestore>(() => deserializeSession(storage.read()))
-
-  const initialProject = useMemo<VideoProject>(
-    () => (restored.status === 'restored' ? restored.project : createVideoProject()),
-    [restored],
-  )
+  const [restored, setRestored] = useState<SessionRestore | null>(null)
 
   const onRestore = useRef(props.onRestore)
   onRestore.current = props.onRestore
+
   useEffect(() => {
-    onRestore.current?.(restored)
-  }, [restored])
+    let cancelled = false
+    void storage
+      .read()
+      .then((json) => deserializeSession(json))
+      .catch((error: unknown) => ({
+        status: 'unreadable' as const,
+        message: error instanceof Error ? error.message : String(error),
+      }))
+      .then((result) => {
+        if (cancelled) return
+        setRestored(result)
+        onRestore.current?.(result)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [storage])
+
+  const initialProject = useMemo<VideoProject>(
+    () =>
+      restored && restored.status === 'restored' ? restored.project : createVideoProject(),
+    [restored],
+  )
+
+  if (!restored) return null
 
   return (
     <VideoProvider initialProject={initialProject}>
@@ -142,8 +205,16 @@ function SessionWriter(props: { storage: SessionStorage; initialPlayheadUs: numb
   useEffect(() => {
     const write = () => {
       const { project: current, playheadUs: at } = latest.current
+      // An empty project deletes the session rather than storing emptiness.
+      // Otherwise a user who cleared their timeline would find it restored as an
+      // empty document forever, and "no session" and "a session with nothing in
+      // it" would be indistinguishable on the next launch.
+      if (current.clips.length === 0) {
+        void props.storage.clear().catch(() => {})
+        return
+      }
       try {
-        props.storage.write(serializeSession(current, at))
+        void props.storage.write(serializeSession(current, at)).catch(() => {})
       } catch {
         // A project that cannot be serialized is a bug worth surfacing, but not
         // by crashing on the way to the background.

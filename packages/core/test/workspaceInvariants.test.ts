@@ -149,6 +149,47 @@ describe('surface attachment belongs to the adapter, not the host', () => {
   })
 })
 
+describe('host-only dependencies stay in the host', () => {
+  it('lets no @pictor package depend on the example’s storage', () => {
+    // Persistence is a host's decision. A library that picked one would force
+    // it on every consumer, and `SessionStorage` exists precisely so the choice
+    // stays outside. The example may depend on async-storage; nothing under
+    // packages/ may.
+    const offenders: string[] = []
+    for (const pkg of PACKAGES) {
+      const manifest = JSON.parse(
+        readFileSync(join(ROOT, 'packages', pkg, 'package.json'), 'utf8'),
+      )
+      const declared = {
+        ...manifest.dependencies,
+        ...manifest.peerDependencies,
+        ...manifest.devDependencies,
+      } as Record<string, string>
+      for (const name of Object.keys(declared)) {
+        if (name.includes('async-storage') || name.includes('mmkv')) {
+          offenders.push(`${pkg} → ${name}`)
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('lets no @pictor source import one either', () => {
+    const offenders: string[] = []
+    for (const pkg of PACKAGES) {
+      for (const file of walk(join(ROOT, 'packages', pkg, 'src'))) {
+        if (!/\.tsx?$/.test(file)) continue
+        for (const spec of imports(file)) {
+          if (spec.includes('async-storage') || spec.includes('mmkv')) {
+            offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
+          }
+        }
+      }
+    }
+    expect(offenders).toEqual([])
+  })
+})
+
 describe('invariant 4 — native code lives only in separately installed adapters', () => {
   const NATIVE = /\.podspec$|(^|\/)build\.gradle|(^|\/)CMakeLists\.txt$|(^|\/)app\.plugin\.js$|\.(java|kt|m|mm|h|cpp|swift)$/
 
