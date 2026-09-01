@@ -33,7 +33,7 @@ exists, how it is built, and what was actually verified.
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
-| M4 | Reels-style editor UI v1 | In progress. Shell, centred timeline, gestures, reorder and speed are built and unit-tested; the production example screen is wired and awaits device verification |
+| M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle and the gesture arena are device-verified with real media; pinch, reorder, speed and the endurance measurement remain real-finger gates |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -1996,13 +1996,34 @@ Android's system photo picker, which needs none, so `READ_MEDIA_IMAGES`,
 no media entry, and both picker buttons still open
 `com.google.android.photopicker`.
 
-**Not yet verified on the device.** Playback and editing are unit-tested and
-typechecked; none of it has been exercised with real media on the Pixel 7. The
-device gates — seamless multi-clip playback, scrub, trim, reorder, speed at
-0.5× and 2×, the extremes, rotation transitions, surface remount, resume, and
-the render/frame/memory counters — are outstanding. The picker path itself is
-verified: press, launch, cancel, pending-reset and re-press all confirmed from
-the release APK's own log.
+**Verified on the device with two picker-selected videos:** visible playback,
+`surf hook1 live1 att1`, `win 0/2`, one backing state across both runtimes,
+matching controller and pending identities, latch attempts equal to successes and
+frames advancing. Seam mapping is pinned to the measured case — global 7619 ms
+against a 6998 ms first span resolves to window 1 at 621 ms.
+
+**Five defects were found by instrumenting rather than by reasoning**, and each
+is worth recording because the same shape recurs:
+
+| Symptom | Cause |
+| --- | --- |
+| Two clips on the timeline, player holding nothing | `runOnUI` schedules; the host reported readiness beside the call rather than inside the worklet |
+| Editor stuck at generation 0 | `create` needs Skia's GL context current, which is untrue until a canvas has drawn; a one-shot create has no second chance |
+| Hook and adapter two generations apart | `installVideoSurface` built a new host object per call, and the hook called it twice |
+| Preview black with every producer counter healthy | `onFrameAvailable` is an edge, and the consumer was disarmed when it fired |
+| Every handle touch classified as a scrub | `Gesture.Race` finalises losers, and pinch's finalize cleared the arena between pan's `onBegin` and `onStart` |
+
+The last is the one to remember: every counter stayed self-consistent throughout,
+and `try + idle == disp` held perfectly while nothing worked. A tally cannot
+detect two parties that disagree — only identity can, which is why the diagnostics
+carry object addresses and publication sequences rather than only coordinates.
+
+**Still unverified.** The
+remaining gates need real fingers on the glass: pinch-to-zoom about the centred
+playhead, reorder by drag, Speed at 0.5× and 2× including audio pitch by ear, and
+a thirty-second endurance measurement of an edited timeline. Those cannot be
+driven over adb — synthetic multitouch under-delivers, and a gesture that is
+recognised but wrong reads identically to one that was never recognised.
 
 
 ## Why
