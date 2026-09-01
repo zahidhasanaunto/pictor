@@ -6,7 +6,7 @@ import {
   useVideoStore,
   type VideoClip,
 } from '@pictor/video-core'
-import React, { useEffect, useMemo, useRef, type ReactNode } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Pressable,
   StyleSheet,
@@ -16,6 +16,8 @@ import {
   type ViewStyle,
 } from 'react-native'
 import { resolveTheme, type TimelineTheme } from './components'
+import { createReorderDrag } from './reorderDrag'
+import { canonicalRowX, cardUnderRowX, type ReorderRowMetrics } from './reorderGeometry'
 import { createReorderSession } from './reorderSession'
 
 /**
@@ -82,7 +84,38 @@ export function VideoReorderSheet(props: VideoReorderSheetProps) {
   const cardGap = props.cardGap ?? REORDER_CARD.gap
 
   const session = useMemo(() => createReorderSession(store), [store])
-  const dragging = useRef<string | null>(null)
+
+  /**
+   * The row's left edge in window coordinates.
+   *
+   * The row is what stays still while the cards move through it, so it is the
+   * only sound thing to measure against. Seeded on layout and refreshed at
+   * pick-up, because a sheet that has been scrolled or rotated between mount and
+   * touch would otherwise anchor to a stale edge.
+   */
+  const rowRef = useRef<View>(null)
+  const rowOriginX = useRef(0)
+  const measureRow = useCallback(() => {
+    rowRef.current?.measureInWindow((x) => {
+      rowOriginX.current = x
+    })
+  }, [])
+
+  /**
+   * Which card is being dragged, for painting only.
+   *
+   * This was a ref, which never repainted — the highlighted border simply never
+   * appeared, because mutating a ref does not render. It is state now, but state
+   * the controller changes exactly twice per drag: once on pick-up and once on
+   * release. The per-move reordering goes through the store, so the drag's own
+   * visual state costs no additional render while the finger is down.
+   */
+  const [draggingId, setDraggingId] = useState<string | null>(null)
+
+  const drag = useMemo(
+    () => createReorderDrag(session, setDraggingId),
+    [session],
+  )
 
   /**
    * An unmount mid-drag restores the order the drag started from.
@@ -91,50 +124,65 @@ export function VideoReorderSheet(props: VideoReorderSheetProps) {
    * a batch stays open, so the next unrelated edit joins it and undo walks back
    * two things at once.
    */
-  useEffect(
-    () => () => {
-      session.cancel()
-    },
-    [session],
-  )
+  useEffect(() => () => drag.cancel(), [drag])
 
-  const pitch = cardWidth + cardGap
-
-  /** Which slot a horizontal offset corresponds to. */
-  const slotFor = (dx: number, from: number) =>
-    Math.max(0, Math.min(project.clips.length - 1, from + Math.round(dx / pitch)))
+  const metrics: ReorderRowMetrics = { cardWidth, cardGap, count: project.clips.length }
+  const rowX = (pageX: number) => canonicalRowX(pageX, rowOriginX.current)
 
   return (
     <View style={[styles.root, { backgroundColor: theme.background }, props.style]}>
-      <View style={[styles.row, { gap: cardGap }]}>
+      <View
+        ref={rowRef}
+        onLayout={measureRow}
+        // The row owns the whole gesture — start, move and end.
+        //
+        // The cards used to, through `Pressable`, and it cost two device rounds.
+        // `Pressable` ends a press as soon as the finger leaves its press rect,
+        // which during a drag is almost at once: `onPressOut` fired, the drag
+        // committed, and every drag advanced exactly **one** slot however far
+        // the finger travelled — two pitches and three both produced one.
+        // Direction was right and distance was ignored, which reads like a
+        // sensitivity problem rather than a lifecycle one.
+        //
+        // A press lifecycle is the wrong shape for a drag. The row is the thing
+        // that holds still and sees the gesture end to end, so it begins the
+        // drag (working out which card from the same geometry), follows it, and
+        // ends it. Nothing here needs to know where the cards moved to.
+        onTouchStart={(event) => {
+          const x = rowX(event.nativeEvent.pageX)
+          const index = cardUnderRowX(x, metrics)
+          if (index === null) return
+          const clip = project.clips[index]
+          if (clip === undefined) return
+          drag.begin(clip.id, index, x, metrics)
+        }}
+        onTouchMove={(event) => {
+          const held = drag.draggingId
+          if (held === null) return
+          drag.move(held, rowX(event.nativeEvent.pageX), metrics)
+        }}
+        onTouchEnd={() => drag.end()}
+        // A cancelled touch is an interruption, not a drop: restore rather than
+        // commit a rearrangement the finger never finished.
+        onTouchCancel={() => drag.cancel()}
+        style={[styles.row, { gap: cardGap }]}
+      >
         {project.clips.map((clip, index) => (
           <View key={clip.id}>
             {props.renderCard ? (
-              props.renderCard({ clip, index, dragging: dragging.current === clip.id })
+              props.renderCard({ clip, index, dragging: draggingId === clip.id })
             ) : (
-              <Pressable
-                onPressIn={() => {
-                  dragging.current = clip.id
-                  session.begin(clip.id)
-                }}
-                onPressOut={() => {
-                  dragging.current = null
-                  session.commit()
-                }}
-                onTouchMove={(event) => {
-                  if (dragging.current !== clip.id) return
-                  // Live: the project follows the finger, so the cards and the
-                  // preview never disagree about the order.
-                  session.moveTo(slotFor(event.nativeEvent.locationX - cardWidth / 2, index))
-                }}
+              // A plain View: the row owns the gesture, so the card needs no
+              // press lifecycle of its own — and having one is what ended every
+              // drag after a single slot.
+              <View
                 style={[
                   styles.card,
                   {
                     width: cardWidth,
                     height: cardHeight,
                     backgroundColor: theme.clip,
-                    borderColor:
-                      dragging.current === clip.id ? theme.clipSelected : 'transparent',
+                    borderColor: draggingId === clip.id ? theme.clipSelected : 'transparent',
                   },
                 ]}
               >
@@ -154,7 +202,7 @@ export function VideoReorderSheet(props: VideoReorderSheetProps) {
                 >
                   <View style={[styles.minus, { backgroundColor: theme.text }]} />
                 </Pressable>
-              </Pressable>
+              </View>
             )}
           </View>
         ))}

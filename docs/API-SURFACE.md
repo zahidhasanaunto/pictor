@@ -670,23 +670,28 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-105 exported names.
+116 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `addPointer` | function | yes | experimental |
 | `advancePlayhead` | function | yes | experimental |
+| `anchorAt` | function | yes | experimental |
 | `AnimatedPlayhead` | interface | yes | experimental |
 | `AnimatedPlayheadOptions` | interface | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
 | `ArenaState` | interface | yes | experimental |
+| `canonicalRowX` | function | yes | experimental |
 | `canonicalViewportX` | function | yes | experimental |
+| `cardUnderRowX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `createReorderDrag` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
 | `createSpeedSession` | function | yes | experimental |
 | `decideGesture` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
+| `draggedCardCentre` | function | yes | experimental |
 | `DrawnHandle` | interface | yes | experimental |
 | `durationAtSpeed` | function | yes | experimental |
 | `EditorInsets` | interface | yes | experimental |
@@ -721,15 +726,21 @@ only when someone deliberately marks it.
 | `releaseIfOwner` | function | yes | experimental |
 | `removePointer` | function | yes | experimental |
 | `REORDER_CARD` | const | yes | experimental |
+| `ReorderDrag` | interface | yes | experimental |
+| `ReorderDragAnchor` | interface | yes | experimental |
+| `ReorderRowMetrics` | interface | yes | experimental |
 | `ReorderSession` | interface | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
+| `slotCentre` | function | yes | experimental |
+| `slotPitch` | function | yes | experimental |
 | `snapEdges` | function | yes | experimental |
 | `SPEED_DETENTS` | const | yes | experimental |
 | `speedAtFraction` | function | yes | experimental |
 | `SpeedSession` | interface | yes | experimental |
+| `targetSlot` | function | yes | experimental |
 | `ThumbnailMap` | type | yes | experimental |
 | `timeAtX` | function | yes | experimental |
 | `TimelineGestureMode` | type | yes | experimental |
@@ -784,4 +795,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 705 | 692 | 0 | 460 | 244 | 1 |
+| 716 | 703 | 0 | 460 | 255 | 1 |

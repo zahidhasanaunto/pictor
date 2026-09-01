@@ -867,7 +867,7 @@ function DiagnosticsOverlay(props: {
         // React renders, counted in the component body. Deliberately beside the
         // UI-thread tick count, because the whole design is that the second
         // moves without the first.
-        `react ${props.renders} renders  ${props.rendersPerSecond.toFixed(1)}/s`,
+        `react ${props.renders} renders  ${num(props.rendersPerSecond).toFixed(1)}/s`,
         props.consumer
           ? `disp ${props.consumer.displayTicks.value} try ${props.consumer.latchAttempted.value} ` +
             `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}`

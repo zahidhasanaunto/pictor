@@ -98,6 +98,20 @@ export {
   type ReorderSession,
 } from './reorderSession'
 
+export { createReorderDrag, type ReorderDrag } from './reorderDrag'
+
+export {
+  anchorAt,
+  canonicalRowX,
+  cardUnderRowX,
+  draggedCardCentre,
+  slotCentre,
+  slotPitch,
+  targetSlot,
+  type ReorderDragAnchor,
+  type ReorderRowMetrics,
+} from './reorderGeometry'
+
 export {
   TRIM_HANDLE_WIDTH,
   trimHandleContentX,
