@@ -141,11 +141,15 @@ export interface VideoCenteredTimelineProps {
    */
   handleRects?: SharedValue<DrawnHandle[]>
   /**
-   * Draw a hairline at each handle's centre, from the published value.
+   * Draw a hairline at each handle's centre, from the published rects.
    *
-   * Development only. If the line does not bisect the yellow handle, the
-   * published rect and the drawn rect are not the same thing — which is the
-   * whole question, answered by looking rather than by arithmetic.
+   * **Development only, and off by default.** It exists to answer one question
+   * by looking rather than by arithmetic: does the rect the arena will accept
+   * sit where the handle is painted. Kept because that question recurs whenever
+   * the layout changes, and a diagnostic that has to be rewritten each time is
+   * one nobody reaches for.
+   *
+   * A host must not ship it: it paints a magenta line over the timeline.
    */
   showHandleProbe?: boolean
   provider?: ThumbnailProvider
@@ -411,11 +415,15 @@ function Track(props: {
    */
   handleRects?: SharedValue<DrawnHandle[]>
   /**
-   * Draw a hairline at each handle's centre, from the published value.
+   * Draw a hairline at each handle's centre, from the published rects.
    *
-   * Development only. If the line does not bisect the yellow handle, the
-   * published rect and the drawn rect are not the same thing — which is the
-   * whole question, answered by looking rather than by arithmetic.
+   * **Development only, and off by default.** It exists to answer one question
+   * by looking rather than by arithmetic: does the rect the arena will accept
+   * sit where the handle is painted. Kept because that question recurs whenever
+   * the layout changes, and a diagnostic that has to be rewritten each time is
+   * one nobody reaches for.
+   *
+   * A host must not ship it: it paints a magenta line over the timeline.
    */
   showHandleProbe?: boolean
   pxPerSecond: number

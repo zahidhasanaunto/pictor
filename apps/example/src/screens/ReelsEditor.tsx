@@ -75,12 +75,17 @@ const PX_PER_SECOND = 40
 const GESTURE_BAR = 24
 
 /**
- * Whether to show the gesture counters.
+ * Whether to show the development instrumentation.
  *
- * **Off.** They are development instrumentation: they answer "did the arena
- * decide what I meant", which a stream of coordinates cannot, and they belong on
- * screen only while that is the question being asked. Flip this by hand for a
- * gesture pass; it must never be the shipped default.
+ * **Off, and the release presentation is what this file looks like with it
+ * off**: no overlay, no magenta handle probe, no counters, and no timers
+ * reading them. Everything behind it answers a question a stream of coordinates
+ * cannot — did the arena decide what I meant, is the consumer alive, are the two
+ * halves holding the same object — and each of those questions recurs, so the
+ * instruments are kept rather than deleted and rewritten.
+ *
+ * Flipped by hand for a diagnostic build and reverted before committing; it must
+ * never be the shipped default. It costs four renders a second on its own.
  */
 const DIAGNOSTICS = false
 
@@ -440,6 +445,8 @@ function Editor() {
               provider={provider}
               theme={THEME}
               handleRects={drawnHandles}
+              // Behind the flag with everything else. The release presentation
+              // has no magenta line and no overlay.
               showHandleProbe={DIAGNOSTICS}
             />
           </Animated.View>
