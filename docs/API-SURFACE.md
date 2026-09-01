@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-144 exported names.
+149 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -453,6 +453,7 @@ only when someone deliberately marks it.
 | `DEFAULT_DURATION_POLICY` | const | yes | pre-1.0 |
 | `DEFAULT_PHOTO_MICROS` | const | yes | pre-1.0 |
 | `describeIssues` | function | yes | pre-1.0 |
+| `deserializeSession` | function | yes | experimental |
 | `deserializeVideo` | function | yes | pre-1.0 |
 | `DurationPolicy` | type | yes | pre-1.0 |
 | `durationPolicyOf` | function | yes | pre-1.0 |
@@ -502,7 +503,10 @@ only when someone deliberately marks it.
 | `runVideoMigrations` | function | yes | pre-1.0 |
 | `secondsToMicros` | function | yes | pre-1.0 |
 | `sequenceDuration` | function | yes | pre-1.0 |
+| `serializeSession` | function | yes | experimental |
 | `serializeVideo` | function | yes | pre-1.0 |
+| `SESSION_VERSION` | const | yes | pre-1.0 |
+| `SessionRestore` | type | yes | experimental |
 | `Size` | interface | yes | pre-1.0 |
 | `snapTime` | function | yes | pre-1.0 |
 | `sourceDuration` | function | yes | pre-1.0 |
@@ -556,6 +560,7 @@ only when someone deliberately marks it.
 | `VideoProviderProps` | interface | yes | experimental |
 | `VideoRuntime` | interface | yes | pre-1.0 |
 | `VideoSerializeError` | class | yes | pre-1.0 |
+| `VideoSession` | interface | yes | experimental |
 | `VideoStore` | interface | yes | experimental |
 | `VideoTransform` | interface | yes | pre-1.0 |
 | `visibleRange` | function | yes | pre-1.0 |
@@ -775,4 +780,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 696 | 683 | 0 | 459 | 236 | 1 |
+| 701 | 688 | 0 | 460 | 240 | 1 |

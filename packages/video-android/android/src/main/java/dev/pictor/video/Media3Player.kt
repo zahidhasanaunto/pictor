@@ -282,6 +282,9 @@ internal class Media3Player private constructor(
             "decoderName" to decoderName,
             "surfaceGeneration" to surfaceGeneration,
             "rateConstrained" to rateConstrained,
+            "requestedRate" to requestedRate.toDouble(),
+            "staleWindowSpeeds" to staleWindowSpeeds,
+            "windowSpeedCount" to (windowSpeeds?.size ?: 0).toLong(),
             "effectiveRate" to (windowSpeeds?.getOrNull(currentWindow)?.times(userRate)?.toDouble() ?: 1.0),
             "surfaceAttachments" to VideoSurface.attachment.attachments.toLong(),
             "attachedSurfaceGeneration" to VideoSurface.attachment.attached,
@@ -439,8 +442,26 @@ internal class Media3Player private constructor(
      * would fight the user's own rate control.
      */
     private fun applyWindowSpeed(windowIndex: Int) {
-        val speeds = windowSpeeds ?: return
-        val speed = speeds.getOrNull(windowIndex) ?: return
+        val speeds = windowSpeeds
+        // No playlist, or an index the playlist does not have.
+        //
+        // Both used to `return`, which leaves `playbackParameters` at whatever
+        // was last set. A cleared playlist therefore kept the rate of the
+        // playlist before it, and an index past the end kept the rate of a
+        // window that no longer exists — a stale value that outlives the thing
+        // that justified it. Unity is the only honest rate for a player with
+        // nothing to play, and it is a value rather than an absence, so it
+        // cannot be confused with "leave it alone".
+        if (speeds == null || speeds.isEmpty()) {
+            resetRate()
+            return
+        }
+        val speed = speeds.getOrNull(windowIndex)
+        if (speed == null) {
+            staleWindowSpeeds += 1
+            resetRate()
+            return
+        }
         val requested = speed * userRate
         // Clamped to the same range `composeRate` uses in @pictor/video-core.
         // The two must agree: if the player quietly refused a rate the timeline
@@ -448,6 +469,7 @@ internal class Media3Player private constructor(
         // playhead moved at another — a drift that reads as a broken clock and
         // is really an unreported refusal. Counted so it is visible rather than
         // inferred.
+        requestedRate = requested
         val effective = requested.coerceIn(MIN_RATE, MAX_RATE)
         if (effective != requested) rateConstrained += 1
         if (player.playbackParameters.speed != effective) {
@@ -455,8 +477,32 @@ internal class Media3Player private constructor(
         }
     }
 
+    /**
+     * Put the player back to unity.
+     *
+     * Separate from `applyWindowSpeed` so "there is no rate to apply" is an
+     * action rather than a missing one. Never clamps, so it can never be the
+     * path that selects a ceiling.
+     */
+    private fun resetRate() {
+        if (player.playbackParameters.speed != 1f) {
+            player.playbackParameters = PlaybackParameters(1f)
+        }
+    }
+
     /** Times a requested rate had to be clamped. Should stay zero in the UI. */
     @Volatile private var rateConstrained = 0L
+
+    /**
+     * Times a window index had no speed.
+     *
+     * A playlist and a window index that disagree. Should stay zero; a non-zero
+     * value means the two were read at different moments.
+     */
+    @Volatile private var staleWindowSpeeds = 0L
+
+    /** The rate asked for before clamping, so a ceiling is distinguishable. */
+    @Volatile private var requestedRate = 1f
 
     /**
      * Point the player at the surface that is live now.

@@ -91,6 +91,24 @@ export interface Media3State {
   /** The rate actually in force: clip speed times preview rate, clamped. */
   effectiveRate: number
   /**
+   * The rate asked for, before clamping.
+   *
+   * Beside `effectiveRate` this says whether a ceiling was *selected* or merely
+   * reached: 10 requested and 10 effective is a legitimate extreme, while 25
+   * requested and 10 effective is a refusal.
+   */
+  requestedRate: number
+  /**
+   * Window indices that had no speed. Should stay zero.
+   *
+   * Non-zero means the playlist and the window index were read at different
+   * moments — the shape that left a cleared playlist running at the rate of the
+   * playlist before it.
+   */
+  staleWindowSpeeds: number
+  /** How many per-window speeds the player holds. Zero when idle. */
+  windowSpeedCount: number
+  /**
    * The two halves of frame delivery, counted separately.
    *
    * `framesOffered` is Media3 telling us a frame is about to be released;
@@ -207,6 +225,9 @@ const EMPTY: Media3State = {
   updatesFailed: 0,
   rateConstrained: 0,
   effectiveRate: 1,
+  requestedRate: 1,
+  staleWindowSpeeds: 0,
+  windowSpeedCount: 0,
   framesOffered: 0,
   framesAvailable: 0,
   pendingDepth: 0,
