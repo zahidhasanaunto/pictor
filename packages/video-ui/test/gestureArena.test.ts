@@ -13,6 +13,7 @@ import {
   scrubTimeAt,
   trackTranslateX,
   addPointer,
+  canonicalViewportX,
   decideGesture,
   handleAtViewportX,
   handleRectFor,
@@ -571,5 +572,77 @@ describe('an origin that is not zero', () => {
     expect(decideGesture(context({ handles: published, playheadUs, x: centre })).handle?.edge).toBe(
       'start',
     )
+  })
+})
+
+describe('the canonical viewport coordinate', () => {
+  /**
+   * The measured failure, verbatim:
+   *
+   *     #3 abs 190 local 0 hit 0 shift 0 → scrub
+   *     handles L[175..206] R[486..517]
+   *
+   * 190 is plainly inside [175, 206], and the touch was classified as a scrub
+   * because the coordinate it classified with was zero. `event.x` is the
+   * recogniser's own view-local value and on this view it reports 0, so every
+   * touch arrived as though it had landed on the left edge of the track.
+   */
+  const LEFT = { left: 175, right: 206, edge: 'start' as const }
+  const RIGHT = { left: 486, right: 517, edge: 'end' as const }
+
+  it('derives 190 from absoluteX 190 at origin 0, and trims', () => {
+    const viewportX = canonicalViewportX(190, 0)
+    expect(viewportX).toBe(190)
+    // The assertion that fails if the canonical x collapses to zero again.
+    expect(viewportX).not.toBe(0)
+    expect(handleAtViewportX(viewportX, [LEFT, RIGHT])).toBe('start')
+  })
+
+  it('subtracts a non-zero view origin', () => {
+    // The track does not always start at the screen edge, and an origin of zero
+    // is only correct when it does.
+    expect(canonicalViewportX(214, 24)).toBe(190)
+    expect(handleAtViewportX(canonicalViewportX(214, 24), [LEFT, RIGHT])).toBe('start')
+  })
+
+  it('never silently yields zero for a touch that is not at the origin', () => {
+    for (const [absolute, origin] of [
+      [190, 0],
+      [214, 24],
+      [500, 0],
+      [1000, 137],
+    ]) {
+      expect(canonicalViewportX(absolute!, origin!)).not.toBe(0)
+    }
+  })
+
+  it('classifies the right handle from its own published interval', () => {
+    expect(handleAtViewportX(canonicalViewportX(500, 0), [LEFT, RIGHT])).toBe('end')
+  })
+
+  it('is a scrub between the two, which is the honest answer there', () => {
+    expect(handleAtViewportX(canonicalViewportX(300, 0), [LEFT, RIGHT])).toBeNull()
+  })
+
+  it('stays in dp: a physical adb coordinate would miss', () => {
+    // 470 physical pixels on a 2.625-density screen is 179 dp. Mixing the two
+    // produces a number that is plausible and wrong by the density — and 470 dp
+    // is outside both handles.
+    const DENSITY = 2.625
+    expect(handleAtViewportX(470, [LEFT, RIGHT])).toBeNull()
+    expect(handleAtViewportX(Math.round(470 / DENSITY), [LEFT, RIGHT])).toBe('start')
+  })
+
+  it('feeds the arena, so the whole touch resolves to a trim', () => {
+    // End to end through the arena, from the reported absolute coordinate.
+    const handles: HandleAnchor[] = [
+      { clipId: 'b', edge: 'start', contentX: LEFT.left, width: 31 },
+      { clipId: 'b', edge: 'end', contentX: RIGHT.left, width: 31 },
+    ]
+    let state = touchDown(idleArena(), context({ x: canonicalViewportX(190, 0), handles }))
+    expect(state.startX).toBe(190)
+    state = recognise(state, 'pan', context({ handles }))
+    expect(state.mode).toBe('trim')
+    expect(state.handle?.edge).toBe('start')
   })
 })

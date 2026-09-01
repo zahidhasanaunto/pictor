@@ -10,3 +10,9 @@ export const useFrameCallback = (_fn: () => void, _auto?: boolean) => ({
 })
 export const withTiming = <T,>(value: T) => value
 export const runOnJS = <T extends (...args: never[]) => unknown>(fn: T) => fn
+export const useAnimatedRef = <T,>() => {
+  const ref = { current: null as T | null }
+  return ref
+}
+/** No layout in Node: callers must treat null as "origin unknown, use 0". */
+export const measure = (_ref: unknown) => null

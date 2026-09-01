@@ -52,7 +52,7 @@ import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import { useSharedValue } from 'react-native-reanimated'
+import Animated, { useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -422,7 +422,10 @@ function Editor() {
       )}
       track={(rect) => (
         <GestureDetector gesture={gestures.gesture}>
-          <View
+          <Animated.View
+            // The ref the arena measures. Its screen origin is what turns the
+            // recogniser's absolute coordinate into the track's own space.
+            ref={gestures.viewRef}
             style={StyleSheet.absoluteFill}
             collapsable={false}
             onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
@@ -437,7 +440,7 @@ function Editor() {
               handleRects={drawnHandles}
               showHandleProbe={DIAGNOSTICS}
             />
-          </View>
+          </Animated.View>
         </GestureDetector>
       )}
       rail={(rect) =>

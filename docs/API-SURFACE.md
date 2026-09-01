@@ -661,7 +661,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-100 exported names.
+101 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -671,6 +671,7 @@ only when someone deliberately marks it.
 | `AnimatedPlayheadOptions` | interface | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
 | `ArenaState` | interface | yes | experimental |
+| `canonicalViewportX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
 | `createSpeedSession` | function | yes | experimental |
@@ -770,4 +771,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 691 | 678 | 0 | 459 | 231 | 1 |
+| 692 | 679 | 0 | 459 | 232 | 1 |

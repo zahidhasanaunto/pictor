@@ -62,6 +62,7 @@ export {
   SEEK_INTERVAL_MS,
   TOUCH_SLOP,
   addPointer,
+  canonicalViewportX,
   decideGesture,
   scrubTimeAt,
   trackTranslateX,

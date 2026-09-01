@@ -14,7 +14,15 @@ import {
 } from '@pictor/video-core'
 import { useCallback, useEffect, useMemo, useRef } from 'react'
 import { Gesture, type ComposedGesture } from 'react-native-gesture-handler'
-import { runOnJS, useSharedValue, type SharedValue } from 'react-native-reanimated'
+import {
+  measure,
+  runOnJS,
+  useAnimatedRef,
+  useSharedValue,
+  type AnimatedRef,
+  type SharedValue,
+} from 'react-native-reanimated'
+import type { View } from 'react-native'
 import type { AnimatedPlayhead } from './useAnimatedPlayhead'
 import { TRIM_HANDLE_WIDTH } from './VideoCenteredTimeline'
 
@@ -225,6 +233,30 @@ export function handleAtViewportX(
     if (x >= rect.left && x < rect.right) return rect.edge
   }
   return null
+}
+
+/**
+ * The one coordinate space, named: **viewport dp, relative to the track view**.
+ *
+ * `event.x` is a view-local coordinate the recogniser derives, and on this view
+ * it reports 0 — a finger at absolute 190 came through as local 0, so every
+ * touch classified as though it had landed on the left edge. `absoluteX` is
+ * reported reliably, so the local coordinate is derived from it and the view's
+ * own measured origin instead.
+ *
+ * Both operands are React Native dp. Physical pixels never enter: an adb tap at
+ * 470 physical is 179 dp on a 2.625-density screen, and mixing the two produces
+ * a plausible number that is wrong by the density.
+ *
+ * The published handle rects are in this same space — content x minus the track
+ * shift, which the renderer applies to the container the handles live in — so
+ * the comparison is like for like.
+ *
+ * @experimental
+ */
+export function canonicalViewportX(absoluteX: number, viewOriginX: number): number {
+  'worklet'
+  return absoluteX - viewOriginX
 }
 
 /**
@@ -458,6 +490,15 @@ export interface TimelineGestureOptions {
 export interface TimelineGestures {
   /** Hand to a `<GestureDetector>`. */
   gesture: ComposedGesture
+  /**
+   * Attach to the view the detector wraps.
+   *
+   * Its measured origin is what turns the recogniser's absolute coordinate into
+   * the track's own space. Without it every touch is classified against an
+   * origin of zero, which is right only when the track happens to start at the
+   * screen edge.
+   */
+  viewRef: AnimatedRef<View>
   /** What the touch is currently doing, readable from the UI thread. */
   mode: SharedValue<TimelineGestureMode>
   counters: GestureCounters
@@ -479,6 +520,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const durationUs = useMemo(() => projectDuration(project), [project])
 
   const held = clock.held
+  const viewRef = useAnimatedRef<View>()
   const arena = useSharedValue<ArenaState>(idleArena())
   const mode = useSharedValue<TimelineGestureMode>('idle')
   const lastSeekMs = useSharedValue(0)
@@ -741,7 +783,11 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         'worklet'
         if (!success) return
         taps.value += 1
-        runOnJS(tapAt)(event.x, playhead.value)
+        const measured = measure(viewRef)
+        runOnJS(tapAt)(
+          canonicalViewportX(event.absoluteX, measured ? measured.pageX : 0),
+          playhead.value,
+        )
       })
 
     const pan = Gesture.Pan()
@@ -750,9 +796,17 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       .minDistance(TOUCH_SLOP)
       .onBegin((event) => {
         'worklet'
+        // Measured on the UI runtime, at the moment of the touch: the track's
+        // origin moves with the layout, and a value captured at render time
+        // would be stale after a rotation or a keyboard.
+        const measured = measure(viewRef)
+        const originX = measured ? measured.pageX : 0
+        const viewportX = canonicalViewportX(event.absoluteX, originX)
         probeAbsoluteX.value = event.absoluteX
+        probeOriginX.value = originX
+        probeHitX.value = viewportX
         arena.value = touchDown(idleArena(), {
-          x: event.x,
+          x: viewportX,
           widthPx: width.value,
           pxPerSecond: scale.value,
           playheadUs: playhead.value,
@@ -916,6 +970,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     duration,
     lastSeekMs,
     pinchBase,
+    viewRef,
     taps,
     scrubStarts,
     scrubEnds,
@@ -936,5 +991,5 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     probeChosen,
   ])
 
-  return { gesture, mode, counters, probe }
+  return { gesture, mode, counters, probe, viewRef }
 }
