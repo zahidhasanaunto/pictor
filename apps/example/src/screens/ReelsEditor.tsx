@@ -14,14 +14,12 @@
 import {
   availablePreviewRates,
   createVideoClip,
-  createVideoProject,
   formatMicros,
   projectDuration,
   useVideoEditor,
   useVideoPlayhead,
   useVideoProject,
   useVideoSelection,
-  VideoProvider,
 } from '@pictor/video-core'
 import {
   Media3,
@@ -131,12 +129,17 @@ interface ConsumerCounters {
   disagreements: { value: number }
 }
 
+/**
+ * The editor screen.
+ *
+ * No provider here. The session is owned above navigation by
+ * `VideoSessionProvider`, so a remount of this screen — a navigation, an error
+ * boundary recovering, a `key` change — cannot discard the document. Owning the
+ * store here is what lost two clips to a system gesture during the first
+ * real-finger gate.
+ */
 export function ReelsEditor() {
-  return (
-    <VideoProvider initialProject={createVideoProject()}>
-      <Editor />
-    </VideoProvider>
-  )
+  return <Editor />
 }
 
 function Editor() {
@@ -479,6 +482,7 @@ function Editor() {
           consumer={consumer}
           jsIdentity={jsIdentity}
           playback={playback}
+          pxPerSecond={pxPerSecond}
         />
       ) : null}
 
@@ -672,6 +676,7 @@ function DiagnosticsOverlay(props: {
   /** The same probe, read on the JS thread. */
   jsIdentity: SlotIdentity | null
   playback: { lastSeek: { globalUs: number; windowIndex: number; localUs: number } | null }
+  pxPerSecond: number
 }) {
   const [lines, setLines] = useState<string[]>([])
   useEffect(() => {
@@ -704,8 +709,15 @@ function DiagnosticsOverlay(props: {
             `${(props.playback.lastSeek.localUs / 1000).toFixed(0)}ms`
           : 'seek —',
         `win ${m.windowIndex}/${m.windowCount} @${(m.windowPositionUs / 1000).toFixed(0)}ms  ` +
-          `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}  ` +
-          `rate ${m.effectiveRate}${m.rateConstrained ? `!${m.rateConstrained}` : ''}`,
+          `state ${m.playbackState}${m.playing ? ' play' : ''}${m.buffering ? ' buf' : ''}`,
+        // Scale and rate, kept apart on purpose: a pinch may move the first and
+        // must never move the second. `req` beside `eff` says whether a ceiling
+        // was selected or merely reached, and `stale` catches a window index
+        // with no speed behind it.
+        `scale ${props.pxPerSecond.toFixed(1)}px/s  rate req ${m.requestedRate.toFixed(2)} ` +
+          `eff ${m.effectiveRate.toFixed(2)} ` +
+          `clamp ${m.rateConstrained} stale ${m.staleWindowSpeeds} ` +
+          `spd ${m.windowSpeedCount}`,
         // The consumer half. `disp` is the UI frame callback's own heartbeat and
         // `used` the ticks that found a frame; `idle` is the rest, which is most
         // of them and entirely normal.

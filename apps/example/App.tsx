@@ -2,6 +2,7 @@ import { StatusBar } from 'expo-status-bar'
 import React, { useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'
+import { VideoSessionProvider } from './src/media/VideoSession'
 import { Headless } from './src/screens/Headless'
 import { Media3Lab } from './src/screens/Media3Lab'
 import { TimelineEditor } from './src/screens/TimelineEditor'
@@ -59,7 +60,23 @@ class Boundary extends React.Component<
   }
 }
 
+/**
+ * The session sits above navigation, and above the error boundary.
+ *
+ * Everything below can unmount — a screen change, a boundary catching a render
+ * error — without the document going with it. What it cannot survive on its own
+ * is Android recreating the process, which is why the session also persists; see
+ * `VideoSession.tsx`.
+ */
 export default function App() {
+  return (
+    <VideoSessionProvider>
+      <Screens />
+    </VideoSessionProvider>
+  )
+}
+
+function Screens() {
   const [screen, setScreen] = useState<ScreenKey | null>(null)
 
   if (screen) {
