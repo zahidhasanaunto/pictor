@@ -19,6 +19,7 @@ import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-na
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated'
 import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
+import { TYPE } from './tokens'
 import { trackTranslateX } from './useTimelineGestures'
 
 /**
@@ -84,6 +85,18 @@ export type PublishedHandle = DrawnHandle
 
 /** How far a selection's handles reach beyond the clip, in dp. @experimental */
 export const TRIM_HANDLE_WIDTH = 31
+
+/**
+ * The accent outline on a selected clip. Measured at 2 dp, full surround.
+ *
+ * Applied at the same width whether or not the clip is selected — transparent
+ * when it is not — so selection changes a *colour* and never a box. A border
+ * that appeared on selection would inset the thumbnail strip by 2 dp at the
+ * moment of selecting, which is a layout shift disguised as a highlight.
+ *
+ * @experimental
+ */
+export const SELECTION_BORDER = 2
 
 /**
  * Where a trim handle sits, given the clip it belongs to.
@@ -263,8 +276,11 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
               >
                 <VideoThumbnailStrip
                   clip={placement.clip}
-                  widthPx={Math.max(0, rect.width - 2)}
-                  heightPx={height - 2}
+                  // Inside the border on both sides, at whatever width the
+                  // border is. Deriving it keeps the strip and the outline from
+                  // disagreeing when one of them changes.
+                  widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
+                  heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
                   provider={props.provider}
                 />
                 {selected ? (
@@ -461,11 +477,20 @@ const styles = StyleSheet.create({
   clip: {
     position: 'absolute',
     top: 0,
-    borderWidth: 1,
+    // Always present, transparent when deselected: see `SELECTION_BORDER`.
+    borderWidth: SELECTION_BORDER,
     borderRadius: 4,
     overflow: 'hidden',
   },
-  badge: { position: 'absolute', left: 4, top: 3, fontSize: 10 },
+  /**
+   * The duration, inset from the clip's top-left corner as measured.
+   *
+   * Sized by the shared badge token rather than its own literal — this was
+   * `fontSize: 10` while the reorder card's identical badge was 11, which is
+   * exactly the drift the tokens exist to stop. It was missed in that pass
+   * because the guard only covered four files.
+   */
+  badge: { position: 'absolute', left: 4, top: 3, ...TYPE.badge },
   handle: {
     position: 'absolute',
     top: 0,

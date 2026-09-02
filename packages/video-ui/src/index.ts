@@ -169,6 +169,7 @@ export {
 } from './reorderGeometry'
 
 export {
+  SELECTION_BORDER,
   TRIM_HANDLE_WIDTH,
   trimHandleContentX,
   type DrawnHandle,

@@ -670,7 +670,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-159 exported names.
+160 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -762,6 +762,7 @@ only when someone deliberately marks it.
 | `SCRIM` | const | yes | experimental |
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
+| `SELECTION_BORDER` | const | yes | experimental |
 | `slotCentre` | function | yes | experimental |
 | `slotPitch` | function | yes | experimental |
 | `snapEdges` | function | yes | experimental |
@@ -838,4 +839,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 759 | 746 | 0 | 460 | 298 | 1 |
+| 760 | 747 | 0 | 460 | 299 | 1 |
