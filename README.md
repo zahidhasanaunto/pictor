@@ -35,7 +35,7 @@ exists, how it is built, and what was actually verified.
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
 | M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle, gesture arena and reorder are device-verified with real media; the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering |
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
-| M4.2 | Instagram visual fidelity | In progress. Thumbnail-backed reorder cards; shell geometry compared against the measurement document |
+| M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | V3 | Video export | Planned |
 
 ### 1. Foundation & Post editor — complete
@@ -2170,7 +2170,7 @@ Pinch direction is the weakest of the three: it is the one failure mode with no
 test behind it at all.
 
 
-### M4.2 Instagram visual fidelity — in progress
+### M4.2 Instagram visual fidelity — complete
 
 **Reorder cards carry their own frame now.** Six flat rectangles with correct
 geometry are six interchangeable objects; the duration was the only thing
@@ -2212,18 +2212,104 @@ rather than misplaced — `VideoEditorShell` has the slots and `editorLayout`
 reserves their space at exactly the right offsets, and the example screen passes
 nothing into them:
 
-| Reference element | Measured | State |
-| --- | --- | --- |
-| Timebar ruler with tick labels | 0,600 · 411 × 32 | Space reserved, nothing rendered |
-| `Add audio` row | 153,699 · 36 tall | Space reserved, nothing rendered |
-| `Add text` row | 153,739 · 36 tall | Space reserved, nothing rendered |
-| Add media `+` | 363,645 · 48 × 48 | Absent |
-| Tool rail icons | 58 × 28, 70 dp pitch | Rail present, squares empty |
-| Time readout | `0:02 / 0:07` | Duration only, no position |
-| Top bar | Close 16,60 · Next 351,60 | Three controls, different arrangement |
+| Reference element | Measured | State when found | State now |
+| --- | --- | --- | --- |
+| Timebar ruler with tick labels | 0,600 · 411 × 32 | Space reserved, nothing rendered | Built, scrolling with the track |
+| `Add audio` row | 153,699 · 36 tall | Space reserved, nothing rendered | Built, disabled with a reason |
+| `Add text` row | 153,739 · 36 tall | Space reserved, nothing rendered | Built, disabled with a reason |
+| Add media `+` | 363,645 · 48 × 48 | Absent | Built, at 363.4 dp |
+| Tool rail icons | 58 × 28, 70 dp pitch | Rail present, squares empty | Sixteen Pictor glyphs; three distinct rate dials |
+| Time readout | `0:02 / 0:07` | Duration only, no position | Position / duration, centred on the row |
+| Top bar | Close 16,60 · Next 351,60 | Three controls, different arrangement | Close and Next, Next disabled with a reason |
 
-That table is the next slice's work-list. It is recorded because "all
-measurements match" was true and would have been a misleading way to close this.
+That table was the work-list, and it is kept in both states because "all
+measurements match" was true of the left-hand column and would have been a
+misleading way to close it. Every row is now built; the audit below records what
+remains.
+
+#### The six-state audit
+
+Six states, compared against the measurement document on a Pixel 7. Every
+populated state used **two synthetic fixture clips** (10 s and 6 s, flat colour)
+inside a throwaway session that mounts its own `VideoProvider`, so nothing in the
+comparison touches a real project or a real photo.
+
+| State | What it showed |
+| --- | --- |
+| Empty | `0:00.000 / 0:00.000`, no ticks, both utility rows disabled, Next disabled |
+| Global | Two clips, ruler at `0s / 2s / 4s`, `0:16.000`, global rail |
+| Selected | 2 dp surround, duration badge, trim handles outside the time-domain rect, clip rail |
+| Trim | Readout collapses to a single accented live duration; commits as one Undo entry |
+| Speed | Detented slider, `1.0×`, cancel and confirm; rail covered rather than rearranged |
+| Reorder | Cards carrying their own poster frame, remove badges, durations, `Done` |
+
+The trim state is the one worth writing down. Dragging the in-point from 10.000
+to 8.662 moved the clip's badge, the readout and the project duration
+(`0:16.000` → `0:14.662`) together, produced exactly one Undo entry, and **left
+the playhead where it was** — the failure mode here is a playhead that jumps
+because the seek and the edit disagree about whose coordinate system is
+authoritative, and it does not.
+
+**Remaining differences, classified.** None of these is a defect:
+
+*Intentional Pictor identity.* The ruler draws labelled major ticks with minor
+ticks between rather than the reference's continuous hairline scale — same
+transform, different mark. The three rate dials are Pictor-drawn at −52° / 0° /
++52°; the reference's artwork is deliberately not traced. The reorder sheet's
+chrome (centred prompt, white `Done` pill) is ours.
+
+*Unsupported functionality, shown as disabled with a reason rather than hidden.*
+Add audio, Add text, the Audio and Text rail entries, and Next. They are drawn
+because their absence changes the shape of the rail and the stack, and an editor
+that grows two rows later looks like a different product. Crop, stickers and
+publishing are absent entirely — out of scope, not deferred UI.
+
+**Gates.**
+
+| Gate | Result |
+| --- | --- |
+| Screen-space geometry, empty and populated | Every element within **0.6 dp** of measured; the 23.6 dp displacement is gone |
+| Clipping | 0 violations — no off-screen, zero-size, or button-overflowing text in either state |
+| Scrub | p50 6 / p90 7 / p95 8 / **p99 11 ms**, 0 janky frames, 0 missed vsync |
+| Playback | 1087 frames, 2 janky (0.18%), p50 8 / p95 11 / **p99 13 ms**, 0 missed vsync |
+| Crash / source error | No `FATAL`, no `AndroidRuntime`, no JS error across the whole session |
+| Tree clean | `pnpm verify` green; `git diff --check` clean |
+
+The scrub p99 of 11 ms against a pre-ruler baseline of 8 ms is the **ruler cost**,
+still inside the ±4 ms recorded when the windowing fix landed. The pinch
+adaptation remains **unit-tested only** — it has never been confirmed on a
+device, and the three M4.1 human gates (pinch direction, audio pitch, subjective
+smoothness) stay open.
+
+The populated gates ran read-only against the real six-clip project, because the
+fixture button is compiled out of non-diagnostic builds. Nothing was mutated:
+duration stayed `0:58.395`, Undo stayed disabled throughout, and only the
+playhead moved. Playback liveness was confirmed by the playhead advancing 11.8 s
+over a 12 s window rather than by the frame counter alone — a healthy percentile
+and a pipeline that never ran look identical.
+
+**One gate did not pass, and it is not a fidelity defect.** The accessibility
+tree exposes every button correctly — name, `Button` role, and accurate
+`enabled` state on all fourteen controls — but **the clips themselves have no
+accessibility node at all.** In the track band there are three unlabelled
+full-width `ViewGroup`s, the playhead, and `Add media`; a screen reader can reach
+Play, Undo, Redo, the utility rows and the rail, and cannot select, trim, reorder
+or delete a clip. The timeline is drawn, not composed from labelled views, so
+this was never going to show up in a screenshot comparison or in a geometry
+assertion — both of which pass.
+
+That is a real defect and it is recorded here unfixed. It belongs to
+accessibility rather than to M4.2's visual-fidelity scope, so it does not reopen
+this milestone, and it is not being closed quietly either.
+
+Two smaller things the gates could not see. `uiautomator dump` returns `ERROR:
+could not get idle state` on a diagnostics build, because the 4 Hz overlay timer
+means the app is never idle — every structural gate above had to run on the
+diagnostics-off APK, hash-verified byte-for-byte against the artifact on the host
+before any of it was read. And the 32 dp Undo and Redo controls report 32 dp
+bounds to the accessibility tree; their `hitSlop` brings the real target to
+44 dp, but nothing in the dump can see that, so it is asserted in unit tests
+instead.
 
 #### A diagnosis that did not survive its own experiment
 
