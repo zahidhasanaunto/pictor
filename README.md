@@ -2909,88 +2909,104 @@ Baselines with no overlays active are untouched: pixels **0 of 2,815,671**
 against a null control, scrub p99 base 12/12/12/12 against 11/11/13/11, playback
 p99 13 both, missed vsync 0, no crash.
 
-### V3.3 Transformer GL gate — in progress, not passed
+### V3.3 Transformer GL gate — floor established, architecture C rejected
 
-The gate exists and runs. **It has not answered its question yet**, and the
-blocker is upstream of Skia.
+The gate answered both of its questions. One with a number, one with a no.
 
-#### What is proven
+#### The re-encode floor, frozen
 
-`media3-transformer` and `media3-effect` are in, pinned to the existing 1.9.4.
-An adapter-private `ExportGate` runs one source through Transformer's own
-decode, timing, encode and mux to a temporary file in `cacheDir`, with a custom
-`GlEffect` in the video chain. It is reachable only through an experimental
-adapter method that takes a URI and returns a JSON report — no `VideoProject`,
-no `VideoExporter`, nothing wired to the example's Next button.
+The transmuxed vanilla run was never a baseline — Media3 transmuxes when the
+output codec matches, and a byte copy has no codec noise. The **GL-blit effect is
+the forced-transcode control**: adding a video effect is the documented route
+through decode → GL → encode.
 
-Five consecutive runs in one process, three of them through the effect:
+Display space first, because stored dimensions cannot answer the question. The
+input stores 1080×1920 with **rotation 0**; the GL-blit output stores 1920×1080
+with **rotation 90**. Both **display 1080×1920**. The apparent orientation change
+was a rotation flag, not a rotated picture.
 
-| | vanilla | vanilla | effect | effect | effect |
-| --- | --- | --- | --- | --- | --- |
-| elapsed | 457 ms | 413 ms | 1514 ms | 1418 ms | 1416 ms |
-| bytes | 630,936 | 630,936 | 2,477,246 | 2,477,246 | 2,492,253 |
-| duration | 9984 ms | 9984 ms | 9984 ms | 9984 ms | 9984 ms |
-| frames | 300 | 300 | 300 | 300 | 300 |
-| GL errors | — | — | **none** | **none** | **none** |
-| frames seen by the effect | — | — | 300 | 300 | 300 |
+| comparison | max delta | mean | pixels differing |
+| --- | --- | --- | --- |
+| input → GL-blit | **55** | 2.0–2.4 | ~98% |
+| GL-blit → GL-blit (pair 1) | **0** | 0 | **0%** |
+| GL-blit → GL-blit (pair 2) | **0** | 0 | **0%** |
 
-- **Timestamps carry through unchanged.** The effect saw all 300, at exactly
-  `0, 33333, 66666 … 9966666` — the source's own 30 fps grid, unmodified.
-- **No GL errors**, across every effect run.
-- **Resources balance and plateau.** Runs and releases stayed equal at 5/5, and
-  elapsed time settled at 1418/1416 ms rather than climbing.
-- Duration, frame count and the audio track survive. **Audio is copied through
-  unmodified** — the gate asks Transformer to do nothing with it, and speed,
-  mixing and pitch are V3.5.
+Six timestamps each — first frame, last frame, and four through the middle.
 
-The effect itself treats Transformer's texture and framebuffer as **borrowed**:
-it reads the input texture id, draws into whatever framebuffer
-`BaseGlShaderProgram` bound, and retains neither. Viewport, active texture unit
-and blend state are captured and restored, the EGL context handle is compared
-across frames to catch the chain moving under it, and the shader program is
-released once, on the thread Transformer releases it from.
+The codec floor against the input is real and large: max 55, ~98% of pixels
+touched. But **the same path run twice is bit-identical**, over two independent
+pairs. So the threshold for a future Skia treatment is not a tolerance:
 
-#### Where it is blocked
+> **Frozen, before any Skia code exists: a Skia treatment must differ from the
+> GL-blit control by a max channel delta of 0.** The path is deterministic, so
+> any difference at all is the treatment's, not the codec's.
 
-**The baseline is not a baseline.** A vanilla Transformer run *transmuxes*: it
-finished in 413 ms, wrote 630 KB against the effect's 2.4 MB, and reported no
-colour information at all, because nothing was decoded. A byte copy has zero
-codec noise, and a threshold frozen from it would call every real difference a
-failure. `Composition.Builder.setTransmuxVideo(false)` did **not** force the
-round trip — the numbers are unchanged with it set.
+Colour metadata: the input carries none; the re-encode writes BT709 / limited
+range / SDR SMPTE 170M explicitly. Media3 normalises rather than preserves
+absence, and the two blit runs agree exactly, so this is a metadata addition and
+not a pixel difference.
 
-Until a vanilla run genuinely re-encodes, the codec floor cannot be measured,
-the threshold cannot be frozen, and the pixel comparisons the gate exists for
-cannot mean anything. So they have not been run, and no threshold has been
-chosen.
+#### Lifecycle, failure and stability
 
-That also confounds the one difference visible so far: vanilla reports
-**1080×1920** and the effect **1920×1080**. That may be the effect changing
-orientation, or it may be a transmux preserving a rotation flag while a
-re-encode bakes it in. Those need different fixes and the current evidence
-cannot tell them apart.
+Six runs in one process, including two deliberate failures:
 
-#### What has not been attempted
+| | result |
+| --- | --- |
+| runs vs releases | **6 / 6**, always equal |
+| native heap after each run | 56.5, 56.7, 55.8, 54.2, 54.2, 56.4 MB — **plateau** |
+| elapsed, successful runs | 1546, 1426, 1423, 1413 ms — settles |
+| bad source | fails in 20–25 ms with `2005: Asset loader error` |
+| after a failure | the next real run succeeds normally |
+| temporary files left behind | **0** |
 
-**Skia has not been asked to draw yet.** The effect is a GL blit — deliberately,
-so the hook, the timestamps, the context identity and the release path were
-established before a second Skia context entered the same thread. The
-interoperability question itself is open.
+A failed run leaves no partial file and no live encoder: the effect never
+reached a frame (`ctx=0 thread=0`), so there was nothing to release, and the
+path it would have written was deleted. `Transformer.start` is always called
+from one application thread — `mqt_v_js` — and never touched from the GL thread.
 
-The route is now known, and it is not free: RNSkia ships `libskia.a` and the
-Ganesh headers (`GrGLDirectContext`, `GrGLBackendSurface`, `GrBackendSurface`),
-but publishes **only headers** through its prefab. The adapter's native library
-currently links JSI, EGL and GLESv2 and no Skia at all — the preview path works
-by creating a texture in Skia's context and handing the id to RNSkia on the JS
-side. Drawing inside Transformer's frame processor means linking Skia
-statically into the adapter, which puts a **second copy of Skia in the process**.
-Functionally that should be safe for a separate context on a separate thread,
-but it is a real decision about binary size and duplicate static state, and it
-is the next thing to settle.
+#### The invocation boundary: architecture C is rejected
 
-Not done, and not claimed: pixel comparisons, a frozen threshold, orientation
-and colour-metadata verification against a valid baseline, initialization-failure
-and release-after-failure tests, and peak memory.
+The question was whether Transformer's frame-processor thread can **call** the
+existing `composeVideoFrame` — not reimplement it. Measured:
+
+```
+thread  = Effect:DefaultVideoFrameProcessor:GlThread   (ids 2453, 2460, 2467, 2482)
+context = four distinct EGL contexts, one per export
+within a run: ctxChanges=0 threadChanges=0
+```
+
+Media3 creates **a fresh GL thread and a fresh EGL context for every export**,
+and destroys them with it. Against that:
+
+- **Can the existing composition be called?** No. `composeVideoFrame` runs on
+  the Reanimated UI runtime. Reanimated offers `runOnUI` — asynchronous
+  scheduling — and no synchronous entry from an arbitrary native thread. Calling
+  it means blocking Media3's GL thread on a UI-runtime round trip.
+- **Can Transformer's texture be represented to that runtime safely?** No. An
+  EGL share group must be established when a context is created, and Transformer
+  creates its context internally, per export. RNSkia's `GrDirectContext` belongs
+  to RNSkia's own context and thread.
+- **Can completion be synchronised without blocking or moving ownership?** No.
+  The only mechanism available is blocking the frame processor while the UI
+  runtime holds its borrowed texture — which both stalls Media3 and inverts the
+  borrowing rule the effect is otherwise careful about.
+- **Frame budget?** Currently ~4.7 ms per frame (300 frames in 1.4 s). A
+  cross-thread round trip into a runtime already driving a 90 Hz preview does not
+  fit and would contend with it.
+- **Release without crossing ownership?** No. A Skia context made for
+  Transformer's EGL context must be released on that GL thread — a thread Media3
+  creates and destroys per export, and which does not own the composition.
+
+**Architecture C, as written, is rejected.** Not on binary size — that was the
+wrong objection. A second native Skia could not call the TypeScript composition
+at all, so "Skia composes inside a `GlEffect`" would have meant writing the
+composition again in C++: the second renderer invariant 1 exists to prevent,
+wearing the name of the thing that prevents it.
+
+The gate stops here rather than proceeding to V3.4, and the three remaining
+options are open: move the compositor to a genuinely common native
+representation, accept a documented second renderer, or redesign export around a
+shared scene or display-list contract that both runtimes can execute.
 
 ## Why
 

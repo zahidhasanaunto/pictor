@@ -55,6 +55,10 @@ internal class SkiaPassThroughEffect : GlEffect {
     private val glErrorCodes = mutableSetOf<Int>()
     /** The EGL context seen on the frame-processing thread, as a handle. */
     @Volatile private var contextHandle: Long = 0
+    /** The thread the frame processor called us on. */
+    @Volatile private var threadId: Long = 0
+    @Volatile private var threadName: String = ""
+    @Volatile private var threadChanges: Int = 0
     @Volatile private var contextChanges: Int = 0
     @Volatile private var shader: PassThroughProgram? = null
 
@@ -70,6 +74,17 @@ internal class SkiaPassThroughEffect : GlEffect {
 
     /** Times the current EGL context changed under the effect. Must stay 0. */
     fun contextChangeCount(): Int = contextChanges
+
+    /**
+     * Who Transformer ran the effect on, and in which GL context.
+     *
+     * The invocation-boundary question turns on this: if the composition lives
+     * on another thread with another EGL context, then handing it this frame is
+     * a cross-context transfer with a synchronisation problem, not a function
+     * call.
+     */
+    fun boundary(): String =
+        "ctx=$contextHandle thread=$threadId/$threadName ctxChanges=$contextChanges threadChanges=$threadChanges"
 
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram {
         val made = PassThroughProgram(useHdr)
@@ -152,6 +167,15 @@ internal class SkiaPassThroughEffect : GlEffect {
     }
 
     private fun recordContext() {
+        val current = Thread.currentThread()
+        if (threadId == 0L) {
+            threadId = current.id
+            threadName = current.name
+        } else if (threadId != current.id) {
+            threadChanges += 1
+            threadId = current.id
+            threadName = current.name
+        }
         val handle = EGL14.eglGetCurrentContext().nativeHandle
         if (contextHandle == 0L) {
             contextHandle = handle

@@ -155,8 +155,12 @@ texture ownership and lifetime between Transformer's `VideoFrameProcessor` and
 Skia's `GrDirectContext` are exactly where the earlier surface work spent its
 time. Transmux is off the table: every frame is decoded and re-encoded.
 
-**Recommendation: C**, with the composition extraction (§1) landing and shipping
-first, on preview alone, before any Transformer code exists.
+**Recommendation: C** — *withdrawn at the V3.3 gate.* The gate found that
+Transformer creates a fresh GL thread and EGL context per export, and that the
+existing composition, which runs on the Reanimated UI runtime, cannot be called
+from there synchronously. C's whole claim was "the same composition function";
+without the call it degrades into a C++ reimplementation, which is B's cost with
+A's divergence. See the V3.3 section of the README.
 
 ## Slices
 
@@ -170,7 +174,7 @@ before it has an encoder attached.
 | V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
 | V3.2c | Overlay boundary | ✅ **Done.** Resolver in the composition, interpretation in an injected `OverlayRenderer` with a mandatory project-space measure phase. Synthetic renderer only |
 | V3.2d | Text renderer | ✅ **Done.** `@pictor/video-text`, opt-in, over the image editor's extracted paragraph primitives. Layout at project width; prepared on JS, painted on the UI runtime |
-| V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | ⏳ **In progress, not passed.** Transformer runs with a custom `GlEffect`; timestamps, GL cleanliness and resource balance hold. Blocked on forcing a vanilla re-encode for the codec baseline; Skia not yet linked or drawing |
+| V3.3 | GL gate: Skia draws into a Transformer `GlEffect` | ❌ **Architecture C rejected.** The re-encode floor is measured and the threshold frozen at max delta 0, but Transformer's per-export GL thread and EGL context cannot synchronously invoke the existing composition — so "Skia composes inside a GlEffect" would mean rewriting it in C++ |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
 | V3.5 | Audio: speed, mute, mixing | Pitch preserved at 0.5× and 2×; a muted clip is silent |
 | V3.6 | Progress, cancellation, output location | Cancel mid-export leaves no partial file; progress is monotonic |

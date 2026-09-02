@@ -151,6 +151,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("glErrors", outcome.glErrors)
             .put("effectFrames", outcome.effectFrames)
             .put("effectTimestampsUs", outcome.effectTimestampsUs)
+            .put("boundary", outcome.boundary)
+            .put("nativeHeapBytes", outcome.nativeHeapBytes)
+            .put("javaHeapBytes", outcome.javaHeapBytes)
+            .put("callerThread", outcome.callerThread)
             .put("runs", running.runCount())
             .put("releases", running.releaseCount())
             .toString()
@@ -159,6 +163,15 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     @androidx.media3.common.util.UnstableApi
     override fun exportGateReleaseTemporary(): Double =
         (gate?.releaseTemporary() ?: 0).toDouble()
+
+    override fun exportGateCompare(
+        leftUri: String,
+        rightUri: String,
+        timestampsUs: ReadableArray,
+    ): String {
+        val times = LongArray(timestampsUs.size()) { timestampsUs.getDouble(it).toLong() }
+        return GateFrames.compare(reactApplicationContext, leftUri, rightUri, times)
+    }
 
     override fun media3Play() { media3?.play() }
 

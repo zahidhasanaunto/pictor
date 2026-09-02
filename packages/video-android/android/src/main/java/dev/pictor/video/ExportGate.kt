@@ -82,6 +82,14 @@ internal class ExportGate(private val context: Context) {
         val effectFrames: Long,
         /** Presentation timestamps in, joined — to compare against what came out. */
         val effectTimestampsUs: String,
+        /** Where Transformer ran the effect: context, thread, and any changes. */
+        val boundary: String,
+        /** Native heap allocated after the run, in bytes. */
+        val nativeHeapBytes: Long,
+        /** Java heap in use after the run, in bytes. */
+        val javaHeapBytes: Long,
+        /** The thread `run` was called on, so single-thread access is checkable. */
+        val callerThread: String,
     )
 
     private val main = Handler(Looper.getMainLooper())
@@ -111,6 +119,7 @@ internal class ExportGate(private val context: Context) {
      */
     fun run(uri: String, withSkia: Boolean, timeoutSeconds: Long = 120): Outcome {
         runs.incrementAndGet()
+        val callerThread = Thread.currentThread().name
         val output = File.createTempFile("pictor-gate-", ".mp4", context.cacheDir)
         synchronized(created) { created.add(output) }
 
@@ -188,6 +197,10 @@ internal class ExportGate(private val context: Context) {
                 glErrors = probe?.glErrors() ?: "",
                 effectFrames = probe?.frameCount() ?: 0,
                 effectTimestampsUs = probe?.timestamps() ?: "",
+                boundary = probe?.boundary() ?: "",
+                nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
+                javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
+                callerThread = callerThread,
             )
         }
 
@@ -211,6 +224,10 @@ internal class ExportGate(private val context: Context) {
             glErrors = probe?.glErrors() ?: "",
             effectFrames = probe?.frameCount() ?: 0,
             effectTimestampsUs = probe?.timestamps() ?: "",
+            boundary = probe?.boundary() ?: "",
+            nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
+            javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
+            callerThread = callerThread,
         )
         // The effect's own resources go exactly once, whether or not it ran.
         probe?.release()

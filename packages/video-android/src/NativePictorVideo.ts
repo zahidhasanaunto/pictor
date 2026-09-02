@@ -60,6 +60,21 @@ export interface Spec extends TurboModule {
   exportGateRun(uri: string, withSkia: boolean, timeoutSeconds: number): string
   /** **V3.3 gate only.** Delete every temporary the gate created. @experimental */
   exportGateReleaseTemporary(): number
+  /**
+   * **V3.3 gate only.** Compare two files in **display space**.
+   *
+   * Display space is the only space the question means anything in: a file
+   * storing 1080×1920 with a rotation flag and one storing 1920×1080 with the
+   * orientation baked in display identically, and comparing stored dimensions
+   * would call that a difference.
+   *
+   * Returns a JSON report of per-timestamp statistics. It states no verdict —
+   * the threshold is frozen by the caller, from the control, before the thing
+   * being tested is looked at.
+   *
+   * @experimental
+   */
+  exportGateCompare(leftUri: string, rightUri: string, timestampsUs: number[]): string
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */
