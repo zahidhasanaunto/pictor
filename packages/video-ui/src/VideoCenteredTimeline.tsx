@@ -19,6 +19,7 @@ import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-na
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated'
 import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
+import { trackTranslateX } from './useTimelineGestures'
 
 /**
  * A timeline whose playhead does not move.
@@ -432,7 +433,11 @@ function Track(props: {
   const { playheadValue, pxPerSecond } = props
   const style = useAnimatedStyle(() => {
     if (!playheadValue) return { transform: [{ translateX: 0 }] }
-    return { transform: [{ translateX: -((playheadValue.value * pxPerSecond) / 1_000_000) }] }
+    // `trackTranslateX`, not the arithmetic inlined again. The ruler applies the
+    // same call, and two copies of one expression is how a tick ends up a pixel
+    // away from the clip boundary it marks — which reads as a rendering artefact
+    // rather than as the duplication it is.
+    return { transform: [{ translateX: -trackTranslateX(playheadValue.value, pxPerSecond) }] }
   }, [pxPerSecond])
 
   if (!playheadValue) {

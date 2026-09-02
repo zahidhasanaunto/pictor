@@ -13,6 +13,7 @@
  */
 import {
   availablePreviewRates,
+  clipDuration,
   createVideoClip,
   formatMicros,
   projectDuration,
@@ -35,10 +36,29 @@ import {
   VideoCenteredTimeline,
   VideoEditorShell,
   VideoPreviewStage,
+  ADD_MEDIA,
+  VideoAddMediaButton,
+  VideoBarAction,
   VideoReorderSheet,
   VideoSpeedBand,
+  VideoTimeRuler,
+  VideoUtilityRow,
   VideoToolRail,
   VideoTopBar,
+  IconAudio,
+  IconChevronRight,
+  IconClips,
+  IconClose,
+  IconDelete,
+  IconDuplicate,
+  IconPause,
+  IconPlay,
+  IconRedo,
+  IconReorder,
+  IconSpeed,
+  IconSplit,
+  IconText,
+  IconUndo,
   type GestureCounters as TimelineGestureCounters,
   type DrawnHandle,
   type GestureProbe as TimelineGestureProbe,
@@ -47,11 +67,12 @@ import {
   type VideoToolItem,
 } from '@pictor/video-ui'
 import { clampZoom } from '@pictor/video-core'
+import { editorLayout } from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
-import Animated, { useSharedValue } from 'react-native-reanimated'
+import Animated, { runOnJS, useAnimatedReaction, useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -198,6 +219,8 @@ function Editor() {
 
   const durationUs = useMemo(() => projectDuration(project), [project])
 
+
+
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])
 
@@ -291,6 +314,26 @@ function Editor() {
    */
   const [size, setSize] = useState<{ width: number; height: number } | null>(null)
 
+  /**
+   * The shell's own layout, recomputed here.
+   *
+   * `editorLayout` is pure and exported, so asking it the same question the
+   * shell asks costs nothing and avoids a callback that would have to set state
+   * during render. It is needed because one control — the add-media `+` — has to
+   * be positioned *at* the track and rendered *outside* it.
+   */
+  const shellInsets = useMemo(
+    () => ({ top: 0, bottom: GESTURE_BAR, left: 0, right: 0 }),
+    [],
+  )
+  const shellLayout = useMemo(
+    () =>
+      size
+        ? editorLayout({ width: size.width, height: size.height, insets: shellInsets })
+        : null,
+    [size, shellInsets],
+  )
+
   const [trackWidth, setTrackWidth] = useState(0)
   const [pxPerSecond, setPxPerSecond] = useState(PX_PER_SECOND)
 
@@ -324,6 +367,27 @@ function Editor() {
     onZoom: (next) => setPxPerSecond(clampZoom(next)),
     drawnHandles,
   })
+
+  /**
+   * Whether a trim is in progress, in React.
+   *
+   * The measured readout swaps from `position / duration` to the clip's live
+   * length in the accent colour for the length of the drag, so the screen needs
+   * the gesture mode — which lives on the UI thread.
+   *
+   * `useAnimatedReaction` rather than reading the shared value during render:
+   * it fires on *transitions*, so this costs two renders per trim rather than
+   * one per finger sample. A screen that re-rendered per sample would undo the
+   * reason the playhead is on the UI thread at all.
+   */
+  const [trimming, setTrimming] = useState(false)
+  useAnimatedReaction(
+    () => gestures.mode.value === 'trim',
+    (isTrimming, was) => {
+      if (isTrimming !== was) runOnJS(setTrimming)(isTrimming)
+    },
+    [],
+  )
 
   /**
    * Acquisition, through the one shared host helper.
@@ -443,17 +507,43 @@ function Editor() {
     })
   }, [editor])
 
+  /**
+   * The rails, with Pictor's own glyphs.
+   *
+   * Both sets keep the rail's measured geometry — same pitch, same item width —
+   * so a shared action does not move between the tap that selects a clip and the
+   * tap that acts on it.
+   */
+  const icon = (node: React.ReactNode) => node
+
   const globalTools: VideoToolItem[] = [
     {
       id: 'add',
       label: picker.pending ? 'Opening…' : 'Add clip',
+      icon: icon(<IconClips size={20} color={THEME.text} />),
       disabled: picker.pending,
       onPress: picker.onPress,
     },
     ...(DIAGNOSTICS ? [{ id: 'fixtures', label: 'Fixtures', onPress: addFixtures }] : []),
+    // Audio and text are rail placeholders for the same reason the utility rows
+    // are: their absence changes the rail's shape, and a shipped editor that
+    // grows two icons later looks like a different product. Off, and honest.
+    {
+      id: 'audio',
+      label: 'Audio',
+      icon: icon(<IconAudio size={20} color={THEME.text} />),
+      disabled: true,
+    },
+    {
+      id: 'text',
+      label: 'Text',
+      icon: icon(<IconText size={20} color={THEME.text} />),
+      disabled: true,
+    },
     ...rates.map((rate) => ({
       id: `rate-${rate}`,
       label: `${rate}×`,
+      icon: icon(<IconSpeed size={20} color={THEME.text} />),
       selected: rate === previewRate,
       onPress: () => applyRate(rate),
     })),
@@ -461,14 +551,46 @@ function Editor() {
 
   const clipTools: VideoToolItem[] = selectedId
     ? [
-        { id: 'back', label: 'Done', onPress: () => select([]) },
-        { id: 'split', label: 'Split', onPress: () => editor.splitAtPlayhead() },
-        { id: 'speed', label: 'Speed', onPress: () => setTool('speed') },
-        { id: 'duplicate', label: 'Duplicate', onPress: () => editor.duplicate(selectedId) },
+        {
+          id: 'back',
+          label: 'Done',
+          icon: icon(<IconClose size={20} color={THEME.text} />),
+          onPress: () => select([]),
+        },
+        {
+          id: 'split',
+          label: 'Split',
+          icon: icon(<IconSplit size={20} color={THEME.text} />),
+          onPress: () => editor.splitAtPlayhead(),
+        },
+        {
+          id: 'speed',
+          label: 'Speed',
+          icon: icon(<IconSpeed size={20} color={THEME.text} />),
+          onPress: () => setTool('speed'),
+        },
+        {
+          id: 'duplicate',
+          label: 'Duplicate',
+          icon: icon(<IconDuplicate size={20} color={THEME.text} />),
+          onPress: () => editor.duplicate(selectedId),
+        },
         ...(project.clips.length > 1
-          ? [{ id: 'reorder', label: 'Reorder', onPress: () => setTool('reorder') }]
+          ? [
+              {
+                id: 'reorder',
+                label: 'Reorder',
+                icon: icon(<IconReorder size={20} color={THEME.text} />),
+                onPress: () => setTool('reorder'),
+              },
+            ]
           : []),
-        { id: 'delete', label: 'Delete', onPress: () => editor.remove(selectedId) },
+        {
+          id: 'delete',
+          label: 'Delete',
+          icon: icon(<IconDelete size={20} color={THEME.text} />),
+          onPress: () => editor.remove(selectedId),
+        },
       ]
     : []
 
@@ -488,13 +610,31 @@ function Editor() {
       size={size}
       // The status bar is already accounted for by the container above; what is
       // left is Android's gesture bar, which draws over the window's bottom.
-      insets={{ top: 0, bottom: GESTURE_BAR, left: 0, right: 0 }}
+      insets={shellInsets}
       topBar={(rect) => (
         <VideoTopBar
           rect={rect}
           theme={THEME}
-          leading={<Glyph label="Close" mark="✕" />}
-          trailing={<Glyph label="Next" mark="›" size={26} />}
+          leading={
+            <VideoBarAction
+              label="Close"
+              theme={THEME}
+              icon={<IconClose size={18} color={THEME.text} />}
+              onPress={() => select([])}
+            />
+          }
+          trailing={
+            // Export does not exist yet, so `Next` is present and off rather
+            // than absent or — worse — live and silently doing nothing. A host
+            // that has an export passes `onNext` and it lights up.
+            <VideoBarAction
+              label="Next"
+              theme={THEME}
+              icon={<IconChevronRight size={18} color={THEME.text} />}
+              disabled
+              disabledHint="Export is not available yet"
+            />
+          }
         />
       )}
       preview={(rect) => (
@@ -515,7 +655,13 @@ function Editor() {
         <View style={styles.transport}>
           <Glyph
             label={playback.playing ? 'Pause' : 'Play'}
-            mark={playback.playing ? '❚❚' : '▶'}
+            icon={
+              playback.playing ? (
+                <IconPause size={20} color={THEME.text} />
+              ) : (
+                <IconPlay size={20} color={THEME.text} />
+              )
+            }
             onPress={() => {
               if (playback.playing) {
                 playback.pause()
@@ -529,13 +675,70 @@ function Editor() {
               if (intent.seekToUs !== null) clock.set(intent.seekToUs)
             }}
           />
-          <Text style={styles.time} accessibilityLabel="Timeline length">
-            {formatMicros(durationUs)}
-          </Text>
-          <Glyph label="Undo" mark="↺" disabled={!editor.canUndo} onPress={editor.undo} />
-          <Glyph label="Redo" mark="↻" disabled={!editor.canRedo} onPress={editor.redo} />
+          {/*
+            Position over duration, except during a trim.
+            Measured: the readout switches to the dragged clip's live length in
+            the accent colour and ticks down as the handle moves — which is the
+            only number that matters mid-gesture, and it replaces the pair
+            rather than joining them.
+          */}
+          {trimming && selectedClip ? (
+            <Text
+              style={[styles.time, styles.timeTrim]}
+              accessibilityLabel="Clip length"
+            >
+              {formatMicros(clipDuration(selectedClip))}
+            </Text>
+          ) : (
+            <Text style={styles.time} accessibilityLabel="Position and length">
+              {formatMicros(playheadUs)} / {formatMicros(durationUs)}
+            </Text>
+          )}
+          <Glyph
+            label="Undo"
+            icon={<IconUndo size={18} color={THEME.text} />}
+            disabled={!editor.canUndo}
+            onPress={editor.undo}
+          />
+          <Glyph
+            label="Redo"
+            icon={<IconRedo size={18} color={THEME.text} />}
+            disabled={!editor.canRedo}
+            onPress={editor.redo}
+          />
         </View>
       )}
+      ruler={(rect) => (
+        <VideoTimeRuler
+          rect={rect}
+          theme={THEME}
+          durationUs={durationUs}
+          pxPerSecond={pxPerSecond}
+          // The same clock the track scrolls from, so the ticks and the clip
+          // boundaries cannot disagree.
+          playheadValue={clock.value}
+          playheadUs={playheadUs}
+        />
+      )}
+      utilityRow={(rect, index) =>
+        index === 0 ? (
+          <VideoUtilityRow
+            rect={rect}
+            theme={THEME}
+            label="Add audio"
+            icon={<IconAudio size={18} color={THEME.text} />}
+            disabledHint="Audio tools are not available yet"
+          />
+        ) : (
+          <VideoUtilityRow
+            rect={rect}
+            theme={THEME}
+            label="Add text"
+            icon={<IconText size={18} color={THEME.text} />}
+            disabledHint="Text tools are not available yet"
+          />
+        )
+      }
       track={(rect) => (
         // The stationary arena bounds, outside the detector and outside anything
         // the timeline transforms. Its origin is a property of the layout, not of
@@ -577,6 +780,35 @@ function Editor() {
         )
       }
     >
+      {/*
+        Above the track, not inside it.
+        It began as a child of the `track` slot, which put it inside the
+        `GestureDetector` — and Gesture Handler's pan, which knows nothing about
+        a plain `Pressable` in its subtree, took every touch. The button was
+        exactly where `uiautomator` said it was, reported enabled, and did
+        nothing when tapped at its own centre: a control can be present,
+        correctly placed and completely unreachable.
+        Rendering it as a sibling of the shell's regions removes it from that
+        subtree entirely, which is a structural fix rather than a priority
+        negotiation between two gesture systems.
+      */}
+      {shellLayout ? (
+        <View
+          pointerEvents="box-none"
+          style={[
+            styles.addMedia,
+            { top: shellLayout.track.y + 3, right: 0, width: ADD_MEDIA.size + 8 },
+          ]}
+        >
+          <VideoAddMediaButton
+            theme={THEME}
+            pending={picker.pending}
+            onPress={picker.onPress}
+            accessibilityLabel="Add media"
+          />
+        </View>
+      ) : null}
+
       {DIAGNOSTICS ? (
         <DiagnosticsOverlay
           counters={gestures.counters}
@@ -742,7 +974,10 @@ function Preview(props: {
  */
 function Glyph(props: {
   label: string
-  mark: string
+  /** Pictor's own vector glyph. Preferred over `mark`. */
+  icon?: React.ReactNode
+  /** A character, for the few places a shape would be less clear than a symbol. */
+  mark?: string
   size?: number
   disabled?: boolean
   onPress?: () => void
@@ -757,9 +992,11 @@ function Glyph(props: {
       onPress={props.onPress}
       style={[styles.target, props.disabled ? styles.dim : null]}
     >
-      <Text style={[styles.glyph, props.size ? { fontSize: props.size } : null]}>
-        {props.mark}
-      </Text>
+      {props.icon ?? (
+        <Text style={[styles.glyph, props.size ? { fontSize: props.size } : null]}>
+          {props.mark}
+        </Text>
+      )}
     </Pressable>
   )
 }
@@ -1028,4 +1265,11 @@ const styles = StyleSheet.create({
   glyph: { color: '#f2f2f7', fontSize: 16 },
   dim: { opacity: 0.35 },
   time: { flex: 1, color: '#f2f2f7', fontSize: 13, textAlign: 'center' },
+  /** The accent the reference uses for a live trim length. */
+  timeTrim: { color: '#f5c518', fontVariant: ['tabular-nums'] },
+  /**
+   * Measured at 363,645 within a track band that starts at y 642 — so the
+   * button is 3 dp down from the track's top and 48 from its right edge.
+   */
+  addMedia: { position: 'absolute', alignItems: 'center' },
 })

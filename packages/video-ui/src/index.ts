@@ -103,6 +103,52 @@ export {
 export { createReorderDrag, type ReorderDrag } from './reorderDrag'
 
 export {
+  RULER,
+  VideoTimeRuler,
+  type VideoTimeRulerProps,
+} from './VideoTimeRuler'
+
+export {
+  MIN_LABEL_SPACING,
+  centeredContentX,
+  rulerTicks,
+  tickIntervalUs,
+  tickLabel,
+  windowAnchorUs,
+  type RulerTick,
+  type RulerTicksInput,
+} from './rulerTicks'
+
+export {
+  ADD_MEDIA,
+  UTILITY_ROW,
+  VideoAddMediaButton,
+  VideoUtilityRow,
+  type VideoAddMediaButtonProps,
+  type VideoUtilityRowProps,
+} from './VideoUtilityRow'
+
+export {
+  IconAudio,
+  IconCheck,
+  IconChevronRight,
+  IconClips,
+  IconClose,
+  IconDelete,
+  IconDuplicate,
+  IconPause,
+  IconPlay,
+  IconPlus,
+  IconRedo,
+  IconReorder,
+  IconSpeed,
+  IconSplit,
+  IconText,
+  IconUndo,
+  type IconProps,
+} from './icons'
+
+export {
   anchorAt,
   canonicalRowX,
   cardUnderRowX,
@@ -129,8 +175,10 @@ export {
 } from './VideoPreviewStage'
 
 export {
+  VideoBarAction,
   VideoToolRail,
   VideoTopBar,
+  type VideoBarActionProps,
   type VideoToolItem,
   type VideoToolRailProps,
   type VideoTopBarProps,

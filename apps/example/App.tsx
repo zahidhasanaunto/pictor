@@ -10,11 +10,15 @@ import { HeadlessVideo } from './src/screens/HeadlessVideo'
 import { PipelineCheck } from './src/screens/PipelineCheck'
 import { PostEditor } from './src/screens/PostEditor'
 import { ReelsEditor } from './src/screens/ReelsEditor'
+import { ShellStatesEmpty } from './src/screens/ShellStates'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
 
 const SCREENS = {
   reels: { title: 'Reels Editor', component: ReelsEditor },
+  // Development only: the editor over a throwaway empty document, so the empty
+  // state can be captured without deleting the saved project to reach it.
+  reelsEmpty: { title: 'Reels Editor (empty state)', component: ShellStatesEmpty },
   postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
   storyEditor: { title: 'Story Editor', component: StoryEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },

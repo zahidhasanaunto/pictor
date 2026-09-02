@@ -670,10 +670,11 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-118 exported names.
+154 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `ADD_MEDIA` | const | yes | experimental |
 | `addPointer` | function | yes | experimental |
 | `advancePlayhead` | function | yes | experimental |
 | `anchorAt` | function | yes | experimental |
@@ -684,6 +685,7 @@ only when someone deliberately marks it.
 | `canonicalRowX` | function | yes | experimental |
 | `canonicalViewportX` | function | yes | experimental |
 | `cardUnderRowX` | function | yes | experimental |
+| `centeredContentX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `createReorderDrag` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
@@ -710,9 +712,27 @@ only when someone deliberately marks it.
 | `HandleAnchor` | interface | yes | experimental |
 | `handleAtViewportX` | function | yes | experimental |
 | `handleRectFor` | function | yes | experimental |
+| `IconAudio` | function | yes | experimental |
+| `IconCheck` | function | yes | experimental |
+| `IconChevronRight` | function | yes | experimental |
+| `IconClips` | function | yes | experimental |
+| `IconClose` | function | yes | experimental |
+| `IconDelete` | function | yes | experimental |
+| `IconDuplicate` | function | yes | experimental |
+| `IconPause` | function | yes | experimental |
+| `IconPlay` | function | yes | experimental |
+| `IconPlus` | function | yes | experimental |
+| `IconProps` | interface | yes | experimental |
+| `IconRedo` | function | yes | experimental |
+| `IconReorder` | function | yes | experimental |
+| `IconSpeed` | function | yes | experimental |
+| `IconSplit` | function | yes | experimental |
+| `IconText` | function | yes | experimental |
+| `IconUndo` | function | yes | experimental |
 | `idleArena` | function | yes | experimental |
 | `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
+| `MIN_LABEL_SPACING` | const | yes | experimental |
 | `MIN_SPEED` | const | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
 | `PlayheadAnchor` | interface | yes | experimental |
@@ -732,6 +752,10 @@ only when someone deliberately marks it.
 | `ReorderSession` | interface | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
+| `RULER` | const | yes | experimental |
+| `RulerTick` | interface | yes | experimental |
+| `rulerTicks` | function | yes | experimental |
+| `RulerTicksInput` | interface | yes | experimental |
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
 | `slotCentre` | function | yes | experimental |
@@ -742,6 +766,8 @@ only when someone deliberately marks it.
 | `SpeedSession` | interface | yes | experimental |
 | `targetSlot` | function | yes | experimental |
 | `ThumbnailMap` | type | yes | experimental |
+| `tickIntervalUs` | function | yes | experimental |
+| `tickLabel` | function | yes | experimental |
 | `timeAtX` | function | yes | experimental |
 | `TimelineGestureMode` | type | yes | experimental |
 | `TimelineGestureOptions` | interface | yes | experimental |
@@ -759,6 +785,11 @@ only when someone deliberately marks it.
 | `useThumbnails` | function | yes | experimental |
 | `UseThumbnailsOptions` | interface | yes | experimental |
 | `useTimelineGestures` | function | yes | experimental |
+| `UTILITY_ROW` | const | yes | experimental |
+| `VideoAddMediaButton` | function | yes | experimental |
+| `VideoAddMediaButtonProps` | interface | yes | experimental |
+| `VideoBarAction` | function | yes | experimental |
+| `VideoBarActionProps` | interface | yes | experimental |
 | `VideoCenteredTimeline` | function | yes | experimental |
 | `VideoCenteredTimelineProps` | interface | yes | experimental |
 | `VideoClipItem` | function | yes | experimental |
@@ -779,6 +810,8 @@ only when someone deliberately marks it.
 | `VideoThumbnailStripProps` | interface | yes | experimental |
 | `VideoTimeline` | function | yes | experimental |
 | `VideoTimelineProps` | interface | yes | experimental |
+| `VideoTimeRuler` | function | yes | experimental |
+| `VideoTimeRulerProps` | interface | yes | experimental |
 | `VideoToolItem` | interface | yes | experimental |
 | `VideoToolRail` | function | yes | experimental |
 | `VideoToolRailProps` | interface | yes | experimental |
@@ -792,9 +825,12 @@ only when someone deliberately marks it.
 | `VideoTransportState` | interface | yes | experimental |
 | `VideoTrimHandles` | function | yes | experimental |
 | `VideoTrimHandlesProps` | interface | yes | experimental |
+| `VideoUtilityRow` | function | yes | experimental |
+| `VideoUtilityRowProps` | interface | yes | experimental |
+| `windowAnchorUs` | function | yes | experimental |
 
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 718 | 705 | 0 | 460 | 257 | 1 |
+| 754 | 741 | 0 | 460 | 293 | 1 |

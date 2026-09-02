@@ -176,6 +176,54 @@ export function VideoTopBar(props: VideoTopBarProps) {
   )
 }
 
+/** @experimental */
+export interface VideoBarActionProps {
+  label: string
+  icon: ReactNode
+  onPress?: () => void
+  disabled?: boolean
+  /** Why it is off. Announced to screen readers. */
+  disabledHint?: string
+  theme?: TimelineTheme
+}
+
+/**
+ * One 44 dp action in the top bar.
+ *
+ * Exists so `Next` can be **off rather than absent** when the host has no export
+ * yet. A control that is missing teaches the user it does not exist; a control
+ * that is present and dimmed teaches them it is not ready, which is the true
+ * statement. What it must never be is present, live, and silently doing
+ * nothing — a Next that appears to work and produces no file is a worse lie
+ * than either.
+ *
+ * A host that passes no `onPress` gets the disabled rendering automatically, so
+ * an unwired action cannot look ready by omission.
+ *
+ * @experimental
+ */
+export function VideoBarAction(props: VideoBarActionProps) {
+  const theme = resolveTheme(props.theme)
+  const disabled = props.disabled === true || props.onPress === undefined
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={props.label}
+      accessibilityState={{ disabled }}
+      accessibilityHint={disabled ? props.disabledHint : undefined}
+      disabled={disabled}
+      onPress={props.onPress}
+      hitSlop={8}
+      style={[styles.barAction, { opacity: disabled ? 0.35 : 1 }]}
+    >
+      <View style={{ opacity: 1 }}>{props.icon}</View>
+      <Text style={[styles.barActionLabel, { color: theme.text }]} numberOfLines={1}>
+        {props.label}
+      </Text>
+    </Pressable>
+  )
+}
+
 const styles = StyleSheet.create({
   scroller: { width: '100%', height: '100%' },
   content: { alignItems: 'center', paddingHorizontal: 8 },
@@ -200,4 +248,6 @@ const styles = StyleSheet.create({
     paddingHorizontal: 16,
   },
   topBarSlot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  barAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', gap: 2 },
+  barActionLabel: { fontSize: 10 },
 })
