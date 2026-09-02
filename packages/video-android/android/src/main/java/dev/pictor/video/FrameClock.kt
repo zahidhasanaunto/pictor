@@ -67,7 +67,15 @@ internal object FrameClock {
         const val FLAGS = 12
         const val ANCHOR_AGE_NS = 13
         const val COALESCED = 14
-        const val RESERVED = 15
+        /**
+         * Which playlist window the frame came from.
+         *
+         * Carried per frame rather than read from player state, because state
+         * is published on a timer and a seam is exactly where a frame and a
+         * timer-sampled window index disagree. A consumer uses this to refuse a
+         * frame belonging to a clip the playhead has already left.
+         */
+        const val WINDOW_INDEX = 15
     }
 
     private val lock = Any()
@@ -111,6 +119,19 @@ internal object FrameClock {
         }
     }
 
+    /**
+     * Which playlist window is playing, as the player last reported it.
+     *
+     * Lives here rather than being passed in, because the only place frames are
+     * offered is a factory that builds the player before the instance holding
+     * that number exists. Set on the player's own thread at a media-item
+     * transition — which is the instant it changes — and read on the playback
+     * thread when a frame is offered.
+     */
+    @Volatile
+    @JvmStatic
+    var windowIndex: Int = 0
+
     /** Metadata callbacks so far. With [available], separates the two halves. */
     @Volatile var offered: Long = 0; private set
 
@@ -131,6 +152,7 @@ internal object FrameClock {
         sample[Field.POSITION_AT_RELEASE_US] = PlaybackAnchor.positionAt(scheduledReleaseNs)
         sample[Field.FLAGS] = stateBits(anchor)
         sample[Field.ANCHOR_AGE_NS] = PlaybackAnchor.ageNs(scheduledReleaseNs)
+        sample[Field.WINDOW_INDEX] = windowIndex.toLong()
         synchronized(lock) {
             if (metadata.size >= CAPACITY) {
                 metadata.removeFirst()

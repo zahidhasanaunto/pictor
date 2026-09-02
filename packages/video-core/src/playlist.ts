@@ -1,6 +1,6 @@
 import { clipDuration, layout } from './timeline'
 import { type Micros } from './time'
-import { type MediaSource, type VideoProject } from './types'
+import { type MediaSource, type VideoClip, type VideoProject } from './types'
 
 /**
  * The project as a player's playlist, and the arithmetic between the two clocks.
@@ -101,6 +101,47 @@ export interface WindowPosition {
  * their true `timelineStartUs`, so a caller that chooses to play the remainder
  * still gets correct seam positions for what it does play.
  */
+/**
+ * Whether a clip becomes a playable window.
+ *
+ * The single definition of the rule {@link playlistOf} enforces and
+ * {@link clipIdForWindow} must agree with. Two copies of "which clips play"
+ * put the window indices out of step with the playlist, and every seam after
+ * the first divergence then resolves to the wrong clip — silently, because both
+ * halves are individually self-consistent.
+ */
+export function isPlayableWindow(clip: VideoClip): boolean {
+  'worklet'
+  return clip.kind === 'video' && clip.sourceOut > clip.sourceIn
+}
+
+/**
+ * Which clip a player window belongs to.
+ *
+ * A window index is a position among the **playable** clips, not among all of
+ * them, so this cannot be `project.clips[windowIndex]`. Returns null for an
+ * index no window has.
+ *
+ * Worklet-callable: it is the resolver the composition uses to check that a
+ * decoded frame belongs to the clip the playhead selected, and that check has
+ * to happen where the frame is, on the UI runtime.
+ */
+export function clipIdForWindow(
+  project: VideoProject,
+  windowIndex: number,
+): string | null {
+  'worklet'
+  if (!Number.isInteger(windowIndex) || windowIndex < 0) return null
+  let seen = 0
+  for (let i = 0; i < project.clips.length; i += 1) {
+    const clip = project.clips[i]!
+    if (!isPlayableWindow(clip)) continue
+    if (seen === windowIndex) return clip.id
+    seen += 1
+  }
+  return null
+}
+
 export function playlistOf(project: VideoProject): PlaylistResult {
   const items: PlaylistItem[] = []
   const unsupported: UnsupportedSource[] = []
@@ -118,7 +159,7 @@ export function playlistOf(project: VideoProject): PlaylistResult {
       })
       continue
     }
-    if (clip.sourceOut <= clip.sourceIn) {
+    if (!isPlayableWindow(clip)) {
       unsupported.push({
         clipId: clip.id,
         kind: clip.kind,

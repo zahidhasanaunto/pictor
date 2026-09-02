@@ -21,6 +21,7 @@ import {
   useVideoPlayhead,
   useVideoProject,
   useVideoSelection,
+  type VideoProject,
 } from '@pictor/video-core'
 import {
   Media3,
@@ -92,7 +93,12 @@ import {
   type StyleProp,
   type ViewStyle,
 } from 'react-native'
-import Animated, { runOnJS, useAnimatedReaction, useSharedValue } from 'react-native-reanimated'
+import Animated, {
+  runOnJS,
+  useAnimatedReaction,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -209,6 +215,7 @@ interface ConsumerCounters {
   arms: { value: number }
   recordings: { value: number }
   reuses: { value: number }
+  mismatches: { value: number }
   observedBackingId: { value: number }
   observedFactoryCount: { value: number }
   observedMutationSeq: { value: number }
@@ -704,6 +711,8 @@ function Editor() {
               frameHeight={frameHeight}
               fitted={fitted}
               surfaceGeneration={surfaceGeneration}
+              project={project}
+              playheadUs={clock.value}
               onCounters={DIAGNOSTICS ? setConsumer : undefined}
             />
           )}
@@ -944,6 +953,10 @@ function Preview(props: {
   frameHeight: number
   fitted: Rect
   surfaceGeneration: number
+  /** The scene, resolved by the composition rather than by this screen. */
+  project: VideoProject
+  /** Project time on the UI runtime — what `activeAt` is asked about. */
+  playheadUs: SharedValue<number>
   onCounters?: (counters: ConsumerCounters) => void
 }) {
   const { fitted } = props
@@ -951,6 +964,7 @@ function Preview(props: {
     image,
     transform,
     timestampUs,
+    windowIndex,
     displayTicks,
     frames,
     idleTicks,
@@ -988,12 +1002,15 @@ function Preview(props: {
     `useComposedVideoFrame`. An exporter calls the same function against its own
     canvas. The target differs; the drawing does not.
   */
-  const { picture, recordings, reuses } = useComposedVideoFrame({
+  const { picture, recordings, reuses, mismatches } = useComposedVideoFrame({
     width: fitted.width,
     height: fitted.height,
     image,
     transform,
     timestampUs,
+    windowIndex,
+    project: props.project,
+    playheadUs: props.playheadUs,
     surfaceGeneration: props.surfaceGeneration,
   })
   // Published in an effect, not during render. Calling a parent's setState while
@@ -1014,6 +1031,7 @@ function Preview(props: {
       arms,
       recordings,
       reuses,
+      mismatches,
       observedBackingId,
       observedFactoryCount,
       observedMutationSeq,
@@ -1037,6 +1055,7 @@ function Preview(props: {
     arms,
     recordings,
     reuses,
+    mismatches,
     observedBackingId,
     observedFactoryCount,
     observedMutationSeq,
@@ -1213,7 +1232,8 @@ function DiagnosticsOverlay(props: {
         props.consumer
           ? `disp ${props.consumer.displayTicks.value} try ${props.consumer.latchAttempted.value} ` +
             `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}` +
-            ` | rec ${props.consumer.recordings.value} reuse ${props.consumer.reuses.value}`
+            ` | rec ${props.consumer.recordings.value} reuse ${props.consumer.reuses.value}` +
+            ` miss ${props.consumer.mismatches.value}`
           : 'disp — (no canvas)',
         // Why a tick did nothing. `gen` must stay zero: a frame pending for a
         // generation the consumer is not asking about is one nobody will ever

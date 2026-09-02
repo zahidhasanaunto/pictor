@@ -77,6 +77,7 @@ export function microsToFrame(micros: Micros, fps: number): number {
 
 /** Constrain to a range, clamping non-integers into integers. */
 export function clampMicros(value: number, min: Micros, max: Micros): Micros {
+  'worklet'
   if (!Number.isFinite(value)) return min
   return Math.max(min, Math.min(max, Math.round(value)))
 }

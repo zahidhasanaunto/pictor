@@ -2,7 +2,14 @@ import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import type { SkCanvas, SkImage } from '@shopify/react-native-skia'
-import { applyTransformList, composeVideoFrame } from '../src/composeFrame'
+import {
+  createVideoProject,
+  VIDEO_IDENTITY,
+  type VideoClip,
+  type VideoProject,
+  type VideoTransform,
+} from '@pictor/video-core'
+import { applyTransformList, composeVideoFrame, isIdentityTransform } from '../src/composeFrame'
 import { decodeTextureMatrix, textureTransformFor } from '../src/textureMatrix'
 
 /**
@@ -59,18 +66,46 @@ function fakeCanvas(): { canvas: SkCanvas; calls: Call[] } {
 const fakeImage = (width = 1920, height = 1080): SkImage =>
   ({ width: () => width, height: () => height }) as unknown as SkImage
 
+/** A clip of `durationUs`, optionally transformed, speeded or trimmed. */
+function clip(
+  id: string,
+  durationUs: number,
+  over: Partial<Pick<VideoClip, 'speed' | 'sourceIn' | 'sourceOut' | 'transform' | 'kind'>> = {},
+): VideoClip {
+  return {
+    id,
+    kind: 'video',
+    source: `file:///${id}.mp4`,
+    metadata: { duration: durationUs, size: { width: 1920, height: 1080 } },
+    sourceIn: 0,
+    sourceOut: durationUs,
+    speed: 1,
+    transform: { ...VIDEO_IDENTITY },
+    opacity: 1,
+    ...over,
+  }
+}
+
+function projectOf(...clips: VideoClip[]): VideoProject {
+  return { ...createVideoProject(), clips }
+}
+
+/** Two 10 s clips, so there is a seam at exactly 10_000_000. */
+const twoClips = () => projectOf(clip('a', 10_000_000), clip('b', 10_000_000))
+
 const request = (over: Partial<Parameters<typeof composeVideoFrame>[1]> = {}) => ({
+  project: twoClips(),
   timeUs: 0,
   width: 277,
   height: 492,
-  source: { image: fakeImage(), transform: [{ scaleX: 1 }] },
+  source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 0 },
   ...over,
 })
 
 describe('a frame is drawn only when there is one', () => {
   it('draws nothing before anything is decoded', () => {
     const { canvas, calls } = fakeCanvas()
-    composeVideoFrame(canvas, request({ source: { image: null, transform: [{ scaleX: 1 }] } }))
+    composeVideoFrame(canvas, request({ source: { image: null, transform: [{ scaleX: 1 }], windowIndex: 0 } }))
     expect(calls).toEqual([])
   })
 
@@ -78,7 +113,7 @@ describe('a frame is drawn only when there is one', () => {
     // `textureTransformFor` returns [] for a degenerate matrix, and drawing the
     // identity instead would stretch the previous frame across the output.
     const { canvas, calls } = fakeCanvas()
-    composeVideoFrame(canvas, request({ source: { image: fakeImage(), transform: [] } }))
+    composeVideoFrame(canvas, request({ source: { image: fakeImage(), transform: [], windowIndex: 0 } }))
     expect(calls).toEqual([])
   })
 
@@ -311,5 +346,284 @@ describe('the recording is cached, and the cache rules are written down', () => 
     expect(code).toMatch(/composeVideoFrame\(canvas, \{/)
     // No second drawing path may appear in the hook.
     expect(code).not.toMatch(/drawImageRect|drawColor|\.translate\(|\.rotate\(/)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// timeUs is authoritative
+// ─────────────────────────────────────────────────────────────
+
+/** The matrix ops a request produced, without the draw. */
+const opsFor = (over: Partial<Parameters<typeof composeVideoFrame>[1]> = {}) => {
+  const { canvas, calls } = fakeCanvas()
+  const outcome = composeVideoFrame(canvas, request(over))
+  return { outcome, calls, ops: calls.map((c) => c.op) }
+}
+
+const moved: VideoTransform = { x: 0.25, y: 0.75, scale: 2, rotation: 0 }
+
+describe('the clip is chosen by activeAt, not by the caller', () => {
+  it('applies the first clip before the seam and the second after it', () => {
+    // The whole point: the same source frame composes differently depending on
+    // `timeUs`, because the transform comes from whichever clip activeAt picks.
+    const project = projectOf(
+      clip('a', 10_000_000, { transform: moved }),
+      clip('b', 10_000_000),
+    )
+    const before = opsFor({ project, timeUs: 9_999_999, source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 0 } })
+    const after = opsFor({ project, timeUs: 10_000_000, source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 1 } })
+    // Clip a is transformed, clip b is not.
+    expect(before.ops).toContain('rotate')
+    expect(after.ops).not.toContain('rotate')
+    expect(before.outcome).toBe('drawn')
+    expect(after.outcome).toBe('drawn')
+  })
+
+  it('draws nothing when the project has no clips', () => {
+    expect(opsFor({ project: projectOf(), timeUs: 0 }).outcome).toBe('empty')
+  })
+
+  it('resolves past the end to the final clip, because clipAt clamps', () => {
+    // Written down because the first version of this test assumed a time beyond
+    // the timeline resolved to nothing. It does not: `clipAt` clamps to the
+    // total duration so that seeking to the end shows the last frame rather
+    // than a blank. A frame from window 0 arriving there is therefore a genuine
+    // mismatch, not an empty scene.
+    expect(opsFor({ timeUs: 30_000_000 }).outcome).toBe('mismatch')
+    expect(
+      opsFor({
+        timeUs: 30_000_000,
+        source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 1 },
+      }).outcome,
+    ).toBe('drawn')
+  })
+
+  it('follows the trim, so a trimmed clip moves the seam', () => {
+    // b now starts at 4 s rather than 10 s.
+    const project = projectOf(
+      clip('a', 10_000_000, { sourceIn: 2_000_000, sourceOut: 6_000_000, transform: moved }),
+      clip('b', 10_000_000),
+    )
+    expect(opsFor({ project, timeUs: 3_999_999, source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 0 } }).ops).toContain('rotate')
+    expect(opsFor({ project, timeUs: 4_000_000, source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 1 } }).ops).not.toContain('rotate')
+  })
+
+  it('follows speed, so a 2x clip moves the seam to half its window', () => {
+    const project = projectOf(
+      clip('a', 10_000_000, { speed: 2, transform: moved }),
+      clip('b', 10_000_000),
+    )
+    expect(opsFor({ project, timeUs: 4_999_999, source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 0 } }).ops).toContain('rotate')
+    expect(opsFor({ project, timeUs: 5_000_000, source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 1 } }).ops).not.toContain('rotate')
+  })
+})
+
+describe('a frame from the wrong window is refused, not drawn', () => {
+  const withFrameFrom = (windowIndex: number, timeUs: number) =>
+    composeVideoFrame(fakeCanvas().canvas, {
+      ...request({ timeUs }),
+      source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex },
+    })
+
+  it('refuses the previous window one microsecond after the seam', () => {
+    // The stale-frame case, exactly: the playhead has crossed into clip b and a
+    // frame from clip a's window arrives.
+    expect(withFrameFrom(0, 10_000_001)).toBe('mismatch')
+  })
+
+  it('accepts the previous window one microsecond before the seam', () => {
+    expect(withFrameFrom(0, 9_999_999)).toBe('drawn')
+  })
+
+  it('accepts the next window exactly at the seam', () => {
+    expect(withFrameFrom(1, 10_000_000)).toBe('drawn')
+  })
+
+  it('refuses the next window one microsecond before the seam', () => {
+    expect(withFrameFrom(1, 9_999_999)).toBe('mismatch')
+  })
+
+  it('draws nothing at all when it refuses', () => {
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({ timeUs: 10_000_001 }),
+      source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex: 0 },
+    })
+    expect(calls).toEqual([])
+  })
+
+  it('refuses a window index no playlist has', () => {
+    expect(withFrameFrom(7, 0)).toBe('mismatch')
+  })
+
+  it('draws unverified when the decoder cannot say which window', () => {
+    // An adapter without the signal keeps working, and says so.
+    expect(withFrameFrom(-1, 0)).toBe('unverified')
+  })
+
+  it('counts windows among playable clips, not among all clips', () => {
+    // A photo produces no window, so the clip after it is window 0, not 1.
+    // Indexing project.clips here would silently pick the wrong clip.
+    const project = projectOf(clip('p', 3_000_000, { kind: 'photo' }), clip('b', 10_000_000))
+    const at = (windowIndex: number) =>
+      composeVideoFrame(fakeCanvas().canvas, {
+        ...request({ project, timeUs: 4_000_000 }),
+        source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex },
+      })
+    expect(at(0)).toBe('drawn')
+    expect(at(1)).toBe('mismatch')
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// the user transform
+// ─────────────────────────────────────────────────────────────
+
+const transformed = (t: Partial<VideoTransform>, over: Record<string, unknown> = {}) =>
+  opsFor({
+    project: projectOf(clip('a', 10_000_000, { transform: { ...VIDEO_IDENTITY, ...t } })),
+    ...over,
+  })
+
+describe('the identity transform is a genuine no-op', () => {
+  it('emits no matrix ops of its own', () => {
+    // Not "close to identity" — none at all, so the pixel floor is structural.
+    const { calls } = transformed({})
+    expect(calls.map((c) => c.op)).toEqual(['save', 'scale', 'drawImageRectOptions', 'restoreToCount'])
+    // The one `scale` is the source orientation list, not the user transform.
+    expect(calls[1]!.args).toEqual([1, 1])
+  })
+
+  it('recognises exactly the identity the model ships', () => {
+    expect(isIdentityTransform(VIDEO_IDENTITY)).toBe(true)
+    expect(isIdentityTransform({ ...VIDEO_IDENTITY, flipX: false, flipY: false })).toBe(true)
+  })
+
+  it('is not fooled by a transform that only looks like the identity', () => {
+    for (const t of [
+      { x: 0.5000001 },
+      { y: 0.4999999 },
+      { scale: 1.0000001 },
+      { rotation: 1e-9 },
+      { flipX: true },
+      { flipY: true },
+    ] as Partial<VideoTransform>[]) {
+      expect(isIdentityTransform({ ...VIDEO_IDENTITY, ...t }), JSON.stringify(t)).toBe(false)
+    }
+  })
+})
+
+describe('position, scale, rotation and flips', () => {
+  it('places the centre from normalized coordinates', () => {
+    const { calls } = transformed({ x: 0.25, y: 0.75 })
+    expect(calls[1]).toEqual({ op: 'translate', args: [277 * 0.25, 492 * 0.75] })
+  })
+
+  it('centres on the canvas at 0.5, 0.5 even when scaled', () => {
+    const { calls } = transformed({ scale: 2 })
+    expect(calls[1]).toEqual({ op: 'translate', args: [138.5, 246] })
+  })
+
+  it('converts rotation from radians to degrees about the origin', () => {
+    const { calls } = transformed({ rotation: Math.PI / 2 })
+    const rotate = calls.find((c) => c.op === 'rotate')!
+    expect(rotate.args[0]).toBeCloseTo(90, 9)
+    expect(rotate.args.slice(1)).toEqual([0, 0])
+  })
+
+  it('mirrors horizontally for flipX and vertically for flipY', () => {
+    const scaleOf = (t: Partial<VideoTransform>) => {
+      const { calls } = transformed(t)
+      // calls[3] is the user scale: save, translate, rotate, scale, ...
+      return calls[3]!.args
+    }
+    expect(scaleOf({ flipX: true })).toEqual([-1, 1])
+    expect(scaleOf({ flipY: true })).toEqual([1, -1])
+    expect(scaleOf({ flipX: true, flipY: true })).toEqual([-1, -1])
+  })
+
+  it('carries the scale through both flips rather than losing its magnitude', () => {
+    const { calls } = transformed({ scale: 3, flipX: true })
+    expect(calls[3]!.args).toEqual([-3, 3])
+  })
+
+  it('offsets by half the output so the image centres on the placement', () => {
+    const { calls } = transformed({ scale: 2 })
+    expect(calls[4]).toEqual({ op: 'translate', args: [-138.5, -246] })
+  })
+})
+
+describe('the transform order is a decision, and is fixed here', () => {
+  it('applies the user transform outside the source orientation', () => {
+    // Source orientation is a property of how the decoder stored the pixels and
+    // must be undone before anything else looks at the picture. Reversing these
+    // is invisible on an unrotated source and wrong on every rotated one.
+    const { calls } = opsFor({
+      project: projectOf(clip('a', 10_000_000, { transform: { ...VIDEO_IDENTITY, rotation: 0.3 } })),
+      source: { image: fakeImage(), transform: [{ rotate: 1.5 }], windowIndex: 0 },
+    })
+    const rotations = calls.filter((c) => c.op === 'rotate').map((c) => c.args[0] as number)
+    expect(rotations).toHaveLength(2)
+    // User rotation first in call order = outermost in the matrix product.
+    expect(rotations[0]).toBeCloseTo(0.3 * (180 / Math.PI), 6)
+    expect(rotations[1]).toBeCloseTo(1.5 * (180 / Math.PI), 6)
+  })
+
+  it('rotates after flipping, not before', () => {
+    // Flip-then-rotate and rotate-then-flip differ at every angle that is not a
+    // multiple of 180 degrees. Call order is translate, rotate, scale — so the
+    // scale (which carries the flip) is applied to the point first.
+    const { ops } = transformed({ rotation: 0.5, flipX: true })
+    expect(ops.slice(0, 5)).toEqual(['save', 'translate', 'rotate', 'scale', 'translate'])
+  })
+
+  it('keeps the whole user transform inside one save/restore', () => {
+    const { ops } = transformed({ scale: 2, rotation: 1, flipY: true })
+    expect(ops[0]).toBe('save')
+    expect(ops[ops.length - 1]).toBe('restoreToCount')
+    expect(ops.filter((o) => o === 'save')).toHaveLength(1)
+  })
+})
+
+describe('non-square sources and outputs', () => {
+  it('takes the source rect from the image, whatever its shape', () => {
+    for (const [w, h] of [[1920, 1080], [1080, 1920], [640, 640], [4096, 1716]]) {
+      const { canvas, calls } = fakeCanvas()
+      composeVideoFrame(canvas, {
+        ...request(),
+        source: { image: fakeImage(w, h), transform: [{ scaleX: 1 }], windowIndex: 0 },
+      })
+      const draw = calls.find((c) => c.op === 'drawImageRectOptions')!
+      expect(draw.args[1]).toEqual({ x: 0, y: 0, width: w, height: h })
+    }
+  })
+
+  it('places the centre from the output extent, not the source extent', () => {
+    // A portrait output and a landscape source must still centre on the output.
+    const { calls } = opsFor({
+      width: 400,
+      height: 300,
+      project: projectOf(clip('a', 10_000_000, { transform: { ...VIDEO_IDENTITY, scale: 2 } })),
+      source: { image: fakeImage(1080, 1920), transform: [{ scaleX: 1 }], windowIndex: 0 },
+    })
+    expect(calls[1]).toEqual({ op: 'translate', args: [200, 150] })
+    expect(calls[4]).toEqual({ op: 'translate', args: [-200, -150] })
+  })
+})
+
+describe('opacity and overlays are not in this slice', () => {
+  it('never reads clip opacity', () => {
+    const code = readFileSync(join(__dirname, '..', 'src', 'composeFrame.ts'), 'utf8')
+    expect(code).not.toMatch(/\.opacity/)
+  })
+
+  it('never reads overlays', () => {
+    const code = readFileSync(join(__dirname, '..', 'src', 'composeFrame.ts'), 'utf8')
+    expect(code).not.toMatch(/\.overlays/)
+  })
+
+  it('draws exactly one image and nothing else', () => {
+    const { calls } = transformed({ scale: 2 })
+    expect(calls.filter((c) => c.op.startsWith('draw'))).toHaveLength(1)
   })
 })

@@ -1,3 +1,4 @@
+import { activeAt, clipIdForWindow, type VideoProject, type VideoTransform } from '@pictor/video-core'
 import type { SkCanvas, SkImage, SkPaint } from '@shopify/react-native-skia'
 import type { TextureTransformList } from './textureMatrix'
 
@@ -79,6 +80,20 @@ export interface VideoFrameSource {
    * an empty list, which draws the image unmodified.
    */
   transform: TextureTransformList
+  /**
+   * Which **playlist window** this decoded frame came from.
+   *
+   * A plain integer, so the identity is platform-neutral: an Android player
+   * reports a media-item index, and any other decoder can report the same
+   * ordinal without either side learning the other's types. Resolved to a clip
+   * by `clipIdForWindow`, which is the same rule `playlistOf` uses to decide
+   * which clips become windows.
+   *
+   * **Negative means unknown.** A decoder that cannot say goes unverified
+   * rather than being refused, so an adapter without the signal keeps working —
+   * but it is unverified, not verified, and the outcome says so.
+   */
+  windowIndex: number
 }
 
 /**
@@ -88,14 +103,18 @@ export interface VideoFrameSource {
  */
 export interface VideoFrameRequest {
   /**
+   * The project. The composition resolves the scene from it rather than being
+   * told what the scene is.
+   */
+  project: VideoProject
+  /**
    * The timeline instant being composed, in integer microseconds.
    *
-   * Carried but **not yet read**: V3.1 composes exactly what preview composed,
-   * which is one source frame. Its first consumer is V3.2, where overlay
-   * selection and per-clip transform become time-dependent. It is in the
-   * signature now so that adding them does not change it — a composition
-   * function whose shape moves once export depends on it is the churn this
-   * slice exists to avoid.
+   * **Authoritative.** `activeAt(project, timeUs)` decides which clip is on
+   * screen and therefore whose transform is applied; the caller does not get to
+   * pre-select. A caller that resolved the clip itself and passed the answer in
+   * would make export and preview agree only as long as their two resolutions
+   * did, which is the class of divergence this whole path exists to prevent.
    */
   timeUs: number
   /** Output width in pixels. Preview passes the fitted rect; export the export size. */
@@ -140,7 +159,76 @@ export function applyTransformList(canvas: SkCanvas, transform: TextureTransform
 }
 
 /**
+ * Whether a transform is the identity, and therefore need not be applied.
+ *
+ * An algebraic shortcut, not a mode. `T(c)·R(0)·S(1)·T(-c)` is the identity
+ * matrix, but it is the identity reached through four float concatenations, and
+ * the established pixel floor for this path is a max channel delta of 1 — so a
+ * frame with no user transform skips the arithmetic entirely and is bit-exact
+ * rather than merely close.
+ *
+ * @experimental
+ */
+export function isIdentityTransform(t: VideoTransform): boolean {
+  'worklet'
+  return (
+    t.x === 0.5 &&
+    t.y === 0.5 &&
+    t.scale === 1 &&
+    t.rotation === 0 &&
+    t.flipX !== true &&
+    t.flipY !== true
+  )
+}
+
+/**
+ * What a composition did, so a caller can tell the three apart.
+ *
+ * `mismatch` exists because the alternative is silence: a decoded frame from
+ * the previous window drawn with the *current* clip's transform is a wrong
+ * picture that looks like a right one, and at a seam it is the likeliest wrong
+ * picture there is.
+ *
+ * @experimental
+ */
+export type ComposeOutcome =
+  /** A frame was drawn, and its window matched the clip `activeAt` selected. */
+  | 'drawn'
+  /** Drawn, but the decoder did not say which window the frame came from. */
+  | 'unverified'
+  /** Nothing to draw: no clip at this instant, or nothing decoded yet. */
+  | 'empty'
+  /** The decoded frame belongs to another clip. Nothing was drawn. */
+  | 'mismatch'
+
+/**
  * Draw one frame of the project onto `canvas`.
+ *
+ * ## Transform order, defined once
+ *
+ * Two transforms meet here and they are not interchangeable:
+ *
+ * ```
+ * canvas  ←  user VideoTransform  ←  source orientation (OES)  ←  image
+ *            (outer)                 (inner)
+ * ```
+ *
+ * The **source orientation is innermost**. It is a property of how the decoder
+ * stored the pixels — a portrait recording delivered as a rotated landscape
+ * buffer — so it must be undone before anything else looks at the picture. The
+ * **user transform is outermost**: it places an already-upright clip on the
+ * canvas. Swapping them rotates the placement by the source's storage
+ * orientation, which is invisible on an unrotated source and wrong on every
+ * rotated one — the reason this is stated here rather than left to the order
+ * two calls happen to appear in.
+ *
+ * Within the user transform the order is `translate(centre) · rotate · scale ·
+ * translate(-half)`, so a point in image space is flipped and scaled first, then
+ * rotated, then placed. Flip-then-rotate and rotate-then-flip differ for every
+ * angle that is not a multiple of 180°, so that too is a decision rather than an
+ * accident.
+ *
+ * Rotation is **radians, positive clockwise**, matching a y-down canvas.
  *
  * Leaves the canvas matrix as it found it: the caller may be compositing this
  * into a larger scene, and a composition that leaks a transform is one that
@@ -148,17 +236,51 @@ export function applyTransformList(canvas: SkCanvas, transform: TextureTransform
  *
  * @experimental
  */
-export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest): void {
+export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest): ComposeOutcome {
   'worklet'
-  const { width, height, source } = request
+  const { project, timeUs, width, height, source } = request
+  if (!(width > 0) || !(height > 0)) return 'empty'
   // Nothing decoded yet, or a transform that decoded to nothing usable. Drawing
   // the identity here would stretch whatever the last frame was across the
   // output; drawing nothing leaves the canvas as the caller prepared it.
-  if (!source.image) return
-  if (source.transform.length === 0) return
-  if (!(width > 0) || !(height > 0)) return
+  if (!source.image) return 'empty'
+  if (source.transform.length === 0) return 'empty'
+
+  // The authoritative question, asked here rather than answered by the caller.
+  const active = activeAt(project, timeUs).clip
+  if (active === null) return 'empty'
+  const clip = active.placement.clip
+
+  /*
+    The seam check.
+
+    A window index is a position among the *playable* clips, so it is resolved
+    through `clipIdForWindow` — the same rule `playlistOf` uses — rather than by
+    indexing `project.clips`. A frame that arrived from window 0 while the
+    playhead has already crossed into clip 1 is a stale previous-window frame,
+    and drawing it would apply clip 1's transform to clip 0's pixels.
+  */
+  let outcome: ComposeOutcome = 'drawn'
+  if (source.windowIndex < 0) {
+    outcome = 'unverified'
+  } else {
+    const arrived = clipIdForWindow(project, source.windowIndex)
+    if (arrived !== clip.id) return 'mismatch'
+  }
 
   const saved = canvas.save()
+  const t = clip.transform
+  // Outer: where the clip sits on the canvas. Skipped when it is the identity,
+  // so an untransformed frame is bit-exact rather than four concatenations away.
+  if (!isIdentityTransform(t)) {
+    canvas.translate(t.x * width, t.y * height)
+    canvas.rotate(t.rotation * DEGREES, 0, 0)
+    const sx = t.flipX === true ? -t.scale : t.scale
+    const sy = t.flipY === true ? -t.scale : t.scale
+    canvas.scale(sx, sy)
+    canvas.translate(-width / 2, -height / 2)
+  }
+  // Inner: undo how the decoder stored the pixels.
   applyTransformList(canvas, source.transform)
   // Source is the whole image and destination is the whole output, which is
   // `fit="fill"` — the crop lives in the transform, not in the source rect, so
@@ -173,4 +295,5 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
     request.paint ?? null,
   )
   canvas.restoreToCount(saved)
+  return outcome
 }

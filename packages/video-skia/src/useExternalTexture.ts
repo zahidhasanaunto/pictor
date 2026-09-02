@@ -41,6 +41,8 @@ export const SampleField = {
   Flags: 12,
   AnchorAgeNs: 13,
   Coalesced: 14,
+  /** Which playlist window the frame came from. Pairs a frame with a clip. */
+  WindowIndex: 15,
 } as const
 
 /**
@@ -178,6 +180,14 @@ export interface ExternalTextureFrame {
   transform: SharedValue<TextureTransformList>
   /** Presentation time of the newest frame consumed, in microseconds. */
   timestampUs: SharedValue<number>
+  /**
+   * Which playlist window the newest frame came from. `-1` before any latch.
+   *
+   * Read from the frame's own sample rather than from player state, because
+   * state is published on a timer and a seam is precisely where a frame and a
+   * timer-sampled window index disagree.
+   */
+  windowIndex: SharedValue<number>
   /** Frames taken. Diagnostics; never read per frame by JS. */
   frames: SharedValue<number>
   /**
@@ -319,6 +329,7 @@ export function useExternalTexture(
   const displayHeight = options.displayHeight ?? height
   const image = useSharedValue<SkImage | null>(null)
   const timestampUs = useSharedValue(-1)
+  const windowIndex = useSharedValue(-1)
   const frames = useSharedValue(0)
   const timings = useSharedValue<FrameTimings[]>([])
   const writes = useSharedValue(0)
@@ -518,6 +529,7 @@ export function useExternalTexture(
     rx.value = live.rx()
     ry.value = live.ry()
     timestampUs.value = stamp
+    windowIndex.value = live.field(SampleField.WindowIndex)
     frames.value += 1
     // Started stopped and armed by the effect below, which is what makes the
     // loop level-triggered rather than a one-shot at mount.
@@ -582,6 +594,7 @@ export function useExternalTexture(
     image,
     transform,
     timestampUs,
+    windowIndex,
     frames,
     timings,
     writes,

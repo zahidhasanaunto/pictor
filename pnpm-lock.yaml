@@ -245,6 +245,9 @@ importers:
       '@pictor/video-android':
         specifier: workspace:*
         version: link:../video-android
+      '@pictor/video-core':
+        specifier: workspace:*
+        version: link:../video-core
       '@shopify/react-native-skia':
         specifier: 2.2.12
         version: 2.2.12(react-native-reanimated@4.1.7(react-native-worklets@0.5.1(@babel/core@7.29.7)(react-native@0.81.6(@babel/core@7.29.7)(@types/react@19.2.18)(react@19.1.4))(react@19.1.4))(react-native@0.81.6(@babel/core@7.29.7)(@types/react@19.2.18)(react@19.1.4))(react@19.1.4))(react-native@0.81.6(@babel/core@7.29.7)(@types/react@19.2.18)(react@19.1.4))(react@19.1.4)

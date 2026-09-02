@@ -132,6 +132,8 @@ export {
 
 export {
   playableDuration,
+  clipIdForWindow,
+  isPlayableWindow,
   playlistOf,
   projectTimeToWindow,
   windowToProjectTime,

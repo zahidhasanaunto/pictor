@@ -415,7 +415,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-149 exported names.
+151 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -437,6 +437,7 @@ only when someone deliberately marks it.
 | `clampZoom` | function | yes | pre-1.0 |
 | `clipAt` | function | yes | pre-1.0 |
 | `clipDuration` | function | yes | pre-1.0 |
+| `clipIdForWindow` | function | yes | pre-1.0 |
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
 | `ComposedRate` | interface | yes | experimental |
@@ -464,6 +465,7 @@ only when someone deliberately marks it.
 | `isDuration` | function | yes | pre-1.0 |
 | `isJsonValue` | function | yes | pre-1.0 |
 | `isMicros` | function | yes | pre-1.0 |
+| `isPlayableWindow` | function | yes | pre-1.0 |
 | `isValidProject` | function | yes | pre-1.0 |
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
@@ -493,7 +495,7 @@ only when someone deliberately marks it.
 | `playIntent` | function | yes | experimental |
 | `PlayIntent` | interface | yes | experimental |
 | `PlaylistItem` | interface | yes | pre-1.0 |
-| `playlistOf` | function | yes | pre-1.0 |
+| `playlistOf` | function | — | pre-1.0 |
 | `PlaylistResult` | interface | yes | pre-1.0 |
 | `prioritise` | function | yes | pre-1.0 |
 | `projectDuration` | function | yes | pre-1.0 |
@@ -631,13 +633,14 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-39 exported names.
+41 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `applyTransformList` | function | yes | experimental |
 | `ComposedFrame` | interface | yes | experimental |
 | `ComposedFrameOptions` | interface | yes | experimental |
+| `ComposeOutcome` | type | yes | experimental |
 | `composeVideoFrame` | function | yes | experimental |
 | `Corner` | interface | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
@@ -658,6 +661,7 @@ only when someone deliberately marks it.
 | `GL_RGBA8` | const | — | pre-1.0 |
 | `GL_TEXTURE_2D` | const | yes | pre-1.0 |
 | `GL_TEXTURE_EXTERNAL_OES` | const | yes | pre-1.0 |
+| `isIdentityTransform` | function | yes | experimental |
 | `isUsableMatrix` | function | yes | experimental |
 | `mapCorner` | function | yes | experimental |
 | `mapCorners` | function | yes | experimental |
@@ -854,4 +858,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 775 | 762 | 0 | 460 | 314 | 1 |
+| 779 | 765 | 0 | 462 | 316 | 1 |

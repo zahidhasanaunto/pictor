@@ -24,6 +24,8 @@ export {
 export {
   applyTransformList,
   composeVideoFrame,
+  isIdentityTransform,
+  type ComposeOutcome,
   type VideoFrameRequest,
   type VideoFrameSource,
 } from './composeFrame'

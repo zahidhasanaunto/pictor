@@ -6,6 +6,7 @@ import {
 } from '@shopify/react-native-skia'
 import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
+import type { VideoProject } from '@pictor/video-core'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
 
@@ -95,6 +96,21 @@ export interface ComposedFrameOptions {
    */
   timestampUs: SharedValue<number>
   /**
+   * The project. Handed to the composition, which resolves the scene from it.
+   */
+  project: VideoProject
+  /**
+   * The timeline position, in project microseconds, as the UI runtime sees it.
+   *
+   * Not the frame's presentation timestamp: `activeAt` asks a question about the
+   * *timeline*, and a decoder's PTS is a question about a source.
+   */
+  playheadUs: SharedValue<number>
+  /**
+   * Which playlist window the latched frame came from. Negative when unknown.
+   */
+  windowIndex: SharedValue<number>
+  /**
    * The live surface generation, from `useVideoSurface`.
    *
    * Part of the key because a retired surface destroys the texture the recorded
@@ -127,11 +143,20 @@ export interface ComposedFrame {
   recordings: SharedValue<number>
   /** Display ticks served by replaying the picture already recorded. */
   reuses: SharedValue<number>
+  /**
+   * Frames refused because they came from another clip's window.
+   *
+   * A handful at each seam is the check working. A rate that tracks the frame
+   * rate means the window signal and the playhead disagree persistently, which
+   * is a different fault entirely and one this counter exists to tell apart.
+   */
+  mismatches: SharedValue<number>
 }
 
 /** @experimental */
 export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFrame {
-  const { width, height, image, transform, timestampUs } = options
+  const { width, height, image, transform, timestampUs, playheadUs, windowIndex } = options
+  const project = options.project
   const generation = options.surfaceGeneration ?? 0
   /*
     Seeded, because `<Picture>` is committed before the first frame callback runs.
@@ -153,7 +178,8 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       timeUs: -1,
       width,
       height,
-      source: { image: null, transform: [] },
+      source: { image: null, transform: [], windowIndex: -1 },
+      project: options.project,
     })
     return first.finishRecordingAsPicture()
     // Once, at mount. A resize re-records through the frame callback.
@@ -163,16 +189,22 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
   const recorder = useSharedValue<SkPictureRecorder | null>(null)
   const recordings = useSharedValue(0)
   const reuses = useSharedValue(0)
+  const mismatches = useSharedValue(0)
   // What the picture currently in hand was recorded for. Size is in the key
   // because a rotation changes it without changing the timestamp.
   const forStamp = useSharedValue(Number.NaN)
   const forGeneration = useSharedValue(-1)
+  const forWindow = useSharedValue(-2)
   const forWidth = useSharedValue(-1)
   const forHeight = useSharedValue(-1)
 
   useFrameCallback(() => {
     'worklet'
-    const source = { image: image.value, transform: transform.value }
+    const source = {
+      image: image.value,
+      transform: transform.value,
+      windowIndex: windowIndex.value,
+    }
     // Before the first latch there is nothing to draw, and `-1` is a stamp no
     // frame has — so the empty picture is recorded once and then reused like any
     // other, rather than being re-recorded on every tick of a black preview.
@@ -182,6 +214,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       picture.value !== null &&
       stamp === forStamp.value &&
       generation === forGeneration.value &&
+      source.windowIndex === forWindow.value &&
       width === forWidth.value &&
       height === forHeight.value
     ) {
@@ -193,14 +226,39 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
 
     if (recorder.value === null) recorder.value = Skia.PictureRecorder()
     const canvas = recorder.value.beginRecording(Skia.XYWHRect(0, 0, width, height))
-    composeVideoFrame(canvas, { timeUs: stamp, width, height, source })
-    picture.value = recorder.value.finishRecordingAsPicture()
+    const outcome = composeVideoFrame(canvas, {
+      project,
+      timeUs: playheadUs.value,
+      width,
+      height,
+      source,
+    })
+    const drawn = recorder.value.finishRecordingAsPicture()
+    if (outcome === 'mismatch') {
+      /*
+        A frame from the window the playhead has already left.
+
+        The picture is deliberately *not* swapped: the canvas keeps the last
+        good composition rather than going black for a tick, and — the point of
+        the check — clip B's transform is never applied to clip A's pixels. The
+        key is left unset too, so the next tick tries again instead of caching
+        the refusal.
+
+        The recording is still *finished* before being thrown away. Leaving a
+        recorder mid-recording and calling `beginRecording` on it again next
+        tick leaks the open display list, and the empty picture costs nothing.
+      */
+      mismatches.value += 1
+      return
+    }
+    picture.value = drawn
     forStamp.value = stamp
     forGeneration.value = generation
+    forWindow.value = source.windowIndex
     forWidth.value = width
     forHeight.value = height
     recordings.value += 1
   }, true)
 
-  return { picture, recordings, reuses }
+  return { picture, recordings, reuses, mismatches }
 }

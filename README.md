@@ -37,7 +37,7 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1 complete**: `composeVideoFrame` extracted and preview routed through it; recording profiled down to one per latched frame (9.1× fewer) with p99 at or below the declarative baseline. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1 and V3.2a complete**: `composeVideoFrame` extracted, preview routed through it, recording profiled to one per latched frame, and `timeUs` now authoritative — `activeAt` picks the clip, its `VideoTransform` is applied, and a frame from the wrong window is refused at seams. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2521,6 +2521,109 @@ during playback is dominated by the decode path's *new `SkImage` per latched
 frame*, which this change does not touch — so removing 89% of the picture
 recordings is visible in object counts and invisible in resident memory. The
 counters are the direct measurement here; PSS is too coarse to see it.
+
+### V3.2a The playhead decides the scene
+
+`timeUs` was carried but not read: V3.1 composed whatever frame it was handed.
+Now `composeVideoFrame` calls **`activeAt(project, timeUs)`** and takes the
+transform from the clip that returns. The caller cannot pre-select — a caller
+that resolved the clip itself and passed the answer in would make preview and
+export agree only as long as their two resolutions did, which is the divergence
+this path exists to prevent.
+
+#### Transform order, stated once
+
+```
+canvas  ←  user VideoTransform  ←  source orientation (OES)  ←  image
+           (outer)                 (inner)
+```
+
+The source orientation is **innermost**, because it is a property of how the
+decoder stored the pixels and must be undone before anything else looks at the
+picture. The user transform is **outermost**: it places an already-upright clip.
+Swapping them rotates the placement by the source's storage orientation, which is
+invisible on an unrotated source and wrong on every rotated one. Within the user
+transform: `translate(centre) · rotate · scale · translate(-half)`, so a point is
+flipped and scaled, then rotated, then placed — flip-then-rotate and
+rotate-then-flip differ at every angle that is not a multiple of 180°.
+
+**The identity transform emits no matrix ops at all.** Not "close to identity" —
+`T(c)·R(0)·S(1)·T(-c)` is the identity reached through four float
+concatenations, and the floor for this path is a max channel delta of 1. Skipping
+it makes an untransformed frame bit-exact rather than merely close, and the
+device agrees: against the previous build at the same restored playhead,
+**0 of 2,815,671 channel samples differ**.
+
+#### The seam check
+
+A decoded frame carries the **playlist window** it came from — a plain integer,
+so the identity stays platform-neutral. `clipIdForWindow` resolves it through the
+same rule `playlistOf` uses to decide which clips become windows, which matters
+because a window index is a position among the *playable* clips: a photo between
+two videos makes `project.clips[i]` and window `i` different clips, silently.
+
+If the window's clip is not the clip `activeAt` selected, the composition draws
+**nothing** and returns `mismatch`; the hook then declines to swap the picture,
+so the canvas holds the last good frame rather than flashing black. The failure
+this prevents is specific: clip B's transform applied to clip A's pixels, at a
+seam, which is a wrong picture that looks like a right one. A decoder that cannot
+report a window returns `unverified` rather than being refused — unverified is
+not verified, and the outcome says which.
+
+On device, playing two fixture clips across two seams: **`miss 2`** — two stale
+frames refused — with `miss 0` for the whole time only one clip was on screen.
+
+#### Worklets, and a lesson that was half right
+
+`activeAt` runs on the UI runtime once per latched frame, so its whole call path
+had to become worklet-callable. The repo's recorded lesson said a worklet
+imported across a package boundary is not linked at all. **That is not quite
+right**, and the distinction cost two device builds to find: `@pictor/video-core`
+resolves from source in the app bundle, so its worklets link fine —
+`activeAt` → `clipAt` appeared in the crash stack, having been called
+successfully across the package boundary.
+
+What does *not* link is subtler: a callback passed to a native array method
+(`forEach`) is not workletized unless nested worklets are enabled, and
+`clipAt`'s calls to `layout` and `timelineToSource` resolved to `undefined` on
+the UI runtime while working everywhere else. The symptom is
+`TypeError: undefined is not a function` **raised inside the caller**, with the
+callee absent from the stack — because the reference, not the call, is what
+failed.
+
+So `clipAt` now states the placement walk and the source mapping inline. That is
+a second expression of rules `layout` and `timelineToSource` also state, and a
+second expression drifts — so `workletResolution.test.ts` holds them together
+across a grid of trims, speeds and awkward numbers, checking every seam, one
+microsecond either side of it, the final instant, and past the end.
+
+#### Gates
+
+| | base | V3.2a |
+| --- | --- | --- |
+| pixels, identity transform | — | **0 / 2,815,671 differ, max delta 0** |
+| scrub p99 (4 interleaved runs each) | 12, 14, 12, 11 | 12, 12, 12, 10 |
+| scrub missed vsync | 0, 0, 0, 0 | 0, 0, 0, 0 |
+| playback p99 | 14, 13 | 13, 13 |
+| playback frames / 40 s | 3583, 3587 | 3580, 3598 |
+
+Allocation and frame delivery held: 2186 display ticks cost 385 recordings
+(383 latched frames plus two at startup), `latch 383/383`, `avail 383 offer 383`,
+`skip 0 fail 0 miss 0`, `inv ok`, `backing MATCH`. Paused: 944 ticks, 3
+recordings.
+
+Opacity stays at 1 and no overlay is drawn — tests assert the composition reads
+neither. Clip opacity is V3.2b. No Transformer dependency.
+
+**One thing was verified with a change that is not committed.** Seeing the
+transform work needs two adjacent clips with different transforms, and a
+workspace invariant forbids the example app from placing media — correctly, since
+clip mutation belongs to the library, as `speedSession` does it. So the
+transformed fixture was a temporary diagnostics-only patch: clip B at
+`{ x: 0.35, y: 0.6, scale: 0.55, rotation: π/9, flipX: true }` via a `clip/patch`
+command. It rendered scaled, rotated, mirrored and off-centre while clip A beside
+it stayed full-bleed and upright. The committed tree has no such fixture, and a
+library-side transform control is not part of this slice.
 
 ## Why
 

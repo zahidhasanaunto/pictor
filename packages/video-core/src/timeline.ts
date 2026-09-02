@@ -24,6 +24,7 @@ export const MIN_CLIP_MICROS = 1_000
 
 /** The window a clip takes from its source, before speed is applied. */
 export function sourceDuration(clip: VideoClip): Micros {
+  'worklet'
   return Math.max(0, clip.sourceOut - clip.sourceIn)
 }
 
@@ -34,6 +35,7 @@ export function sourceDuration(clip: VideoClip): Micros {
  * here, so a speed change cannot leak a fraction into the timeline.
  */
 export function clipDuration(clip: VideoClip): Micros {
+  'worklet'
   const speed = Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1
   return Math.round(sourceDuration(clip) / speed)
 }
@@ -54,13 +56,20 @@ export interface ClipPlacement {
  * there is one definition of the layout and no second one to disagree with it.
  */
 export function layout(project: VideoProject): ClipPlacement[] {
+  'worklet'
   const out: ClipPlacement[] = []
   let cursor = 0
-  project.clips.forEach((clip, index) => {
+  // A plain loop rather than `forEach`. This runs on the UI runtime as part of
+  // the composition, and a callback passed to a native array method is not
+  // workletized unless nested worklets are enabled — so the `clipDuration` call
+  // inside one resolves to undefined there and nowhere else. Indexed iteration
+  // has no callback to lose.
+  for (let index = 0; index < project.clips.length; index += 1) {
+    const clip = project.clips[index]!
     const end = cursor + clipDuration(clip)
     out.push({ clip, index, start: cursor, end })
     cursor = end
-  })
+  }
   return out
 }
 
@@ -102,6 +111,7 @@ export function projectDuration(project: VideoProject): Micros {
 
 /** How long a sound occupies on the timeline. */
 export function audioDuration(item: AudioItem): Micros {
+  'worklet'
   return Math.max(0, item.sourceOut - item.sourceIn)
 }
 
@@ -120,39 +130,65 @@ export interface PlayheadClip {
 }
 
 /**
- * The last source timestamp that is actually inside a clip's window.
+ * The clip under the playhead, or null when the timeline is empty.
  *
- * `sourceOut` is an **exclusive** bound everywhere else in this package, so
- * handing it to a decoder asks for a frame the trim excludes. One microsecond
- * back is the last instant the clip genuinely contains, and `VideoDecoder`
- * promises the "nearest decodable frame at or before the request" — so this
- * lands on the true final frame and needs no frame rate to do it.
+ * ## Why this is written out rather than composed
  *
- * Stepping back a *nominal frame* instead, as this first did, is wrong twice
- * over: a trim that does not fall on a frame boundary asks for a time before a
- * frame that is genuinely inside the window and skips it, and a
- * variable-frame-rate source has no nominal frame to step by.
+ * This is the one function the video composition calls on the UI runtime, once
+ * per latched frame, to decide which clip is on screen. It is therefore a
+ * **worklet**, and a worklet's calls into other functions are only linked when
+ * the plugin captures them — which it does for a worklet calling a worklet in
+ * the same module, and did *not* do for `layout` and `timelineToSource` here.
+ * On device that surfaced as
+ * `TypeError: undefined is not a function` raised inside this function, with the
+ * callee absent from the stack because the reference itself was undefined.
+ *
+ * So the placement walk, the clamp and the source mapping are inlined. That is a
+ * second expression of rules `layout` and `timelineToSource` also state, and the
+ * risk of a second expression is drift — so `workletResolution.test.ts` asserts
+ * this function agrees with them across a grid of trims, speeds and instants,
+ * including both sides of every seam. The test is what keeps them one rule; the
+ * inlining is a constraint of where this has to run.
  */
-function lastInstantOf(clip: VideoClip): Micros {
-  return Math.max(clip.sourceIn, clip.sourceOut - 1)
-}
-
-/** The clip under the playhead, or null when the timeline is empty. */
 export function clipAt(project: VideoProject, time: Micros): PlayheadClip | null {
-  const placements = layout(project)
-  if (placements.length === 0) return null
-  const total = placements[placements.length - 1]!.end
-  const t = clampMicros(time, 0, total)
+  'worklet'
+  const clips = project.clips
+  if (clips.length === 0) return null
 
-  for (const placement of placements) {
-    const isLast = placement === placements[placements.length - 1]
-    const atFinalInstant = isLast && t === placement.end
-    const within = t >= placement.start && (t < placement.end || atFinalInstant)
-    if (!within) continue
-    // The final instant is the one exception to the half-open rule, so that
-    // seeking to the end shows the last frame rather than nothing. It must
-    // resolve to a frame that exists — see `lastInstantOf`.
-    const sourceTime = atFinalInstant ? lastInstantOf(placement.clip) : timelineToSource(placement, t)
+  let total = 0
+  for (let i = 0; i < clips.length; i += 1) {
+    const c = clips[i]!
+    const s = Number.isFinite(c.speed) && c.speed > 0 ? c.speed : 1
+    total += Math.round(Math.max(0, c.sourceOut - c.sourceIn) / s)
+  }
+  const t = Number.isFinite(time) ? Math.max(0, Math.min(total, Math.round(time))) : 0
+
+  let cursor = 0
+  for (let index = 0; index < clips.length; index += 1) {
+    const clip = clips[index]!
+    const speed = Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1
+    const start = cursor
+    const end = start + Math.round(Math.max(0, clip.sourceOut - clip.sourceIn) / speed)
+    cursor = end
+    const atFinalInstant = index === clips.length - 1 && t === end
+    if (!(t >= start && (t < end || atFinalInstant))) continue
+    const placement: ClipPlacement = { clip, index, start, end }
+    /*
+      The final instant is the one exception to the half-open rule, so that
+      seeking to the end shows the last frame rather than nothing.
+
+      `sourceOut` is an exclusive bound everywhere else, so handing it to a
+      decoder asks for a frame the trim excludes. One microsecond back is the
+      last instant the clip genuinely contains, and a decoder promises the
+      nearest decodable frame at or before the request — so this lands on the
+      true final frame without needing a frame rate. Stepping back a *nominal
+      frame* instead is wrong twice over: a trim that does not fall on a frame
+      boundary skips a frame that is genuinely inside the window, and a
+      variable-frame-rate source has no nominal frame to step by.
+    */
+    const sourceTime = atFinalInstant
+      ? Math.max(clip.sourceIn, clip.sourceOut - 1)
+      : clip.sourceIn + Math.round(Math.max(0, t - start) * speed)
     return { placement, sourceTime }
   }
   return null
@@ -165,6 +201,7 @@ export function clipAt(project: VideoProject, time: Micros): PlayheadClip | null
  * must land back where it started for every point in the clip.
  */
 export function timelineToSource(placement: ClipPlacement, time: Micros): Micros {
+  'worklet'
   const { clip } = placement
   const speed = Number.isFinite(clip.speed) && clip.speed > 0 ? clip.speed : 1
   const offset = Math.max(0, time - placement.start)
@@ -194,10 +231,13 @@ export interface ActiveItems {
 
 /** Everything visible or audible at `time`, in one pass. */
 export function activeAt(project: VideoProject, time: Micros): ActiveItems {
+  'worklet'
   const t = Math.max(0, Math.round(time))
-  const overlays = project.overlays.filter(
-    (o) => t >= o.start && t < o.start + o.duration,
-  )
+  const overlays: VideoOverlay[] = []
+  for (let i = 0; i < project.overlays.length; i += 1) {
+    const o = project.overlays[i]!
+    if (t >= o.start && t < o.start + o.duration) overlays.push(o)
+  }
   const audio: ActiveItems['audio'] = []
   for (const item of project.audio) {
     const length = audioDuration(item)

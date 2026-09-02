@@ -84,6 +84,7 @@ internal class Media3Player private constructor(
                     " rot${format.rotationDegrees} @${format.frameRate}"
             }
             currentWindow = player.currentMediaItemIndex
+            FrameClock.windowIndex = currentWindow
             windowPositionUs = player.currentPosition * 1000
             windowCount = player.mediaItemCount
             main.postDelayed(this, ANCHOR_INTERVAL_MS)
@@ -151,6 +152,10 @@ internal class Media3Player private constructor(
                      */
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                         currentWindow = player.currentMediaItemIndex
+                        // Published for the frame clock in the same callback the
+                        // window actually changes in, so a frame offered after
+                        // the seam is tagged with the window it belongs to.
+                        FrameClock.windowIndex = currentWindow
                         applyWindowSpeed(currentWindow)
                         transitions += 1
                     }
