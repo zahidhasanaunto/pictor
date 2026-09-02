@@ -63,6 +63,11 @@ export interface VideoToolRailProps {
    */
   pitch?: number
   itemWidth?: number
+  /**
+   * Space kept clear at the bottom, for a system gesture handle drawn over the
+   * rail. Defaults to the measured 24 dp.
+   */
+  bottomClearance?: number
   theme?: TimelineTheme
   style?: StyleProp<ViewStyle>
   /** Replace an item's rendering, keeping its position and hit area. */
@@ -71,6 +76,22 @@ export interface VideoToolRailProps {
 
 const DEFAULT_PITCH = 70
 const DEFAULT_ITEM_WIDTH = 58
+
+/**
+ * Space kept clear at the bottom of the rail.
+ *
+ * The rail's *region* runs to the screen edge — that is what the reference
+ * does, and its height is what places every row above it. But the reference's
+ * rail *band* is 826–890 on a 914 dp screen, ending 24 dp short of the bottom,
+ * and that gap is not decoration: Android draws its gesture handle there.
+ *
+ * Found by reverification rather than by design. Removing the example's bottom
+ * inset put the whole control stack where the measurements say it belongs and,
+ * in the same move, slid the rail's labels under the handle. The region and its
+ * contents needed separating: the region reaches the edge, the contents stop
+ * where the reference's band stops.
+ */
+const DEFAULT_BOTTOM_CLEARANCE = 24
 
 /** @experimental */
 export function VideoToolRail(props: VideoToolRailProps) {
@@ -108,7 +129,11 @@ export function VideoToolRail(props: VideoToolRailProps) {
       onScroll={onScroll}
       onContentSizeChange={restore}
       scrollEventThrottle={16}
-      contentContainerStyle={[styles.content, props.style]}
+      contentContainerStyle={[
+        styles.content,
+        { paddingBottom: props.bottomClearance ?? DEFAULT_BOTTOM_CLEARANCE },
+        props.style,
+      ]}
       style={styles.scroller}
     >
       {props.items.map((item, index) => (

@@ -103,8 +103,24 @@ const THEME: TimelineTheme = {
 const SURFACE = { width: 1080, height: 1920 }
 const PREVIEW_RATES = [0.5, 1, 2]
 const PX_PER_SECOND = 40
-/** Android's gesture handle, which draws over the bottom of the window. */
-const GESTURE_BAR = 24
+/**
+ * Android's gesture handle draws *over* the window, so no space is reserved.
+ *
+ * This was 24 dp of bottom inset, and it lifted the entire control stack by
+ * that amount. Measured against the reference: the top bar sat correctly at
+ * y 60.2 against 60, while Play, Undo, Redo, both utility rows and the
+ * add-media button were every one of them 23.6 dp too high. A uniform shift of
+ * the whole stack, from one number.
+ *
+ * The reference's own bottom inset is zero, and `REFERENCE_INSETS` says why:
+ * the rail runs to the screen edge and the handle is drawn over it. Reserving
+ * space for an overlay both moves everything and leaves a gap where the
+ * reference has rail.
+ *
+ * Kept as a named zero rather than deleted, because "why is there no bottom
+ * inset" is a question worth answering in place.
+ */
+const GESTURE_BAR = 0
 
 /**
  * Whether to show the development instrumentation.
@@ -833,7 +849,7 @@ function Editor() {
           pointerEvents="box-none"
           style={[
             styles.addMedia,
-            { top: shellLayout.track.y + 3, right: 0, width: ADD_MEDIA.size + 8 },
+            { top: shellLayout.track.y + 3, right: 0, width: ADD_MEDIA.size },
           ]}
         >
           <VideoAddMediaButton
@@ -1314,6 +1330,13 @@ const styles = StyleSheet.create({
   /**
    * Measured at 363,645 within a track band that starts at y 642 — so the
    * button is 3 dp down from the track's top and 48 from its right edge.
+   */
+  /**
+   * Flush with the row's right edge, as measured: 363 + 48 = 411.
+   *
+   * It was in a 56 dp box that centred a 48 dp button, which left it 3.4 dp
+   * short of the edge — visible only once every other row was in the right
+   * place.
    */
   addMedia: { position: 'absolute', alignItems: 'center' },
 })
