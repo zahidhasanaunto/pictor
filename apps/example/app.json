@@ -25,6 +25,7 @@
     },
     "plugins": [
       "@pictor/video-android",
+      "./plugins/withBuildMemory",
       "./plugins/withProfileable",
       "./plugins/withVideoFixtures"
     ]
