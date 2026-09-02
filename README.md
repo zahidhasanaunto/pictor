@@ -36,7 +36,8 @@ exists, how it is built, and what was actually verified.
 | M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle, gesture arena and reorder are device-verified with real media; the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering |
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
-| V3 | Video export | Specified, not started. `docs/research/video-export.md` — the blocking finding is that video has no shared composition function yet, so the first slice extracts one rather than writing an encoder |
+| M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
+| V3 | Video export | In progress. **V3.1 complete**: `composeVideoFrame` extracted and preview routed through it, verified at 0.04% of channels differing by one LSB. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2300,7 +2301,13 @@ assertion — both of which pass.
 
 That is a real defect and it is recorded here unfixed. It belongs to
 accessibility rather than to M4.2's visual-fidelity scope, so it does not reopen
-this milestone, and it is not being closed quietly either.
+this milestone, and it is not being closed quietly either — it is **M4.3**, its
+own milestone, kept out of V3 so that export work cannot quietly absorb an
+unrelated UI defect. M4.3 covers accessible clip nodes carrying index, duration
+and selected state; select, delete, reorder and trim reachable without a touch
+gesture; focus order matching timeline order; focus preserved across trim,
+reorder and delete; 44 dp targets with meaningful hints; and verification with a
+screen reader on a device.
 
 Two smaller things the gates could not see. `uiautomator dump` returns `ERROR:
 could not get idle state` on a diagnostics build, because the 4 Hz overlay timer
@@ -2363,6 +2370,83 @@ Two things to keep from this:
   visibly progressed. Only that standing-still counter gave it away — and the
   same mistake made the experiment's own five-minute watchdog target the
   launcher, so it would never have stopped the build it was guarding.
+
+### V3 Video export — specification, and V3.1 complete
+
+The architecture is in `docs/research/video-export.md`. The finding that shapes
+it: **video had no time-aware composition function at all.** Preview drew
+whatever texture ExoPlayer's playlist was producing and never read the project,
+so invariant 1 held only because there was one consumer. Media3's playlist owned
+the sequence, the trims, the speeds and the seams; Skia only presented the
+result. An exporter written against that would have had nothing to share, and
+would have become a second renderer agreeing with the first on the easy cases.
+
+So V3.1 is not an encoder. It extracts the composition and routes preview
+through it, and it ships before any Transformer code exists.
+
+#### The signature is the deliverable
+
+```ts
+function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest): void
+```
+
+The first draft of this took an Android `Surface` and a
+`mode: 'preview' | 'export'`. Both were wrong. A `Surface` makes a
+cross-platform composition Android-only and pushes a platform detail through
+every caller. A `mode` is worse: it is a branch that changes pixels, inside the
+one function whose entire purpose is that there is nothing to diverge. **The
+target differs; the drawing does not.** Output scale is a width and a height — a
+value, not a branch. Preview records into a picture's canvas via
+`useComposedVideoFrame`; an exporter will draw into an encoder-backed one.
+
+The module imports no runtime value from Skia — only types — so the composition
+rules are under `vitest` in plain Node rather than only under a device, and it
+carries no cross-package worklet import.
+
+#### Parity, measured rather than asserted
+
+Same project, same restored playhead (`0:46.417 / 0:58.395`), preview region
+727 × 1291 px, before and after, on hash-verified release APKs:
+
+| | value |
+| --- | --- |
+| RGB channel samples compared | 2,815,671 |
+| channels differing | 1,128 (**0.0401%**) |
+| **max channel delta** | **1** |
+| mean absolute delta | 0.000401 |
+
+Every difference is one least-significant bit, and 800 of the 893 differing
+pixels sit on a local gradient, scattered across 328 rows and 394 columns. That
+is interpolation rounding, not geometry: a half-pixel shift would put large
+deltas along high-contrast edges, and there are none. The cause is that
+`applyTransformList` accumulates the matrix through successive canvas calls
+where RNSkia's `processTransform` builds the product in JS doubles and concats
+once — the same matrix, rounded once differently.
+
+**Timing is not quite parity, and the tail is where it shows.** Four matched
+scrub runs per build, same gesture, same device:
+
+| percentile | before | after |
+| --- | --- | --- |
+| p50 | 6, 7, 7, 7 | 6, 7, 7, 7 |
+| p90 | 8, 8, 8, 8 | 7, 8, 8, 8 |
+| p95 | 9, 9, 9, 9 | 8, 9, 9, 9 |
+| **p99** | **11, 12, 12, 12** | **13, 13, 15, 12** |
+| missed vsync | 0, 0, 0, 0 | 0, 0, 0, 0 |
+
+Median, p90 and p95 are unchanged. **p99 is up by roughly 2 ms**, and the cost
+is a `PictureRecorder` and an `SkPicture` allocated once per display frame,
+which is what recording a picture instead of building the scene graph directly
+buys. Playback: 1080 frames against a baseline 1087 over a comparable window,
+no missed vsync, no crash and no worklet-link failure.
+
+Two ms at the tail is the price of having one composition path at all, and it is
+written down rather than rounded away — the single pre-change sample taken
+before this work said p99 11 ms, which would have made the regression look like
+noise if it had not been re-measured four times against four matched runs.
+**It is worth re-checking at V3.2**, when the composition grows overlay and
+transform draws: if the tail keeps climbing, the picture-per-frame recording is
+the thing to reconsider, not the shared function.
 
 ## Why
 

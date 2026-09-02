@@ -29,7 +29,11 @@ import {
   useVideoSurface,
   videoSurfaceSlot,
 } from '@pictor/video-android'
-import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
+import {
+  useComposedVideoFrame,
+  useExternalTexture,
+  type ExternalTextureSurface,
+} from '@pictor/video-skia'
 import {
   useAnimatedPlayhead,
   useTimelineGestures,
@@ -77,7 +81,7 @@ import {
   rectStyle,
   transportLayout,
 } from '@pictor/video-ui'
-import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
+import { Canvas, Picture } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -944,6 +948,7 @@ function Preview(props: {
   const {
     image,
     transform,
+    timestampUs,
     displayTicks,
     frames,
     idleTicks,
@@ -1016,6 +1021,25 @@ function Preview(props: {
     observedGeneration,
     disagreements,
   ])
+  /*
+    One composition path, per invariant 1.
+
+    This used to be a `<Group transform>` wrapping an `<Image fit="fill">`, which
+    made the example screen the definition of what a Pictor video frame looks
+    like — so an exporter would have had nothing to share and would have become a
+    second renderer that merely agreed with this one on the easy cases.
+
+    `composeVideoFrame` is now that definition, and preview reaches it through
+    `useComposedVideoFrame`. An exporter calls the same function against its own
+    canvas. The target differs; the drawing does not.
+  */
+  const picture = useComposedVideoFrame({
+    width: fitted.width,
+    height: fitted.height,
+    image,
+    transform,
+    timestampUs,
+  })
   return (
     <Canvas
       style={{
@@ -1027,16 +1051,7 @@ function Preview(props: {
       }}
       opaque
     >
-      <Group transform={transform}>
-        <SkiaImage
-          image={image}
-          x={0}
-          y={0}
-          width={fitted.width}
-          height={fitted.height}
-          fit="fill"
-        />
-      </Group>
+      <Picture picture={picture} />
     </Canvas>
   )
 }

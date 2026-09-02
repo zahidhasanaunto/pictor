@@ -631,10 +631,13 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-32 exported names.
+38 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `applyTransformList` | function | yes | experimental |
+| `ComposedFrameOptions` | interface | yes | experimental |
+| `composeVideoFrame` | function | yes | experimental |
 | `Corner` | interface | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
@@ -666,7 +669,10 @@ only when someone deliberately marks it.
 | `TickAccounting` | interface | yes | experimental |
 | `tickAccountingHolds` | function | yes | experimental |
 | `unaccountedTicks` | function | yes | experimental |
+| `useComposedVideoFrame` | function | yes | experimental |
 | `useExternalTexture` | function | yes | experimental |
+| `VideoFrameRequest` | interface | yes | experimental |
+| `VideoFrameSource` | interface | yes | experimental |
 
 ## @pictor/video-ui
 
@@ -847,4 +853,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 768 | 755 | 0 | 460 | 307 | 1 |
+| 774 | 761 | 0 | 460 | 313 | 1 |

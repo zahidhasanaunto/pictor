@@ -1,8 +1,8 @@
 # Video export — architecture
 
-Written before implementation, per the V3 brief. **Nothing here is built.** Two
-things in it need an explicit decision from the user before any code is written;
-they are collected in [Decisions required](#decisions-required).
+Written before implementation, per the V3 brief. **V3.1 is built; nothing after
+it is.** The decisions it depended on are recorded in
+[Decisions taken](#decisions-taken).
 
 ## The finding that shapes everything else
 
@@ -35,8 +35,23 @@ that agree on the easy cases.
 composition function that preview also uses:
 
 ```ts
-composeVideoFrame(project: VideoProject, time: Micros, target: Surface, mode: 'preview' | 'export')
+function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest): void
 ```
+
+An earlier draft of this document gave that function an Android `Surface` and a
+`mode: 'preview' | 'export'` parameter. **Both were wrong**, and the corrected
+signature is the point of the slice rather than a detail of it:
+
+- A `Surface` is an Android type. Putting one in a composition API makes the
+  composition Android-only and pushes a platform detail through every caller.
+  The function takes an `SkCanvas` — preview records into a picture's canvas,
+  export draws into an encoder-backed one, and neither spelling reaches the
+  composition.
+- A `mode` parameter is a branch that changes pixels. The whole value of one
+  composition function is that there is nothing to diverge; a flag reintroduces
+  the divergence and hides it inside the function that was supposed to prevent
+  it. **The target differs. The drawing does not.** Output scale is expressed as
+  the requested width and height, which is a value, not a mode.
 
 Preview must be rewritten to call it before export calls it. If preview does not
 go through it, nothing downstream can be trusted to match, and the test that
@@ -150,7 +165,7 @@ before it has an encoder attached.
 
 | # | Slice | Done when |
 | --- | --- | --- |
-| V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | Preview is unchanged on device — same frames, same timing percentiles |
+| V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | ✅ **Done.** 0.0401% of channels differ, all by one LSB; p50/p90/p95 unchanged, p99 +2 ms |
 | V3.2 | Composition applies clip transform, opacity and overlays | Preview shows a transformed clip; today it cannot |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | One `Transformer` run produces a file whose pixels match the input |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
@@ -217,23 +232,35 @@ explicit share step by the host) or in `MediaStore` (needs the host's consent).
 This is a host decision and probably belongs in `VideoExportSpec`; the interface
 does not currently carry it.
 
-## Decisions required
+## Decisions taken
 
-Neither of these should be taken silently.
+1. **`media3-transformer` and `media3-effect` are approved**, as Android library
+   dependencies of the optional `@pictor/video-android` adapter only, pinned to
+   `1.9.4` through the existing `ext.media3Version`. No `@pictor/*` JS package
+   gains a dependency and no Expo SDK 54 pin moves. **They are added when V3.3
+   begins, not before** — V3.1 and V3.2 must not need them, and if a slice
+   reaches for them early that is a signal the composition is not actually
+   platform-neutral.
 
-1. **`media3-transformer` and `media3-effect` are new runtime dependencies.**
-   They are Android library dependencies of the optional `@pictor/video-android`
-   adapter — no `@pictor/*` JS package gains a dependency, and no Expo SDK 54 pin
-   moves. They pin to `1.9.4` through the existing `ext.media3Version`, per
-   `media3-mapping.md`. They are still new runtime dependencies and the project
-   rule is to ask.
+2. **`VideoExportSpec` gains an optional destination**, deferred to V3.6 so the
+   type changes once, when there is an adapter to honour it:
 
-2. **`VideoExportSpec` may need an output-destination field.** The types
-   contract allows additive change, so a new optional field is permitted without
-   approval — but where exports land is a product decision, not a technical one,
-   and it should be made rather than defaulted.
+   ```ts
+   destination?:
+     | { kind: 'temporary' }
+     | { kind: 'file'; uri: string; overwrite?: boolean }
+   ```
 
-An open question that does not block V3.1: whether the composition function
-lives in `@pictor/video-skia` (which has the Skia peer and the texture helpers)
-or in a new package. `video-skia` is the obvious home and the boring option, and
-this note exists only so the choice is deliberate when the code arrives.
+   **Default is `temporary`.** The adapter returns the resulting URI and stops
+   there. Publishing to `MediaStore`, handing to Photos, sharing, or moving into
+   permanent storage is an explicit host action. `MediaStore` is not the silent
+   default: writing to a user's gallery is a visible, hard-to-undo act, and a
+   library that does it because a field was unset is doing it on the host's
+   behalf without the host having said so.
+
+3. **The composition function lives in `@pictor/video-skia`** — it has the Skia
+   peer and the texture helpers, and a new package would buy nothing. The boring
+   option.
+
+The accessibility defect found in the M4.2 audit is **M4.3**, a separate
+milestone. Export must not absorb an unrelated UI defect.

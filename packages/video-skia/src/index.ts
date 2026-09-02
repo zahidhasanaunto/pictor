@@ -22,6 +22,18 @@ export {
 } from './frameLoop'
 
 export {
+  applyTransformList,
+  composeVideoFrame,
+  type VideoFrameRequest,
+  type VideoFrameSource,
+} from './composeFrame'
+
+export {
+  useComposedVideoFrame,
+  type ComposedFrameOptions,
+} from './useComposedFrame'
+
+export {
   useExternalTexture,
   SampleField,
   type FrameTimings,
