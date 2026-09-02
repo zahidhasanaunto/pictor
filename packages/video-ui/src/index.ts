@@ -29,7 +29,18 @@ export {
   type Rect,
 } from './editorLayout'
 
-export { VideoEditorShell, type VideoEditorShellProps } from './VideoEditorShell'
+export {
+  VideoEditorShell,
+  rectStyle,
+  type VideoEditorShellProps,
+} from './VideoEditorShell'
+
+export {
+  TRANSPORT,
+  transportLayout,
+  type TransportLayout,
+  type TransportMetrics,
+} from './transportLayout'
 
 export {
   MAX_SPEED,

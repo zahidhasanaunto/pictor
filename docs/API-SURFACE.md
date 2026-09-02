@@ -670,7 +670,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-160 exported names.
+165 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -743,6 +743,7 @@ only when someone deliberately marks it.
 | `PREVIEW_ASPECT` | const | yes | experimental |
 | `recognise` | function | yes | experimental |
 | `Rect` | interface | yes | experimental |
+| `rectStyle` | function | yes | experimental |
 | `REFERENCE_INSETS` | const | yes | experimental |
 | `REFERENCE_VIEWPORT` | const | yes | experimental |
 | `releaseArena` | function | yes | experimental |
@@ -781,6 +782,10 @@ only when someone deliberately marks it.
 | `TOUCH_SLOP` | const | yes | experimental |
 | `touchDown` | function | yes | experimental |
 | `trackTranslateX` | function | yes | experimental |
+| `TRANSPORT` | const | yes | experimental |
+| `transportLayout` | function | yes | experimental |
+| `TransportLayout` | interface | yes | experimental |
+| `TransportMetrics` | interface | yes | experimental |
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
@@ -839,4 +844,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 760 | 747 | 0 | 460 | 299 | 1 |
+| 765 | 752 | 0 | 460 | 304 | 1 |

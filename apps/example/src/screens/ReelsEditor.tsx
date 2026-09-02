@@ -67,11 +67,24 @@ import {
   type VideoToolItem,
 } from '@pictor/video-ui'
 import { clampZoom } from '@pictor/video-core'
-import { EMPHASIS, TYPE, editorLayout } from '@pictor/video-ui'
+import {
+  EMPHASIS,
+  TYPE,
+  editorLayout,
+  rectStyle,
+  transportLayout,
+} from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { Pressable, StyleSheet, Text, View } from 'react-native'
+import {
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+  type StyleProp,
+  type ViewStyle,
+} from 'react-native'
 import Animated, { runOnJS, useAnimatedReaction, useSharedValue } from 'react-native-reanimated'
 import { useVideoPicker } from '../media/useVideoPicker'
 
@@ -651,63 +664,86 @@ function Editor() {
           )}
         </VideoPreviewStage>
       )}
-      transport={() => (
-        <View style={styles.transport}>
-          <Glyph
-            label={playback.playing ? 'Pause' : 'Play'}
-            icon={
-              playback.playing ? (
-                <IconPause size={20} color={THEME.text} />
+      transport={(rect) => {
+        /*
+          Absolute, measured positions rather than a flex row.
+          Play is flush left at 56 dp filling the row's height; undo and redo
+          are 32 dp anchored from the right at the measured pitch; the readout
+          spans the full width and centres its own text. A flex row would
+          re-solve when the readout's text changed length — `0:02 / 0:07` and
+          `0:28.810 / 0:58.395` are different widths — and nudge the controls
+          between the glance and the tap.
+        */
+        const t = transportLayout(rect)
+        return (
+          <View style={StyleSheet.absoluteFill}>
+            {/* Under the controls, and untouchable, so it cannot take a press. */}
+            <View style={[styles.readoutBox, rectStyle(t.readout)]} pointerEvents="none">
+              {/*
+                Position over duration, except during a trim.
+                Measured: the readout switches to the dragged clip's live length
+                in the accent colour and ticks down as the handle moves — the
+                only number that matters mid-gesture, and it replaces the pair
+                rather than joining them.
+              */}
+              {trimming && selectedClip ? (
+                <Text
+                  style={[styles.time, styles.timeTrim]}
+                  accessibilityLabel="Clip length"
+                >
+                  {formatMicros(clipDuration(selectedClip))}
+                </Text>
               ) : (
-                <IconPlay size={20} color={THEME.text} />
-              )
-            }
-            onPress={() => {
-              if (playback.playing) {
-                playback.pause()
-                return
+                <Text style={styles.time} accessibilityLabel="Position and length">
+                  {formatMicros(playheadUs)} / {formatMicros(durationUs)}
+                </Text>
+              )}
+            </View>
+
+            <Glyph
+              label={playback.playing ? 'Pause' : 'Play'}
+              style={rectStyle(t.play)}
+              icon={
+                playback.playing ? (
+                  <IconPause size={24} color={THEME.text} />
+                ) : (
+                  <IconPlay size={24} color={THEME.text} />
+                )
               }
-              // Replaying from the end is the adapter's decision, not this
-              // screen's: `play()` seeks to zero itself when there is nothing
-              // left. The playhead is told so the line goes back with it —
-              // otherwise it sits at the end until the first poll catches up.
-              const intent = playback.play()
-              if (intent.seekToUs !== null) clock.set(intent.seekToUs)
-            }}
-          />
-          {/*
-            Position over duration, except during a trim.
-            Measured: the readout switches to the dragged clip's live length in
-            the accent colour and ticks down as the handle moves — which is the
-            only number that matters mid-gesture, and it replaces the pair
-            rather than joining them.
-          */}
-          {trimming && selectedClip ? (
-            <Text
-              style={[styles.time, styles.timeTrim]}
-              accessibilityLabel="Clip length"
-            >
-              {formatMicros(clipDuration(selectedClip))}
-            </Text>
-          ) : (
-            <Text style={styles.time} accessibilityLabel="Position and length">
-              {formatMicros(playheadUs)} / {formatMicros(durationUs)}
-            </Text>
-          )}
-          <Glyph
-            label="Undo"
-            icon={<IconUndo size={18} color={THEME.text} />}
-            disabled={!editor.canUndo}
-            onPress={editor.undo}
-          />
-          <Glyph
-            label="Redo"
-            icon={<IconRedo size={18} color={THEME.text} />}
-            disabled={!editor.canRedo}
-            onPress={editor.redo}
-          />
-        </View>
-      )}
+              onPress={() => {
+                if (playback.playing) {
+                  playback.pause()
+                  return
+                }
+                // Replaying from the end is the adapter's decision, not this
+                // screen's: `play()` seeks to zero itself when there is nothing
+                // left. The playhead is told so the line goes back with it —
+                // otherwise it sits at the end until the first poll catches up.
+                const intent = playback.play()
+                if (intent.seekToUs !== null) clock.set(intent.seekToUs)
+              }}
+            />
+            <Glyph
+              label="Undo"
+              style={rectStyle(t.undo)}
+              // Measured at 32 dp, which is under the 44 dp a finger needs. The
+              // icon keeps its size and the target grows around it.
+              hitSlop={t.historyHitSlop}
+              icon={<IconUndo size={20} color={THEME.text} />}
+              disabled={!editor.canUndo}
+              onPress={editor.undo}
+            />
+            <Glyph
+              label="Redo"
+              style={rectStyle(t.redo)}
+              hitSlop={t.historyHitSlop}
+              icon={<IconRedo size={20} color={THEME.text} />}
+              disabled={!editor.canRedo}
+              onPress={editor.redo}
+            />
+          </View>
+        )
+      }}
       ruler={(rect) => (
         <VideoTimeRuler
           rect={rect}
@@ -974,6 +1010,10 @@ function Preview(props: {
  */
 function Glyph(props: {
   label: string
+  /** Absolute placement, from the measured transport layout. */
+  style?: StyleProp<ViewStyle>
+  /** Extra hit area per side, for controls smaller than 44 dp. */
+  hitSlop?: number
   /** Pictor's own vector glyph. Preferred over `mark`. */
   icon?: React.ReactNode
   /** A character, for the few places a shape would be less clear than a symbol. */
@@ -988,9 +1028,9 @@ function Glyph(props: {
       accessibilityRole="button"
       accessibilityState={{ disabled: props.disabled === true }}
       disabled={props.disabled}
-      hitSlop={8}
+      hitSlop={props.hitSlop ?? 8}
       onPress={props.onPress}
-      style={[styles.target, props.disabled ? styles.dim : null]}
+      style={[styles.target, props.style, props.disabled ? styles.dim : null]}
     >
       {props.icon ?? (
         <Text style={[styles.glyph, props.size ? { fontSize: props.size } : null]}>
@@ -1260,11 +1300,15 @@ const styles = StyleSheet.create({
     padding: 8,
   },
   errorText: { color: '#ffb4b4', fontSize: 12 },
-  transport: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
-  target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
+  /**
+   * Absolutely placed by `transportLayout`, so a control's position is a
+   * measured number rather than the result of its neighbours' widths.
+   */
+  target: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
+  readoutBox: { position: 'absolute', alignItems: 'center', justifyContent: 'center' },
   glyph: { color: THEME.text, fontSize: 16 },
   dim: { opacity: EMPHASIS.disabled },
-  time: { flex: 1, color: THEME.text, ...TYPE.readout, textAlign: 'center' },
+  time: { color: THEME.text, ...TYPE.readout, textAlign: 'center' },
   /** The accent the reference uses for a live trim length. */
   timeTrim: { color: THEME.clipSelected, fontVariant: ['tabular-nums'] },
   /**

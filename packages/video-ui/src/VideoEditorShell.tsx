@@ -117,7 +117,20 @@ function Region(props: { rect: Rect; render?: (rect: Rect) => ReactNode }) {
   )
 }
 
-function rectStyle(rect: Rect): ViewStyle {
+/**
+ * A laid-out rect as a React Native style.
+ *
+ * Exported because it is the *only* correct translation and there is now more
+ * than one caller. `Rect` speaks `x`/`y`; React Native styles speak
+ * `left`/`top`, and passing a rect straight into a style silently drops the
+ * position — width and height apply, the element renders at its parent's
+ * origin, and nothing warns. Measured on device: the transport's undo and redo
+ * both sat at x 0 with correct 32 dp sizes, while Play looked right purely
+ * because its measured position happens to be (0, 0).
+ *
+ * @experimental
+ */
+export function rectStyle(rect: Rect): ViewStyle {
   return {
     position: 'absolute',
     left: rect.x,
