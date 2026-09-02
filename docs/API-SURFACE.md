@@ -420,7 +420,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-151 exported names.
+162 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -507,7 +507,17 @@ only when someone deliberately marks it.
 | `projectTimeToWindow` | function | yes | pre-1.0 |
 | `pxToUs` | function | yes | experimental |
 | `reduceVideo` | function | yes | pre-1.0 |
+| `ResolveSceneOptions` | interface | yes | experimental |
+| `resolveVideoScene` | function | yes | experimental |
 | `runVideoMigrations` | function | yes | pre-1.0 |
+| `SCENE_IDENTITY` | const | yes | experimental |
+| `SceneClear` | interface | yes | experimental |
+| `sceneClipIdForWindow` | const | yes | experimental |
+| `SceneCommand` | type | yes | experimental |
+| `SceneMatrix` | type | yes | experimental |
+| `sceneMatrixFor` | function | yes | experimental |
+| `SceneOverlay` | interface | yes | experimental |
+| `SceneVideo` | interface | yes | experimental |
 | `secondsToMicros` | function | yes | pre-1.0 |
 | `sequenceDuration` | function | yes | pre-1.0 |
 | `serializeSession` | function | yes | experimental |
@@ -566,6 +576,7 @@ only when someone deliberately marks it.
 | `VideoProvider` | function | yes | experimental |
 | `VideoProviderProps` | interface | yes | experimental |
 | `VideoRuntime` | interface | yes | pre-1.0 |
+| `VideoScene` | interface | yes | experimental |
 | `VideoSerializeError` | class | yes | pre-1.0 |
 | `VideoSession` | interface | yes | experimental |
 | `VideoStore` | interface | yes | experimental |
@@ -879,4 +890,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 800 | 786 | 0 | 463 | 336 | 1 |
+| 811 | 797 | 0 | 463 | 347 | 1 |

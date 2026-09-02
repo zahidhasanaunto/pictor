@@ -172,6 +172,7 @@ before it has an encoder attached.
 | V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | ✅ **Done.** Max pixel delta 1; recording reduced to one per latched frame; p99 11 ms against a declarative baseline of 12 ms, interleaved |
 | V3.2a | `activeAt` resolves the clip; apply its `VideoTransform`; refuse wrong-window frames at seams | ✅ **Done.** Identity is bit-exact (0 of 2.8M channels differ); `miss 2` at two seams on device |
 | V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
+| V3.3b | Shared scene resolver | ⏳ Resolver built and tested; preview not yet an interpreter of it; native GL interpreter not started |
 | V3.2c | Overlay boundary | ✅ **Done.** Resolver in the composition, interpretation in an injected `OverlayRenderer` with a mandatory project-space measure phase. Synthetic renderer only |
 | V3.2d | Text renderer | ✅ **Done.** `@pictor/video-text`, opt-in, over the image editor's extracted paragraph primitives. Layout at project width; prepared on JS, painted on the UI runtime |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect` | ❌ **Architecture C rejected.** The re-encode floor is measured and the threshold frozen at max delta 0, but Transformer's per-export GL thread and EGL context cannot synchronously invoke the existing composition — so "Skia composes inside a GlEffect" would mean rewriting it in C++ |
@@ -333,6 +334,67 @@ measurement path **before** implementing the drawing path rather than after.
 Also out of scope by construction: overlays that need their own decoded media
 (a video sticker) reintroduce the frame-identity problem one level down, and
 nothing here addresses that yet.
+
+## V3.3b — the shared scene, and what text does at its edge
+
+`resolveVideoScene(project, timeUs)` is the only interpreter of a project. It
+returns an ordered, immutable command list — `clear`, `video`, `overlay` — whose
+resources are **names**: a clip id, a playlist window index, an overlay id. No
+Skia object, no texture, no paragraph, no canvas. A scene resolved on the JS
+runtime survives `JSON.parse(JSON.stringify(…))` unchanged, which is the
+property that lets Media3's GL thread execute one without sharing a handle with
+the runtime that produced it.
+
+Two things the tests pinned that are easy to get wrong:
+
+- **Negative zero does not survive JSON.** `sin(0)` produces one and it lands in
+  the placement matrix; a scene would then carry `-0` on one side of the
+  boundary and `0` on the other and compare unequal, for a difference no pixel
+  could show. Normalised at the resolver rather than tolerated downstream.
+- **A window index is not a clip index.** A photo or an empty trim occupies
+  timeline span and produces no playable window, so the resolver emits no
+  `video` command for it at all rather than naming a window it does not have.
+
+### Text at the boundary — open, and deliberately not claimed
+
+The `overlay` command names a `resourceId`. What that resolves to on each side
+is the unsolved part of this architecture, and the honest position is that
+**nothing about it has been tested yet**.
+
+What is already known and rules options out:
+
+- A **recorded `SkPicture` is not portable**. It retains `SkImage`, paragraph
+  and font references, and for preview it would retain the external OES texture
+  — which cannot exist in Transformer's EGL context at all, since Media3 creates
+  a fresh context per export. `SkPicture::serialize` exists, but the resources it
+  can carry across a process image, and what it does with a texture-backed image,
+  are exactly what has not been established.
+- **Two font stacks would be two layouts.** The text renderer already lays out
+  at project width so preview and export wrap identically — but that only holds
+  while one implementation does the layout. A native interpreter shaping text
+  itself would be a second layout engine, and the wrapping guarantee would become
+  a coincidence.
+
+The candidates, none yet tested:
+
+1. **Glyph runs.** Shape once on the JS side, carry positioned glyph ids plus a
+   font identity, and have the backend rasterise. Portable in principle; needs
+   the same font available to both, and glyph ids are font-specific.
+2. **Paths.** Convert the laid-out text to outlines and carry those. Fully
+   portable and font-free at the boundary, at the cost of size and of losing
+   hinting and subpixel positioning — which will show as a pixel difference
+   against preview and needs an operation-specific threshold rather than the
+   identity gate.
+3. **Pre-rasterised bitmaps.** Render the overlay to an image on the JS side and
+   carry pixels. Simplest and most obviously portable; resolution-bound, so it
+   must be rasterised at export scale rather than preview scale, which means the
+   scene cannot be resolved once for both.
+
+**Text and arbitrary overlays stay out of the native spike until this is
+settled.** The spike covers `clear`, identity `video`, transform and opacity —
+commands whose resources are already portable — because those can be checked
+against the frozen max-delta-0 control, and text cannot be checked against
+anything until its representation exists.
 
 ## Decisions taken
 

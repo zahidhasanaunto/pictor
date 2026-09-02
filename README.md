@@ -3008,6 +3008,41 @@ options are open: move the compositor to a genuinely common native
 representation, accept a documented second renderer, or redesign export around a
 shared scene or display-list contract that both runtimes can execute.
 
+### V3.3b The shared scene — resolver landed
+
+`resolveVideoScene(project, timeUs)` is now the only interpreter of a project.
+It returns an ordered, immutable command list — `clear`, `video`, `overlay` —
+whose resources are **names**: a clip id, a playlist window index, an overlay
+id. Nothing native, nothing to serialize around.
+
+The property that makes it portable is asserted directly: a scene survives
+`JSON.parse(JSON.stringify(…))` deep-equal, so Media3's GL thread can execute
+one without sharing a handle with the runtime that produced it. That test found
+a real defect immediately — **`sin(0)` produces `-0`**, `-0` does not survive
+JSON, and a scene would have carried `-0` on one side of the boundary and `0` on
+the other. Normalised at the resolver.
+
+Twenty-seven tests hold the things a backend must never decide for itself:
+seam selection at ±1 µs including through trims and speed changes, window
+indices that skip photos and empty trims rather than shifting, overlay ordering
+contiguous from zero and renumbered when one leaves, and opacity clamped before
+it reaches anyone.
+
+**Not done, and the reason.** Preview is not yet an interpreter of the scene.
+Starting that refactor showed it cascades further than it looks: symbolic
+resources mean `OverlayRenderer` must become **id-addressed** rather than taking
+a `VideoOverlay`, which changes the contract in both `video-skia` and
+`video-text` and the hundred-odd tests around them. That is a focused piece of
+work and it is better done whole than left half-applied, so `composeVideoFrame`
+still resolves the project itself for now — the one thing the revised invariant
+says it must stop doing. The native GL interpreter has not been started.
+
+Text's crossing is **specified as open, not answered**: `SkPicture` is ruled out
+because it retains images, paragraphs, fonts and — for preview — the external
+texture that cannot exist in Transformer's context; glyph runs, paths and
+pre-rasterised bitmaps are all live candidates with different costs, and none has
+been tested. Text stays out of the native spike until it is.
+
 ## Why
 
 Every "Instagram-like editor" for React Native is either a paid native SDK or an abandoned bridge around 2019-era native libraries. Pictor is pure TypeScript over `@shopify/react-native-skia` — no pods, no gradle edits, no config plugins, New Architecture native, works in Expo.

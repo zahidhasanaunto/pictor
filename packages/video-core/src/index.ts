@@ -143,6 +143,20 @@ export {
   type WindowPosition,
 } from './playlist'
 
+export {
+  resolveVideoScene,
+  sceneClipIdForWindow,
+  sceneMatrixFor,
+  SCENE_IDENTITY,
+  type ResolveSceneOptions,
+  type SceneClear,
+  type SceneCommand,
+  type SceneMatrix,
+  type SceneOverlay,
+  type SceneVideo,
+  type VideoScene,
+} from './scene'
+
 export { reduceVideo } from './reducer'
 
 export {
