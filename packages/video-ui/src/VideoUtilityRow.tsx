@@ -3,6 +3,7 @@ import { Pressable, StyleSheet, Text, type StyleProp, type ViewStyle } from 'rea
 import { resolveTheme, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
 import { IconPlus } from './icons'
+import { EMPHASIS, TYPE } from './tokens'
 
 /**
  * The `Add audio` / `Add text` rows beneath the clip track.
@@ -65,7 +66,7 @@ export function VideoUtilityRow(props: VideoUtilityRowProps) {
       onPress={props.onPress}
       style={[
         styles.row,
-        { paddingLeft: indent, opacity: disabled ? 0.38 : 1 },
+        { paddingLeft: indent, opacity: disabled ? EMPHASIS.disabled : EMPHASIS.full },
         props.style,
       ]}
     >
@@ -126,7 +127,7 @@ export function VideoAddMediaButton(props: VideoAddMediaButtonProps) {
           borderRadius: size / 2,
           backgroundColor: theme.clip,
           borderColor: theme.clipBorder,
-          opacity: disabled ? 0.45 : 1,
+          opacity: disabled ? EMPHASIS.disabled : EMPHASIS.full,
         },
         props.style,
       ]}
@@ -144,6 +145,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: UTILITY_ROW.gap,
   },
-  label: { fontSize: 13 },
+  label: { ...TYPE.utility },
   add: { alignItems: 'center', justifyContent: 'center', borderWidth: 1 },
 })

@@ -6,6 +6,7 @@ import { resolveTheme, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
 import { rulerTicks, windowAnchorUs, type RulerTick } from './rulerTicks'
 import { trackTranslateX } from './useTimelineGestures'
+import { EMPHASIS, TYPE } from './tokens'
 
 /**
  * The timebar: marks that scroll under a playhead that does not.
@@ -88,7 +89,7 @@ export function VideoTimeRuler(props: VideoTimeRulerProps) {
                     backgroundColor: theme.text,
                     // Minor marks recede: an evenly bright ruler is a fence, and
                     // the eye cannot find the labelled marks in it.
-                    opacity: tick.major ? 0.65 : 0.3,
+                    opacity: tick.major ? EMPHASIS.secondary : EMPHASIS.faint,
                   },
                 ]}
               />
@@ -158,5 +159,5 @@ const styles = StyleSheet.create({
   // Centred on its own time: a mark drawn from the left edge would sit half a
   // stroke later than the instant it marks.
   tick: { width: 1, marginLeft: -0.5 },
-  label: { fontSize: RULER.labelSize, marginTop: 3, opacity: 0.7 },
+  label: { ...TYPE.tick, marginTop: 3, opacity: EMPHASIS.secondary },
 })

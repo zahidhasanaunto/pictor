@@ -670,7 +670,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-154 exported names.
+159 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -701,6 +701,9 @@ only when someone deliberately marks it.
 | `EditorLayout` | interface | yes | experimental |
 | `EditorLayoutInput` | interface | yes | experimental |
 | `EditorSpacing` | interface | yes | experimental |
+| `editorTokens` | function | yes | experimental |
+| `EditorTokens` | interface | yes | experimental |
+| `EMPHASIS` | const | yes | experimental |
 | `fitInStage` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
 | `fractionAtSpeed` | function | yes | experimental |
@@ -756,6 +759,7 @@ only when someone deliberately marks it.
 | `RulerTick` | interface | yes | experimental |
 | `rulerTicks` | function | yes | experimental |
 | `RulerTicksInput` | interface | yes | experimental |
+| `SCRIM` | const | yes | experimental |
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
 | `slotCentre` | function | yes | experimental |
@@ -780,6 +784,7 @@ only when someone deliberately marks it.
 | `trimAtX` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
 | `trimHandleContentX` | function | yes | experimental |
+| `TYPE` | const | yes | experimental |
 | `UNITY_FRACTION` | const | yes | experimental |
 | `useAnimatedPlayhead` | function | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
@@ -833,4 +838,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 754 | 741 | 0 | 460 | 293 | 1 |
+| 759 | 746 | 0 | 460 | 298 | 1 |

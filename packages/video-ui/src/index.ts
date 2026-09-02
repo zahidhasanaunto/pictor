@@ -103,6 +103,14 @@ export {
 export { createReorderDrag, type ReorderDrag } from './reorderDrag'
 
 export {
+  EMPHASIS,
+  SCRIM,
+  TYPE,
+  editorTokens,
+  type EditorTokens,
+} from './tokens'
+
+export {
   RULER,
   VideoTimeRuler,
   type VideoTimeRulerProps,

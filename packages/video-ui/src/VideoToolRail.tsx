@@ -12,6 +12,7 @@ import {
 } from 'react-native'
 import { resolveTheme, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
+import { EMPHASIS, TYPE } from './tokens'
 
 /**
  * The tool rail, and the top bar above the picture.
@@ -124,7 +125,13 @@ export function VideoToolRail(props: VideoToolRailProps) {
               }}
               onPress={item.onPress}
               disabled={item.disabled}
-              style={[styles.item, { width: itemWidth, opacity: item.disabled ? 0.4 : 1 }]}
+              style={[
+                styles.item,
+                {
+                  width: itemWidth,
+                  opacity: item.disabled ? EMPHASIS.disabled : EMPHASIS.full,
+                },
+              ]}
             >
               <View
                 style={[
@@ -214,7 +221,7 @@ export function VideoBarAction(props: VideoBarActionProps) {
       disabled={disabled}
       onPress={props.onPress}
       hitSlop={8}
-      style={[styles.barAction, { opacity: disabled ? 0.35 : 1 }]}
+      style={[styles.barAction, { opacity: disabled ? EMPHASIS.disabled : EMPHASIS.full }]}
     >
       <View style={{ opacity: 1 }}>{props.icon}</View>
       <Text style={[styles.barActionLabel, { color: theme.text }]} numberOfLines={1}>
@@ -238,7 +245,7 @@ const styles = StyleSheet.create({
     // rail's pitch does not shift when the selection moves.
     borderWidth: 1.5,
   },
-  label: { fontSize: 11 },
+  label: { ...TYPE.label },
   topBar: {
     width: '100%',
     height: '100%',
@@ -249,5 +256,5 @@ const styles = StyleSheet.create({
   },
   topBarSlot: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   barAction: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', gap: 2 },
-  barActionLabel: { fontSize: 10 },
+  barActionLabel: { ...TYPE.barAction },
 })

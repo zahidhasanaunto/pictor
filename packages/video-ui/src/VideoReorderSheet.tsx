@@ -22,6 +22,7 @@ import { createReorderDrag } from './reorderDrag'
 import { canonicalRowX, cardUnderRowX, type ReorderRowMetrics } from './reorderGeometry'
 import { createReorderSession } from './reorderSession'
 import { useThumbnails } from './useThumbnails'
+import { SCRIM, TYPE } from './tokens'
 
 /**
  * Reordering, as its own screen.
@@ -329,9 +330,9 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     height: '40%',
-    backgroundColor: 'rgba(0,0,0,0.45)',
+    backgroundColor: SCRIM,
   },
-  duration: { fontSize: 11, marginBottom: 6 },
+  duration: { ...TYPE.badge, marginBottom: 6 },
   /**
    * Inset, not hanging off the corner.
    *
@@ -350,7 +351,7 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   minus: { width: 10, height: 2, borderRadius: 1 },
-  hint: { fontSize: 13, marginTop: 40 },
+  hint: { ...TYPE.utility, marginTop: 40 },
   done: {
     marginTop: 40,
     width: 74,
@@ -359,5 +360,5 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  doneLabel: { fontSize: 15, fontWeight: '600' },
+  doneLabel: { ...TYPE.action },
 })

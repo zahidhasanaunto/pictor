@@ -67,7 +67,7 @@ import {
   type VideoToolItem,
 } from '@pictor/video-ui'
 import { clampZoom } from '@pictor/video-core'
-import { editorLayout } from '@pictor/video-ui'
+import { EMPHASIS, TYPE, editorLayout } from '@pictor/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -1262,11 +1262,11 @@ const styles = StyleSheet.create({
   errorText: { color: '#ffb4b4', fontSize: 12 },
   transport: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8 },
   target: { minWidth: 44, minHeight: 44, alignItems: 'center', justifyContent: 'center' },
-  glyph: { color: '#f2f2f7', fontSize: 16 },
-  dim: { opacity: 0.35 },
-  time: { flex: 1, color: '#f2f2f7', fontSize: 13, textAlign: 'center' },
+  glyph: { color: THEME.text, fontSize: 16 },
+  dim: { opacity: EMPHASIS.disabled },
+  time: { flex: 1, color: THEME.text, ...TYPE.readout, textAlign: 'center' },
   /** The accent the reference uses for a live trim length. */
-  timeTrim: { color: '#f5c518', fontVariant: ['tabular-nums'] },
+  timeTrim: { color: THEME.clipSelected, fontVariant: ['tabular-nums'] },
   /**
    * Measured at 363,645 within a track band that starts at y 642 — so the
    * button is 3 dp down from the track's top and 48 from its right edge.
