@@ -55,6 +55,9 @@ import {
   IconPlay,
   IconRedo,
   IconReorder,
+  IconRateFast,
+  IconRateNormal,
+  IconRateSlow,
   IconSpeed,
   IconSplit,
   IconText,
@@ -545,6 +548,19 @@ function Editor() {
    */
   const icon = (node: React.ReactNode) => node
 
+  /**
+   * The dial for a preview rate.
+   *
+   * Below unity reads slow, above unity reads fast, and unity is upright — so a
+   * host that offered 0.25× or 4× would still get a sensible needle rather than
+   * a glyph chosen from a hard-coded list of three.
+   */
+  const rateIcon = (rate: number) => {
+    if (rate < 1) return <IconRateSlow size={20} color={THEME.text} />
+    if (rate > 1) return <IconRateFast size={20} color={THEME.text} />
+    return <IconRateNormal size={20} color={THEME.text} />
+  }
+
   const globalTools: VideoToolItem[] = [
     {
       id: 'add',
@@ -569,10 +585,17 @@ function Editor() {
       icon: icon(<IconText size={20} color={THEME.text} />),
       disabled: true,
     },
+    /*
+      One dial per rate, at three needle angles.
+      They shared a single gauge glyph before, which made the three
+      indistinguishable at a glance — the label was doing all the work. The
+      family is deliberately one shape: a rate is a position on a dial, and
+      three unrelated drawings would not read as three settings of one control.
+    */
     ...rates.map((rate) => ({
       id: `rate-${rate}`,
       label: `${rate}×`,
-      icon: icon(<IconSpeed size={20} color={THEME.text} />),
+      icon: icon(rateIcon(rate)),
       selected: rate === previewRate,
       onPress: () => applyRate(rate),
     })),

@@ -189,6 +189,84 @@ export function IconSpeed(props: IconProps) {
   )
 }
 
+/**
+ * The rate dial, at a given needle angle.
+ *
+ * One body for all three rate icons, so they cannot drift into three unrelated
+ * drawings. A rate *is* a position on a dial, which is why the family shares a
+ * gauge and differs only in where the needle points: the three read as one
+ * control group with three settings, rather than three separate ideas.
+ *
+ * The angles are wide (±52°) on purpose. At 20 dp inside a 44 dp square a
+ * subtle rotation is indistinguishable, and an icon set whose members differ
+ * only under inspection is a set of identical icons as far as a glance is
+ * concerned — which is the state this replaces.
+ *
+ * The label beneath still carries the exact value. The icon's job is to make
+ * the row scannable and say "speed"; `0.5×` says how much.
+ */
+function RateDial(props: IconProps & { angle: string; ticks: number }) {
+  const { size, color } = use(props)
+  const stroke = Math.max(1.4, size * 0.09)
+  return (
+    <View style={{ width: size, height: size, alignItems: 'center', justifyContent: 'center' }}>
+      {/* The arc: a ring with its lower third removed, so it reads as a gauge. */}
+      <View
+        style={{
+          width: size * 0.82,
+          height: size * 0.82,
+          borderRadius: size * 0.41,
+          borderWidth: stroke,
+          borderColor: color,
+          borderBottomColor: 'transparent',
+        }}
+      />
+      {/* Graduations, so the needle has something to point *at*. */}
+      {Array.from({ length: props.ticks }, (_, index) => (
+        <View
+          key={index}
+          style={{
+            position: 'absolute',
+            width: Math.max(1, stroke * 0.7),
+            height: size * 0.12,
+            backgroundColor: color,
+            opacity: 0.45,
+            transform: [
+              { rotate: `${-52 + index * (104 / Math.max(1, props.ticks - 1))}deg` },
+              { translateY: -size * 0.31 },
+            ],
+          }}
+        />
+      ))}
+      <View
+        style={{
+          position: 'absolute',
+          width: stroke,
+          height: size * 0.34,
+          borderRadius: stroke,
+          backgroundColor: color,
+          transform: [{ rotate: props.angle }, { translateY: -size * 0.12 }],
+        }}
+      />
+    </View>
+  )
+}
+
+/** Half speed: the needle low and left. @experimental */
+export function IconRateSlow(props: IconProps) {
+  return <RateDial {...props} angle="-52deg" ticks={3} />
+}
+
+/** Unity: the needle upright. @experimental */
+export function IconRateNormal(props: IconProps) {
+  return <RateDial {...props} angle="0deg" ticks={3} />
+}
+
+/** Double speed: the needle high and right. @experimental */
+export function IconRateFast(props: IconProps) {
+  return <RateDial {...props} angle="52deg" ticks={3} />
+}
+
 /** Two halves parting. Split. @experimental */
 export function IconSplit(props: IconProps) {
   const { size, color } = use(props)

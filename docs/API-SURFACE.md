@@ -670,7 +670,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-165 exported names.
+168 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -726,6 +726,9 @@ only when someone deliberately marks it.
 | `IconPlay` | function | yes | experimental |
 | `IconPlus` | function | yes | experimental |
 | `IconProps` | interface | yes | experimental |
+| `IconRateFast` | function | yes | experimental |
+| `IconRateNormal` | function | yes | experimental |
+| `IconRateSlow` | function | yes | experimental |
 | `IconRedo` | function | yes | experimental |
 | `IconReorder` | function | yes | experimental |
 | `IconSpeed` | function | yes | experimental |
@@ -844,4 +847,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 765 | 752 | 0 | 460 | 304 | 1 |
+| 768 | 755 | 0 | 460 | 307 | 1 |
