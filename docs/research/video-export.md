@@ -126,7 +126,7 @@ slow, so this means running one decoder per active source in presentation order
 and pulling frames — which is most of what Media3's `Transformer` already does,
 rebuilt worse. It also puts a large amount of new native code in the adapter.
 
-### C — Transformer drives, Skia composes (recommended)
+### C — Transformer drives, Skia composes ❌ **rejected at the V3.3 gate**
 
 Media3 `Transformer` owns decode, timing, encode and muxing. The per-frame pixel
 work is a custom `GlEffect` whose `GlShaderProgram` renders using **the same
@@ -155,7 +155,7 @@ texture ownership and lifetime between Transformer's `VideoFrameProcessor` and
 Skia's `GrDirectContext` are exactly where the earlier surface work spent its
 time. Transmux is off the table: every frame is decoded and re-encoded.
 
-**Recommendation: C** — *withdrawn at the V3.3 gate.* The gate found that
+**Recommendation: D.** C is *withdrawn at the V3.3 gate.* The gate found that
 Transformer creates a fresh GL thread and EGL context per export, and that the
 existing composition, which runs on the Reanimated UI runtime, cannot be called
 from there synchronously. C's whole claim was "the same composition function";
@@ -238,6 +238,37 @@ Scoped storage means an adapter-chosen path is either app-private (needs an
 explicit share step by the host) or in `MediaStore` (needs the host's consent).
 This is a host decision and probably belongs in `VideoExportSpec`; the interface
 does not currently carry it.
+
+### D — one shared scene, two conformant backends (chosen)
+
+What C promised and could not deliver: preview and export agreeing because they
+are driven by the same thing. C's "same thing" was the drawing code, and the
+drawing code cannot cross the boundary. D's is the **scene** — a pure, immutable
+command representation produced by one resolver from `(project, timeUs)`, with
+**symbolic** resources and no native handles.
+
+```
+             resolveVideoScene(project, timeUs)   ← the only project interpreter
+                          │
+              ┌───────────┴───────────┐
+       Skia interpreter          GL interpreter
+       (preview, UI runtime)     (export, Transformer's GL thread)
+              └───────────┬───────────┘
+                   pixel-conformance gates
+```
+
+Scene selection, timing, placement, transforms, opacity and overlay ordering
+live in the resolver and nowhere else. The backends differ only in how they
+raster the same commands, and each is held to a measured threshold rather than
+to trust.
+
+**A recorded `SkPicture` is not that representation**, and must not be assumed to
+be. A picture retains native resources — `SkImage`, paragraphs, fonts, and in
+preview's case the external texture that *cannot exist* in Transformer's EGL
+context at all. Serializing one across a process and a context boundary is a
+claim to be tested, not a design to be built on. The command representation
+carries symbolic ids; how a prepared paragraph crosses the boundary is an open
+question of this slice, not an answered one.
 
 ## The overlay boundary — specification, not implementation
 
