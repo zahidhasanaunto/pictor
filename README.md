@@ -2247,13 +2247,25 @@ heap the only variable.
 | CPU | 97–541% | 13–384% |
 
 **Zero full collections in either arm.** 2 GB is not short of memory, it is
-about 16% slower. The stall is *unreproduced* and its cause is still open —
-0.5% CPU fits blocking on a lock, on I/O, or on a dead child just as well as it
-fits GC, and the same signature later appeared in
-`configureCMakeRelWithDebInfo[x86]` with no `cmake` or `ninja` process alive,
-which memory cannot explain at all.
+about 16% slower.
 
-Three things to keep from this:
+So the stall is **unreproduced**, and its cause is **unknown**. 0.5% CPU is
+consistent with garbage collection, with blocking on a lock, with blocking on
+I/O, and with waiting on a child process that is gone; the experiment rules out
+the first and distinguishes none of the rest. A separate stall in
+`configureCMakeRelWithDebInfo[x86]` showed the same low-CPU signature with no
+`cmake` or `ninja` process alive — **a second unresolved observation, not
+corroboration.** Whether the two share a cause is not established. "A lost child
+or a lock" is a hypothesis nobody has tested, and it is written down here as a
+starting point for whoever looks next, not as a finding.
+
+The heap change that came out of the wrong diagnosis has been **reverted**:
+nothing enforces a heap size. Contributors with memory to spare may find
+`org.gradle.jvmargs=-Xmx4096m -XX:MaxMetaspaceSize=1024m` in a local
+`android/gradle.properties` worth about 16% on a release build — optional local
+tuning, measured once, on one machine, and not a project requirement.
+
+Two things to keep from this:
 
 - **One metric picked the explanation that matched the fix already applied.**
   The 4 GB build succeeding was treated as confirmation; it was a warm cache and
@@ -2265,8 +2277,6 @@ Three things to keep from this:
   visibly progressed. Only that standing-still counter gave it away — and the
   same mistake made the experiment's own five-minute watchdog target the
   launcher, so it would never have stopped the build it was guarding.
-- **The heap change is kept for what it actually is**: a measured ~16% saving,
-  not a cure. `withBuildMemory` says so.
 
 ## Why
 
