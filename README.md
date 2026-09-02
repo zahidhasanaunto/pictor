@@ -37,7 +37,7 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1, V3.2a and V3.2b complete**: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. Overlays specified but not built. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1 through V3.2c complete**: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built with a synthetic renderer; text still to come. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2697,6 +2697,86 @@ open string and its `data` is an opaque `JsonValue` that `@pictor/video-skia`
 cannot safely read. Interpretation goes to an injected `OverlayRenderer`, with
 placement staying in the composition and unknown types reported rather than
 dropped.
+
+### V3.2c The overlay boundary
+
+`VideoOverlay.type` is an open string and its `data` is an opaque `JsonValue`, so
+`@pictor/video-skia` cannot know what any host put in one. The composition
+therefore **resolves which overlays are on screen and never interprets what they
+are** — the same `activeAt` lookup that already gives the clip, its transform and
+its opacity, now returning `scene.overlays` from that one call rather than a
+second one.
+
+**Measurement is mandatory, synchronous, and in project units.** A renderer is
+asked how big its overlay is *before* anything is placed, because an overlay that
+sizes to its content cannot be positioned by a composition that does not know its
+extent — and a renderer that positioned itself would be a second placement rule
+for preview and export to drift apart on. The measurement is in **project
+coordinates**: the same overlay wraps identically at 390 px and at 4096 px because
+layout never sees the target resolution. Tested by measuring the same overlay at
+270×480 and 2160×3840 and requiring the same answer.
+
+Distinct outcomes, because these need different responses: `overlay-unknown`,
+`overlay-duplicate`, `overlay-pending`, `overlay-invalid`, `overlay-failed`.
+Severity is ordered so `pending` outranks `unknown` — a pending overlay will
+arrive and a caller should wait, an unknown one never will and waiting would
+freeze. Preview holds its last verified picture on `pending`; an exporter must
+wait or fail, which stays a caller policy rather than a mode branch.
+
+Type ownership is exclusive and `createOverlayRegistry` **throws** on a
+collision rather than picking a winner, because "first wins" makes the drawn
+result depend on the order renderers happen to be listed in. Measurements are
+cached by overlay object identity plus project size plus renderer — identity
+alone means "unchanged", so nothing has to read `data` to notice an edit — and
+`pending` is deliberately never cached, so a font that finishes loading is asked
+again. Measured once across thirty frames in test; drawn thirty times.
+
+#### The constraint the device found
+
+The contract was specified before it was built, and building it still changed it
+twice — both times because **host code has to run on the UI runtime**.
+
+A registry with a `rendererFor` method, and a cache with `get`/`set` methods,
+are objects whose methods are JS-runtime closures. Calling one from a worklet
+fails as `TypeError: Object is not a function`, raised inside the composition
+rather than at the closure that was never compiled for it. So the registry and
+the cache are now **plain data**, with `rendererForType`, `cachedMeasurement` and
+`rememberMeasurement` as exported worklet functions beside them.
+
+And `measure` and `draw` **must carry the `'worklet'` directive**. That is a real
+constraint on every host renderer, and it is now stated in the contract rather
+than discovered on a device.
+
+A third instance of the older lesson turned up on the way: module-private helpers
+called from a worklet resolve to `undefined`, exactly as `clipAt`'s did, so the
+overlay pass is written inline inside `composeVideoFrame`. Three separate shapes
+now — a nested arrow, a cross-module import, and a module-private function — all
+failing the same way and all raising in the caller.
+
+#### Gates
+
+| | value |
+| --- | --- |
+| pixels, control (base vs base) | **0** / 2,815,671, max delta 0 |
+| pixels, base vs V3.2c | **0** / 2,815,671, max delta 0 |
+| scrub p99, interleaved | base 11, 12, 12, 11 · V3.2c 12, 11, 12, 11 |
+| playback p99 | 13 on both, 3578–3598 frames |
+| missed vsync | 0 throughout |
+| crash / worklet errors | 0 |
+
+On device with a synthetic renderer: 2192 display ticks cost 383 recordings for
+381 latched frames, `latch 381/381`, `skip 0 fail 0 miss 0`, `inv ok`,
+`backing MATCH`, and `hold 3` where the last verified picture was kept. The
+overlay drew rotated, translucent and correctly placed during its span.
+
+The synthetic renderer and its overlay were a **temporary diagnostics patch and
+are fully reverted**. What is *not* claimed: a screenshot showing the overlay
+absent outside its span. The colour heuristic used to check that was
+inconclusive, and the ±1 µs seam behaviour is asserted in unit tests instead.
+
+Text is **not** implemented. It is the first real renderer and the one most
+likely to need the measurement path this slice exists to establish, so it lands
+separately and proves preview/export-independent wrapping on its own.
 
 ## Why
 

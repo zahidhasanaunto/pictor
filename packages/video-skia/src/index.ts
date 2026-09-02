@@ -31,6 +31,22 @@ export {
 } from './composeFrame'
 
 export {
+  cachedMeasurement,
+  createOverlayMeasurementCache,
+  createOverlayRegistry,
+  rememberMeasurement,
+  rendererForType,
+  type CacheEntry,
+  duplicateOverlayTypes,
+  isDrawableSize,
+  type OverlayMeasurement,
+  type OverlayMeasurementCache,
+  type OverlayRegistry,
+  type OverlayRenderContext,
+  type OverlayRenderer,
+} from './overlays'
+
+export {
   useComposedVideoFrame,
   type ComposedFrame,
   type ComposedFrameOptions,

@@ -633,18 +633,23 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-41 exported names.
+54 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `applyTransformList` | function | yes | experimental |
+| `cachedMeasurement` | function | yes | experimental |
+| `CacheEntry` | interface | yes | experimental |
 | `ComposedFrame` | interface | yes | experimental |
 | `ComposedFrameOptions` | interface | yes | experimental |
 | `ComposeOutcome` | type | yes | experimental |
 | `composeVideoFrame` | function | yes | experimental |
 | `Corner` | interface | yes | experimental |
+| `createOverlayMeasurementCache` | function | yes | experimental |
+| `createOverlayRegistry` | function | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
+| `duplicateOverlayTypes` | function | yes | pre-1.0 |
 | `emptyFrameLoopCounters` | function | yes | experimental |
 | `emptyTickAccounting` | function | yes | experimental |
 | `ExternalTextureFrame` | interface | yes | experimental |
@@ -661,10 +666,18 @@ only when someone deliberately marks it.
 | `GL_RGBA8` | const | — | pre-1.0 |
 | `GL_TEXTURE_2D` | const | yes | pre-1.0 |
 | `GL_TEXTURE_EXTERNAL_OES` | const | yes | pre-1.0 |
+| `isDrawableSize` | function | yes | experimental |
 | `isIdentityTransform` | function | yes | experimental |
 | `isUsableMatrix` | function | yes | experimental |
 | `mapCorner` | function | yes | experimental |
 | `mapCorners` | function | yes | experimental |
+| `OverlayMeasurement` | type | yes | experimental |
+| `OverlayMeasurementCache` | interface | yes | experimental |
+| `OverlayRegistry` | interface | yes | experimental |
+| `OverlayRenderContext` | interface | yes | experimental |
+| `OverlayRenderer` | interface | yes | experimental |
+| `rememberMeasurement` | function | yes | experimental |
+| `rendererForType` | function | yes | experimental |
 | `SampleField` | const | yes | experimental |
 | `TextureMapping` | interface | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
@@ -858,4 +871,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 779 | 765 | 0 | 462 | 316 | 1 |
+| 792 | 778 | 0 | 463 | 328 | 1 |

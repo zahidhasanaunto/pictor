@@ -215,7 +215,7 @@ interface ConsumerCounters {
   arms: { value: number }
   recordings: { value: number }
   reuses: { value: number }
-  mismatches: { value: number }
+  holds: { value: number }
   observedBackingId: { value: number }
   observedFactoryCount: { value: number }
   observedMutationSeq: { value: number }
@@ -1010,7 +1010,7 @@ function Preview(props: {
     preview stage uses, so the picture and the view around it agree.
   */
   const background = useMemo(() => Skia.Color(THEME.background ?? '#000000'), [])
-  const { picture, recordings, reuses, mismatches } = useComposedVideoFrame({
+  const { picture, recordings, reuses, holds } = useComposedVideoFrame({
     background,
     width: fitted.width,
     height: fitted.height,
@@ -1040,7 +1040,7 @@ function Preview(props: {
       arms,
       recordings,
       reuses,
-      mismatches,
+      holds,
       observedBackingId,
       observedFactoryCount,
       observedMutationSeq,
@@ -1064,7 +1064,7 @@ function Preview(props: {
     arms,
     recordings,
     reuses,
-    mismatches,
+    holds,
     observedBackingId,
     observedFactoryCount,
     observedMutationSeq,
@@ -1242,7 +1242,7 @@ function DiagnosticsOverlay(props: {
           ? `disp ${props.consumer.displayTicks.value} try ${props.consumer.latchAttempted.value} ` +
             `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}` +
             ` | rec ${props.consumer.recordings.value} reuse ${props.consumer.reuses.value}` +
-            ` miss ${props.consumer.mismatches.value}`
+            ` hold ${props.consumer.holds.value}`
           : 'disp — (no canvas)',
         // Why a tick did nothing. `gen` must stay zero: a frame pending for a
         // generation the consumer is not asking about is one nobody will ever

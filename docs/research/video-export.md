@@ -168,7 +168,8 @@ before it has an encoder attached.
 | V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | ✅ **Done.** Max pixel delta 1; recording reduced to one per latched frame; p99 11 ms against a declarative baseline of 12 ms, interleaved |
 | V3.2a | `activeAt` resolves the clip; apply its `VideoTransform`; refuse wrong-window frames at seams | ✅ **Done.** Identity is bit-exact (0 of 2.8M channels differ); `miss 2` at two seams on device |
 | V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
-| V3.2c | Overlays | Specified, not started. Resolver stays in the composition; interpretation is an injected `OverlayRenderer` |
+| V3.2c | Overlay boundary | ✅ **Done.** Resolver in the composition, interpretation in an injected `OverlayRenderer` with a mandatory project-space measure phase. Synthetic renderer only |
+| V3.2d | Text renderer | Not started. The first real renderer; must prove wrapping is independent of target resolution |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | One `Transformer` run produces a file whose pixels match the input |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
 | V3.5 | Audio: speed, mute, mixing | Pitch preserved at 0.5× and 2×; a muted clip is silent |

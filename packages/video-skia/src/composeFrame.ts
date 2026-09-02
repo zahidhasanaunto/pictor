@@ -1,4 +1,18 @@
-import { activeAt, clipIdForWindow, type VideoProject, type VideoTransform } from '@pictor/video-core'
+import {
+  activeAt,
+  clipIdForWindow,
+  type Size,
+  type VideoProject,
+  type VideoTransform,
+} from '@pictor/video-core'
+import {
+  cachedMeasurement,
+  rememberMeasurement,
+  rendererForType,
+  type OverlayMeasurementCache,
+  type OverlayRegistry,
+  type OverlayRenderContext,
+} from './overlays'
 import type { SkCanvas, SkColor, SkImage, SkPaint } from '@shopify/react-native-skia'
 import type { TextureTransformList } from './textureMatrix'
 
@@ -145,6 +159,26 @@ export interface VideoFrameRequest {
    */
   makePaint?: () => SkPaint
   /**
+   * The document's own size, in project coordinates.
+   *
+   * Overlay layout happens in this space and only this space, so an overlay
+   * wraps and sizes identically whatever the composition is drawing into. Absent,
+   * overlays are not drawn at all — measuring against a guessed extent would put
+   * preview and export on different layouts, which is the failure the whole
+   * measure phase exists to make impossible.
+   */
+  projectSize?: Size
+  /** Renderers for the overlay types this project uses. */
+  overlays?: OverlayRegistry
+  /**
+   * Measurements already taken.
+   *
+   * Optional but strongly advised: without it every active overlay is measured
+   * once per composed frame, which for text means laying out a paragraph thirty
+   * times a second to get the same answer.
+   */
+  overlayCache?: OverlayMeasurementCache
+  /**
    * What the stage is, behind the picture.
    *
    * Painted before the source whenever the source might not cover it — a clip
@@ -229,6 +263,31 @@ export type ComposeOutcome =
    * opaque and losing the edit without saying so.
    */
   | 'unpaintable'
+  /** No renderer claims an active overlay's type. It was not drawn. */
+  | 'overlay-unknown'
+  /**
+   * Two renderers claim one overlay type.
+   *
+   * `createOverlayRegistry` refuses to build such a registry, so this is
+   * reachable only from a hand-assembled one — and it is still a refusal rather
+   * than a silent choice, because which renderer won would depend on the order
+   * they happened to be listed in.
+   */
+  | 'overlay-duplicate'
+  /**
+   * An active overlay cannot be measured yet — a font or an image it needs is
+   * still resolving.
+   *
+   * Preview holds its last verified composition rather than drawing the frame
+   * without it. An exporter waits or fails: a frame encoded without an overlay
+   * the timeline says is on screen is wrong permanently, and nothing later in
+   * the pipeline will notice.
+   */
+  | 'overlay-pending'
+  /** An active overlay measured to something undrawable, or could not measure. */
+  | 'overlay-invalid'
+  /** A renderer threw while drawing. The rest of the frame still composed. */
+  | 'overlay-failed'
   /**
    * The decoded frame belongs to another clip. Nothing was drawn.
    *
@@ -291,8 +350,11 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
   if (!source.image) return 'empty'
   if (source.transform.length === 0) return 'empty'
 
-  // The authoritative question, asked here rather than answered by the caller.
-  const active = activeAt(project, timeUs).clip
+  // The authoritative question, asked once. The clip, its transform, its
+  // opacity and the overlays on screen all come out of this one lookup, so
+  // there is no way for them to describe different instants.
+  const scene = activeAt(project, timeUs)
+  const active = scene.clip
   if (active === null) return 'empty'
   const clip = active.placement.clip
 
@@ -397,5 +459,149 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
     paint,
   )
   canvas.restoreToCount(saved)
-  return outcome
+
+  /*
+    Overlays: the same resolved scene, a second pass.
+
+    Written out inside this function rather than as helpers beside it. Module-
+    private functions called from a worklet resolve to `undefined` on the UI
+    runtime — the same failure that made `clipAt` inline its placement walk, and
+    it presents identically: `undefined is not a function` raised *in the
+    caller*, with the callee absent from the stack because the reference, not
+    the call, is what failed.
+
+    Resolution stays here; interpretation does not. Each overlay is measured by
+    the renderer claiming its type, placed by this code around the measured box,
+    and drawn by the renderer in local coordinates — one placement rule, and a
+    renderer that never learns the target resolution.
+  */
+  const onScreen = scene.overlays
+  if (onScreen.length === 0) return outcome
+  // Overlays exist and there is nothing to draw them with. Saying so beats
+  // drawing a frame that is quietly missing them.
+  const registry = request.overlays
+  if (!registry) return 'overlay-unknown'
+  if (registry.duplicates.length > 0) return 'overlay-duplicate'
+  const projectSize = request.projectSize
+  if (
+    !projectSize ||
+    !Number.isFinite(projectSize.width) ||
+    !Number.isFinite(projectSize.height) ||
+    !(projectSize.width > 0) ||
+    !(projectSize.height > 0)
+  ) {
+    return 'overlay-invalid'
+  }
+
+  const context: OverlayRenderContext = { projectSize, timeUs }
+  const cache = request.overlayCache
+  // Project space, entered once. Everything below is in project coordinates,
+  // which is what keeps layout independent of what this is being drawn into.
+  const outer = canvas.save()
+  canvas.scale(width / projectSize.width, height / projectSize.height)
+
+  let worst: ComposeOutcome = outcome
+  let worstRank = 0
+  for (let i = 0; i < onScreen.length; i += 1) {
+    const overlay = onScreen[i]!
+    let step: ComposeOutcome = 'drawn'
+
+    // The type is read only to find a renderer, and `data` is never read at all.
+    const renderer = rendererForType(registry, overlay.type)
+    if (renderer === null) {
+      step = 'overlay-unknown'
+    } else {
+      let measurement = cache ? cachedMeasurement(cache, overlay, renderer, projectSize) : null
+      if (measurement === null) {
+        measurement = renderer.measure(overlay, context)
+        if (cache) rememberMeasurement(cache, overlay, renderer, projectSize, measurement)
+      }
+      if (measurement.status === 'pending') {
+        step = 'overlay-pending'
+      } else if (measurement.status === 'invalid') {
+        step = 'overlay-invalid'
+      } else {
+        const size = measurement.size
+        if (
+          !Number.isFinite(size.width) ||
+          !Number.isFinite(size.height) ||
+          !(size.width > 0) ||
+          !(size.height > 0)
+        ) {
+          step = 'overlay-invalid'
+        } else {
+          const oAlpha = Number.isFinite(overlay.opacity)
+            ? Math.max(0, Math.min(1, overlay.opacity))
+            : 1
+          if (oAlpha > 0) {
+            const inner = canvas.save()
+            const ot = overlay.transform
+            // Placed in project coordinates around the measured box, by the same
+            // rules clips use: centre from normalized units, rotate, scale and
+            // flip, then step back by half the measured extent.
+            canvas.translate(ot.x * projectSize.width, ot.y * projectSize.height)
+            canvas.rotate(ot.rotation * DEGREES, 0, 0)
+            canvas.scale(
+              ot.flipX === true ? -ot.scale : ot.scale,
+              ot.flipY === true ? -ot.scale : ot.scale,
+            )
+            canvas.translate(-size.width / 2, -size.height / 2)
+
+            let layered = -1
+            if (oAlpha < 1) {
+              const oPaint = request.makePaint ? request.makePaint() : null
+              if (oPaint) {
+                oPaint.setAlphaf(oAlpha)
+                // A layer, not a paint handed to the renderer: opacity must
+                // apply to everything it draws, not to whichever call it chose
+                // to honour.
+                layered = canvas.saveLayer(oPaint, {
+                  x: 0,
+                  y: 0,
+                  width: size.width,
+                  height: size.height,
+                })
+              } else {
+                step = 'unpaintable'
+              }
+            }
+            if (step === 'drawn') {
+              try {
+                renderer.draw(canvas, overlay, size, context)
+              } catch {
+                // A renderer is host code. It must not be able to take the frame
+                // down, and a caller needs to know rather than wonder where the
+                // sticker went.
+                step = 'overlay-failed'
+              }
+            }
+            if (layered >= 0) canvas.restoreToCount(layered)
+            canvas.restoreToCount(inner)
+          }
+        }
+      }
+    }
+
+    if (step !== 'drawn') {
+      // Severity, flat: `pending` outranks `unknown` because a pending overlay
+      // will arrive and a caller should wait, while an unknown one never will
+      // and waiting would freeze forever.
+      const rank =
+        step === 'overlay-pending'
+          ? 5
+          : step === 'overlay-invalid'
+            ? 3
+            : step === 'unpaintable'
+              ? 3
+              : step === 'overlay-failed'
+                ? 2
+                : 1
+      if (rank > worstRank) {
+        worstRank = rank
+        worst = step
+      }
+    }
+  }
+  canvas.restoreToCount(outer)
+  return worst
 }

@@ -611,13 +611,10 @@ describe('non-square sources and outputs', () => {
   })
 })
 
-describe('overlays are not in this slice', () => {
-  it('never reads overlays', () => {
-    const code = readFileSync(join(__dirname, '..', 'src', 'composeFrame.ts'), 'utf8')
-    expect(code).not.toMatch(/\.overlays/)
-  })
-
+describe('the clip pass draws only the clip', () => {
   it('draws exactly one image and nothing else', () => {
+    // Overlays are a separate pass over the same resolved scene; the clip pass
+    // itself still emits one draw.
     const { calls } = transformed({ scale: 2 })
     expect(calls.filter((c) => c.op.startsWith('draw'))).toHaveLength(1)
   })

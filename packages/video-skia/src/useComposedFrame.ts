@@ -7,7 +7,8 @@ import {
 } from '@shopify/react-native-skia'
 import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
-import type { VideoProject } from '@pictor/video-core'
+import type { Size, VideoProject } from '@pictor/video-core'
+import { createOverlayMeasurementCache, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
 
@@ -120,6 +121,15 @@ export interface ComposedFrameOptions {
    */
   background?: SkColor
   /**
+   * The document's own size, in project coordinates.
+   *
+   * Overlay layout happens in this space, so it does not change with the size
+   * of the preview.
+   */
+  projectSize?: Size
+  /** Renderers for the overlay types this project uses. */
+  overlayRenderers?: OverlayRegistry
+  /**
    * The live surface generation, from `useVideoSurface`.
    *
    * Part of the key because a retired surface destroys the texture the recorded
@@ -153,13 +163,15 @@ export interface ComposedFrame {
   /** Display ticks served by replaying the picture already recorded. */
   reuses: SharedValue<number>
   /**
-   * Frames refused because they came from another clip's window.
+   * Ticks where the last verified picture was held rather than replaced.
    *
-   * A handful at each seam is the check working. A rate that tracks the frame
-   * rate means the window signal and the playhead disagree persistently, which
-   * is a different fault entirely and one this counter exists to tell apart.
+   * Two causes, both meaning "what I have is better than what I could compose
+   * now": a frame from the window the playhead has already left, and an active
+   * overlay that cannot be measured yet. A handful at each seam is the checks
+   * working; a rate that tracks the frame rate is a persistent disagreement and
+   * a different fault entirely.
    */
-  mismatches: SharedValue<number>
+  holds: SharedValue<number>
 }
 
 /** @experimental */
@@ -199,7 +211,16 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
   const recorder = useSharedValue<SkPictureRecorder | null>(null)
   const recordings = useSharedValue(0)
   const reuses = useSharedValue(0)
-  const mismatches = useSharedValue(0)
+  const holds = useSharedValue(0)
+  /*
+    One measurement per live overlay, for the life of the preview.
+
+    Without it every active overlay is measured once per composed frame, which
+    for text means laying out a paragraph thirty times a second to be told the
+    same number. Created here rather than inside the worklet so it survives the
+    callback being rebuilt when the project changes.
+  */
+  const overlayCache = useMemo(() => createOverlayMeasurementCache(), [])
   // What the picture currently in hand was recorded for. Size is in the key
   // because a rotation changes it without changing the timestamp.
   const forStamp = useSharedValue(Number.NaN)
@@ -261,6 +282,9 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       height,
       source,
       background,
+      projectSize: options.projectSize,
+      overlays: options.overlayRenderers,
+      overlayCache,
       /*
         Made here, inside the worklet, and only called when a clip is at partial
         opacity — which most projects never are, so full-opacity compositions
@@ -275,7 +299,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       makePaint: () => Skia.Paint(),
     })
     const drawn = recorder.value.finishRecordingAsPicture()
-    if (outcome === 'mismatch') {
+    if (outcome === 'mismatch' || outcome === 'overlay-pending') {
       /*
         A frame from the window the playhead has already left.
 
@@ -285,11 +309,15 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
         key is left unset too, so the next tick tries again instead of caching
         the refusal.
 
+        A pending overlay is held for the same reason and with the same effect:
+        a font still resolving would otherwise show a frame missing something
+        the timeline says is on screen, for as long as it took to load.
+
         The recording is still *finished* before being thrown away. Leaving a
         recorder mid-recording and calling `beginRecording` on it again next
         tick leaks the open display list, and the empty picture costs nothing.
       */
-      mismatches.value += 1
+      holds.value += 1
       return
     }
     picture.value = drawn
@@ -302,5 +330,5 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     recordings.value += 1
   }, true)
 
-  return { picture, recordings, reuses, mismatches }
+  return { picture, recordings, reuses, holds }
 }
