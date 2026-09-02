@@ -36,7 +36,7 @@ exists, how it is built, and what was actually verified.
 | M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle, gesture arena and reorder are device-verified with real media; the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering |
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
-| V3 | Video export | Planned |
+| V3 | Video export | Specified, not started. `docs/research/video-export.md` — the blocking finding is that video has no shared composition function yet, so the first slice extracts one rather than writing an encoder |
 
 ### 1. Foundation & Post editor — complete
 

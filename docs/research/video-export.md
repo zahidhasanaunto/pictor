@@ -1,0 +1,239 @@
+# Video export — architecture
+
+Written before implementation, per the V3 brief. **Nothing here is built.** Two
+things in it need an explicit decision from the user before any code is written;
+they are collected in [Decisions required](#decisions-required).
+
+## The finding that shapes everything else
+
+Invariant 1 says preview and export call the same time-aware composition
+function. For the image editor that is literally true: both call
+`renderDocument()`.
+
+**For video there is no such function.** Preview works like this:
+
+```
+ExoPlayer playlist ──► Surface ──► SurfaceTexture (external OES)
+                                        │
+                                        ▼
+                         one long-lived SkImage, drawn fitted
+```
+
+`ReelsEditor`'s `Preview` takes the external texture, applies the OES texture
+matrix, and draws it into the fitted stage rect. That is all it does. It never
+reads `project`. It applies no clip transform, no opacity, no overlay, and it
+does not sequence anything — **Media3's playlist owns the sequence, the trims,
+the speeds and the seams**, and Skia only presents whatever texture is current.
+
+So the invariant is presently satisfied *vacuously*: there is one path because
+there is only one consumer. The moment an exporter exists, "preview = export"
+becomes a real constraint on a codebase that has nothing to share. Writing an
+encoder first and reconciling later is how a project ends up with two renderers
+that agree on the easy cases.
+
+**Therefore the first slice of V3 is not an encoder.** It is extracting a
+composition function that preview also uses:
+
+```ts
+composeVideoFrame(project: VideoProject, time: Micros, target: Surface, mode: 'preview' | 'export')
+```
+
+Preview must be rewritten to call it before export calls it. If preview does not
+go through it, nothing downstream can be trusted to match, and the test that
+proves they match becomes a test of two code paths that were written to agree.
+
+This has a real cost: today Media3 composites the sequence for free. Section
+[Where composition lives](#where-composition-lives) is about how much of that to
+give up.
+
+## What already exists
+
+`@pictor/video-core` declared the export seam a long time ago and never filled
+it — `VideoExportSpec`, `VideoExportProgress`, `VideoExporter`, and
+`VideoRuntime.exporter?`. The shapes are already right and V3 should not need to
+change them:
+
+```ts
+interface VideoExporter {
+  export(project, spec, onProgress?): Promise<{ uri: string }>
+  cancel(): void
+}
+```
+
+Two properties of that interface are load-bearing and worth restating, because
+they constrain the options below. It takes the **whole project**, not a stream
+of frames — so an adapter may hand the work to a platform compositor rather than
+being driven frame by frame. And it is **optional on `VideoRuntime`**, so core,
+Skia and UI stay free of it, per invariant 4.
+
+The timeline model needs nothing new either. `layout()` gives clip placements,
+`timelineToSource()` maps timeline time to source time through the trim and the
+speed, `activeAt()` gives clips and overlays at an instant, and
+`projectDuration()` gives the length. An exporter is a loop over
+`projectDuration()` calling functions that already exist and are unit-tested in
+plain Node.
+
+## Where composition lives
+
+Three ways to build this. They differ in who owns the pixels.
+
+### A — Media3 Transformer owns composition
+
+Translate the project into a Media3 `Composition`: each clip becomes an
+`EditedMediaItem` with a clipping configuration from `sourceIn`/`sourceOut`, a
+speed adjustment, and an `Effects` chain; `EditedMediaItemSequence` gives the
+sequence; `OverlayEffect` draws overlays. Transformer decodes, composites,
+encodes and muxes.
+
+*For:* by far the least code, hardware encode, per-device workarounds inherited,
+possible transmux when a clip passes through unmodified, mature progress and
+cancellation.
+
+*Against:* **it is a second renderer.** Media3's effect graph and Skia produce
+different pixels for the same nominal operation — different sampling, different
+colour handling, different rounding at the edges of a transform. The export
+would be correct and would not match the preview, and no test could make it
+match. Rejected on invariant 1.
+
+### B — Skia composes every frame, MediaCodec encodes
+
+Pictor renders each output frame in Skia into an offscreen surface and pushes it
+into a `MediaCodec` input `Surface`. One composition function, shared with
+preview, exactly as the image editor does it.
+
+*For:* the invariant is satisfied structurally rather than by agreement. Full
+control of colour and sampling. The same code produces the preview.
+
+*Against:* Pictor has to become a decoder scheduler. Export needs frame *n* of
+whichever source is active at that timeline instant, decoded and available now;
+today `ExoPlayer` handles that by playing forward. Seeking per frame is far too
+slow, so this means running one decoder per active source in presentation order
+and pulling frames — which is most of what Media3's `Transformer` already does,
+rebuilt worse. It also puts a large amount of new native code in the adapter.
+
+### C — Transformer drives, Skia composes (recommended)
+
+Media3 `Transformer` owns decode, timing, encode and muxing. The per-frame pixel
+work is a custom `GlEffect` whose `GlShaderProgram` renders using **the same
+Skia composition function preview uses**, into the texture Transformer hands it.
+
+```
+Transformer ──► decoded frame as GL texture ──► Pictor GlEffect
+                                                     │
+                                     composeVideoFrame(project, t, …)
+                                                     │
+                                                     ▼
+                                          encoder input surface
+```
+
+This is the arrangement the existing architecture was already built toward. The
+M2D gates established that **Skia's GL context is reachable and accepts an
+external OES texture** — the same fact that made the preview path possible is
+what lets Skia draw inside Transformer's video frame processor.
+
+*For:* one composition function, so the invariant holds by construction. Media3
+keeps the parts it is genuinely better at. Reuses the proven GL interop rather
+than inventing a second one.
+
+*Against:* the most delicate of the three at the GL boundary — context sharing,
+texture ownership and lifetime between Transformer's `VideoFrameProcessor` and
+Skia's `GrDirectContext` are exactly where the earlier surface work spent its
+time. Transmux is off the table: every frame is decoded and re-encoded.
+
+**Recommendation: C**, with the composition extraction (§1) landing and shipping
+first, on preview alone, before any Transformer code exists.
+
+## Slices
+
+Ordered so each one is verifiable on its own, and so the risky part is proven
+before it has an encoder attached.
+
+| # | Slice | Done when |
+| --- | --- | --- |
+| V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | Preview is unchanged on device — same frames, same timing percentiles |
+| V3.2 | Composition applies clip transform, opacity and overlays | Preview shows a transformed clip; today it cannot |
+| V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | One `Transformer` run produces a file whose pixels match the input |
+| V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
+| V3.5 | Audio: speed, mute, mixing | Pitch preserved at 0.5× and 2×; a muted clip is silent |
+| V3.6 | Progress, cancellation, output location | Cancel mid-export leaves no partial file; progress is monotonic |
+
+V3.3 is the gate that decides whether C survives. If Skia cannot draw into
+Transformer's frame processor cleanly, the fallback is B and the estimate
+roughly doubles — so it is deliberately placed before anything depends on it,
+and before V3.4 writes code that assumes it works.
+
+## The correctness test
+
+The image editor's criterion is "export pixels match preview". Video needs the
+same test, and it needs to be a real one.
+
+Sample the exported file at *k* known timestamps, render the preview
+composition at the same timestamps, compare. The comparison cannot be exact:
+encode is lossy, and a codec's output is not bit-identical to its input. So the
+threshold has to be stated rather than discovered — a per-pixel tolerance and a
+maximum fraction of pixels allowed to exceed it, chosen from a measurement of an
+unmodified clip encoded and decoded once, which establishes the floor that codec
+noise alone contributes.
+
+**A tolerance chosen after seeing the diff is not a test.** Measure the codec
+floor first, on a pass-through encode, and set the threshold from that.
+
+The seam is where this matters most, and it is the one case a single-clip test
+misses: the frame either side of a clip boundary must come from the right
+source at the right source time. `timelineToSource()` is already unit-tested in
+Node; V3 must check that the *encoder* agrees with it.
+
+## Things that will be wrong the first time
+
+Written down now because each has a plausible-looking wrong answer.
+
+**Colour.** Video is BT.709 with a limited range by default; Skia works in sRGB
+full range. A composition that ignores this produces an export that is
+consistently slightly washed out or slightly crushed versus preview, uniformly
+enough to look like a brightness setting rather than a bug. HDR sources add tone
+mapping on top.
+
+**Frame timing at speed.** `speed` is stored, not baked into the trim. A clip at
+0.5× yields twice as many output frames as source frames, and the composition
+must resample rather than duplicate blindly — and `microsToFrame`/`frameToMicros`
+must be the only arithmetic used, or export and preview will disagree by a frame
+at exactly the moments a viewer notices.
+
+**Audio pitch.** Preview gets pitch preservation free from
+`PlaybackParameters(effective)` with pitch 1.0, which routes through Sonic.
+Transformer's audio path is `SpeedChangingAudioProcessor`, a different
+implementation. Preview and export sounding different at 2× is a real risk, and
+it lands on top of an **M4.1 audio-quality gate that is still unverified by a
+human** — so there is no confirmed baseline to compare an export against yet.
+
+**Cancellation.** JNI cleanup must be explicit and on an attached native thread,
+never from a JSI or GC destructor. A cancelled export has an encoder, a muxer, a
+decoder and a GL context to unwind, which is more state than anything the
+adapter currently tears down.
+
+**Output location.** `{ uri: string }` says nothing about where the file goes.
+Scoped storage means an adapter-chosen path is either app-private (needs an
+explicit share step by the host) or in `MediaStore` (needs the host's consent).
+This is a host decision and probably belongs in `VideoExportSpec`; the interface
+does not currently carry it.
+
+## Decisions required
+
+Neither of these should be taken silently.
+
+1. **`media3-transformer` and `media3-effect` are new runtime dependencies.**
+   They are Android library dependencies of the optional `@pictor/video-android`
+   adapter — no `@pictor/*` JS package gains a dependency, and no Expo SDK 54 pin
+   moves. They pin to `1.9.4` through the existing `ext.media3Version`, per
+   `media3-mapping.md`. They are still new runtime dependencies and the project
+   rule is to ask.
+
+2. **`VideoExportSpec` may need an output-destination field.** The types
+   contract allows additive change, so a new optional field is permitted without
+   approval — but where exports land is a product decision, not a technical one,
+   and it should be made rather than defaulted.
+
+An open question that does not block V3.1: whether the composition function
+lives in `@pictor/video-skia` (which has the Skia peer and the texture helpers)
+or in a new package. `video-skia` is the obvious home and the boring option, and
+this note exists only so the choice is deliberate when the code arrives.
