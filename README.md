@@ -2726,10 +2726,13 @@ wait or fail, which stays a caller policy rather than a mode branch.
 Type ownership is exclusive and `createOverlayRegistry` **throws** on a
 collision rather than picking a winner, because "first wins" makes the drawn
 result depend on the order renderers happen to be listed in. Measurements are
-cached by overlay object identity plus project size plus renderer — identity
-alone means "unchanged", so nothing has to read `data` to notice an edit — and
-`pending` is deliberately never cached, so a font that finishes loading is asked
-again. Measured once across thirty frames in test; drawn thirty times.
+cached by overlay id, project size, renderer and the renderer's resource
+revision, with the overlay *object* held in the entry and compared on read —
+object identity is what says "unchanged", so nothing has to read `data` to
+notice an edit. `pending` is deliberately never cached, so a font that finishes
+loading is asked again. Measured once across thirty frames in test; drawn thirty
+times. (The first version keyed on the object itself and could not prune; see
+the V3.2d correction below.)
 
 #### The constraint the device found
 
@@ -2848,6 +2851,63 @@ built so a paragraph laid out at the wrong width would change its answer, which
 is what makes the resolution-independence assertions mean something.
 
 The diagnostics fixture is fully reverted; the example app is untouched.
+
+### V3.2d corrections
+
+Four defects, found by reading the slice back rather than by a failing test —
+which is its own lesson, since every one of them is invisible until the exact
+sequence that triggers it.
+
+**An edit kept its id and kept the old layout.** The text renderer reused a
+prepared paragraph when the id and the project width matched, so changing the
+words, the size, the alignment, the fill, the stroke or the shadow under a
+stable id served the previous layout: the same box, the same line breaks, the
+wrong text. Reuse now requires the **exact immutable overlay object**, the
+project width and the resource revision to all match. Nine same-id edits are
+tested individually.
+
+**The measurement cache could not be pruned.** It was keyed by the overlay
+object, so an edit *added* an entry beside the old one and nothing could
+enumerate the dead one to remove it — the note claiming the old object "becomes
+unreachable" was simply wrong, and is corrected. The cache is now keyed by
+**overlay id** with the object held in the entry and compared on read: an edit
+replaces, and entries for overlays the project no longer has are pruned. Pruning
+walks the map only when the project reference moves, so a frame between edits
+costs one comparison.
+
+**The revision never crossed runtimes.** It was a getter over a JS-local `let`,
+and a worklet does not reference what it closes over — it gets a copy. So the
+composition's cache on the UI side kept whatever number was serialized when its
+worklet was built, and a font arriving after the first frame invalidated nothing
+there. `OverlayRenderer.revision` now accepts a `SharedRevision` — structurally a
+shared value, described rather than imported so the package stays free of
+Reanimated — and the text renderer publishes one.
+
+**A font change while paused would never have reached the screen.** The picture
+cache key had no overlay revision in it, so with the same project, the same
+latched frame, the same window and the same size, nothing forced a re-record.
+Paused is most of an editor's life. The key now includes the summed renderer
+revisions.
+
+The renderer also needed **two counters, not one**: a public `revision` that
+bumps on any successful prepare, and an internal resource counter that bumps only
+when fonts change. Using one for both is a loop — prepare bumps it, so every
+entry looks stale, so everything relayouts, so it bumps again.
+
+#### The device gate
+
+Unit tests cannot prove the cross-runtime case; a Node test has one runtime and a
+plain `{ value }` box passes either way. On device, paused, with the text already
+rendered: tapping a control that swapped the font provider and re-prepared —
+**no remount, no new registry, no new project object, no new latched frame** —
+took the recording counter from **`rec 4` to `rec 5`** with `hold 0`, and reuse
+continued climbing afterwards. Exactly one re-record, from the revision alone.
+With the old JS-local getter it would have stayed at 4 and the text would have
+been stale for as long as the editor stayed paused.
+
+Baselines with no overlays active are untouched: pixels **0 of 2,815,671**
+against a null control, scrub p99 base 12/12/12/12 against 11/11/13/11, playback
+p99 13 both, missed vsync 0, no crash.
 
 ## Why
 

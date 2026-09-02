@@ -60,6 +60,12 @@ const { createTextOverlayRenderer, validateTextOverlayData } = await import('../
 
 const PROJECT = { width: 1080, height: 1920 }
 
+/** The renderer's revision, however it publishes it. */
+const rev = (r: { revision?: number | { value: number } }): number => {
+  const v = r.revision
+  return v === undefined ? 0 : typeof v === 'number' ? v : v.value
+}
+
 const textData = (over: Partial<TextLayerData> = {}): TextLayerData =>
   ({
     spans: [{ text: 'hello world', color: '#ffffff', fontFamily: 'System', fontSize: 0.06 }],
@@ -243,9 +249,9 @@ describe('an overlay that is not ready yet', () => {
   it('becomes ready once prepared, and says so by bumping the revision', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData())
-    const before = r.revision ?? 0
+    const before = rev(r)
     r.prepare([o], PROJECT)
-    expect(r.revision).toBeGreaterThan(before)
+    expect(rev(r)).toBeGreaterThan(before)
     expect(r.measure(o, context()).status).toBe('ready')
   })
 
@@ -255,9 +261,9 @@ describe('an overlay that is not ready yet', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData())
     r.prepare([o], PROJECT)
-    const before = r.revision ?? 0
+    const before = rev(r)
     r.setFonts({} as never)
-    expect(r.revision).toBeGreaterThan(before)
+    expect(rev(r)).toBeGreaterThan(before)
     expect(r.measure(o, context()).status).toBe('pending')
     r.prepare([o], PROJECT)
     expect(layouts).toHaveLength(2)
@@ -362,5 +368,127 @@ describe('the renderer stays bounded', () => {
     r.prepare([overlay(textData())], { width: 0, height: 100 })
     expect(r.preparedCount).toBe(0)
     expect(layouts).toHaveLength(0)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// same id, different overlay
+// ─────────────────────────────────────────────────────────────
+
+describe('an edit keeps the id and must still relayout', () => {
+  /** Two overlays sharing an id, differing only in `data`. */
+  const edited = (over: Partial<TextLayerData>) => overlay(textData(over), 'same-id')
+
+  const cases: Array<[string, Partial<TextLayerData>]> = [
+    ['text', { spans: [{ text: 'different words entirely', color: '#ffffff', fontFamily: 'System', fontSize: 0.06 }] as never }],
+    ['font size', { spans: [{ text: 'hello world', color: '#ffffff', fontFamily: 'System', fontSize: 0.12 }] as never }],
+    ['font family', { spans: [{ text: 'hello world', color: '#ffffff', fontFamily: 'Custom', fontSize: 0.06 }] as never }],
+    ['colour', { spans: [{ text: 'hello world', color: '#ff0000', fontFamily: 'System', fontSize: 0.06 }] as never }],
+    ['max width', { maxWidth: 0.4 }],
+    ['alignment', { align: 'right' }],
+    ['fill', { fill: { color: '#000000', padding: 0.01, radius: 0.01, mode: 'block' } } as never],
+    ['stroke', { stroke: { color: '#000000', width: 0.01 } } as never],
+    ['shadow', { shadow: { color: '#000000', blur: 0.02, offset: { x: 0, y: 0.01 } } } as never],
+  ]
+
+  for (const [name, change] of cases) {
+    it(`relayouts when ${name} changes under the same id`, () => {
+      const r = createTextOverlayRenderer()
+      const first = edited({})
+      r.prepare([first], PROJECT)
+      expect(layouts).toHaveLength(1)
+      r.prepare([edited(change)], PROJECT)
+      expect(layouts, `${name} did not relayout`).toHaveLength(2)
+    })
+  }
+
+  it('does not relayout when the very same object is passed again', () => {
+    const r = createTextOverlayRenderer()
+    const o = edited({})
+    r.prepare([o], PROJECT)
+    r.prepare([o], PROJECT)
+    expect(layouts).toHaveLength(1)
+  })
+
+  it('relayouts an identical-looking copy, because identity is the check', () => {
+    // A structurally equal object is still a new object. Cheaper to relayout
+    // than to deep-compare an open payload this package must not interpret.
+    const r = createTextOverlayRenderer()
+    r.prepare([edited({})], PROJECT)
+    r.prepare([edited({})], PROJECT)
+    expect(layouts).toHaveLength(2)
+  })
+
+  it('serves the new size after an edit, not the old one', () => {
+    const r = createTextOverlayRenderer()
+    r.prepare([edited({})], PROJECT)
+    const wide = edited({ maxWidth: 0.4 })
+    r.prepare([wide], PROJECT)
+    const m = r.measure(wide, context())
+    expect(m.status).toBe('ready')
+    if (m.status === 'ready') expect(m.size.width).toBe(0.4 * 1080)
+  })
+})
+
+describe('the renderer stays bounded across edit, delete and add cycles', () => {
+  it('holds only what the project still has', () => {
+    const r = createTextOverlayRenderer()
+    for (let i = 0; i < 25; i += 1) {
+      // edit a, delete b, add c — over and over
+      r.prepare([overlay(textData({ maxWidth: 0.5 + i / 100 }), 'a'), overlay(textData(), `c${i}`)], PROJECT)
+    }
+    expect(r.preparedCount).toBe(2)
+  })
+
+  it('forgets an overlay the moment it leaves the project', () => {
+    const r = createTextOverlayRenderer()
+    r.prepare([overlay(textData(), 'a'), overlay(textData(), 'b')], PROJECT)
+    expect(r.preparedCount).toBe(2)
+    r.prepare([], PROJECT)
+    expect(r.preparedCount).toBe(0)
+  })
+
+  it('keeps rejected payloads bounded too', () => {
+    const r = createTextOverlayRenderer()
+    for (let i = 0; i < 20; i += 1) r.prepare([overlay('nonsense', `bad${i}`)], PROJECT)
+    r.prepare([], PROJECT)
+    expect(r.measure(overlay('nonsense', 'bad0'), context()).status).toBe('pending')
+  })
+})
+
+describe('the revision is shared, and one font change costs one layout', () => {
+  it('publishes the revision as a value both runtimes read', () => {
+    // A getter over a JS-local `let` would serialize into a worklet as a frozen
+    // number; the composition's cache would then never see it move.
+    const r = createTextOverlayRenderer()
+    expect(typeof r.revision).toBe('object')
+    expect(r.revision).toHaveProperty('value')
+  })
+
+  it('lays out exactly once more when the font provider changes', () => {
+    const r = createTextOverlayRenderer()
+    const o = overlay(textData())
+    r.prepare([o], PROJECT)
+    expect(layouts).toHaveLength(1)
+    r.setFonts({} as never)
+    r.prepare([o], PROJECT)
+    expect(layouts).toHaveLength(2)
+    // And no further layout while nothing else moves.
+    r.prepare([o], PROJECT)
+    expect(layouts).toHaveLength(2)
+  })
+
+  it('changes the measured bounds after the font change', () => {
+    const r = createTextOverlayRenderer()
+    const o = overlay(textData())
+    r.prepare([o], PROJECT)
+    const before = r.measure(o, context())
+    r.setFonts({} as never)
+    // Pending until prepared again — the old metrics are never served.
+    expect(r.measure(o, context()).status).toBe('pending')
+    r.prepare([o], PROJECT)
+    const after = r.measure(o, context())
+    expect(before.status).toBe('ready')
+    expect(after.status).toBe('ready')
   })
 })

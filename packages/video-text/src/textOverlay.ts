@@ -73,6 +73,16 @@ interface Prepared {
   size: Size
   /** The project width it was laid out for. */
   docWidth: number
+  /**
+   * The exact overlay object this was laid out from.
+   *
+   * The edit check. An id is stable across an edit and the object is not, so
+   * matching on the id alone would keep the old text laid out under the new
+   * one — same size, same line breaks, wrong words.
+   */
+  overlay: VideoOverlay
+  /** The resource revision it was laid out at. */
+  revision: number
 }
 
 /** @experimental */
@@ -170,14 +180,34 @@ export function createTextOverlayRenderer(
     prepared: Record<string, Prepared>
     rejected: Record<string, string>
   }> = makeMutable({ prepared: {}, rejected: {} })
+  /*
+    The revision is shared, not a JS-local number behind a getter.
+
+    It is read by the composition's measurement cache, on the UI runtime. A
+    getter closing over a plain `let` publishes only to the runtime that ran the
+    getter — the UI side keeps whatever was serialized when its worklet was
+    built, so a font arriving after the first frame never invalidates anything
+    there. Both runtimes have to observe the same number, and a shared value is
+    the thing that makes them.
+  */
+  const revision: SharedValue<number> = makeMutable(0)
+  /*
+    Two counters, because they answer different questions.
+
+    `revision` is public and bumps on **any** successful prepare: it is what
+    tells the composition's measurement cache that something it cached may have
+    moved. `resources` bumps only when the fonts change, and is what this
+    renderer compares its own prepared entries against.
+
+    Using one counter for both is a loop: prepare bumps it, so on the next
+    prepare every entry looks stale, so everything relayouts, so it bumps again.
+  */
+  let resources = 0
   let fonts = options.fonts
-  let revision = 0
 
   const renderer: TextOverlayRenderer = {
     types: [type],
-    get revision() {
-      return revision
-    },
+    revision,
     get preparedCount() {
       return Object.keys(state.value.prepared).length
     },
@@ -191,7 +221,14 @@ export function createTextOverlayRenderer(
       for (const overlay of overlays) {
         if (overlay.type !== type) continue
         const existing = current.prepared[overlay.id]
-        if (existing && existing.docWidth === projectSize.width) {
+        // Reused only when nothing that decides the layout has moved: the same
+        // immutable overlay object, the same project width, the same fonts.
+        if (
+          existing &&
+          existing.overlay === overlay &&
+          existing.docWidth === projectSize.width &&
+          existing.revision === resources
+        ) {
           nextPrepared[overlay.id] = existing
           continue
         }
@@ -210,6 +247,8 @@ export function createTextOverlayRenderer(
           fills: laid.fills,
           size: { width: laid.widthPx, height: laid.heightPx },
           docWidth: projectSize.width,
+          overlay,
+          revision: resources,
         }
         changed = true
       }
@@ -223,7 +262,7 @@ export function createTextOverlayRenderer(
       }
       if (changed) {
         state.value = { prepared: nextPrepared, rejected: nextRejected }
-        revision += 1
+        revision.value += 1
       }
     },
 
@@ -245,8 +284,9 @@ export function createTextOverlayRenderer(
 
     setFonts(next: SkTypefaceFontProvider | undefined) {
       fonts = next
+      resources += 1
       state.value = { prepared: {}, rejected: state.value.rejected }
-      revision += 1
+      revision.value += 1
     },
 
     draw(canvas: SkCanvas, overlay: VideoOverlay, size: Size): void {

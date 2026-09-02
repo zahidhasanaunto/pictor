@@ -7,6 +7,7 @@ import {
 } from '@pictor/video-core'
 import {
   cachedMeasurement,
+  pruneOverlayMeasurements,
   rememberMeasurement,
   rendererForType,
   type OverlayMeasurementCache,
@@ -495,6 +496,15 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
 
   const context: OverlayRenderContext = { projectSize, timeUs }
   const cache = request.overlayCache
+  /*
+    Prune once per edit, not once per frame.
+
+    The walk is skipped entirely when the project reference has not moved, which
+    is every frame between edits. `project.overlays` is the live set — passing
+    the *active* ones would delete measurements for overlays that are simply not
+    on screen at this instant and remeasure them at every span boundary.
+  */
+  if (cache) pruneOverlayMeasurements(cache, project, project.overlays)
   // Project space, entered once. Everything below is in project coordinates,
   // which is what keeps layout independent of what this is being drawn into.
   const outer = canvas.save()

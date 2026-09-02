@@ -105,8 +105,15 @@ export interface OverlayRenderer {
    *
    * Absent is treated as `0`, which is correct for a renderer with no resources
    * to wait on.
+   *
+   * **A plain number is only safe for a renderer that never changes it.** The
+   * composition reads this on the UI runtime, and a worklet does not reference
+   * what it closes over — it gets a copy taken when the worklet was built. A
+   * renderer that bumps a plain number therefore bumps it on the JS runtime
+   * only, and the cache on the UI side keeps answering with the old one. Use a
+   * {@link SharedRevision} for anything that moves.
    */
-  readonly revision?: number
+  readonly revision?: number | SharedRevision
   /**
    * How big this overlay is, in **project coordinates**.
    *
@@ -128,6 +135,34 @@ export interface OverlayRenderer {
     size: Size,
     context: OverlayRenderContext,
   ): void
+}
+
+/**
+ * A revision both runtimes see the same value of.
+ *
+ * Structurally a Reanimated shared value, described here rather than imported so
+ * this package keeps Reanimated out of its dependencies. Anything with a live
+ * `value` both runtimes read will do.
+ *
+ * @experimental
+ */
+export interface SharedRevision {
+  readonly value: number
+}
+
+/**
+ * The renderer's current resource revision, however it publishes it.
+ *
+ * Exported because the composition calls it from a worklet.
+ *
+ * @experimental
+ */
+export function revisionOf(renderer: OverlayRenderer): number {
+  'worklet'
+  const r = renderer.revision
+  if (r === undefined) return 0
+  if (typeof r === 'number') return r
+  return r.value
 }
 
 /**
@@ -245,27 +280,54 @@ export function isDrawableSize(size: Size | undefined): boolean {
 /**
  * Measurements already taken, so text is not laid out once per video frame.
  *
- * Keyed by the **overlay object itself**, not by its contents: the store hands
- * out a new overlay object for every edit, so identity already means "the same
- * overlay, unchanged" and nothing here has to read `data` to find out. Project
- * size and renderer are part of the key because both change the answer.
+ * Keyed by **overlay id**, with the overlay *object* held in the entry and
+ * compared on read. The store hands out a new object for every edit, so object
+ * identity is what says "the same overlay, unchanged" — and nothing here has to
+ * read `data` to find that out. The id is the key so that an edit replaces its
+ * entry rather than adding one beside it, and so entries can be pruned against
+ * the overlays a project still has.
+ *
+ * Project size and renderer are part of the key because both change the answer,
+ * and so is the renderer's resource revision — see {@link revisionOf}.
  *
  * @experimental
  */
 export interface OverlayMeasurementCache {
   /**
-   * The entries, keyed by overlay object.
+   * The entries, keyed by **overlay id**.
+   *
+   * Keyed by id rather than by the overlay object, so an edit replaces an entry
+   * instead of adding one beside it. The object is kept *in* the entry and
+   * compared on read — identity is still what says "unchanged" — but it is no
+   * longer the key, because a key nothing can enumerate cannot be pruned
+   * against the live project.
    *
    * A `Map` rather than an object with `get`/`set` methods, for the same reason
    * the registry is plain data: the composition reads and writes it from the UI
    * runtime, where a method defined on the JS runtime is not callable. `Map`'s
    * own methods are native and are.
    */
-  readonly entries: Map<VideoOverlay, CacheEntry>
+  readonly entries: Map<string, CacheEntry>
+  /**
+   * The project the entries were last pruned against.
+   *
+   * Pruning walks every entry, so it happens when the project changes rather
+   * than on every composed frame. The store hands out a new project object for
+   * every edit, so one reference comparison per frame decides it.
+   */
+  project: unknown
 }
 
 /** @experimental */
 export interface CacheEntry {
+  /**
+   * The exact overlay object this was measured from.
+   *
+   * The edit check. Two overlays with the same id and different text are
+   * different objects, and a cache that only matched the id would serve the old
+   * measurement for the new text.
+   */
+  overlay: VideoOverlay
   renderer: OverlayRenderer
   /** The renderer's resource revision when this was measured. */
   revision: number
@@ -277,10 +339,16 @@ export interface CacheEntry {
 /**
  * A cache holding one measurement per live overlay.
  *
- * Bounded by construction: an entry is replaced when its overlay is measured
- * against a different project size or renderer, and the map is keyed by object
- * identity so an edited overlay takes a new slot while the old object becomes
- * unreachable.
+ * Bounded by two things working together: an entry is **replaced** when its
+ * overlay is edited, remeasured at a different project size, or measured by a
+ * different renderer — because the key is the overlay's id — and entries for
+ * overlays the project no longer has are dropped by
+ * {@link pruneOverlayMeasurements}.
+ *
+ * An earlier version of this note claimed the old object simply "becomes
+ * unreachable". It did not: keying by object meant an edit *added* a second
+ * entry beside the first, and nothing could enumerate the dead one to remove
+ * it. The id is the key precisely so pruning is possible.
  *
  * `pending` is deliberately **not** cached — it is the one answer that is
  * expected to change without anything else changing, and caching it would mean
@@ -289,7 +357,33 @@ export interface CacheEntry {
  * @experimental
  */
 export function createOverlayMeasurementCache(): OverlayMeasurementCache {
-  return { entries: new Map<VideoOverlay, CacheEntry>() }
+  return { entries: new Map<string, CacheEntry>(), project: undefined }
+}
+
+/**
+ * Drop entries for overlays the project no longer has.
+ *
+ * A no-op unless `project` differs from the one last pruned against, so the walk
+ * costs one reference comparison on a frame where nothing was edited.
+ *
+ * Exported because the composition calls it from a worklet.
+ *
+ * @experimental
+ */
+export function pruneOverlayMeasurements(
+  cache: OverlayMeasurementCache,
+  project: unknown,
+  live: readonly VideoOverlay[],
+): void {
+  'worklet'
+  if (cache.project === project) return
+  cache.project = project
+  const keep: Record<string, true> = {}
+  for (let i = 0; i < live.length; i += 1) keep[live[i]!.id] = true
+  const ids = [...cache.entries.keys()]
+  for (let i = 0; i < ids.length; i += 1) {
+    if (keep[ids[i]!] !== true) cache.entries.delete(ids[i]!)
+  }
 }
 
 /**
@@ -307,10 +401,13 @@ export function cachedMeasurement(
   projectSize: Size,
 ): OverlayMeasurement | null {
   'worklet'
-  const entry = cache.entries.get(overlay)
+  const entry = cache.entries.get(overlay.id)
   if (!entry) return null
+  // Identity, not the id: an edit keeps the id and produces a new object, and
+  // that is exactly the case a measurement must not survive.
+  if (entry.overlay !== overlay) return null
   if (entry.renderer !== renderer) return null
-  if (entry.revision !== (renderer.revision ?? 0)) return null
+  if (entry.revision !== revisionOf(renderer)) return null
   if (entry.width !== projectSize.width || entry.height !== projectSize.height) return null
   return entry.measurement
 }
@@ -333,12 +430,13 @@ export function rememberMeasurement(
 ): void {
   'worklet'
   if (measurement.status === 'pending') {
-    cache.entries.delete(overlay)
+    cache.entries.delete(overlay.id)
     return
   }
-  cache.entries.set(overlay, {
+  cache.entries.set(overlay.id, {
+    overlay,
     renderer,
-    revision: renderer.revision ?? 0,
+    revision: revisionOf(renderer),
     width: projectSize.width,
     height: projectSize.height,
     measurement,

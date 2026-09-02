@@ -8,7 +8,7 @@ import {
 import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
 import type { Size, VideoProject } from '@pictor/video-core'
-import { createOverlayMeasurementCache, type OverlayRegistry } from './overlays'
+import { createOverlayMeasurementCache, revisionOf, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
 
@@ -239,8 +239,19 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     exists to answer once.
   */
   const forProject = useSharedValue<VideoProject | null>(null)
+  /*
+    The overlay renderers' resource revisions, summed.
+
+    Part of the key because a font arriving changes what should be on screen
+    with nothing else moving: same project, same latched frame, same window,
+    same size. Paused — which is most of an editor's life — no new frame would
+    ever arrive to force a re-record, and the preview would keep showing text
+    laid out in the font that was replaced.
+  */
+  const forRevision = useSharedValue(-1)
   // Hoisted so the worklet captures a value, not a member access.
   const background = options.background
+  const renderers = options.overlayRenderers
 
   const forWidth = useSharedValue(-1)
   const forHeight = useSharedValue(-1)
@@ -255,6 +266,11 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     // Before the first latch there is nothing to draw, and `-1` is a stamp no
     // frame has — so the empty picture is recorded once and then reused like any
     // other, rather than being re-recorded on every tick of a black preview.
+    let overlayRevision = 0
+    if (renderers !== undefined) {
+      const list = renderers.renderers
+      for (let i = 0; i < list.length; i += 1) overlayRevision += revisionOf(list[i]!)
+    }
     const drawable = source.image !== null && source.transform.length > 0
     const stamp = drawable ? timestampUs.value : -1
 
@@ -264,6 +280,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       generation === forGeneration.value &&
       source.windowIndex === forWindow.value &&
       project === forProject.value &&
+      overlayRevision === forRevision.value &&
       width === forWidth.value &&
       height === forHeight.value
     ) {
@@ -283,7 +300,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       source,
       background,
       projectSize: options.projectSize,
-      overlays: options.overlayRenderers,
+      overlays: renderers,
       overlayCache,
       /*
         Made here, inside the worklet, and only called when a clip is at partial
@@ -325,6 +342,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     forGeneration.value = generation
     forWindow.value = source.windowIndex
     forProject.value = project
+    forRevision.value = overlayRevision
     forWidth.value = width
     forHeight.value = height
     recordings.value += 1

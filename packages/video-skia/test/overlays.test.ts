@@ -10,6 +10,7 @@ import {
   duplicateOverlayTypes,
   isDrawableSize,
   rendererForType,
+  revisionOf,
   type OverlayMeasurement,
   type OverlayRenderer,
 } from '../src/overlays'
@@ -558,5 +559,127 @@ describe('a renderer whose resources changed is measured again', () => {
       compose({ project, overlayCache: cache, overlays: registry })
     }
     expect(cache.entries.size).toBe(1)
+  })
+})
+
+describe('the measurement cache is keyed by id and replaced on edits', () => {
+  const editable = (marker: number) =>
+    overlay({ id: 'edited', data: { marker } as never })
+
+  it('re-measures an overlay edited under the same id', () => {
+    const r = synthetic()
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([r])
+    compose({ project: projectWith([editable(1)]), overlayCache: cache, overlays: registry })
+    compose({ project: projectWith([editable(2)]), overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(2)
+  })
+
+  it('replaces the entry rather than adding one beside it', () => {
+    // Keyed by object, an edit left the old entry in the map with nothing able
+    // to enumerate it. Keyed by id, there is only ever one.
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([synthetic()])
+    for (let i = 0; i < 20; i += 1) {
+      compose({ project: projectWith([editable(i)]), overlayCache: cache, overlays: registry })
+    }
+    expect(cache.entries.size).toBe(1)
+  })
+
+  it('still serves the cache when the very same object comes back', () => {
+    const r = synthetic()
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([r])
+    const project = projectWith([editable(1)])
+    for (let i = 0; i < 10; i += 1) compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(1)
+  })
+})
+
+describe('entries are pruned against the live project, once per edit', () => {
+  it('drops overlays the project no longer has', () => {
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([synthetic()])
+    const a = overlay({ id: 'a' })
+    const b = overlay({ id: 'b', start: 0, duration: 10_000_000 })
+    compose({ project: projectWith([a, b]), overlayCache: cache, overlays: registry })
+    expect(cache.entries.size).toBe(2)
+    compose({ project: projectWith([a]), overlayCache: cache, overlays: registry })
+    expect(cache.entries.size).toBe(1)
+    expect(cache.entries.has('a')).toBe(true)
+  })
+
+  it('keeps a measurement for an overlay that is merely off screen', () => {
+    // Pruning against the *active* overlays would throw this away and remeasure
+    // it at every span boundary.
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([synthetic()])
+    const early = overlay({ id: 'early', start: 0, duration: 5_000_000 })
+    const late = overlay({ id: 'late', start: 5_000_000, duration: 5_000_000 })
+    const project = projectWith([early, late])
+    compose({ project, timeUs: 0, overlayCache: cache, overlays: registry })
+    compose({ project, timeUs: 6_000_000, overlayCache: cache, overlays: registry })
+    expect(cache.entries.has('early')).toBe(true)
+  })
+
+  it('walks the entries only when the project reference moves', () => {
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([synthetic()])
+    const project = projectWith([overlay()])
+    compose({ project, overlayCache: cache, overlays: registry })
+    const seen = cache.project
+    for (let i = 0; i < 30; i += 1) {
+      compose({ project, timeUs: i * 1000, overlayCache: cache, overlays: registry })
+    }
+    // Unchanged marker means the prune short-circuited on every one of them.
+    expect(cache.project).toBe(seen)
+  })
+
+  it('stays bounded across repeated add, edit and delete cycles', () => {
+    const cache = createOverlayMeasurementCache()
+    const registry = createOverlayRegistry([synthetic()])
+    for (let i = 0; i < 25; i += 1) {
+      compose({
+        project: projectWith([overlay({ id: 'kept', data: { i } as never }), overlay({ id: `tmp${i}` })]),
+        overlayCache: cache,
+        overlays: registry,
+      })
+    }
+    expect(cache.entries.size).toBe(2)
+  })
+})
+
+describe('the revision both runtimes read', () => {
+  it('accepts a plain number', () => {
+    const cache = createOverlayMeasurementCache()
+    const r = synthetic() as OverlayRenderer & { revision: number; measures: number }
+    r.revision = 3
+    const registry = createOverlayRegistry([r])
+    const project = projectWith([overlay()])
+    compose({ project, overlayCache: cache, overlays: registry })
+    compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(1)
+  })
+
+  it('accepts a shared value and follows it', () => {
+    // The shape a renderer must use for a revision that actually moves.
+    const cache = createOverlayMeasurementCache()
+    const shared = { value: 0 }
+    const r = synthetic() as OverlayRenderer & { revision: { value: number }; measures: number }
+    r.revision = shared
+    const registry = createOverlayRegistry([r])
+    const project = projectWith([overlay()])
+    compose({ project, overlayCache: cache, overlays: registry })
+    compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(1)
+    shared.value = 1
+    compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(2)
+  })
+
+  it('reads it the same way wherever it is read from', () => {
+    expect(revisionOf({ types: [] } as never)).toBe(0)
+    expect(revisionOf({ types: [], revision: 7 } as never)).toBe(7)
+    expect(revisionOf({ types: [], revision: { value: 9 } } as never)).toBe(9)
   })
 })

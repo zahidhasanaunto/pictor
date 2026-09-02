@@ -35,7 +35,9 @@ export {
   createOverlayMeasurementCache,
   createOverlayRegistry,
   rememberMeasurement,
+  pruneOverlayMeasurements,
   rendererForType,
+  revisionOf,
   type CacheEntry,
   duplicateOverlayTypes,
   isDrawableSize,
@@ -44,6 +46,7 @@ export {
   type OverlayRegistry,
   type OverlayRenderContext,
   type OverlayRenderer,
+  type SharedRevision,
 } from './overlays'
 
 export {
