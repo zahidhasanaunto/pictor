@@ -518,3 +518,45 @@ describe('the boundary holds', () => {
     expect(code).not.toMatch(/decode|Decoder|async|await/)
   })
 })
+
+describe('a renderer whose resources changed is measured again', () => {
+  it('discards a measurement taken at an older revision', () => {
+    // The case nothing else in the key can see: the overlay is the same object,
+    // the project size is the same, the renderer is the same instance — and the
+    // font it measured with has been replaced by the real one.
+    const cache = createOverlayMeasurementCache()
+    const project = projectWith([overlay()])
+    const r = synthetic() as OverlayRenderer & { revision: number; measures: number }
+    r.revision = 0
+    const registry = createOverlayRegistry([r])
+    compose({ project, overlayCache: cache, overlays: registry })
+    compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(1)
+    r.revision = 1
+    compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(2)
+  })
+
+  it('treats a renderer with no revision as revision zero', () => {
+    const cache = createOverlayMeasurementCache()
+    const project = projectWith([overlay()])
+    const r = synthetic()
+    const registry = createOverlayRegistry([r])
+    compose({ project, overlayCache: cache, overlays: registry })
+    compose({ project, overlayCache: cache, overlays: registry })
+    expect(r.measures).toBe(1)
+  })
+
+  it('does not grow the cache when the revision moves', () => {
+    const cache = createOverlayMeasurementCache()
+    const project = projectWith([overlay()])
+    const r = synthetic() as OverlayRenderer & { revision: number }
+    r.revision = 0
+    const registry = createOverlayRegistry([r])
+    for (let i = 0; i < 5; i += 1) {
+      r.revision = i
+      compose({ project, overlayCache: cache, overlays: registry })
+    }
+    expect(cache.entries.size).toBe(1)
+  })
+})

@@ -94,6 +94,20 @@ export interface OverlayRenderer {
    */
   readonly types: readonly string[]
   /**
+   * Bumped whenever the resources this renderer measures with change.
+   *
+   * A font arriving is the case that matters. `measure` is deterministic *given
+   * its resources*, and the cache trusts that — so a renderer that answered
+   * `ready` with a fallback font and later loads the real one would keep serving
+   * the fallback's metrics forever, because nothing else in the key moved. The
+   * overlay is the same object, the project size is the same, the renderer is
+   * the same instance.
+   *
+   * Absent is treated as `0`, which is correct for a renderer with no resources
+   * to wait on.
+   */
+  readonly revision?: number
+  /**
    * How big this overlay is, in **project coordinates**.
    *
    * Must be synchronous, deterministic and free of side effects: the same
@@ -253,6 +267,8 @@ export interface OverlayMeasurementCache {
 /** @experimental */
 export interface CacheEntry {
   renderer: OverlayRenderer
+  /** The renderer's resource revision when this was measured. */
+  revision: number
   width: number
   height: number
   measurement: OverlayMeasurement
@@ -294,6 +310,7 @@ export function cachedMeasurement(
   const entry = cache.entries.get(overlay)
   if (!entry) return null
   if (entry.renderer !== renderer) return null
+  if (entry.revision !== (renderer.revision ?? 0)) return null
   if (entry.width !== projectSize.width || entry.height !== projectSize.height) return null
   return entry.measurement
 }
@@ -321,6 +338,7 @@ export function rememberMeasurement(
   }
   cache.entries.set(overlay, {
     renderer,
+    revision: renderer.revision ?? 0,
     width: projectSize.width,
     height: projectSize.height,
     measurement,
