@@ -1,50 +1,62 @@
-/** One line of a Gradle properties file, as `withGradleProperties` models it. */
+/** One line of a Gradle properties file, rewritten in place. */
 
-/** The heap the release lint pass needs. */
+/** The heap the release build is given. */
 const JVM_ARGS = '-Xmx4096m -XX:MaxMetaspaceSize=1024m'
 
 /**
- * Give the Gradle daemon enough heap to finish `lintVital`.
+ * Raise the Gradle daemon's heap for the example's release build.
  *
- * ## What actually happened
+ * ## What this is NOT
  *
- * `:app:assembleRelease` stopped making progress — three times — always inside a
- * `lintVitalAnalyzeRelease` task. It looked like a deadlock: no file in the build
- * tree touched for ten minutes, `ninja` at 0%, the task name unchanged. It was
- * not a deadlock. The daemon sat at **0.5% CPU**, which is the signature of a JVM
- * spending its life in garbage collection rather than one that is blocked —
- * blocked processes use no CPU at all, and busy ones use a core.
+ * This was introduced to fix a stall: `:app:assembleRelease` stopped making
+ * progress three times, always inside a `lintVitalAnalyzeRelease` task, with the
+ * daemon at **0.5% CPU**. That was read as garbage-collection thrash — a JVM
+ * spending its life collecting rather than working — and raising the heap
+ * appeared to fix it.
  *
- * The cause is arithmetic. The generated `gradle.properties` sets
- * `-Xmx2048m`, `org.gradle.parallel=true` is on, and this project has around
- * fifteen Android modules that each run a lint analysis on a release build. Lint
- * holds a UAST model of the module it is analysing; several of those at once do
- * not fit in 2 GB, so the heap fills, GC runs continuously, and the build makes
- * progress far too slowly to distinguish from none.
+ * **A controlled experiment rejected that diagnosis.** Same arm64 inputs, same
+ * parallelism, all ten `lintVitalAnalyzeRelease` tasks, `--rerun-tasks
+ * --no-build-cache --no-daemon`, with heap as the only variable:
  *
- * Skipping lint made the build take 49 seconds, which confirmed where the time
- * went but is not a fix: `lintVital` is the release gate that catches, among
- * other things, a missing permission or a resource an obfuscated build will drop.
- * Turning it off to make a build finish is how those reach a device.
+ * | | 2 GB | 4 GB |
+ * | --- | --- | --- |
+ * | Outcome | BUILD SUCCESSFUL | BUILD SUCCESSFUL |
+ * | Elapsed | 148 s | 128 s |
+ * | **Full GCs** | **0** | **0** |
+ * | Young GCs | 180 (2.9 s) | 142 (3.2 s) |
+ * | Old-gen peak | 85% | 77% |
+ * | CPU | 97–541% | 13–384% |
+ *
+ * Zero full collections in either arm, and an old generation that never
+ * approached capacity. 2 GB is not short of memory; it is about 16% slower.
+ *
+ * So **the original stall is unreproduced, and its cause is still unknown.**
+ * 0.5% CPU is equally consistent with blocking on a lock, on I/O, or on a child
+ * process that has died — and the same signature later appeared in
+ * `configureCMakeRelWithDebInfo[x86]` with no `cmake` or `ninja` process alive
+ * at all, which memory cannot explain. A lost child is the better hypothesis
+ * now, and it is a hypothesis, not a finding.
+ *
+ * ## What this is
+ *
+ * A measured ~16% saving on the release build, on an 8 GB machine where 4 GB
+ * still leaves room for Metro, the Kotlin daemon and the OS. That is the whole
+ * claim. It is kept because it is a real if modest improvement and costs
+ * nothing, not because it cures anything.
  *
  * ## Why a plugin
  *
- * `android/` is generated and git-ignored, so an edit to `gradle.properties` by
- * hand survives exactly until the next `expo prebuild --clean` — the same trap
- * that deleted the video fixtures and cost a device cycle to find. Written here,
- * a regenerated project has it.
+ * `android/` is generated and git-ignored, so a hand-edited `gradle.properties`
+ * survives until the next `expo prebuild --clean` — the same trap that deleted
+ * the video fixtures and cost a device cycle to rediscover.
  *
- * 4 GB on an 8 GB machine leaves room for Metro, the Kotlin daemon and the OS.
- * A larger heap would be faster still and would start swapping.
+ * ## Why a dangerous mod
  *
- * ## Why text, and why a dangerous mod
- *
- * The typed `withGradleProperties` modifier was tried first. It ran without
- * error and the value was still `-Xmx2048m` afterwards, on a `--clean`
- * prebuild — Expo's own handling of this file lands after user plugins and
- * takes the template's value. So this rewrites the generated file directly, as
- * a dangerous mod, which runs last. Replacing one line in place keeps Expo's
- * comments, which explain the other settings.
+ * `withGradleProperties` was tried first. It ran without error and the value was
+ * still `-Xmx2048m` afterwards, on a `--clean` prebuild: Expo's own handling of
+ * this file lands after user plugins and takes the template's value. A dangerous
+ * mod runs last, so it is the one that wins. Replacing one line in place keeps
+ * Expo's comments, which explain the other settings.
  *
  * @param {string} text
  * @returns {string}

@@ -2225,6 +2225,49 @@ nothing into them:
 That table is the next slice's work-list. It is recorded because "all
 measurements match" was true and would have been a misleading way to close this.
 
+#### A diagnosis that did not survive its own experiment
+
+`:app:assembleRelease` stalled three times, always inside a
+`lintVitalAnalyzeRelease` task, with the daemon at **0.5% CPU**. That was called
+garbage-collection thrash — a JVM collecting rather than working — and the heap
+was raised from 2 GB to 4 GB, after which the build completed. The reasoning
+looked sound and the fix appeared to work.
+
+It was wrong. Controlled: same arm64 inputs, same parallelism, all ten
+`lintVitalAnalyzeRelease` tasks, `--rerun-tasks --no-build-cache --no-daemon`,
+heap the only variable.
+
+| | 2 GB | 4 GB |
+| --- | --- | --- |
+| Outcome | BUILD SUCCESSFUL | BUILD SUCCESSFUL |
+| Elapsed | 148 s | 128 s |
+| **Full GCs** | **0** | **0** |
+| Young GCs | 180 (2.9 s) | 142 (3.2 s) |
+| Old-gen peak | 85% | 77% |
+| CPU | 97–541% | 13–384% |
+
+**Zero full collections in either arm.** 2 GB is not short of memory, it is
+about 16% slower. The stall is *unreproduced* and its cause is still open —
+0.5% CPU fits blocking on a lock, on I/O, or on a dead child just as well as it
+fits GC, and the same signature later appeared in
+`configureCMakeRelWithDebInfo[x86]` with no `cmake` or `ninja` process alive,
+which memory cannot explain at all.
+
+Three things to keep from this:
+
+- **One metric picked the explanation that matched the fix already applied.**
+  The 4 GB build succeeding was treated as confirmation; it was a warm cache and
+  a different task graph.
+- **The probe sampled the wrong process.** `pgrep -f pictor.lintprobe=g2`
+  matched the Gradle *launcher* (`-Xmx64m`), because the marker appears verbatim
+  in its command line as an argument to `-Dorg.gradle.jvmargs`. For half a minute
+  the readings came from a 64 MB process whose `YGC` sat at 2 while the build
+  visibly progressed. Only that standing-still counter gave it away — and the
+  same mistake made the experiment's own five-minute watchdog target the
+  launcher, so it would never have stopped the build it was guarding.
+- **The heap change is kept for what it actually is**: a measured ~16% saving,
+  not a cure. `withBuildMemory` says so.
+
 ## Why
 
 Every "Instagram-like editor" for React Native is either a paid native SDK or an abandoned bridge around 2019-era native libraries. Pictor is pure TypeScript over `@shopify/react-native-skia` — no pods, no gradle edits, no config plugins, New Architecture native, works in Expo.
