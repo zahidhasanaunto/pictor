@@ -631,11 +631,12 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-38 exported names.
+39 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `applyTransformList` | function | yes | experimental |
+| `ComposedFrame` | interface | yes | experimental |
 | `ComposedFrameOptions` | interface | yes | experimental |
 | `composeVideoFrame` | function | yes | experimental |
 | `Corner` | interface | yes | experimental |
@@ -853,4 +854,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 774 | 761 | 0 | 460 | 313 | 1 |
+| 775 | 762 | 0 | 460 | 314 | 1 |

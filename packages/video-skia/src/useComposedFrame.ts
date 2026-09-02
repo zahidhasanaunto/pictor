@@ -1,15 +1,21 @@
-import { Skia, type SkImage, type SkPicture } from '@shopify/react-native-skia'
-import { useDerivedValue, type SharedValue } from 'react-native-reanimated'
+import {
+  Skia,
+  type SkImage,
+  type SkPicture,
+  type SkPictureRecorder,
+} from '@shopify/react-native-skia'
+import { useMemo } from 'react'
+import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
 
 /**
  * Preview's end of the single composition path.
  *
- * Records {@link composeVideoFrame} into an `SkPicture` once per display frame,
- * for a `<Picture>` to draw. An exporter will call the same function against a
- * different canvas; **this hook adds no drawing of its own**, and if it ever
- * does, preview and export have diverged and the invariant is gone.
+ * Records {@link composeVideoFrame} into an `SkPicture` for a `<Picture>` to
+ * draw. An exporter will call the same function against a different canvas;
+ * **this hook adds no drawing of its own**, and if it ever does, preview and
+ * export have diverged and the invariant is gone.
  *
  * ## Why a hook, and why here
  *
@@ -19,9 +25,53 @@ import type { TextureTransformList } from './textureMatrix'
  * stays inside this package and is reached through a hook, exactly as
  * `useExternalTexture` does and for the same reason.
  *
- * That is also why the recorder is opened here by hand rather than through
- * RNSkia's `createPicture`, which is itself a worklet-marked export of another
- * package. `Skia` is a host object, not a worklet, so capturing it is safe.
+ * That is also why the recorder is opened by hand rather than through RNSkia's
+ * `createPicture`, which is itself a worklet-marked export of another package.
+ * `Skia` is a host object, not a worklet, so capturing it is safe.
+ *
+ * ## What is recorded, and how often
+ *
+ * The first version recorded once per *display* frame. On a 90 Hz panel showing
+ * 30 fps video that is three recordings per video frame, and it kept recording
+ * at 90 Hz while paused — and each recording allocates a `JsiSkCanvas` and a
+ * `JsiSkPicture`, both created with `JSI_CREATE_HOST_OBJECT_WITH_MEMORY_PRESSURE`,
+ * so the churn is reported to the garbage collector rather than being invisible.
+ *
+ * It now records **once per latched frame** and replays the picture for the
+ * display ticks in between:
+ *
+ * - The **recorder is created once** and reused. `SkPictureRecorder` is
+ *   designed for repeated `beginRecording`/`finishRecordingAsPicture` cycles, so
+ *   there is no reason to build one per frame.
+ * - The **picture is not reused across a latch**, and that is not an oversight.
+ *   `MakeImageFromNativeTextureUnstable` returns the same JS wrapper but installs
+ *   a *new* inner `sk_sp<SkImage>` on every call, and a picture captures the
+ *   inner image, not the wrapper. A picture held across a latch would therefore
+ *   draw the previous `SkImage`; held across a surface generation it would
+ *   reference a texture that has been destroyed. Within one latch the inner
+ *   image is unchanged, so replaying is exactly correct — which is the whole
+ *   window the reuse takes.
+ *
+ * ## The ticks in between do nothing at all
+ *
+ * A tick that finds the same latched frame **returns without touching the
+ * shared value**, so no redraw is scheduled. That is not a shortcut: the picture
+ * is unchanged and so is the texture it samples, so a redraw would repaint
+ * identical pixels. The canvas is opaque and keeps what it last drew.
+ *
+ * The version before this one re-notified on those ticks, to keep the redraw
+ * rate at the panel rate as the declarative preview had it. Reanimated's
+ * `valueSetter` short-circuits on `mutable._value === value`, so reassigning the
+ * same picture notifies nobody — `modify(undefined, true)` was used to force it.
+ * **It was measured and it was much worse:** scrub p99 went from 11–13 ms to
+ * 21–26 ms and missed vsync from 0 to 4–10, reproducibly, across interleaved
+ * runs. `modify` reaches `mutable._value`, whose UI-runtime setter calls
+ * `setDirty` → `dirtyFlag.setBlocking(...)`, a blocking cross-runtime write, and
+ * paying that once per display frame costs far more than the allocation it was
+ * saving.
+ *
+ * So the redraw rate now follows the video's frame rate rather than the panel's,
+ * which is the rate at which the picture actually changes.
  *
  * @experimental
  */
@@ -39,37 +89,118 @@ export interface ComposedFrameOptions {
   /**
    * Presentation time of the frame currently latched.
    *
-   * Two roles. It is the timeline instant handed to the composition, and it is
-   * what makes this derived value re-run: it takes a distinct number per frame,
-   * so the recording follows the video rather than the React render.
+   * This is the cache key. It takes a new value exactly when a new frame has
+   * been latched, which is exactly when the inner `SkImage` has been replaced
+   * and the picture is stale.
    */
   timestampUs: SharedValue<number>
+  /**
+   * The live surface generation, from `useVideoSurface`.
+   *
+   * Part of the key because a retired surface destroys the texture the recorded
+   * picture's image wraps. Without it, a generation change with no new frame
+   * latched would replay a picture pointing at freed memory.
+   */
+  surfaceGeneration?: number
 }
 
-/**
- * The composed frame, as a picture ready for `<Picture>`.
- *
- * Always a picture, never null: before anything is decoded it is an **empty**
- * recording, which draws nothing and leaves the canvas showing its own
- * background. That is what the declarative preview did too — an `<Image>` with a
- * null image drew nothing — so the empty case is preserved rather than
- * reinvented, and `composeVideoFrame` is left to decide what "nothing to draw"
- * means rather than having the answer duplicated here.
- *
- * @experimental
- */
-export function useComposedVideoFrame(options: ComposedFrameOptions): SharedValue<SkPicture> {
+/** @experimental */
+export interface ComposedFrame {
+  /**
+   * The composed frame, for `<Picture>`.
+   *
+   * Always a picture, never null: before anything is decoded it is an **empty**
+   * recording, which draws nothing and leaves the canvas showing its own
+   * background — what the declarative preview did, an `<Image>` with a null
+   * image drawing nothing. The empty case goes through the same recording path
+   * as any other, so `composeVideoFrame` stays the only thing that decides what
+   * "nothing to draw" means.
+   */
+  picture: SharedValue<SkPicture>
+  /**
+   * Pictures recorded. Each one is a canvas and a picture host object.
+   *
+   * Against {@link ComposedFrame.reuses} this is the allocation rate, measured
+   * rather than reasoned about: the ratio is display ticks per recording, and it
+   * should sit near the panel rate over the video frame rate.
+   */
+  recordings: SharedValue<number>
+  /** Display ticks served by replaying the picture already recorded. */
+  reuses: SharedValue<number>
+}
+
+/** @experimental */
+export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFrame {
   const { width, height, image, transform, timestampUs } = options
-  return useDerivedValue<SkPicture>(() => {
-    'worklet'
-    const recorder = Skia.PictureRecorder()
-    const canvas = recorder.beginRecording(Skia.XYWHRect(0, 0, width, height))
+  const generation = options.surfaceGeneration ?? 0
+  /*
+    Seeded, because `<Picture>` is committed before the first frame callback runs.
+
+    Found on device, not here: starting this at `null` crashed the app on mount
+    with `Exception in HostFunction: Invalid prop value for SkTextBlob received`
+    from inside `drawPicture` — a null picture reaching RNSkia's prop reader,
+    reported as the wrong type entirely. The version this replaced used a derived
+    value, which React evaluates during the same commit, so the null window never
+    existed and nothing suggested one would.
+
+    The seed is recorded through `composeVideoFrame` like every other frame, so
+    "nothing to draw" still has exactly one definition.
+  */
+  const seed = useMemo(() => {
+    const first = Skia.PictureRecorder()
+    const canvas = first.beginRecording(Skia.XYWHRect(0, 0, width, height))
     composeVideoFrame(canvas, {
-      timeUs: timestampUs.value,
+      timeUs: -1,
       width,
       height,
-      source: { image: image.value, transform: transform.value },
+      source: { image: null, transform: [] },
     })
-    return recorder.finishRecordingAsPicture()
-  })
+    return first.finishRecordingAsPicture()
+    // Once, at mount. A resize re-records through the frame callback.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+  const picture = useSharedValue<SkPicture>(seed)
+  const recorder = useSharedValue<SkPictureRecorder | null>(null)
+  const recordings = useSharedValue(0)
+  const reuses = useSharedValue(0)
+  // What the picture currently in hand was recorded for. Size is in the key
+  // because a rotation changes it without changing the timestamp.
+  const forStamp = useSharedValue(Number.NaN)
+  const forGeneration = useSharedValue(-1)
+  const forWidth = useSharedValue(-1)
+  const forHeight = useSharedValue(-1)
+
+  useFrameCallback(() => {
+    'worklet'
+    const source = { image: image.value, transform: transform.value }
+    // Before the first latch there is nothing to draw, and `-1` is a stamp no
+    // frame has — so the empty picture is recorded once and then reused like any
+    // other, rather than being re-recorded on every tick of a black preview.
+    const drawable = source.image !== null && source.transform.length > 0
+    const stamp = drawable ? timestampUs.value : -1
+    if (
+      picture.value !== null &&
+      stamp === forStamp.value &&
+      generation === forGeneration.value &&
+      width === forWidth.value &&
+      height === forHeight.value
+    ) {
+      // Same latched frame, same surface, same size — so the picture is
+      // unchanged *and* so is the texture it samples. Nothing to redraw.
+      reuses.value += 1
+      return
+    }
+
+    if (recorder.value === null) recorder.value = Skia.PictureRecorder()
+    const canvas = recorder.value.beginRecording(Skia.XYWHRect(0, 0, width, height))
+    composeVideoFrame(canvas, { timeUs: stamp, width, height, source })
+    picture.value = recorder.value.finishRecordingAsPicture()
+    forStamp.value = stamp
+    forGeneration.value = generation
+    forWidth.value = width
+    forHeight.value = height
+    recordings.value += 1
+  }, true)
+
+  return { picture, recordings, reuses }
 }

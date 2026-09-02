@@ -247,3 +247,69 @@ describe('the signature is the point of the slice', () => {
     expect(code).toMatch(/timeUs: number/)
   })
 })
+
+describe('the recording is cached, and the cache rules are written down', () => {
+  const source = readFileSync(join(__dirname, '..', 'src', 'useComposedFrame.ts'), 'utf8')
+  const code = source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+  /** The frame callback's body — everything that runs once per display tick. */
+  const perTick = /useFrameCallback\(\(\) => \{[\s\S]*?\n {2}\}, true\)/.exec(code)![0]
+
+  it('creates the recorder once rather than per frame', () => {
+    // `SkPictureRecorder` is built for repeated begin/finish cycles. One per
+    // display frame is a host object and an SkPictureRecorder thrown away 90
+    // times a second for nothing.
+    expect(perTick).toMatch(
+      /if \(recorder\.value === null\) recorder\.value = Skia\.PictureRecorder\(\)/,
+    )
+    // Exactly one construction on the hot path, and it is the guarded one.
+    expect(perTick.match(/Skia\.PictureRecorder\(\)/g)).toHaveLength(1)
+  })
+
+  it('seeds the picture outside the frame callback, once', () => {
+    // A null picture reaching `<Picture>` crashes RNSkia's prop reader, so the
+    // value is never null — but the seed must not be on the per-tick path.
+    expect(code).toMatch(/const seed = useMemo\(/)
+    expect(perTick).not.toContain('useMemo')
+  })
+
+  it('keys the cache on the latched timestamp, not on the display tick', () => {
+    // The timestamp changes exactly when a new frame has been latched, which is
+    // exactly when the inner SkImage has been replaced and the picture is stale.
+    expect(code).toMatch(/stamp === forStamp\.value/)
+  })
+
+  it('keys on the surface generation, so a retired texture cannot be replayed', () => {
+    // Without this, a generation change with no new frame latched would replay a
+    // picture whose image wraps a destroyed texture.
+    expect(code).toMatch(/generation === forGeneration\.value/)
+  })
+
+  it('keys on the output size, which a rotation changes without the timestamp', () => {
+    expect(code).toMatch(/width === forWidth\.value/)
+    expect(code).toMatch(/height === forHeight\.value/)
+  })
+
+  it('schedules no redraw on a tick that changed nothing', () => {
+    // Measured, not assumed: forcing a notification per display frame via
+    // `modify` took scrub p99 from 11-13 ms to 21-26 ms and missed vsync from 0
+    // to 4-10, because the UI-runtime `_value` setter calls setDirty ->
+    // setBlocking. The picture and the texture are both unchanged on these
+    // ticks, so repainting would produce identical pixels.
+    expect(perTick).not.toMatch(/\.modify\(/)
+    expect(perTick).toMatch(/reuses\.value \+= 1\n\s+return/)
+  })
+
+  it('does not re-record an empty preview on every tick', () => {
+    // A stamp no frame has, so the empty picture is recorded once and reused.
+    expect(code).toMatch(/const stamp = drawable \? timestampUs\.value : -1/)
+  })
+
+  it('still routes every recording through the one composition function', () => {
+    expect(code).toMatch(/composeVideoFrame\(canvas, \{/)
+    // No second drawing path may appear in the hook.
+    expect(code).not.toMatch(/drawImageRect|drawColor|\.translate\(|\.rotate\(/)
+  })
+})

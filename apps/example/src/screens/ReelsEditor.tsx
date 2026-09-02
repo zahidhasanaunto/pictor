@@ -207,6 +207,8 @@ interface ConsumerCounters {
   idleNoSurface: { value: number }
   latchAttempted: { value: number }
   arms: { value: number }
+  recordings: { value: number }
+  reuses: { value: number }
   observedBackingId: { value: number }
   observedFactoryCount: { value: number }
   observedMutationSeq: { value: number }
@@ -974,6 +976,26 @@ function Preview(props: {
       displayHeight: Math.round(fitted.height),
     surfaceGeneration: props.surfaceGeneration,
   })
+  /*
+    One composition path, per invariant 1.
+
+    This used to be a `<Group transform>` wrapping an `<Image fit="fill">`, which
+    made the example screen the definition of what a Pictor video frame looks
+    like — so an exporter would have had nothing to share and would have become a
+    second renderer that merely agreed with this one on the easy cases.
+
+    `composeVideoFrame` is now that definition, and preview reaches it through
+    `useComposedVideoFrame`. An exporter calls the same function against its own
+    canvas. The target differs; the drawing does not.
+  */
+  const { picture, recordings, reuses } = useComposedVideoFrame({
+    width: fitted.width,
+    height: fitted.height,
+    image,
+    transform,
+    timestampUs,
+    surfaceGeneration: props.surfaceGeneration,
+  })
   // Published in an effect, not during render. Calling a parent's setState while
   // rendering is a side effect in render: React recovers by re-rendering the
   // whole root synchronously and warns each time, which is a diagnostics overlay
@@ -990,6 +1012,8 @@ function Preview(props: {
       idleNoSurface,
       latchAttempted,
       arms,
+      recordings,
+      reuses,
       observedBackingId,
       observedFactoryCount,
       observedMutationSeq,
@@ -1011,6 +1035,8 @@ function Preview(props: {
     idleNoSurface,
     latchAttempted,
     arms,
+    recordings,
+    reuses,
     observedBackingId,
     observedFactoryCount,
     observedMutationSeq,
@@ -1021,25 +1047,6 @@ function Preview(props: {
     observedGeneration,
     disagreements,
   ])
-  /*
-    One composition path, per invariant 1.
-
-    This used to be a `<Group transform>` wrapping an `<Image fit="fill">`, which
-    made the example screen the definition of what a Pictor video frame looks
-    like — so an exporter would have had nothing to share and would have become a
-    second renderer that merely agreed with this one on the easy cases.
-
-    `composeVideoFrame` is now that definition, and preview reaches it through
-    `useComposedVideoFrame`. An exporter calls the same function against its own
-    canvas. The target differs; the drawing does not.
-  */
-  const picture = useComposedVideoFrame({
-    width: fitted.width,
-    height: fitted.height,
-    image,
-    transform,
-    timestampUs,
-  })
   return (
     <Canvas
       style={{
@@ -1205,7 +1212,8 @@ function DiagnosticsOverlay(props: {
         `react ${props.renders} renders  ${num(props.rendersPerSecond).toFixed(1)}/s`,
         props.consumer
           ? `disp ${props.consumer.displayTicks.value} try ${props.consumer.latchAttempted.value} ` +
-            `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}`
+            `used ${props.consumer.frames.value} arms ${props.consumer.arms.value}` +
+            ` | rec ${props.consumer.recordings.value} reuse ${props.consumer.reuses.value}`
           : 'disp — (no canvas)',
         // Why a tick did nothing. `gen` must stay zero: a frame pending for a
         // generation the consumer is not asking about is one nobody will ever

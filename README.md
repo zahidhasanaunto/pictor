@@ -37,7 +37,7 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1 complete**: `composeVideoFrame` extracted and preview routed through it, verified at 0.04% of channels differing by one LSB. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1 complete**: `composeVideoFrame` extracted and preview routed through it; recording profiled down to one per latched frame (9.1× fewer) with p99 at or below the declarative baseline. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2434,19 +2434,93 @@ scrub runs per build, same gesture, same device:
 | **p99** | **11, 12, 12, 12** | **13, 13, 15, 12** |
 | missed vsync | 0, 0, 0, 0 | 0, 0, 0, 0 |
 
-Median, p90 and p95 are unchanged. **p99 is up by roughly 2 ms**, and the cost
-is a `PictureRecorder` and an `SkPicture` allocated once per display frame,
-which is what recording a picture instead of building the scene graph directly
-buys. Playback: 1080 frames against a baseline 1087 over a comparable window,
-no missed vsync, no crash and no worklet-link failure.
+Median, p90 and p95 are unchanged and p99 looked about 2 ms worse. Playback:
+1080 frames against a baseline 1087 over a comparable window, no missed vsync,
+no crash and no worklet-link failure.
 
-Two ms at the tail is the price of having one composition path at all, and it is
-written down rather than rounded away — the single pre-change sample taken
-before this work said p99 11 ms, which would have made the regression look like
-noise if it had not been re-measured four times against four matched runs.
-**It is worth re-checking at V3.2**, when the composition grows overlay and
-transform draws: if the tail keeps climbing, the picture-per-frame recording is
-the thing to reconsider, not the shared function.
+**That 2 ms was a measurement artefact, and the correction is the interesting
+part.** The two builds above were measured in sequence — four runs of one, then
+four of the other — so every difference between them is confounded with
+whatever drifted in between. Re-measured **interleaved**, alternating builds run
+by run, the declarative build and V3.1 are the same to within noise. The table
+is kept because it is what a plausible, carefully-repeated, still-wrong
+measurement looks like: repeating a run four times controls for variance within
+a build and does nothing at all about drift between them.
+
+#### Profiling the recording path
+
+The suspected cost was still worth removing, so it was profiled rather than
+argued about.
+
+`<Picture>` is the only way to put an imperative composition on screen —
+RNSkia 2.2.12 has no per-frame draw callback — so the question was not whether
+to record but how often. Two facts from the pinned source decided it:
+
+- **`SkPictureRecorder` is reusable.** One is now created for the lifetime of
+  the preview instead of one per frame.
+- **The picture cannot be held across a latch.**
+  `MakeImageFromNativeTextureUnstable` returns the same JS wrapper but installs a
+  *new* inner `sk_sp<SkImage>` on every call, and a picture captures the inner
+  image. Held across a latch it would draw the previous image; held across a
+  surface generation it would reference a destroyed texture.
+
+Between those, a picture is valid for exactly one latched frame — so it is
+recorded once per latch and replayed for the display ticks in between. Measured
+on device with counters rather than inferred:
+
+| | value |
+| --- | --- |
+| display ticks | 4388 |
+| **recordings** | **480** (= 478 latched frames + 2 at startup) |
+| reuses | 3913 |
+| recorders constructed | **1**, for the whole session |
+
+**9.1× fewer recordings**, each one a `JsiSkCanvas` and a `JsiSkPicture` not
+allocated. An idle empty preview went from ~830 recordings in 830 ticks to **2**.
+Pipeline invariants held throughout: `latch 478/478`, `skip 0 fail 0 miss 0`,
+`inv ok`, `backing MATCH`, two seams crossed.
+
+**The first attempt at this was slower than what it replaced.** Reanimated's
+`valueSetter` short-circuits on `mutable._value === value`, so reassigning the
+same picture notifies nobody and the canvas would never redraw. `modify(undefined,
+true)` forces the notification without allocating, and that is what was tried —
+scrub p99 went from 11–13 ms to **21–26 ms** and missed vsync from **0 to 4–10**,
+reproducibly, interleaved. `modify` writes through `mutable._value`, whose
+UI-runtime setter calls `setDirty` → `dirtyFlag.setBlocking(...)`, a blocking
+cross-runtime write; once per display frame that costs far more than the
+allocation it saves.
+
+The fix was to stop asking the question. On a tick where nothing has changed,
+**do nothing** — the picture is the same and so is the texture it samples, so a
+redraw would repaint identical pixels. The redraw rate now follows the video's
+frame rate rather than the panel's.
+
+Three builds, interleaved, four scrub runs each:
+
+| | declarative | V3.1 | cached |
+| --- | --- | --- | --- |
+| p50 | 6, 6, 6, 7 | 6, 6, 7, 6 | 6, 7, 7, 6 |
+| p90 | 8, 8, 8, 8 | 8, 8, 8, 8 | 8, 8, 8, 8 |
+| p95 | 10, 9, 8, 9 | 10, 8, 9, 8 | 8, 9, 8, 8 |
+| **p99** | 12, 12, 12, 12 | 13, 11, 12, 12 | **11, 11, 11, 10** |
+| missed vsync | 0, 0, 0, 0 | 0, 0, 0, 0 | 0, 0, 0, 0 |
+
+Playback is level too: p99 13 ms on both, 3590–3597 frames per 40 s window.
+
+Pixels are unchanged: against V3.1 at the same restored playhead, 70 of
+2,815,671 channel samples differ (0.0025%) and **max delta is 1**, with the
+differences on local gradients — at the floor, not above it. Liveness was
+checked separately rather than assumed, because "do not redraw" fails exactly by
+looking like a still frame: two captures 2 s apart during playback differ in
+96% of channels with a max delta of 183.
+
+**Heap did not move, and that is a real finding rather than a null result.**
+Matched 40 s playback windows from a cold start: native heap +11.6 MB on V3.1
+against +11.5 MB cached, total PSS within noise. Per-frame native allocation
+during playback is dominated by the decode path's *new `SkImage` per latched
+frame*, which this change does not touch — so removing 89% of the picture
+recordings is visible in object counts and invisible in resident memory. The
+counters are the direct measurement here; PSS is too coarse to see it.
 
 ## Why
 

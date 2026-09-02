@@ -30,6 +30,7 @@ export {
 
 export {
   useComposedVideoFrame,
+  type ComposedFrame,
   type ComposedFrameOptions,
 } from './useComposedFrame'
 

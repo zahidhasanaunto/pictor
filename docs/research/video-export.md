@@ -165,7 +165,7 @@ before it has an encoder attached.
 
 | # | Slice | Done when |
 | --- | --- | --- |
-| V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | ✅ **Done.** 0.0401% of channels differ, all by one LSB; p50/p90/p95 unchanged, p99 +2 ms |
+| V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | ✅ **Done.** Max pixel delta 1; recording reduced to one per latched frame; p99 11 ms against a declarative baseline of 12 ms, interleaved |
 | V3.2 | Composition applies clip transform, opacity and overlays | Preview shows a transformed clip; today it cannot |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | One `Transformer` run produces a file whose pixels match the input |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
