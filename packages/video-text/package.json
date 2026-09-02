@@ -1,0 +1,41 @@
+{
+  "name": "@pictor/video-text",
+  "version": "0.1.0",
+  "description": "Opt-in text overlay renderer for Pictor video. Reuses the image editor's paragraph layout.",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "react-native": "./src/index.ts",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@pictor/core": "workspace:^",
+    "@pictor/skia": "workspace:^",
+    "@pictor/video-core": "workspace:^",
+    "@pictor/video-skia": "workspace:^",
+    "@shopify/react-native-skia": ">=2.0.0",
+    "react-native": ">=0.76.0",
+    "react-native-reanimated": ">=3.0.0"
+  },
+  "devDependencies": {
+    "@pictor/core": "workspace:*",
+    "@pictor/skia": "workspace:*",
+    "@pictor/video-core": "workspace:*",
+    "@pictor/video-skia": "workspace:*",
+    "@shopify/react-native-skia": "^2.0.0",
+    "react": "19.1.4",
+    "react-native": "^0.81.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.8.3",
+    "vitest": "^2.0.0",
+    "react-native-reanimated": "~4.1.1"
+  }
+}

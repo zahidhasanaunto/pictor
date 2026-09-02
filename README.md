@@ -37,7 +37,7 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1 through V3.2c complete**: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built with a synthetic renderer; text still to come. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1 through V3.2d complete**: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor/video-text`. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2777,6 +2777,77 @@ inconclusive, and the ±1 µs seam behaviour is asserted in unit tests instead.
 Text is **not** implemented. It is the first real renderer and the one most
 likely to need the measurement path this slice exists to establish, so it lands
 separately and proves preview/export-independent wrapping on its own.
+
+### V3.2d Text overlays
+
+An **opt-in** renderer in its own package, `@pictor/video-text`. Nothing in
+`@pictor/video-skia` knows it exists — a host constructs it and supplies it to
+the overlay registry, and a host that wants no text never pays for it.
+
+**One text-layout formula, two adapters.** `buildTextParagraph`,
+`textFillBoxes` and `layoutTextParagraph` are extracted from the image editor's
+`TextLayer` into `@pictor/skia`, and `TextLayer` is now a React adapter over
+them. The video renderer is the other adapter. A second formula is how a caption
+wraps one way in a photo and another way in a video of the same document, with
+neither looking wrong on its own.
+
+Layout happens at **project width**, so line breaks are decided once per
+document and are identical in a 390 px preview and a 4096 px export. The
+renderer never learns the output size.
+
+#### Laid out on JS, painted on the UI runtime
+
+`Skia.ParagraphBuilder`, the font provider and the layout helpers are all
+JS-runtime code a worklet cannot call. So `prepare()` runs on the JS thread and
+lays every overlay out; `measure` answers from what was prepared; `draw` only
+paints an already-laid-out paragraph, which `SkParagraph.paint` does natively.
+That split is why the contract has `pending` and `revision` at all.
+
+#### Three device findings
+
+**A worklet does not reference what it closes over — it gets a copy.** The
+renderer first held its prepared paragraphs in an ordinary `Map`, so it laid
+everything out on the JS thread and handed the UI thread an empty one. `measure`
+answered `pending` forever, the composition dutifully held its last verified
+frame, and nothing errored: on device it read as **`hold 113`** climbing with no
+text on screen. The prepared state is now a `makeMutable` shared value, which is
+the one thing both runtimes see the same instance of. After the fix, `hold 1` —
+the seam.
+
+**`ParagraphBuilder.Make(style, undefined)` is not `Make(style)`.** The native
+binding reads the second argument as an object and throws `Value is undefined,
+expected an Object`. The image editor never hit it because it always has a font
+store; a host using system fonts hits it immediately. Fixed in the extracted
+primitive, so both adapters benefit.
+
+**The validator was not strict enough, and that is the whole point of having
+one.** Spans missing `fontFamily` or `fontSize` passed validation and failed
+inside `pushStyle` as `Value is undefined, expected a String` — a stack naming
+Skia rather than the payload that was wrong. Validation at the renderer boundary
+exists precisely to turn a malformed payload into an `invalid` measurement with
+a reason, and it now checks every field that reaches native.
+
+#### Gates
+
+| | value |
+| --- | --- |
+| pixels with no overlays, control | **0** / 2,815,671, max delta 0 |
+| pixels with no overlays, base vs V3.2d | **0** / 2,815,671, max delta 0 |
+| scrub p99, interleaved | base 12, 12, 12, 11 · V3.2d 11, 10, 11, 12 |
+| playback p99 | 12–13 both, 3581–3588 frames |
+| missed vsync / crashes | 0 |
+
+Device: a timed text overlay **entered and left its span** — wrapped across two
+lines, rotated, centred, at 0.85 opacity while inside 10–14 s, and gone at
+16 s — with `latch 479/479`, `skip 0 fail 0 miss 0`, `rec 482 reuse 2128`.
+
+Tests cover multiline wrapping, alignment, mixed spans, custom and system fonts,
+fill, stroke, shadow, empty and invalid data, font-pending behaviour, and that
+**measurement runs once while draw runs across sixty frames**. The layout fake is
+built so a paragraph laid out at the wrong width would change its answer, which
+is what makes the resolution-independence assertions mean something.
+
+The diagnostics fixture is fully reverted; the example app is untouched.
 
 ## Why
 

@@ -1,0 +1,19 @@
+/**
+ * `@pictor/video-text` — text as a Pictor video overlay.
+ *
+ * An **opt-in** renderer: a host builds it and supplies it to
+ * `composeVideoFrame`'s overlay registry. `@pictor/video-skia` has no knowledge
+ * of it, no dependency on it, and no text code of its own.
+ *
+ * The layout is the image editor's — `layoutTextParagraph` from
+ * `@pictor/skia` — so there is one text-layout formula with two adapters over
+ * it rather than two formulas that agree until they do not.
+ *
+ * @experimental Every export here may change before 1.0.
+ */
+export {
+  createTextOverlayRenderer,
+  validateTextOverlayData,
+  type TextOverlayRenderer,
+  type TextOverlayRendererOptions,
+} from './textOverlay'

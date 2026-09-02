@@ -262,7 +262,7 @@ only when someone deliberately marks it.
 
 ## @pictor/skia
 
-42 exported names.
+47 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -270,6 +270,7 @@ only when someone deliberately marks it.
 | `AssetCache` | interface | yes | pre-1.0 |
 | `AssetLoadError` | class | yes | pre-1.0 |
 | `buildColorPipelineFilter` | function | yes | pre-1.0 |
+| `buildTextParagraph` | function | yes | experimental |
 | `CanvasMetrics` | interface | yes | pre-1.0 |
 | `createAssetCache` | function | yes | pre-1.0 |
 | `createFontStore` | function | yes | pre-1.0 |
@@ -282,6 +283,7 @@ only when someone deliberately marks it.
 | `imageStatistics` | function | yes | pre-1.0 |
 | `layerPixelSize` | function | yes | pre-1.0 |
 | `LayerPlacement` | interface | yes | pre-1.0 |
+| `layoutTextParagraph` | function | yes | experimental |
 | `LutInput` | interface | yes | pre-1.0 |
 | `LUX_SAMPLE_SIZE` | const | yes | pre-1.0 |
 | `PipelineOptions` | interface | yes | pre-1.0 |
@@ -302,7 +304,10 @@ only when someone deliberately marks it.
 | `samplePixelColor` | function | yes | pre-1.0 |
 | `SkiaRenderer` | interface | yes | pre-1.0 |
 | `sourceToUri` | function | yes | pre-1.0 |
+| `TextFillBox` | interface | yes | experimental |
+| `textFillBoxes` | function | yes | experimental |
 | `TextMeasureStore` | interface | yes | experimental |
+| `TextParagraphLayout` | interface | yes | experimental |
 | `UnresolvedAssetsError` | class | yes | pre-1.0 |
 | `useCanvasMetrics` | function | yes | pre-1.0 |
 | `useLuxAnalysis` | function | yes | experimental |
@@ -871,4 +876,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 792 | 778 | 0 | 463 | 328 | 1 |
+| 797 | 783 | 0 | 463 | 333 | 1 |

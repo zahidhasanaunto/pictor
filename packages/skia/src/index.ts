@@ -35,3 +35,11 @@ export {
 export { samplePixelColor } from './eyedropper'
 export { analyzeLux, imageStatistics, LUX_SAMPLE_SIZE } from './luxAnalysis'
 export { useLuxAnalysis } from './useLuxAnalysis'
+
+export {
+  buildTextParagraph,
+  layoutTextParagraph,
+  textFillBoxes,
+  type TextFillBox,
+  type TextParagraphLayout,
+} from './renderers/paragraph'
