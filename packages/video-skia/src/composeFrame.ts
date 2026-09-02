@@ -1,5 +1,5 @@
 import { activeAt, clipIdForWindow, type VideoProject, type VideoTransform } from '@pictor/video-core'
-import type { SkCanvas, SkImage, SkPaint } from '@shopify/react-native-skia'
+import type { SkCanvas, SkColor, SkImage, SkPaint } from '@shopify/react-native-skia'
 import type { TextureTransformList } from './textureMatrix'
 
 /**
@@ -127,10 +127,33 @@ export interface VideoFrameRequest {
    * Paint for the source draw. Optional.
    *
    * Omitted, the draw uses the canvas default, which is what the declarative
-   * preview did. V3.2's clip opacity is the first caller with a reason to pass
-   * one.
+   * preview did — and, because clip opacity multiplies *into* this rather than
+   * replacing it, omitting it at opacity 1 keeps the draw byte-for-byte what it
+   * was before opacity existed.
+   *
+   * **Never mutated.** A caller may reuse one paint across every frame and
+   * across other drawing; the composition copies it when it needs a different
+   * alpha.
    */
   paint?: SkPaint | null
+  /**
+   * Make a paint, for when clip opacity needs one and the caller gave none.
+   *
+   * Injected rather than imported so this module keeps to type-only imports
+   * from Skia and stays testable in plain Node. Called at most once per
+   * composition, and only on the partial-opacity path.
+   */
+  makePaint?: () => SkPaint
+  /**
+   * What the stage is, behind the picture.
+   *
+   * Painted before the source whenever the source might not cover it — a clip
+   * at less than full opacity, or one placed by a transform that leaves canvas
+   * showing. Without it, a clip fading out would reveal whatever the canvas
+   * last held, which is the previous frame: a fade that dissolves into a stale
+   * still rather than into the stage.
+   */
+  background?: SkColor
 }
 
 /**
@@ -198,7 +221,29 @@ export type ComposeOutcome =
   | 'unverified'
   /** Nothing to draw: no clip at this instant, or nothing decoded yet. */
   | 'empty'
-  /** The decoded frame belongs to another clip. Nothing was drawn. */
+  /**
+   * Partial opacity was asked for and no paint was available to express it.
+   *
+   * A caller supplying neither `paint` nor `makePaint` cannot render a clip at
+   * anything but full opacity, so the composition refuses rather than drawing it
+   * opaque and losing the edit without saying so.
+   */
+  | 'unpaintable'
+  /**
+   * The decoded frame belongs to another clip. Nothing was drawn.
+   *
+   * **The caller decides what that means, and the two callers differ.** Preview
+   * keeps the last picture it verified: a held frame for a tick or two is
+   * invisible, and going black at every seam would not be. An exporter must
+   * *not* do that — writing the previous clip's picture at this timestamp
+   * encodes a wrong frame permanently — so it waits for a frame whose window
+   * matches, or fails.
+   *
+   * That policy lives in the callers precisely so it is not a branch in here. A
+   * `mode` parameter would make the composition produce different pixels for
+   * preview and export, which is the one thing this function exists to prevent;
+   * an outcome lets them behave differently while composing identically.
+   */
   | 'mismatch'
 
 /**
@@ -268,8 +313,35 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
     if (arrived !== clip.id) return 'mismatch'
   }
 
+  /*
+    Clip opacity, resolved from the same `activeAt` result as the transform and
+    the identity check — one lookup, one clip, no chance of the three describing
+    different clips.
+
+    It multiplies into the caller's alpha rather than replacing it: a caller
+    fading the whole composition and a clip at half opacity should compound, not
+    fight. At an effective alpha of 1 the paint is passed through untouched —
+    `null` when the caller gave none — so the common case is the same draw call
+    it was before opacity existed.
+  */
+  const opacity = Number.isFinite(clip.opacity) ? Math.max(0, Math.min(1, clip.opacity)) : 1
+  const callerAlpha = request.paint ? request.paint.getAlphaf() : 1
+  const alpha = callerAlpha * opacity
+
   const saved = canvas.save()
   const t = clip.transform
+  /*
+    The stage, painted only when the source might not cover it.
+
+    An algebraic guard, like the identity transform above: a fully opaque clip
+    under the identity transform fills the output exactly, so the background is
+    invisible and painting it would only cost a full-surface fill on the hot
+    path. Anything else — a fade, a scale, a rotation, a move — can leave canvas
+    showing, and what shows must be the stage rather than the last frame.
+  */
+  if (request.background !== undefined && (alpha < 1 || !isIdentityTransform(t))) {
+    canvas.drawColor(request.background)
+  }
   // Outer: where the clip sits on the canvas. Skipped when it is the identity,
   // so an untransformed frame is bit-exact rather than four concatenations away.
   if (!isIdentityTransform(t)) {
@@ -280,6 +352,36 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
     canvas.scale(sx, sy)
     canvas.translate(-width / 2, -height / 2)
   }
+  if (alpha <= 0) {
+    // Fully transparent: no source pixels at all, and the stage above is what
+    // remains. Drawing with a zero alpha would be the same picture by a longer
+    // route, but only if every blend mode in play is source-over — skipping is
+    // the statement that nothing of this clip is meant to appear.
+    canvas.restoreToCount(saved)
+    return outcome
+  }
+
+  /*
+    The paint for the draw.
+
+    Copied, never mutated: a caller may reuse one paint for every frame and for
+    other drawing besides, and setting alpha on it would leak this clip's
+    opacity into everything else it touches.
+  */
+  let paint: SkPaint | null = request.paint ?? null
+  if (alpha < 1) {
+    const derived = request.paint ? request.paint.copy() : request.makePaint?.()
+    if (!derived) {
+      // Partial opacity was asked for and there is no paint to express it with.
+      // Refusing is the honest outcome: drawing opaque would silently ignore
+      // the edit, which is the failure this whole path is built to avoid.
+      canvas.restoreToCount(saved)
+      return 'unpaintable'
+    }
+    derived.setAlphaf(alpha)
+    paint = derived
+  }
+
   // Inner: undo how the decoder stored the pixels.
   applyTransformList(canvas, source.transform)
   // Source is the whole image and destination is the whole output, which is
@@ -292,7 +394,7 @@ export function composeVideoFrame(canvas: SkCanvas, request: VideoFrameRequest):
     { x: 0, y: 0, width, height },
     FILTER_LINEAR,
     MIPMAP_NONE,
-    request.paint ?? null,
+    paint,
   )
   canvas.restoreToCount(saved)
   return outcome

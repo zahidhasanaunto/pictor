@@ -611,12 +611,7 @@ describe('non-square sources and outputs', () => {
   })
 })
 
-describe('opacity and overlays are not in this slice', () => {
-  it('never reads clip opacity', () => {
-    const code = readFileSync(join(__dirname, '..', 'src', 'composeFrame.ts'), 'utf8')
-    expect(code).not.toMatch(/\.opacity/)
-  })
-
+describe('overlays are not in this slice', () => {
   it('never reads overlays', () => {
     const code = readFileSync(join(__dirname, '..', 'src', 'composeFrame.ts'), 'utf8')
     expect(code).not.toMatch(/\.overlays/)
@@ -625,5 +620,289 @@ describe('opacity and overlays are not in this slice', () => {
   it('draws exactly one image and nothing else', () => {
     const { calls } = transformed({ scale: 2 })
     expect(calls.filter((c) => c.op.startsWith('draw'))).toHaveLength(1)
+  })
+})
+
+// ─────────────────────────────────────────────────────────────
+// clip opacity
+// ─────────────────────────────────────────────────────────────
+
+/** A paint that records what was done to it, and refuses to be surprised. */
+interface FakePaint {
+  alpha: number
+  copies: number
+  setCalls: number[]
+  getAlphaf: () => number
+  setAlphaf: (a: number) => void
+  copy: () => FakePaint
+  parent: FakePaint | null
+}
+
+function fakePaint(alpha = 1): FakePaint {
+  const self: FakePaint = {
+    alpha,
+    copies: 0,
+    setCalls: [] as number[],
+    getAlphaf: () => self.alpha,
+    setAlphaf: (a: number) => {
+      self.alpha = a
+      self.setCalls.push(a)
+    },
+    copy: () => {
+      self.copies += 1
+      const child = fakePaint(self.alpha)
+      child.parent = self
+      return child
+    },
+    parent: null,
+  }
+  return self
+}
+
+const BACKGROUND = 0xff101014 as unknown as Parameters<typeof composeVideoFrame>[1]['background']
+
+/** Compose one clip at `opacity`, with a caller paint unless told otherwise. */
+function atOpacity(
+  opacity: number,
+  over: Partial<Parameters<typeof composeVideoFrame>[1]> = {},
+) {
+  const paint = fakePaint(1)
+  const { canvas, calls } = fakeCanvas()
+  const outcome = composeVideoFrame(canvas, {
+    ...request({
+      project: projectOf({ ...clip('a', 10_000_000), opacity }),
+      ...over,
+    }),
+    paint: paint as never,
+    background: BACKGROUND,
+    ...over,
+  })
+  const draw = calls.find((c) => c.op === 'drawImageRectOptions')
+  return { outcome, calls, ops: calls.map((c) => c.op), draw, paint }
+}
+
+describe('opacity comes from the clip activeAt selected', () => {
+  it('reads it from the resolved clip, not from the request', () => {
+    // Same request, different clip opacity: the only input that changed is the
+    // project, and it is the project the composition resolves from.
+    const full = atOpacity(1)
+    // At full opacity the caller's paint goes through untouched — passing null
+    // instead would silently drop whatever else the caller had set on it.
+    expect(full.draw!.args[5]).toBe(full.paint)
+    expect((atOpacity(0.5).draw!.args[5] as FakePaint).alpha).toBeCloseTo(0.5, 9)
+  })
+
+  it('applies the opacity of whichever clip the seam resolves to', () => {
+    const project = projectOf(
+      { ...clip('a', 10_000_000), opacity: 1 },
+      { ...clip('b', 10_000_000), opacity: 0.25 },
+    )
+    const at = (timeUs: number, windowIndex: number) => {
+      const paint = fakePaint(1)
+      const { canvas, calls } = fakeCanvas()
+      composeVideoFrame(canvas, {
+        ...request({ project, timeUs }),
+        source: { image: fakeImage(), transform: [{ scaleX: 1 }], windowIndex },
+        paint: paint as never,
+        background: BACKGROUND,
+      })
+      return calls.find((c) => c.op === 'drawImageRectOptions')!.args[5]
+    }
+    // One microsecond either side of the seam picks a different clip, and with
+    // it a different opacity.
+    expect((at(9_999_999, 0) as FakePaint).alpha).toBe(1)
+    expect((at(10_000_000, 1) as FakePaint).alpha).toBeCloseTo(0.25, 9)
+    expect((at(10_000_001, 1) as FakePaint).alpha).toBeCloseTo(0.25, 9)
+  })
+})
+
+describe('the alpha ladder', () => {
+  for (const opacity of [0, 0.25, 0.5, 0.75, 1]) {
+    it(`draws ${opacity} as ${opacity} of the source`, () => {
+      const { outcome, draw } = atOpacity(opacity)
+      expect(outcome).toBe('drawn')
+      if (opacity === 0) {
+        expect(draw, 'no source pixels at zero').toBeUndefined()
+        return
+      }
+      const paint = draw!.args[5]
+      if (opacity === 1) {
+        expect((paint as FakePaint).alpha, 'unchanged at full').toBe(1)
+      } else {
+        expect((paint as FakePaint).alpha).toBeCloseTo(opacity, 9)
+      }
+    })
+  }
+
+  it('multiplies into a caller alpha rather than replacing it', () => {
+    // A caller fading the whole composition and a clip at half opacity compound.
+    const paint = fakePaint(0.5)
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({ project: projectOf({ ...clip('a', 10_000_000), opacity: 0.5 }) }),
+      paint: paint as never,
+      background: BACKGROUND,
+    })
+    const used = calls.find((c) => c.op === 'drawImageRectOptions')!.args[5]
+    expect((used as FakePaint).alpha).toBeCloseTo(0.25, 9)
+  })
+
+  it('never mutates the caller paint', () => {
+    // The caller may reuse one paint for every frame and for other drawing.
+    const paint = fakePaint(0.8)
+    const { canvas } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({ project: projectOf({ ...clip('a', 10_000_000), opacity: 0.3 }) }),
+      paint: paint as never,
+      background: BACKGROUND,
+    })
+    expect(paint.alpha).toBe(0.8)
+    expect(paint.setCalls).toEqual([])
+    expect(paint.copies).toBe(1)
+  })
+
+  it('clamps a nonsensical opacity rather than trusting it', () => {
+    for (const [stored, expected] of [
+      [-1, 0],
+      [2, 1],
+      [Number.NaN, 1],
+    ] as const) {
+      const { draw, paint } = atOpacity(stored as number)
+      if (expected === 0) expect(draw).toBeUndefined()
+      else expect(draw!.args[5]).toBe(paint)
+    }
+  })
+})
+
+describe('full opacity stays byte-for-byte what it was', () => {
+  it('passes null when the caller gave no paint', () => {
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, request({ project: projectOf(clip('a', 10_000_000)) }))
+    expect(calls.find((c) => c.op === 'drawImageRectOptions')!.args[5]).toBeNull()
+  })
+
+  it('paints no background under a full-opacity identity clip', () => {
+    // The guard: an opaque clip under the identity transform covers the output
+    // exactly, so the fill would be invisible and is skipped.
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({ project: projectOf(clip('a', 10_000_000)) }),
+      background: BACKGROUND,
+    })
+    expect(calls.some((c) => c.op === 'drawColor')).toBe(false)
+  })
+
+  it('emits exactly the ops it emitted before opacity existed', () => {
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({ project: projectOf(clip('a', 10_000_000)) }),
+      background: BACKGROUND,
+    })
+    expect(calls.map((c) => c.op)).toEqual([
+      'save',
+      'scale',
+      'drawImageRectOptions',
+      'restoreToCount',
+    ])
+  })
+})
+
+describe('zero opacity reveals the stage, not the last frame', () => {
+  it('paints the background and draws no source', () => {
+    const { ops, draw } = atOpacity(0)
+    expect(ops).toContain('drawColor')
+    expect(draw).toBeUndefined()
+  })
+
+  it('paints the background before it would have drawn the source', () => {
+    const { ops } = atOpacity(0.5)
+    expect(ops.indexOf('drawColor')).toBeLessThan(ops.indexOf('drawImageRectOptions'))
+  })
+
+  it('paints the background whenever the source might not cover', () => {
+    for (const opacity of [0, 0.25, 0.5, 0.75]) {
+      expect(atOpacity(opacity).ops, `at ${opacity}`).toContain('drawColor')
+    }
+  })
+
+  it('paints the background under a transformed clip even at full opacity', () => {
+    // A scaled or rotated clip leaves canvas showing, and what shows must be
+    // the stage rather than whatever was drawn last.
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({
+        project: projectOf({
+          ...clip('a', 10_000_000),
+          transform: { ...VIDEO_IDENTITY, scale: 0.5 },
+        }),
+      }),
+      background: BACKGROUND,
+    })
+    expect(calls.some((c) => c.op === 'drawColor')).toBe(true)
+  })
+
+  it('draws nothing at all when no background was defined', () => {
+    // Without a stage colour there is nothing honest to reveal, so the caller
+    // gets an empty picture rather than an invented one.
+    const { canvas, calls } = fakeCanvas()
+    composeVideoFrame(canvas, {
+      ...request({ project: projectOf({ ...clip('a', 10_000_000), opacity: 0 }) }),
+      paint: fakePaint(1) as never,
+    })
+    expect(calls.some((c) => c.op === 'drawColor')).toBe(false)
+    expect(calls.some((c) => c.op === 'drawImageRectOptions')).toBe(false)
+  })
+})
+
+describe('partial opacity with nothing to paint it with', () => {
+  it('refuses rather than drawing the clip opaque', () => {
+    const { canvas, calls } = fakeCanvas()
+    const outcome = composeVideoFrame(canvas, {
+      ...request({ project: projectOf({ ...clip('a', 10_000_000), opacity: 0.5 }) }),
+      background: BACKGROUND,
+    })
+    expect(outcome).toBe('unpaintable')
+    expect(calls.some((c) => c.op === 'drawImageRectOptions')).toBe(false)
+  })
+
+  it('uses the injected factory when there is no caller paint', () => {
+    let made = 0
+    const { canvas, calls } = fakeCanvas()
+    const outcome = composeVideoFrame(canvas, {
+      ...request({ project: projectOf({ ...clip('a', 10_000_000), opacity: 0.5 }) }),
+      background: BACKGROUND,
+      makePaint: () => {
+        made += 1
+        return fakePaint(1) as never
+      },
+    })
+    expect(outcome).toBe('drawn')
+    expect(made).toBe(1)
+    expect((calls.find((c) => c.op === 'drawImageRectOptions')!.args[5] as FakePaint).alpha).toBeCloseTo(0.5, 9)
+  })
+
+  it('does not reach for the factory at full opacity', () => {
+    let made = 0
+    composeVideoFrame(fakeCanvas().canvas, {
+      ...request({ project: projectOf(clip('a', 10_000_000)) }),
+      makePaint: () => {
+        made += 1
+        return fakePaint(1) as never
+      },
+    })
+    expect(made).toBe(0)
+  })
+})
+
+describe('the mismatch policy belongs to the caller', () => {
+  it('says so, rather than branching on one', () => {
+    const raw = readFileSync(join(__dirname, '..', 'src', 'composeFrame.ts'), 'utf8')
+    expect(raw, 'the policy is written down').toMatch(/exporter must/i)
+    // The prohibition that makes the policy safe to leave outside, asserted
+    // against code rather than prose — the doc comment names the mode it
+    // refuses, so a raw match would fail on the very sentence that forbids it.
+    const body = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+    expect(body).not.toMatch(/'preview'\s*\|\s*'export'/)
+    expect(body).not.toMatch(/\bmode\b\s*[?:]/)
   })
 })

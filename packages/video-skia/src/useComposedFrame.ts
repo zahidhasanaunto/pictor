@@ -1,5 +1,6 @@
 import {
   Skia,
+  type SkColor,
   type SkImage,
   type SkPicture,
   type SkPictureRecorder,
@@ -111,6 +112,14 @@ export interface ComposedFrameOptions {
    */
   windowIndex: SharedValue<number>
   /**
+   * What the stage is, behind the picture.
+   *
+   * Painted whenever the clip might not cover it — a fade, or a transform that
+   * leaves canvas showing. Without it a clip fading out would dissolve into the
+   * previous frame, because the canvas keeps what it last drew.
+   */
+  background?: SkColor
+  /**
    * The live surface generation, from `useVideoSurface`.
    *
    * Part of the key because a retired surface destroys the texture the recorded
@@ -180,6 +189,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       height,
       source: { image: null, transform: [], windowIndex: -1 },
       project: options.project,
+      background: options.background,
     })
     return first.finishRecordingAsPicture()
     // Once, at mount. A resize re-records through the frame callback.
@@ -195,6 +205,22 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
   const forStamp = useSharedValue(Number.NaN)
   const forGeneration = useSharedValue(-1)
   const forWindow = useSharedValue(-2)
+  /*
+    The project itself, by reference.
+
+    An edit can change what the composition should draw with nothing else
+    moving: a paused clip faded, or moved, keeps its latched frame, its window
+    and its size, and the cached picture would be replayed at the old opacity
+    until the next frame arrived — which, paused, is never. The store hands out
+    a new project object for every edit, so one reference comparison catches all
+    of them without resolving anything a second time. Resolving the clip here to
+    read its opacity would be a *second* answer to the question the composition
+    exists to answer once.
+  */
+  const forProject = useSharedValue<VideoProject | null>(null)
+  // Hoisted so the worklet captures a value, not a member access.
+  const background = options.background
+
   const forWidth = useSharedValue(-1)
   const forHeight = useSharedValue(-1)
 
@@ -210,11 +236,13 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     // other, rather than being re-recorded on every tick of a black preview.
     const drawable = source.image !== null && source.transform.length > 0
     const stamp = drawable ? timestampUs.value : -1
+
     if (
       picture.value !== null &&
       stamp === forStamp.value &&
       generation === forGeneration.value &&
       source.windowIndex === forWindow.value &&
+      project === forProject.value &&
       width === forWidth.value &&
       height === forHeight.value
     ) {
@@ -232,6 +260,19 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       width,
       height,
       source,
+      background,
+      /*
+        Made here, inside the worklet, and only called when a clip is at partial
+        opacity — which most projects never are, so full-opacity compositions
+        still pass `null` and keep the draw byte-for-byte what it was.
+
+        Defined inline rather than hoisted: a function created on the JS runtime
+        and handed to a worklet through a shared value is not callable there.
+        That failed on device as `undefined is not a function` raised inside
+        `composeVideoFrame`, which is a confusing place to look for a factory
+        that was built somewhere else entirely.
+      */
+      makePaint: () => Skia.Paint(),
     })
     const drawn = recorder.value.finishRecordingAsPicture()
     if (outcome === 'mismatch') {
@@ -255,6 +296,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     forStamp.value = stamp
     forGeneration.value = generation
     forWindow.value = source.windowIndex
+    forProject.value = project
     forWidth.value = width
     forHeight.value = height
     recordings.value += 1

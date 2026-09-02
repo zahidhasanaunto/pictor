@@ -37,7 +37,7 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1 and V3.2a complete**: `composeVideoFrame` extracted, preview routed through it, recording profiled to one per latched frame, and `timeUs` now authoritative — `activeAt` picks the clip, its `VideoTransform` is applied, and a frame from the wrong window is refused at seams. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1, V3.2a and V3.2b complete**: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. Overlays specified but not built. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2624,6 +2624,79 @@ transformed fixture was a temporary diagnostics-only patch: clip B at
 command. It rendered scaled, rotated, mirrored and off-centre while clip A beside
 it stayed full-bleed and upright. The committed tree has no such fixture, and a
 library-side transform control is not part of this slice.
+
+### V3.2b Clip opacity
+
+Opacity comes from the **same `activeAt` result** as the transform and the frame
+identity — one lookup, one clip, no chance of the three describing different
+clips. It **multiplies into** any caller alpha rather than replacing it, so a
+caller fading the whole composition and a clip at half opacity compound; and the
+caller's paint is **copied, never mutated**, because a caller may reuse one paint
+for every frame and for other drawing besides.
+
+At an effective alpha of 1 the paint passes through untouched — `null` when the
+caller gave none — so full opacity is the same draw call it was before opacity
+existed. The device agrees, and this time with a **control**:
+
+| | differing channels | max delta |
+| --- | --- | --- |
+| base vs base (same protocol) | **0** / 2,815,671 | 0 |
+| base vs V3.2b | **0** / 2,815,671 | 0 |
+
+The control is the point. An earlier reading of this pair said 70 channels at
+delta 1, which would have been "at the floor but not bit-exact" — and it was an
+artefact of the two builds reaching the playhead by *different routes*, one
+scrubbing and one restoring the session. Measured through an identical arrival
+path, and with the same-build control proving the protocol can return a true
+zero, the answer is zero. A pixel gate without a null control cannot tell a
+small real difference from its own noise.
+
+**Zero opacity reveals the stage, not the last frame.** This is the failure mode
+worth naming: the canvas keeps what it last drew, so a clip fading to nothing
+would dissolve into a stale still unless something paints over it. The
+composition takes a `background` and paints it whenever the source might not
+cover — a fade, or a transform that leaves canvas showing — and skips it when a
+fully opaque identity clip fills the output exactly, which is the same algebraic
+guard the identity transform uses. On device with a clip at opacity 0:
+**100% of the sampled preview region is `rgb(0,0,0)`**, the defined stage, with no
+trace of that clip's magenta or of the blue clip beside it.
+
+The **mismatch policy is documented rather than branched on**. Preview keeps the
+last picture it verified — a held frame for a tick is invisible, going black at
+every seam would not be. An exporter must not do that: writing the previous
+clip's picture at this timestamp encodes a wrong frame permanently, so it waits
+for a matching window or fails. That difference lives in the callers precisely so
+it is not a `mode` parameter, which would make the composition produce different
+pixels for preview and export — the one thing it exists to prevent.
+
+One case is refused rather than guessed: partial opacity with no paint and no
+paint factory returns `unpaintable` instead of drawing the clip opaque, because
+silently ignoring an edit is worse than declining it.
+
+Gates, interleaved, two rounds each: scrub p99 base 12/12/13/13 against V3.2b
+13/12/13/13; playback p99 13 on both, 3572–3591 frames per 40 s window; missed
+vsync 0 throughout. Allocation and delivery held with opacity in the path —
+2108 display ticks cost 356 recordings, `latch 353/353`, `skip 0 fail 0 miss 0`,
+`inv ok`, `backing MATCH`, and `miss 1` at a seam. No fatal, no worklet failure.
+
+Verified with a temporary diagnostics-only patch — clip B at opacity 0.25, then
+at 0 — which is **fully reverted**: the committed tree contains no `clip/patch`,
+no opacity literal, and diagnostics off. A workspace invariant forbids the
+example app from placing media, and that invariant is right.
+
+**A second worklet lesson.** The paint factory was first hoisted into a shared
+value, and a function created on the JS runtime is not callable from a worklet:
+it failed as `undefined is not a function` raised inside `composeVideoFrame`,
+which is a confusing place to look for a factory built somewhere else entirely.
+It is now created inline inside the frame callback.
+
+Overlays are **not** in this commit. Their boundary is specified first, in
+`docs/research/video-export.md`: `composeVideoFrame` resolves *which* overlays are
+on screen and never interprets *what* they are, because `VideoOverlay.type` is an
+open string and its `data` is an opaque `JsonValue` that `@pictor/video-skia`
+cannot safely read. Interpretation goes to an injected `OverlayRenderer`, with
+placement staying in the composition and unknown types reported rather than
+dropped.
 
 ## Why
 

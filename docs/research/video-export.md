@@ -167,8 +167,8 @@ before it has an encoder attached.
 | --- | --- | --- |
 | V3.1 | Extract `composeVideoFrame`; rewrite preview to call it | ✅ **Done.** Max pixel delta 1; recording reduced to one per latched frame; p99 11 ms against a declarative baseline of 12 ms, interleaved |
 | V3.2a | `activeAt` resolves the clip; apply its `VideoTransform`; refuse wrong-window frames at seams | ✅ **Done.** Identity is bit-exact (0 of 2.8M channels differ); `miss 2` at two seams on device |
-| V3.2b | Clip opacity | Not started. Kept separate from the transform slice and from overlays |
-| V3.2c | Overlays | Not started |
+| V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
+| V3.2c | Overlays | Specified, not started. Resolver stays in the composition; interpretation is an injected `OverlayRenderer` |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | One `Transformer` run produces a file whose pixels match the input |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
 | V3.5 | Audio: speed, mute, mixing | Pitch preserved at 0.5× and 2×; a muted clip is silent |
@@ -233,6 +233,70 @@ Scoped storage means an adapter-chosen path is either app-private (needs an
 explicit share step by the host) or in `MediaStore` (needs the host's consent).
 This is a host decision and probably belongs in `VideoExportSpec`; the interface
 does not currently carry it.
+
+## The overlay boundary — specification, not implementation
+
+Overlays are the next thing the composition would grow, and they are the first
+thing it **cannot resolve on its own**. `VideoOverlay.type` is deliberately an
+open string and `VideoOverlay.data` is `JsonValue` — "opaque payload, interpreted
+by whatever renders this overlay type". A host may register a poll sticker, a
+price tag, a watermark. `@pictor/video-skia` cannot know what any of them mean.
+
+So the rule for V3.2c, before a line of it is written:
+
+**`composeVideoFrame` resolves *which* overlays are on screen. It never
+interprets *what* they are.** `activeAt(project, timeUs)` already returns the
+active overlays, and that stays the resolver — the same single lookup that
+already gives the clip, its transform and its opacity. What it does with them is
+delegated.
+
+### The injected renderer contract
+
+```ts
+interface OverlayRenderer {
+  /** Overlay types this renderer claims. */
+  readonly types: readonly string[]
+  /**
+   * Draw one overlay into the canvas, in overlay-local space.
+   *
+   * The composition has already applied the overlay's transform and opacity,
+   * so a renderer draws into a unit box and never re-derives placement — two
+   * implementations of placement is exactly the drift this boundary prevents.
+   */
+  draw(canvas: SkCanvas, overlay: VideoOverlay, size: Size): void
+}
+```
+
+Registered on the request alongside the paint factory, as
+`overlays?: readonly OverlayRenderer[]`. Three properties make it safe:
+
+- **Unknown types are skipped, and the outcome says so.** An overlay whose type
+  no renderer claims must not be guessed at, and must not be silently dropped
+  either — the composition reports it, the way `unpaintable` reports opacity it
+  could not express. A host that forgot to register a renderer learns from the
+  outcome rather than from a missing sticker.
+- **Placement stays in the composition.** Transform and opacity for an overlay
+  are the same fields, the same normalized units and the same order already
+  fixed for clips. A renderer that positioned itself would be a second
+  placement rule, and preview and export would drift the moment one of them
+  changed.
+- **`data` is never inspected by `video-skia`.** It is handed to the renderer
+  whole. This is what keeps the package free of every overlay type a host might
+  invent, and it is why the contract is injected rather than a closed union.
+
+### What this rules out, deliberately
+
+An overlay renderer that needs to *measure* before it can place — text that
+wraps, a sticker that sizes to its content — does not fit `draw(canvas, …)`
+alone, because the composition would be applying a transform to a box whose size
+it does not know. That needs a `measure` step in the contract, and the shape of
+it is the open question V3.2c has to answer first. Text is the obvious first
+overlay and the one most likely to need it, which is a reason to specify the
+measurement path **before** implementing the drawing path rather than after.
+
+Also out of scope by construction: overlays that need their own decoded media
+(a video sticker) reintroduce the frame-identity problem one level down, and
+nothing here addresses that yet.
 
 ## Decisions taken
 
