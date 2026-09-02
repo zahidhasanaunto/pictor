@@ -42,6 +42,24 @@ export interface Spec extends TurboModule {
   ): boolean
   /** Seek in the player's coordinates: window index plus offset. */
   media3SeekToWindow(windowIndex: number, positionUs: number): void
+  /**
+   * **V3.3 gate only.** Encode one source through Transformer, once.
+   *
+   * Not an exporter and not reachable from `VideoExporter`: it takes a single
+   * URI rather than a project, writes to an adapter-private temporary, and
+   * exists to answer whether Skia can draw inside Transformer's frame processor
+   * without changing the picture. `withSkia` selects the effect chain — false is
+   * the vanilla run that establishes what the codec alone costs.
+   *
+   * Returns a JSON string rather than a shaped object because the shape is a
+   * gate's report, not an API, and freezing it here would be pretending
+   * otherwise.
+   *
+   * @experimental
+   */
+  exportGateRun(uri: string, withSkia: boolean, timeoutSeconds: number): string
+  /** **V3.3 gate only.** Delete every temporary the gate created. @experimental */
+  exportGateReleaseTemporary(): number
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */

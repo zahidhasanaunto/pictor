@@ -37,7 +37,7 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1 through V3.2d complete**: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor/video-text`. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1 through V3.2d complete**, V3.3 gate started and not passed: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor/video-text`. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
@@ -2908,6 +2908,89 @@ been stale for as long as the editor stayed paused.
 Baselines with no overlays active are untouched: pixels **0 of 2,815,671**
 against a null control, scrub p99 base 12/12/12/12 against 11/11/13/11, playback
 p99 13 both, missed vsync 0, no crash.
+
+### V3.3 Transformer GL gate — in progress, not passed
+
+The gate exists and runs. **It has not answered its question yet**, and the
+blocker is upstream of Skia.
+
+#### What is proven
+
+`media3-transformer` and `media3-effect` are in, pinned to the existing 1.9.4.
+An adapter-private `ExportGate` runs one source through Transformer's own
+decode, timing, encode and mux to a temporary file in `cacheDir`, with a custom
+`GlEffect` in the video chain. It is reachable only through an experimental
+adapter method that takes a URI and returns a JSON report — no `VideoProject`,
+no `VideoExporter`, nothing wired to the example's Next button.
+
+Five consecutive runs in one process, three of them through the effect:
+
+| | vanilla | vanilla | effect | effect | effect |
+| --- | --- | --- | --- | --- | --- |
+| elapsed | 457 ms | 413 ms | 1514 ms | 1418 ms | 1416 ms |
+| bytes | 630,936 | 630,936 | 2,477,246 | 2,477,246 | 2,492,253 |
+| duration | 9984 ms | 9984 ms | 9984 ms | 9984 ms | 9984 ms |
+| frames | 300 | 300 | 300 | 300 | 300 |
+| GL errors | — | — | **none** | **none** | **none** |
+| frames seen by the effect | — | — | 300 | 300 | 300 |
+
+- **Timestamps carry through unchanged.** The effect saw all 300, at exactly
+  `0, 33333, 66666 … 9966666` — the source's own 30 fps grid, unmodified.
+- **No GL errors**, across every effect run.
+- **Resources balance and plateau.** Runs and releases stayed equal at 5/5, and
+  elapsed time settled at 1418/1416 ms rather than climbing.
+- Duration, frame count and the audio track survive. **Audio is copied through
+  unmodified** — the gate asks Transformer to do nothing with it, and speed,
+  mixing and pitch are V3.5.
+
+The effect itself treats Transformer's texture and framebuffer as **borrowed**:
+it reads the input texture id, draws into whatever framebuffer
+`BaseGlShaderProgram` bound, and retains neither. Viewport, active texture unit
+and blend state are captured and restored, the EGL context handle is compared
+across frames to catch the chain moving under it, and the shader program is
+released once, on the thread Transformer releases it from.
+
+#### Where it is blocked
+
+**The baseline is not a baseline.** A vanilla Transformer run *transmuxes*: it
+finished in 413 ms, wrote 630 KB against the effect's 2.4 MB, and reported no
+colour information at all, because nothing was decoded. A byte copy has zero
+codec noise, and a threshold frozen from it would call every real difference a
+failure. `Composition.Builder.setTransmuxVideo(false)` did **not** force the
+round trip — the numbers are unchanged with it set.
+
+Until a vanilla run genuinely re-encodes, the codec floor cannot be measured,
+the threshold cannot be frozen, and the pixel comparisons the gate exists for
+cannot mean anything. So they have not been run, and no threshold has been
+chosen.
+
+That also confounds the one difference visible so far: vanilla reports
+**1080×1920** and the effect **1920×1080**. That may be the effect changing
+orientation, or it may be a transmux preserving a rotation flag while a
+re-encode bakes it in. Those need different fixes and the current evidence
+cannot tell them apart.
+
+#### What has not been attempted
+
+**Skia has not been asked to draw yet.** The effect is a GL blit — deliberately,
+so the hook, the timestamps, the context identity and the release path were
+established before a second Skia context entered the same thread. The
+interoperability question itself is open.
+
+The route is now known, and it is not free: RNSkia ships `libskia.a` and the
+Ganesh headers (`GrGLDirectContext`, `GrGLBackendSurface`, `GrBackendSurface`),
+but publishes **only headers** through its prefab. The adapter's native library
+currently links JSI, EGL and GLESv2 and no Skia at all — the preview path works
+by creating a texture in Skia's context and handing the id to RNSkia on the JS
+side. Drawing inside Transformer's frame processor means linking Skia
+statically into the adapter, which puts a **second copy of Skia in the process**.
+Functionally that should be safe for a separate context on a separate thread,
+but it is a real decision about binary size and duplicate static state, and it
+is the next thing to settle.
+
+Not done, and not claimed: pixel comparisons, a frozen threshold, orientation
+and colour-metadata verification against a valid baseline, initialization-failure
+and release-after-failure tests, and peak memory.
 
 ## Why
 

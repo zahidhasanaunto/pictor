@@ -69,9 +69,10 @@ repositories { google(); mavenCentral() }
  * its floor to 36. Revisit when Pictor targets an Expo SDK that compiles
  * against 36 — see docs/research/media3-mapping.md.
  *
- * Only `media3-exoplayer` is here. `media3-transformer` and `media3-effect`
- * arrive when export and effects actually use them, not before: this is an
- * optional adapter and every artifact is weight a consumer pays for.
+ * `media3-transformer` and `media3-effect` arrive here at V3.3, for the
+ * Transformer–Skia GL interoperability gate. They are still weight an optional
+ * adapter's consumers pay for; they are here because the gate needs them, not
+ * in anticipation of a slice that has not started.
  */
 ext.media3Version = "1.9.4"
 
@@ -79,6 +80,9 @@ dependencies {
   implementation "com.facebook.react:react-android"
   implementation "org.jetbrains.kotlin:kotlin-stdlib"
   implementation "androidx.media3:media3-exoplayer:${project.ext.media3Version}"
+  implementation "androidx.media3:media3-transformer:${project.ext.media3Version}"
+  implementation "androidx.media3:media3-effect:${project.ext.media3Version}"
+  implementation "androidx.media3:media3-common:${project.ext.media3Version}"
 
   // FrameClock's pairing rules are Kotlin and have no Android dependencies, so
   // they are tested on the JVM rather than reimplemented in TS to suit the

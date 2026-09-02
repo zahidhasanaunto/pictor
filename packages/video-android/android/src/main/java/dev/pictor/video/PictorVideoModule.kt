@@ -117,6 +117,49 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         media3?.seekToWindow(windowIndex.toInt(), positionUs.toLong())
     }
 
+    // ---- V3.3 export gate -------------------------------------------------
+    // Experimental and deliberately unlike the rest: one URI in, a JSON report
+    // out. Not an exporter, not wired to VideoExporter, and not a shape anything
+    // should depend on.
+
+    private var gate: ExportGate? = null
+
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRun(uri: String, withSkia: Boolean, timeoutSeconds: Double): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val outcome = runCatching { running.run(uri, withSkia, timeoutSeconds.toLong()) }
+            .getOrElse {
+                return org.json.JSONObject()
+                    .put("ok", false)
+                    .put("error", "gate threw: ${'$'}{it.message}")
+                    .toString()
+            }
+        return org.json.JSONObject()
+            .put("ok", outcome.ok)
+            .put("uri", outcome.uri)
+            .put("error", outcome.error)
+            .put("elapsedMs", outcome.elapsedMs)
+            .put("fileBytes", outcome.fileBytes)
+            .put("durationMs", outcome.durationMs)
+            .put("width", outcome.width)
+            .put("height", outcome.height)
+            .put("videoFrameCount", outcome.videoFrameCount)
+            .put("hasAudio", outcome.hasAudio)
+            .put("videoMimeType", outcome.videoMimeType)
+            .put("audioMimeType", outcome.audioMimeType)
+            .put("colorInfo", outcome.colorInfo)
+            .put("glErrors", outcome.glErrors)
+            .put("effectFrames", outcome.effectFrames)
+            .put("effectTimestampsUs", outcome.effectTimestampsUs)
+            .put("runs", running.runCount())
+            .put("releases", running.releaseCount())
+            .toString()
+    }
+
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateReleaseTemporary(): Double =
+        (gate?.releaseTemporary() ?: 0).toDouble()
+
     override fun media3Play() { media3?.play() }
 
     override fun media3Pause() { media3?.pause() }

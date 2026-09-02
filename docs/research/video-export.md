@@ -170,7 +170,7 @@ before it has an encoder attached.
 | V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
 | V3.2c | Overlay boundary | ✅ **Done.** Resolver in the composition, interpretation in an injected `OverlayRenderer` with a mandatory project-space measure phase. Synthetic renderer only |
 | V3.2d | Text renderer | ✅ **Done.** `@pictor/video-text`, opt-in, over the image editor's extracted paragraph primitives. Layout at project width; prepared on JS, painted on the UI runtime |
-| V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | One `Transformer` run produces a file whose pixels match the input |
+| V3.3 | GL gate: Skia draws into a Transformer `GlEffect`, pass-through only | ⏳ **In progress, not passed.** Transformer runs with a custom `GlEffect`; timestamps, GL cleanliness and resource balance hold. Blocked on forcing a vanilla re-encode for the codec baseline; Skia not yet linked or drawing |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
 | V3.5 | Audio: speed, mute, mixing | Pitch preserved at 0.5× and 2×; a muted clip is silent |
 | V3.6 | Progress, cancellation, output location | Cancel mid-export leaves no partial file; progress is monotonic |
