@@ -649,22 +649,27 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-57 exported names.
+64 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `applySceneMatrix` | function | yes | experimental |
 | `applyTransformList` | function | yes | experimental |
 | `cachedMeasurement` | function | yes | experimental |
 | `CacheEntry` | interface | yes | experimental |
+| `colorFromHex` | function | yes | experimental |
 | `ComposedFrame` | interface | yes | experimental |
 | `ComposedFrameOptions` | interface | yes | experimental |
 | `ComposeOutcome` | type | yes | experimental |
+| `composeOutcomeRank` | function | yes | pre-1.0 |
 | `composeVideoFrame` | function | yes | experimental |
 | `Corner` | interface | yes | experimental |
 | `createOverlayMeasurementCache` | function | yes | experimental |
 | `createOverlayRegistry` | function | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
+| `drawSceneOverlay` | function | yes | experimental |
+| `drawSceneVideo` | function | yes | experimental |
 | `duplicateOverlayTypes` | function | yes | pre-1.0 |
 | `emptyFrameLoopCounters` | function | yes | experimental |
 | `emptyTickAccounting` | function | yes | experimental |
@@ -683,7 +688,7 @@ only when someone deliberately marks it.
 | `GL_TEXTURE_2D` | const | yes | pre-1.0 |
 | `GL_TEXTURE_EXTERNAL_OES` | const | yes | pre-1.0 |
 | `isDrawableSize` | function | yes | experimental |
-| `isIdentityTransform` | function | yes | experimental |
+| `isIdentitySceneMatrix` | function | yes | experimental |
 | `isUsableMatrix` | function | yes | experimental |
 | `mapCorner` | function | yes | experimental |
 | `mapCorners` | function | yes | experimental |
@@ -697,6 +702,7 @@ only when someone deliberately marks it.
 | `rendererForType` | function | yes | experimental |
 | `revisionOf` | function | yes | experimental |
 | `SampleField` | const | yes | experimental |
+| `sceneOverlayIds` | function | yes | experimental |
 | `SharedRevision` | interface | yes | experimental |
 | `TextureMapping` | interface | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
@@ -710,6 +716,7 @@ only when someone deliberately marks it.
 | `useExternalTexture` | function | yes | experimental |
 | `VideoFrameRequest` | interface | yes | experimental |
 | `VideoFrameSource` | interface | yes | experimental |
+| `VideoSceneResources` | interface | yes | experimental |
 
 ## @pictor/video-ui
 
@@ -890,4 +897,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 811 | 797 | 0 | 463 | 347 | 1 |
+| 818 | 804 | 0 | 464 | 353 | 1 |

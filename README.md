@@ -3008,40 +3008,77 @@ options are open: move the compositor to a genuinely common native
 representation, accept a documented second renderer, or redesign export around a
 shared scene or display-list contract that both runtimes can execute.
 
-### V3.3b The shared scene — resolver landed
+### V3.3b The shared scene — preview now interprets it
 
-`resolveVideoScene(project, timeUs)` is now the only interpreter of a project.
-It returns an ordered, immutable command list — `clear`, `video`, `overlay` —
-whose resources are **names**: a clip id, a playlist window index, an overlay
-id. Nothing native, nothing to serialize around.
+`resolveVideoScene(project, timeUs)` is the only interpreter of a project, and
+`composeVideoFrame` is now an **interpreter of scenes**. It never sees a
+`VideoProject`, never calls `activeAt`, `clipAt`, `layout`, `timelineToSource`,
+`playlistOf` or `clipIdForWindow`, and a source-boundary test enforces every one
+of those by name.
 
-The property that makes it portable is asserted directly: a scene survives
-`JSON.parse(JSON.stringify(…))` deep-equal, so Media3's GL thread can execute
-one without sharing a handle with the runtime that produced it. That test found
-a real defect immediately — **`sin(0)` produces `-0`**, `-0` does not survive
-JSON, and a scene would have carried `-0` on one side of the boundary and `0` on
-the other. Normalised at the resolver.
+What is left in the backend is the one thing the resolver genuinely cannot
+know: how to map project space onto the surface being drawn into, how to undo
+the way a decoder stored its pixels, and how big a measured overlay came out.
 
-Twenty-seven tests hold the things a backend must never decide for itself:
-seam selection at ±1 µs including through trims and speed changes, window
-indices that skip photos and empty trims rather than shifting, overlay ordering
-contiguous from zero and renumbered when one leaves, and opacity clamped before
-it reaches anyone.
+#### Two tables, two rules
 
-**Not done, and the reason.** Preview is not yet an interpreter of the scene.
-Starting that refactor showed it cascades further than it looks: symbolic
-resources mean `OverlayRenderer` must become **id-addressed** rather than taking
-a `VideoOverlay`, which changes the contract in both `video-skia` and
-`video-text` and the hundred-odd tests around them. That is a focused piece of
-work and it is better done whole than left half-applied, so `composeVideoFrame`
-still resolves the project itself for now — the one thing the revised invariant
-says it must stop doing. The native GL interpreter has not been started.
+The **scene** is symbolic and JSON-portable — ids, indices, numbers. The
+**resource table** is the opposite: the decoded frame and whatever a host
+prepared per overlay, native objects that exist only in the runtime that made
+them. Keeping them apart is what will let the same scene drive a backend that
+shares no handle with this one.
 
-Text's crossing is **specified as open, not answered**: `SkPicture` is ruled out
-because it retains images, paragraphs, fonts and — for preview — the external
-texture that cannot exist in Transformer's context; glyph runs, paths and
-pre-rasterised bitmaps are all live candidates with different costs, and none has
-been tested. Text stays out of the native spike until it is.
+`OverlayRenderer` is now addressed by **id plus opaque resource**.
+`@pictor/video-skia` neither inspects a resource nor reconstructs a
+`VideoOverlay` from one; it looks the id up in the table and hands the value
+straight to whichever renderer claimed the command's kind.
+
+#### Both video identities are checked
+
+A `video` command names a clip *and* a playlist window, and a frame satisfying
+one but not the other is refused. Two ways to be stale, and checking only one
+lets the other through — a window index reused across a seam is exactly that
+case. `missing-video`, `mismatch`, `unverified`, `overlay-missing`,
+`overlay-pending`, `overlay-unknown`, `overlay-duplicate`, `overlay-invalid`,
+`overlay-failed`, `unpaintable` and `unknown-command` are all distinct, because
+callers respond to them differently.
+
+#### The mutation gate
+
+Tests that pass whatever the scene says are not testing that the scene is
+obeyed. So the scene is deliberately corrupted and both levels must notice:
+
+| mutation | unit tests | pixels |
+| --- | --- | --- |
+| `clear` moved to last | **1 core + 3 interpreter fail** | **96.6% differ, max delta 248** |
+
+Reordering, transform, opacity, window identity and an unknown command each have
+their own interpreter test.
+
+#### Gates
+
+| | value |
+| --- | --- |
+| pixels, control (base vs base) | **0** / 2,815,671, max delta 0 |
+| pixels, base vs scene interpreter | **0** / 2,815,671, max delta 0 |
+| scrub p99, interleaved | base 13, 12, 12, 11 · scene 10, 11, 11, 11 |
+| playback p99 | 13 both, 3565–3586 frames |
+| native heap after playback | 65.7, 67.1 MB base · 64.8, 67.3 MB scene |
+| missed vsync / crashes | unchanged, 0 |
+
+#### Six times now
+
+Making the resolver worklet-callable cost two more instances of the same
+lesson: a **module-private helper called from a worklet resolves to
+`undefined`**, and it always presents as `undefined is not a function` raised in
+the *caller*, with the callee absent from the stack. First `zeroed` inside
+`sceneMatrixFor`, then the identity-matrix check inside `drawSceneVideo` — the
+latter exported *and* worklet-marked, but declared after its caller. Both are
+now written out inline. Six occurrences, three distinct shapes: nested arrows,
+cross-module imports, and module-private or later-declared functions.
+
+Not done: the native GL interpreter spike. Preview consumes only the scene now,
+which was the precondition for starting it.
 
 ## Why
 

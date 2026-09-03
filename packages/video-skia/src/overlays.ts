@@ -1,4 +1,4 @@
-import type { Micros, Size, VideoOverlay } from '@pictor/video-core'
+import type { Micros, Size } from '@pictor/video-core'
 import type { SkCanvas } from '@shopify/react-native-skia'
 
 /**
@@ -117,11 +117,20 @@ export interface OverlayRenderer {
   /**
    * How big this overlay is, in **project coordinates**.
    *
+   * Receives an id and the **opaque resource** the host prepared for it.
+   * `@pictor/video-skia` neither inspects that resource nor reconstructs a
+   * `VideoOverlay` from it: the scene names things, the resource table supplies
+   * them, and only the renderer that claimed the type knows what either means.
+   *
    * Must be synchronous, deterministic and free of side effects: the same
    * overlay and the same project size must give the same answer every time, or
    * preview and export can size differently and nothing will say so.
    */
-  measure(overlay: VideoOverlay, context: OverlayRenderContext): OverlayMeasurement
+  measure(
+    overlayId: string,
+    resource: unknown,
+    context: OverlayRenderContext,
+  ): OverlayMeasurement
   /**
    * Draw into a box of `size`, with the origin at its top-left.
    *
@@ -131,7 +140,8 @@ export interface OverlayRenderer {
    */
   draw(
     canvas: SkCanvas,
-    overlay: VideoOverlay,
+    overlayId: string,
+    resource: unknown,
     size: Size,
     context: OverlayRenderContext,
   ): void
@@ -280,8 +290,8 @@ export function isDrawableSize(size: Size | undefined): boolean {
 /**
  * Measurements already taken, so text is not laid out once per video frame.
  *
- * Keyed by **overlay id**, with the overlay *object* held in the entry and
- * compared on read. The store hands out a new object for every edit, so object
+ * Keyed by **overlay id**, with the *resource* held in the entry and compared
+ * on read. The store hands out a new object for every edit, so object
  * identity is what says "the same overlay, unchanged" — and nothing here has to
  * read `data` to find that out. The id is the key so that an edit replaces its
  * entry rather than adding one beside it, and so entries can be pruned against
@@ -321,13 +331,13 @@ export interface OverlayMeasurementCache {
 /** @experimental */
 export interface CacheEntry {
   /**
-   * The exact overlay object this was measured from.
+   * The exact resource this was measured from.
    *
-   * The edit check. Two overlays with the same id and different text are
-   * different objects, and a cache that only matched the id would serve the old
-   * measurement for the new text.
+   * The edit check, and it must be identity rather than the id: replacing a
+   * resource under the same id — new text, a relaid paragraph — is precisely
+   * the case where the id says nothing changed and everything did.
    */
-  overlay: VideoOverlay
+  resource: unknown
   renderer: OverlayRenderer
   /** The renderer's resource revision when this was measured. */
   revision: number
@@ -372,14 +382,14 @@ export function createOverlayMeasurementCache(): OverlayMeasurementCache {
  */
 export function pruneOverlayMeasurements(
   cache: OverlayMeasurementCache,
-  project: unknown,
-  live: readonly VideoOverlay[],
+  marker: unknown,
+  liveIds: readonly string[],
 ): void {
   'worklet'
-  if (cache.project === project) return
-  cache.project = project
+  if (cache.project === marker) return
+  cache.project = marker
   const keep: Record<string, true> = {}
-  for (let i = 0; i < live.length; i += 1) keep[live[i]!.id] = true
+  for (let i = 0; i < liveIds.length; i += 1) keep[liveIds[i]!] = true
   const ids = [...cache.entries.keys()]
   for (let i = 0; i < ids.length; i += 1) {
     if (keep[ids[i]!] !== true) cache.entries.delete(ids[i]!)
@@ -396,16 +406,17 @@ export function pruneOverlayMeasurements(
  */
 export function cachedMeasurement(
   cache: OverlayMeasurementCache,
-  overlay: VideoOverlay,
+  overlayId: string,
+  resource: unknown,
   renderer: OverlayRenderer,
   projectSize: Size,
 ): OverlayMeasurement | null {
   'worklet'
-  const entry = cache.entries.get(overlay.id)
+  const entry = cache.entries.get(overlayId)
   if (!entry) return null
-  // Identity, not the id: an edit keeps the id and produces a new object, and
-  // that is exactly the case a measurement must not survive.
-  if (entry.overlay !== overlay) return null
+  // Identity, not the id: a resource replaced under the same id is exactly the
+  // case a measurement must not survive.
+  if (entry.resource !== resource) return null
   if (entry.renderer !== renderer) return null
   if (entry.revision !== revisionOf(renderer)) return null
   if (entry.width !== projectSize.width || entry.height !== projectSize.height) return null
@@ -423,18 +434,19 @@ export function cachedMeasurement(
  */
 export function rememberMeasurement(
   cache: OverlayMeasurementCache,
-  overlay: VideoOverlay,
+  overlayId: string,
+  resource: unknown,
   renderer: OverlayRenderer,
   projectSize: Size,
   measurement: OverlayMeasurement,
 ): void {
   'worklet'
   if (measurement.status === 'pending') {
-    cache.entries.delete(overlay.id)
+    cache.entries.delete(overlayId)
     return
   }
-  cache.entries.set(overlay.id, {
-    overlay,
+  cache.entries.set(overlayId, {
+    resource,
     renderer,
     revision: revisionOf(renderer),
     width: projectSize.width,

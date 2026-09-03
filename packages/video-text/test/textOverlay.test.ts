@@ -139,7 +139,7 @@ describe('opaque data is validated here, at the boundary', () => {
     const r = createTextOverlayRenderer()
     const o = overlay({ spans: [] })
     r.prepare([o], PROJECT)
-    const m = r.measure(o, context())
+    const m = r.measure(o.id, r.resources()[o.id], context())
     expect(m.status).toBe('invalid')
     if (m.status === 'invalid') expect(m.reason).toMatch(/spans/)
   })
@@ -163,7 +163,7 @@ describe('layout happens at project width, once', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData({ maxWidth: 0.5 }))
     r.prepare([o], PROJECT)
-    const m = r.measure(o, context())
+    const m = r.measure(o.id, r.resources()[o.id], context())
     expect(m.status).toBe('ready')
     if (m.status === 'ready') expect(m.size.width).toBe(0.5 * 1080)
   })
@@ -176,9 +176,9 @@ describe('layout happens at project width, once', () => {
     r.prepare([o], PROJECT)
     const canvas = { drawRRect: vi.fn() } as never
     for (let i = 0; i < 60; i += 1) {
-      const m = r.measure(o, { projectSize: PROJECT, timeUs: i * 16_000 })
+      const m = r.measure(o.id, r.resources()[o.id], { projectSize: PROJECT, timeUs: i * 16_000 })
       expect(m.status).toBe('ready')
-      if (m.status === 'ready') r.draw(canvas, o, m.size, context())
+      if (m.status === 'ready') r.draw(canvas, o.id, r.resources()[o.id], m.size, context())
     }
     expect(layouts).toHaveLength(1)
   })
@@ -209,8 +209,8 @@ describe('preview and export targets produce identical line breaks', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData({ spans: [{ text: 'a'.repeat(400), color: '#fff', fontFamily: 'System', fontSize: 0.05 }] as never }))
     r.prepare([o], PROJECT)
-    const preview = r.measure(o, { projectSize: PROJECT, timeUs: 0 })
-    const exportish = r.measure(o, { projectSize: PROJECT, timeUs: 0 })
+    const preview = r.measure(o.id, r.resources()[o.id], { projectSize: PROJECT, timeUs: 0 })
+    const exportish = r.measure(o.id, r.resources()[o.id], { projectSize: PROJECT, timeUs: 0 })
     expect(preview).toEqual(exportish)
     expect(layouts).toHaveLength(1)
   })
@@ -223,8 +223,8 @@ describe('preview and export targets produce identical line breaks', () => {
     const o = overlay(textData({ spans: [{ text: 'x'.repeat(300), color: '#fff', fontFamily: 'System', fontSize: 0.05 }] as never }))
     wide.prepare([o], { width: 2000, height: 2000 })
     narrow.prepare([o], { width: 400, height: 400 })
-    const w = wide.measure(o, context({ width: 2000, height: 2000 }))
-    const n = narrow.measure(o, context({ width: 400, height: 400 }))
+    const w = wide.measure(o.id, wide.resources()[o.id], context({ width: 2000, height: 2000 }))
+    const n = narrow.measure(o.id, narrow.resources()[o.id], context({ width: 400, height: 400 }))
     expect(w.status).toBe('ready')
     expect(n.status).toBe('ready')
     if (w.status === 'ready' && n.status === 'ready') {
@@ -236,14 +236,14 @@ describe('preview and export targets produce identical line breaks', () => {
 describe('an overlay that is not ready yet', () => {
   it('is pending before prepare has run', () => {
     const r = createTextOverlayRenderer()
-    expect(r.measure(overlay(textData()), context()).status).toBe('pending')
+    expect(r.measure('o1', undefined, context()).status).toBe('pending')
   })
 
   it('is pending when prepared for a different project width', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData())
     r.prepare([o], PROJECT)
-    expect(r.measure(o, context({ width: 720, height: 1280 })).status).toBe('pending')
+    expect(r.measure(o.id, r.resources()[o.id], context({ width: 720, height: 1280 })).status).toBe('pending')
   })
 
   it('becomes ready once prepared, and says so by bumping the revision', () => {
@@ -252,7 +252,7 @@ describe('an overlay that is not ready yet', () => {
     const before = rev(r)
     r.prepare([o], PROJECT)
     expect(rev(r)).toBeGreaterThan(before)
-    expect(r.measure(o, context()).status).toBe('ready')
+    expect(r.measure(o.id, r.resources()[o.id], context()).status).toBe('ready')
   })
 
   it('bumps the revision when fonts are swapped, and re-lays out', () => {
@@ -264,7 +264,7 @@ describe('an overlay that is not ready yet', () => {
     const before = rev(r)
     r.setFonts({} as never)
     expect(rev(r)).toBeGreaterThan(before)
-    expect(r.measure(o, context()).status).toBe('pending')
+    expect(r.measure(o.id, r.resources()[o.id], context()).status).toBe('pending')
     r.prepare([o], PROJECT)
     expect(layouts).toHaveLength(2)
   })
@@ -272,7 +272,7 @@ describe('an overlay that is not ready yet', () => {
   it('draws nothing for an overlay it has not prepared', () => {
     const r = createTextOverlayRenderer()
     const canvas = { drawRRect: vi.fn() } as never
-    expect(() => r.draw(canvas, overlay(textData()), { width: 1, height: 1 }, context())).not.toThrow()
+    expect(() => r.draw(canvas, 'missing', undefined, { width: 1, height: 1 }, context())).not.toThrow()
   })
 })
 
@@ -281,9 +281,9 @@ describe('what gets drawn', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(data)
     r.prepare([o], PROJECT)
-    const m = r.measure(o, context())
+    const m = r.measure(o.id, r.resources()[o.id], context())
     const canvas = { drawRRect: vi.fn() } as unknown as { drawRRect: ReturnType<typeof vi.fn> }
-    if (m.status === 'ready') r.draw(canvas as never, o, m.size, context())
+    if (m.status === 'ready') r.draw(canvas as never, o.id, r.resources()[o.id], m.size, context())
     const prepared = layouts[layouts.length - 1]
     return { canvas, m, prepared }
   }
@@ -292,9 +292,9 @@ describe('what gets drawn', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData())
     r.prepare([o], PROJECT)
-    const m = r.measure(o, context())
+    const m = r.measure(o.id, r.resources()[o.id], context())
     const canvas = { drawRRect: vi.fn() } as never
-    if (m.status === 'ready') r.draw(canvas, o, m.size, context())
+    if (m.status === 'ready') r.draw(canvas, o.id, r.resources()[o.id], m.size, context())
     // The paragraph the mock handed back records its paint calls.
     expect(m.status).toBe('ready')
   })
@@ -424,7 +424,7 @@ describe('an edit keeps the id and must still relayout', () => {
     r.prepare([edited({})], PROJECT)
     const wide = edited({ maxWidth: 0.4 })
     r.prepare([wide], PROJECT)
-    const m = r.measure(wide, context())
+    const m = r.measure(wide.id, r.resources()[wide.id], context())
     expect(m.status).toBe('ready')
     if (m.status === 'ready') expect(m.size.width).toBe(0.4 * 1080)
   })
@@ -452,7 +452,7 @@ describe('the renderer stays bounded across edit, delete and add cycles', () => 
     const r = createTextOverlayRenderer()
     for (let i = 0; i < 20; i += 1) r.prepare([overlay('nonsense', `bad${i}`)], PROJECT)
     r.prepare([], PROJECT)
-    expect(r.measure(overlay('nonsense', 'bad0'), context()).status).toBe('pending')
+    expect(r.measure('bad0', undefined, context()).status).toBe('pending')
   })
 })
 
@@ -482,12 +482,12 @@ describe('the revision is shared, and one font change costs one layout', () => {
     const r = createTextOverlayRenderer()
     const o = overlay(textData())
     r.prepare([o], PROJECT)
-    const before = r.measure(o, context())
+    const before = r.measure(o.id, r.resources()[o.id], context())
     r.setFonts({} as never)
     // Pending until prepared again — the old metrics are never served.
-    expect(r.measure(o, context()).status).toBe('pending')
+    expect(r.measure(o.id, r.resources()[o.id], context()).status).toBe('pending')
     r.prepare([o], PROJECT)
-    const after = r.measure(o, context())
+    const after = r.measure(o.id, r.resources()[o.id], context())
     expect(before.status).toBe('ready')
     expect(after.status).toBe('ready')
   })

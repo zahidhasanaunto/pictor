@@ -170,33 +170,26 @@ export function sceneMatrixFor(
   const c = -sin * sy
   const d = cos * sy
   // then translate(-half) folded in, then the centre
+  const tx = transform.x - (a * halfWidth + c * halfHeight)
+  const ty = transform.y - (b * halfWidth + d * halfHeight)
+  /*
+    Zero, never negative zero — and written out rather than called.
+
+    `-0` is real here (`sin(0)` makes one) and does not survive JSON, so a scene
+    would carry `-0` on one side of the boundary and `0` on the other. The
+    normalisation is inlined because a module-private helper called from a
+    worklet resolves to `undefined` on the UI runtime and nowhere else — the
+    fifth time that has bitten this codebase, and it presents as
+    `undefined is not a function` raised in the caller.
+  */
   return [
-    zeroed(a),
-    zeroed(b),
-    zeroed(c),
-    zeroed(d),
-    zeroed(transform.x - (a * halfWidth + c * halfHeight)),
-    zeroed(transform.y - (b * halfWidth + d * halfHeight)),
+    a === 0 ? 0 : a,
+    b === 0 ? 0 : b,
+    c === 0 ? 0 : c,
+    d === 0 ? 0 : d,
+    tx === 0 ? 0 : tx,
+    ty === 0 ? 0 : ty,
   ]
-}
-
-/**
- * Zero, never negative zero.
- *
- * `-0` is a real value here — `sin(0)` produces one, and it lands in the matrix
- * — and it does not survive JSON: a scene resolved on one runtime and executed
- * on another would carry `-0` on one side and `0` on the other and compare
- * unequal, for a difference no pixel could show. Normalised at the boundary
- * rather than tolerated by every comparison downstream.
- */
-const zeroed = (value: number): number => {
-  'worklet'
-  return value === 0 ? 0 : value
-}
-
-const clamp01 = (value: number): number => {
-  'worklet'
-  return Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : 1
 }
 
 /**
@@ -247,7 +240,9 @@ export function resolveVideoScene(
         sourceTimeUs: active.sourceTime,
         // The video fills the output, so its half-extent is half the unit box.
         matrix: sceneMatrixFor(clip.transform, 0.5, 0.5),
-        opacity: clamp01(clip.opacity),
+        opacity: Number.isFinite(clip.opacity)
+          ? Math.max(0, Math.min(1, clip.opacity))
+          : 1,
       })
     }
   }
@@ -268,7 +263,9 @@ export function resolveVideoScene(
       // content — so placement carries the centre and the backend applies its
       // measured half-extent. The rotation and scale are settled here.
       matrix: sceneMatrixFor(overlay.transform, 0, 0),
-      opacity: clamp01(overlay.opacity),
+      opacity: Number.isFinite(overlay.opacity)
+        ? Math.max(0, Math.min(1, overlay.opacity))
+        : 1,
       z,
     })
     z += 1

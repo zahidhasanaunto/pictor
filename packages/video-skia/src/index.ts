@@ -22,12 +22,19 @@ export {
 } from './frameLoop'
 
 export {
+  applySceneMatrix,
   applyTransformList,
+  colorFromHex,
+  composeOutcomeRank,
   composeVideoFrame,
-  isIdentityTransform,
+  drawSceneOverlay,
+  drawSceneVideo,
+  isIdentitySceneMatrix,
+  sceneOverlayIds,
   type ComposeOutcome,
   type VideoFrameRequest,
   type VideoFrameSource,
+  type VideoSceneResources,
 } from './composeFrame'
 
 export {

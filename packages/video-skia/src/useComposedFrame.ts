@@ -1,13 +1,12 @@
 import {
   Skia,
-  type SkColor,
   type SkImage,
   type SkPicture,
   type SkPictureRecorder,
 } from '@shopify/react-native-skia'
 import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
-import type { Size, VideoProject } from '@pictor/video-core'
+import { resolveVideoScene, type VideoProject } from '@pictor/video-core'
 import { createOverlayMeasurementCache, revisionOf, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
@@ -79,6 +78,9 @@ import type { TextureTransformList } from './textureMatrix'
  * @experimental
  */
 
+/** Shared so a hook with no overlays allocates nothing per frame. */
+const EMPTY_RESOURCES: Readonly<Record<string, unknown>> = {}
+
 /** @experimental */
 export interface ComposedFrameOptions {
   /** Output width in pixels — the rect the picture will be drawn into. */
@@ -98,20 +100,36 @@ export interface ComposedFrameOptions {
    */
   timestampUs: SharedValue<number>
   /**
-   * The project. Handed to the composition, which resolves the scene from it.
+   * The project, and the playhead to resolve it at.
+   *
+   * The hook is the **driver**: it resolves a scene once per latched frame and
+   * hands it to the interpreter. Resolving here rather than in React is what
+   * keeps seams accurate — a scene resolved at the render rate would cross a
+   * seam up to a couple of hundred milliseconds late.
+   *
+   * `composeVideoFrame` itself never sees either of these.
    */
   project: VideoProject
-  /**
-   * The timeline position, in project microseconds, as the UI runtime sees it.
-   *
-   * Not the frame's presentation timestamp: `activeAt` asks a question about the
-   * *timeline*, and a decoder's PTS is a question about a source.
-   */
+  /** Project time on the UI runtime. */
   playheadUs: SharedValue<number>
+  /** Painted by the scene's `clear` command. */
+  background?: string
   /**
    * Which playlist window the latched frame came from. Negative when unknown.
    */
   windowIndex: SharedValue<number>
+  /**
+   * Which clip the latched frame belongs to, when the decoder can say.
+   *
+   * Optional because most cannot: a player reports the playlist *window* it is
+   * in, and mapping that to a clip is the resolver's job, not the decoder's. An
+   * adapter that does know supplies it and gets both identities checked; one
+   * that does not is checked on the window alone and the outcome says
+   * `unverified` rather than pretending.
+   */
+  clipId?: SharedValue<string>
+  /** Prepared overlay resources, by id. Opaque to this package. */
+  overlayResources?: Readonly<Record<string, unknown>>
   /**
    * What the stage is, behind the picture.
    *
@@ -119,15 +137,7 @@ export interface ComposedFrameOptions {
    * leaves canvas showing. Without it a clip fading out would dissolve into the
    * previous frame, because the canvas keeps what it last drew.
    */
-  background?: SkColor
-  /**
-   * The document's own size, in project coordinates.
-   *
-   * Overlay layout happens in this space, so it does not change with the size
-   * of the preview.
-   */
-  projectSize?: Size
-  /** Renderers for the overlay types this project uses. */
+  /** Renderers for the overlay types this scene uses. */
   overlayRenderers?: OverlayRegistry
   /**
    * The live surface generation, from `useVideoSurface`.
@@ -176,8 +186,12 @@ export interface ComposedFrame {
 
 /** @experimental */
 export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFrame {
-  const { width, height, image, transform, timestampUs, playheadUs, windowIndex } = options
+  const { width, height, image, transform, timestampUs, windowIndex } = options
+  const clipId = options.clipId
   const project = options.project
+  const playheadUs = options.playheadUs
+  const background = options.background
+  const overlayResources = options.overlayResources ?? EMPTY_RESOURCES
   const generation = options.surfaceGeneration ?? 0
   /*
     Seeded, because `<Picture>` is committed before the first frame callback runs.
@@ -196,12 +210,10 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     const first = Skia.PictureRecorder()
     const canvas = first.beginRecording(Skia.XYWHRect(0, 0, width, height))
     composeVideoFrame(canvas, {
-      timeUs: -1,
+      scene: resolveVideoScene(options.project, 0, { background: options.background }),
+      resources: { video: null, overlays: {} },
       width,
       height,
-      source: { image: null, transform: [], windowIndex: -1 },
-      project: options.project,
-      background: options.background,
     })
     return first.finishRecordingAsPicture()
     // Once, at mount. A resize re-records through the frame callback.
@@ -250,7 +262,6 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
   */
   const forRevision = useSharedValue(-1)
   // Hoisted so the worklet captures a value, not a member access.
-  const background = options.background
   const renderers = options.overlayRenderers
 
   const forWidth = useSharedValue(-1)
@@ -262,6 +273,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       image: image.value,
       transform: transform.value,
       windowIndex: windowIndex.value,
+      clipId: clipId ? clipId.value : '',
     }
     // Before the first latch there is nothing to draw, and `-1` is a stamp no
     // frame has — so the empty picture is recorded once and then reused like any
@@ -292,14 +304,13 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
 
     if (recorder.value === null) recorder.value = Skia.PictureRecorder()
     const canvas = recorder.value.beginRecording(Skia.XYWHRect(0, 0, width, height))
+    // Resolved here, once per recorded frame: the interpreter is handed a
+    // scene and never a project.
     const outcome = composeVideoFrame(canvas, {
-      project,
-      timeUs: playheadUs.value,
+      scene: resolveVideoScene(project, playheadUs.value, { background }),
+      resources: { video: source, overlays: overlayResources },
       width,
       height,
-      source,
-      background,
-      projectSize: options.projectSize,
       overlays: renderers,
       overlayCache,
       /*
@@ -316,7 +327,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       makePaint: () => Skia.Paint(),
     })
     const drawn = recorder.value.finishRecordingAsPicture()
-    if (outcome === 'mismatch' || outcome === 'overlay-pending') {
+    if (outcome === 'mismatch' || outcome === 'overlay-pending' || outcome === 'missing-video') {
       /*
         A frame from the window the playhead has already left.
 

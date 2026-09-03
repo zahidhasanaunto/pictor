@@ -100,6 +100,14 @@ export interface TextOverlayRenderer extends OverlayRenderer {
    */
   prepare(overlays: readonly VideoOverlay[], projectSize: Size): void
   /**
+   * The prepared resources, by overlay id.
+   *
+   * Handed to `composeVideoFrame` as part of the scene's resource table. The
+   * entries are opaque to `@pictor/video-skia`: it looks one up by the id the
+   * scene named and gives it straight back to this renderer.
+   */
+  resources(): Readonly<Record<string, unknown>>
+  /**
    * Swap the font provider.
    *
    * Discards everything laid out with the old one and bumps the revision: a
@@ -266,12 +274,13 @@ export function createTextOverlayRenderer(
       }
     },
 
-    measure(overlay: VideoOverlay, context: OverlayRenderContext): OverlayMeasurement {
+    measure(overlayId: string, resource: unknown, context: OverlayRenderContext): OverlayMeasurement {
       'worklet'
-      const current = state.value
-      const bad = current.rejected[overlay.id]
+      // The resource is this renderer's own prepared entry, handed back
+      // untouched by a package that never looked inside it.
+      const entry = resource as Prepared | undefined
+      const bad = state.value.rejected[overlayId]
       if (bad !== undefined) return { status: 'invalid', reason: bad }
-      const entry = current.prepared[overlay.id]
       // Not laid out for this width yet — a font still loading, or a project
       // size that has just changed. Pending, so preview holds its last verified
       // frame and an exporter waits rather than encoding text that is not there.
@@ -282,6 +291,10 @@ export function createTextOverlayRenderer(
       return { status: 'ready', size: entry.size }
     },
 
+    resources() {
+      return state.value.prepared
+    },
+
     setFonts(next: SkTypefaceFontProvider | undefined) {
       fonts = next
       resources += 1
@@ -289,9 +302,9 @@ export function createTextOverlayRenderer(
       revision.value += 1
     },
 
-    draw(canvas: SkCanvas, overlay: VideoOverlay, size: Size): void {
+    draw(canvas: SkCanvas, overlayId: string, resource: unknown, size: Size): void {
       'worklet'
-      const entry = state.value.prepared[overlay.id]
+      const entry = resource as Prepared | undefined
       if (!entry) return
       // The box is the measured box, in project units, and the paragraph was
       // laid out in exactly those units — so there is nothing to scale and no

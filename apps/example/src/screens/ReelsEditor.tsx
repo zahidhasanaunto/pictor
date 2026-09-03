@@ -82,7 +82,7 @@ import {
   rectStyle,
   transportLayout,
 } from '@pictor/video-ui'
-import { Canvas, Picture, Skia } from '@shopify/react-native-skia'
+import { Canvas, Picture } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
@@ -953,9 +953,9 @@ function Preview(props: {
   frameHeight: number
   fitted: Rect
   surfaceGeneration: number
-  /** The scene, resolved by the composition rather than by this screen. */
+  /** Handed to the driver, which resolves a scene from it per latched frame. */
   project: VideoProject
-  /** Project time on the UI runtime — what `activeAt` is asked about. */
+  /** Project time on the UI runtime. */
   playheadUs: SharedValue<number>
   onCounters?: (counters: ConsumerCounters) => void
 }) {
@@ -1002,16 +1002,7 @@ function Preview(props: {
     `useComposedVideoFrame`. An exporter calls the same function against its own
     canvas. The target differs; the drawing does not.
   */
-  /*
-    The stage colour, made once.
-
-    The composition paints this behind a clip that does not cover the output —
-    a fade, or a transform that leaves canvas showing. It is the same black the
-    preview stage uses, so the picture and the view around it agree.
-  */
-  const background = useMemo(() => Skia.Color(THEME.background ?? '#000000'), [])
   const { picture, recordings, reuses, holds } = useComposedVideoFrame({
-    background,
     width: fitted.width,
     height: fitted.height,
     image,
@@ -1020,6 +1011,7 @@ function Preview(props: {
     windowIndex,
     project: props.project,
     playheadUs: props.playheadUs,
+    background: THEME.background ?? '#000000',
     surfaceGeneration: props.surfaceGeneration,
   })
   // Published in an effect, not during render. Calling a parent's setState while
