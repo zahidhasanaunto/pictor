@@ -398,6 +398,122 @@ commands whose resources are already portable — because those can be checked
 against the frozen max-delta-0 control, and text cannot be checked against
 anything until its representation exists.
 
+## V3.3e — proving the seam carries provenance, not just a boundary
+
+The program transport passed its structural gates: segments validate, binary
+search selects, refusals are counted. None of that proves the *right source*
+reached the encoder. A pass-through blit that silently held a stale texture
+across a seam would satisfy every structural check and produce a wrong file.
+
+### Fixtures that say who and when
+
+`apps/example/fixtures/provA.mp4` and `provB.mp4`, 540×960 @30fps, generated
+deterministically. Uniform colour is not enough — it identifies the source and
+says nothing about which frame of it — so each carries a **per-frame channel
+ramp**:
+
+```
+A: 10s, 300 frames, geq b = 30 + 0.7·N   (blue only, red/green ~0)
+B:  6s, 180 frames, geq r = 30 + 1.1·N   (red only, blue/green ~0)
+```
+
+Regenerate with:
+
+```sh
+ffmpeg -y -f lavfi -i "color=c=black:s=540x960:r=30:d=10" \
+  -vf "geq=r='0':g='0':b='30+0.7*N',drawtext=text='A %{eif\:n\:d\:4}':...,drawtext=text='%{pts\:hms}':..." \
+  -c:v libx264 -pix_fmt yuv420p -profile:v baseline -g 15 -t 10 provA.mp4
+# B likewise with r='30+1.1*N', d=6, -t 6
+```
+
+One mean-colour sample therefore recovers **both** facts: the dominant channel
+gives the source, its magnitude gives the source frame. That is what makes a
+stale texture and a wrong source-time mapping separately detectable.
+
+### Where the arithmetic lives
+
+Native gained one primitive, `exportGateSample(uri, timestampsUs)`, which
+returns the mean R/G/B of a central region per timestamp and **draws no
+conclusion**. Which source a colour implies, which frame of it, and which source
+should have been showing are computed entirely in the TypeScript oracle. Native
+still performs only segment lookup.
+
+### The threshold, frozen before the answer was seen
+
+The decoder does not return the encoded values: `yuv420p` is limited-range and
+`MediaMetadataRetriever` expands it, so the recovered ramp has a systematic
+gain. The inversion is therefore **calibrated from the two single-source control
+exports alone**, through the same GL-blit path, and frozen before any
+concatenated output is read:
+
+```
+blue = 0.72992·n + 30.955      red = 1.20321·n + 31.704
+worst control residual: 2.61 frames
+off-channel max 2.0; signal min 33.0
+FROZEN: identity — dominant channel > 16, other channel <= 16
+        time     — |n̂ − n_expected| <= 5 frames
+```
+
+### Results
+
+| Run | Frames | Expected | Verdict |
+|---|---|---|---|
+| A alone (control) | 300 | 300 | — |
+| B alone (control) | 180 | 180 | — |
+| A→B | 480 | 300+180 | **exact** |
+| A→B→A | 780 | 300+180+300 | **exact** |
+| A[2-5s]+B[1-3s]+A[7-9s] | 210 | 90+60+60 | **exact** |
+
+No duplication or loss at any seam. Every probe passed identity and time, with a
+**minimum correct-vs-wrong-source margin of 26.3 frames** against a 5-frame
+tolerance.
+
+**Zero transition frames.** At the A→B seam, output frame 299 is pure A
+(`r=1, b=249`) and frame 300 is pure B (`r=33, b=1`). No blend, no carried
+texture.
+
+**A→B→A** re-enters A at output 480 showing source frame 0 again, so a reused
+window index cannot pass on clip identity alone.
+
+**The trimmed sequence is the one that matters most.** Its seams land on
+*non-zero and distinct* source times: output 90 is B source frame **30**, output
+150 is A source frame **210** — neither 0 nor item 0's start of 60. A backend
+that got identity right and time wrong would fail here, and does not.
+
+Media3's per-item effect tag was not needed as supporting evidence; the exported
+pixels settled every question on their own.
+
+### A real finding: `SpeedChangeEffect` must not be a `GlEffect` here
+
+The first attempt at a differing-speed source **refused**, and the refusal was
+correct: `no segment covers 6000000`. Investigating rather than clamping showed
+why — `SpeedChangeEffect(2f)` placed in the item's effect list changes *content
+sampling* but not the composition's item boundaries the way clip lengths imply:
+
+```
+out  90..120  B source 31 → 89   (2× — the content really is sped up)
+out 120..134  B source 89 held   (content exhausted, last frame repeated)
+out 135..150  A source 208 held  (item 2 started ~15 frames early, then repeated)
+total 210 frames / 6966 ms — identical to the speed-1 run
+```
+
+So the item kept a duration the effect no longer filled, and the seam moved 15
+frames from where the compiler placed it. **Speed cannot be modelled as an
+effect in the effect list**: the TypeScript compiler's segment boundaries would
+stop describing what is on screen, which is precisely the divergence the shared
+resolver exists to prevent. V3.4 must express speed through the item's own
+duration so the compiler stays authoritative.
+
+This was caught only because the interpreter refuses instead of skipping. A
+backend that clamped an out-of-range timestamp to the last segment would have
+encoded the shifted seam silently.
+
+### Still unverified
+
+Per-frame window identity at export. The seam is proven by pixels; the claim
+that a given frame belongs to a given *window* is not independently checked,
+and the preview player's `FrameClock.windowIndex` is the wrong counter for it.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

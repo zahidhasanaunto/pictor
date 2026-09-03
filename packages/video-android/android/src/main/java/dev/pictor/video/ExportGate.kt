@@ -6,6 +6,7 @@ import android.os.Looper
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -146,6 +147,7 @@ internal class ExportGate(private val context: Context) {
         sceneJson: String,
         timeoutSeconds: Long = 120,
         failAfterFrames: Int = -1,
+        items: List<Item>? = null,
     ): Outcome {
         val (program, invalid) = SceneProgram.parse(sceneJson)
         if (program == null) {
@@ -206,6 +208,24 @@ internal class ExportGate(private val context: Context) {
         failAfterFrames: Int = -1,
     ): Outcome = runSequence(listOf(uri), timeoutSeconds, null, withSkia, program, failAfterFrames)
 
+    /**
+     * One source in a sequence, with the clipping and speed **TypeScript chose**.
+     *
+     * Native performs none of this arithmetic: it receives a start, an end and a
+     * rate, and hands them to Media3. Deciding which part of a source plays, and
+     * how fast, is timeline interpretation and lives in the compiler.
+     */
+    class Item(val uri: String, val startMs: Long, val endMs: Long, val speed: Float)
+
+    fun runItems(items: List<Item>, programJson: String, timeoutSeconds: Long = 180): Outcome {
+        val (compiled, invalid) = SceneProgramNative.parse(programJson)
+        if (compiled == null) {
+            refusals.incrementAndGet()
+            return failed("program rejected: " + (invalid?.reason ?: "unknown"), 0, Thread.currentThread().name)
+        }
+        return runSequence(items.map { it.uri }, timeoutSeconds, compiled, items = items)
+    }
+
     private fun runSequence(
         uris: List<String>,
         timeoutSeconds: Long,
@@ -213,6 +233,7 @@ internal class ExportGate(private val context: Context) {
         withSkia: Boolean = true,
         program: SceneProgram? = null,
         failAfterFrames: Int = -1,
+        items: List<Item>? = null,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -229,11 +250,36 @@ internal class ExportGate(private val context: Context) {
             val effects: ImmutableList<Effect> =
                 if (probe == null) ImmutableList.of() else ImmutableList.of(probe as Effect)
             val builder = EditedMediaItemSequence.Builder()
-            for (source in uris) {
+            for ((index, source) in uris.withIndex()) {
+                val item = items?.getOrNull(index)
+                val media = if (item != null && item.endMs > item.startMs) {
+                    MediaItem.Builder()
+                        .setUri(source)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionMs(item.startMs)
+                                .setEndPositionMs(item.endMs)
+                                .build(),
+                        )
+                        .build()
+                } else {
+                    MediaItem.fromUri(source)
+                }
+                // Speed first, then the scene probe: the probe should see the
+                // timeline the composition actually encodes, not the source's.
+                val video: ImmutableList<Effect> =
+                    if (item != null && item.speed != 1f) {
+                        val all = ArrayList<Effect>()
+                        all.add(SpeedChangeEffect(item.speed))
+                        all.addAll(effects)
+                        ImmutableList.copyOf(all)
+                    } else {
+                        effects
+                    }
                 builder.addItem(
-                    EditedMediaItem.Builder(MediaItem.fromUri(source))
+                    EditedMediaItem.Builder(media)
                         // Audio untouched: this gate is about video frames.
-                        .setEffects(Effects(ImmutableList.of(), effects))
+                        .setEffects(Effects(ImmutableList.of(), video))
                         .build(),
                 )
             }
@@ -283,7 +329,20 @@ internal class ExportGate(private val context: Context) {
                 uri = "",
                 error = when {
                     !finished -> "timeout after ${timeoutSeconds}s"
-                    failure != null -> "${failure!!.errorCode}: ${failure!!.message}"
+                    failure != null -> buildString {
+                        append(failure!!.errorCode).append(": ").append(failure!!.message)
+                        // The message alone says "Video frame processing error"
+                        // and nothing about which effect refused. The cause
+                        // chain is where the actual reason lives.
+                        var cause: Throwable? = failure!!.cause
+                        var depth = 0
+                        while (cause != null && depth < 4) {
+                            append(" <- ").append(cause.javaClass.simpleName)
+                            append(": ").append(cause.message)
+                            cause = cause.cause
+                            depth += 1
+                        }
+                    }
                     else -> "no result"
                 },
                 elapsedMs = elapsedMs,

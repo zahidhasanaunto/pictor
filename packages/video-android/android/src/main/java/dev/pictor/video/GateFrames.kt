@@ -126,6 +126,64 @@ internal object GateFrames {
         return json
     }
 
+    /**
+     * Mean colour of a central region, per timestamp, in display space.
+     *
+     * Deliberately dumb: it reports numbers and draws no conclusion. Which
+     * source a colour implies, and which frame of it, is arithmetic the
+     * TypeScript oracle owns — native computing that would be exactly the
+     * timeline knowledge this architecture keeps out of it.
+     *
+     * The region avoids the burned-in label, so text pixels cannot pull the
+     * mean around.
+     */
+    fun sample(context: Context, uri: String, timestampsUs: LongArray): String {
+        val out = JSONObject()
+        try {
+            Reader(context, uri).use { reader ->
+                out.put("display", describe(reader))
+                val samples = JSONArray()
+                for (us in timestampsUs) {
+                    val bitmap = reader.frameAt(us)
+                    val sample = JSONObject().put("timeUs", us)
+                    if (bitmap == null) {
+                        sample.put("error", "no frame")
+                    } else {
+                        val w = bitmap.width
+                        val h = bitmap.height
+                        // Lower-middle: below the label, inside the field.
+                        val x0 = w / 4
+                        val y0 = h / 2
+                        val cw = w / 2
+                        val ch = h / 3
+                        val row = IntArray(cw)
+                        var r = 0L
+                        var g = 0L
+                        var b = 0L
+                        for (y in y0 until y0 + ch) {
+                            bitmap.getPixels(row, 0, cw, x0, y, cw, 1)
+                            for (p in row) {
+                                r += (p shr 16) and 0xff
+                                g += (p shr 8) and 0xff
+                                b += p and 0xff
+                            }
+                        }
+                        val n = cw.toLong() * ch.toLong()
+                        sample.put("r", r.toDouble() / n)
+                        sample.put("g", g.toDouble() / n)
+                        sample.put("b", b.toDouble() / n)
+                        bitmap.recycle()
+                    }
+                    samples.put(sample)
+                }
+                out.put("samples", samples).put("ok", true)
+            }
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        }
+        return out.toString()
+    }
+
     private class Stats(val maxDelta: Int, val meanDelta: Double, val differingPermille: Int)
 
     private fun diff(a: Bitmap, b: Bitmap): Stats {

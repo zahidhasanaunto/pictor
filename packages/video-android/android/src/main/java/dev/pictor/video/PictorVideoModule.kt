@@ -210,6 +210,41 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun exportGateReleaseTemporary(): Double =
         (gate?.releaseTemporary() ?: 0).toDouble()
 
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRunItems(
+        itemsJson: String,
+        programJson: String,
+        timeoutSeconds: Double,
+    ): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val parsed = try {
+            val array = org.json.JSONArray(itemsJson)
+            (0 until array.length()).map {
+                val o = array.getJSONObject(it)
+                ExportGate.Item(
+                    o.getString("uri"),
+                    o.optLong("startMs", 0),
+                    o.optLong("endMs", 0),
+                    o.optDouble("speed", 1.0).toFloat(),
+                )
+            }
+        } catch (e: Exception) {
+            return org.json.JSONObject().put("ok", false)
+                .put("error", "items: " + e.message).toString()
+        }
+        val outcome = runCatching { running.runItems(parsed, programJson, timeoutSeconds.toLong()) }
+            .getOrElse {
+                return org.json.JSONObject().put("ok", false)
+                    .put("error", "gate threw: " + it.message).toString()
+            }
+        return report(outcome, running)
+    }
+
+    override fun exportGateSample(uri: String, timestampsUs: ReadableArray): String {
+        val times = LongArray(timestampsUs.size()) { timestampsUs.getDouble(it).toLong() }
+        return GateFrames.sample(reactApplicationContext, uri, times)
+    }
+
     override fun exportGateCompare(
         leftUri: String,
         rightUri: String,

@@ -87,6 +87,16 @@ export interface Spec extends TurboModule {
    */
   exportGateRunProgram(uris: string[], programJson: string, timeoutSeconds: number): string
   /** **V3.3 gate only.** Delete every temporary the gate created. @experimental */
+  /**
+   * **V3.3 gate only.** A sequence whose clipping and speed TypeScript chose.
+   *
+   * `itemsJson` is `{ uri, startMs, endMs, speed }[]`. Native hands these to
+   * Media3 and computes none of them: which part of a source plays, and how
+   * fast, is timeline interpretation and belongs to the compiler.
+   *
+   * @experimental
+   */
+  exportGateRunItems(itemsJson: string, programJson: string, timeoutSeconds: number): string
   exportGateReleaseTemporary(): number
   /**
    * **V3.3 gate only.** Compare two files in **display space**.
@@ -103,6 +113,15 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateCompare(leftUri: string, rightUri: string, timestampsUs: number[]): string
+  /**
+   * **V3.3 gate only.** Mean colour of a central region, per timestamp.
+   *
+   * Reports numbers and draws no conclusion. Which source a colour implies, and
+   * which frame of it, is arithmetic the TypeScript oracle owns.
+   *
+   * @experimental
+   */
+  exportGateSample(uri: string, timestampsUs: number[]): string
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */

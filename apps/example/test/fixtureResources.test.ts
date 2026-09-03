@@ -4,6 +4,7 @@ import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   FIXTURE_FILES,
+  EDITOR_FIXTURE_FILES,
   fixtureSourceDir,
   fixtureUri,
   rawResourceDir,
@@ -62,7 +63,9 @@ describe('the fixture sources are tracked', () => {
     // The screen and the plugin must name the same files. They were different
     // once — the screen asked for `quad0`, which no longer existed.
     const screen = readFileSync(join(ROOT, 'src', 'screens', 'ReelsEditor.tsx'), 'utf8')
-    for (const name of FIXTURE_FILES) {
+    // Editor fixtures only. The gate fixtures are packaged and decoded but
+    // never composed, so the screen has no reason to name them.
+    for (const name of EDITOR_FIXTURE_FILES) {
       expect(screen).toContain(fixtureUri('dev.pictor.example', name))
     }
   })

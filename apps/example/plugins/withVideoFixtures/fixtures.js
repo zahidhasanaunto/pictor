@@ -8,9 +8,37 @@ const path = require('path')
  *
  * The names are lowercase because an Android resource identifier is the
  * filename, and the identifier alphabet is `[a-z0-9_]`. `clipa.mp4` is
- * therefore `android.resource://<package>/raw/clipa`.
+ * therefore `android.resource://<package>/raw/clipa`. This is enforced by the
+ * packaging step, not merely a convention: `provA.mp4` failed
+ * `packageReleaseResources` outright with "'A' is not a valid file-based
+ * resource name character".
+ *
+ * `clipa`/`clipb` are uniform colours, which identify a source and say nothing
+ * about which frame of it is showing. `prova`/`provb` carry a per-frame channel
+ * ramp — blue `30 + 0.7n` and red `30 + 1.1n` respectively — so one mean-colour
+ * sample recovers both the source and its frame index. That is what makes a
+ * stale texture at a seam distinguishable from a correct one; see
+ * `docs/research/video-export.md` for how they are regenerated.
  */
-const FIXTURE_FILES = ['clipa.mp4', 'clipb.mp4']
+/**
+ * Fixtures the editor screen loads into a document.
+ *
+ * Every one of these must be referenced by `ReelsEditor.tsx`; a name only the
+ * plugin knows is a file the screen cannot ask for.
+ */
+const EDITOR_FIXTURE_FILES = ['clipa.mp4', 'clipb.mp4']
+
+/**
+ * Fixtures only the export gate uses.
+ *
+ * Deliberately *not* reachable from the editor: they exist to be decoded and
+ * measured, not composed. Requiring the screen to name them would mean adding a
+ * reference for the sake of a test.
+ */
+const GATE_FIXTURE_FILES = ['prova.mp4', 'provb.mp4']
+
+/** Everything the plugin copies and the APK must carry. */
+const FIXTURE_FILES = [...EDITOR_FIXTURE_FILES, ...GATE_FIXTURE_FILES]
 
 /** Tracked source, which survives `expo prebuild --clean`. */
 const fixtureSourceDir = (projectRoot) => path.join(projectRoot, 'fixtures')
@@ -23,4 +51,4 @@ const rawResourceDir = (platformProjectRoot) =>
 const fixtureUri = (packageName, file) =>
   `android.resource://${packageName}/raw/${file.replace(/\.[^.]+$/, '')}`
 
-module.exports = { FIXTURE_FILES, fixtureSourceDir, rawResourceDir, fixtureUri }
+module.exports = { FIXTURE_FILES, EDITOR_FIXTURE_FILES, GATE_FIXTURE_FILES, fixtureSourceDir, rawResourceDir, fixtureUri }
