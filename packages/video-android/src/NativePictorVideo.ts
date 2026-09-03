@@ -136,6 +136,17 @@ export interface Spec extends TurboModule {
    *
    * @experimental
    */
+  /**
+   * **V3.4 gate only.** Mean and extremes over caller-chosen rectangles.
+   *
+   * `probesJson` is `{ timeUs, x, y, w, h }[]`. The fixed centre region
+   * {@link exportGateSample} uses straddles a transformed clip's edge and
+   * averages source pixels with cleared ones; the caller has the corner oracle
+   * and passes rectangles it has confirmed are covered.
+   *
+   * @experimental
+   */
+  exportGateProbe(uri: string, probesJson: string): string
   exportGateTracks(uri: string): string
   /**
    * **V3.4 gate only.** One decoded frame as base64 PNG, in display space.

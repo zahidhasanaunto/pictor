@@ -323,6 +323,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun exportGateFramePng(uri: String, timeUs: Double): String =
         GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
 
+    override fun exportGateProbe(uri: String, probesJson: String): String =
+        GateFrames.probe(reactApplicationContext, uri, probesJson)
+
     override fun exportGateTracks(uri: String): String =
         GateFrames.tracks(reactApplicationContext, uri)
 

@@ -37,6 +37,8 @@ internal class SceneProgramNative private constructor(
      * with the first.
      */
     private val matrices: FloatArray,
+    /** Per-segment clip opacity, exactly as the resolver emitted it. */
+    private val opacities: FloatArray,
 ) {
     val segmentCount: Int get() = fromUs.size
 
@@ -66,6 +68,9 @@ internal class SceneProgramNative private constructor(
     fun windowAt(index: Int): Int = windowIndex[index]
 
     fun clipAt(index: Int): String? = clipIds[index]
+
+    /** Clip opacity for this segment, in `[0, 1]`. */
+    fun opacityAt(index: Int): Float = opacities[index]
 
     /** `[a, b, c, d, tx, ty]` for this segment, in project space. */
     fun matrixAt(index: Int, out: FloatArray) {
@@ -108,6 +113,7 @@ internal class SceneProgramNative private constructor(
             val clears = IntArray(count)
             val clips = arrayOfNulls<String>(count)
             val windows = IntArray(count) { -1 }
+            val opacities = FloatArray(count) { 1f }
             val matrices = FloatArray(count * 6)
             for (i in 0 until count) matrices[i * 6] = 1f
             for (i in 0 until count) matrices[i * 6 + 3] = 1f
@@ -134,7 +140,7 @@ internal class SceneProgramNative private constructor(
 
                 val commands = segment.optJSONArray("commands")
                     ?: return null to Invalid("segment $i has no commands")
-                val problem = readCommands(i, commands, clears, clips, windows, matrices)
+                val problem = readCommands(i, commands, clears, clips, windows, matrices, opacities)
                 if (problem != null) return null to problem
             }
             if (to[count - 1] != durationUs) {
@@ -143,6 +149,7 @@ internal class SceneProgramNative private constructor(
 
             return SceneProgramNative(
                 durationUs, width.toInt(), height.toInt(), from, to, clears, clips, windows, matrices,
+                opacities,
             ) to null
         }
 
@@ -153,6 +160,7 @@ internal class SceneProgramNative private constructor(
             clips: Array<String?>,
             windows: IntArray,
             matrices: FloatArray,
+            opacities: FloatArray,
         ): Invalid? {
             var sawClear = false
             for (k in 0 until commands.length()) {
@@ -201,9 +209,22 @@ internal class SceneProgramNative private constructor(
                         return Invalid("segment $index has a singular matrix")
                     }
                     for (m in 0 until 6) matrices[index * 6 + m] = matrix.optDouble(m).toFloat()
-                    if (command.optDouble("opacity", Double.NaN) != 1.0) {
-                        return Invalid("segment $index uses opacity, which this spike does not support")
+                    /*
+                      Taken as given, never clamped.
+
+                      The resolver clamps to [0, 1] and substitutes 1 for a
+                      non-finite value; that is the single place the rule lives.
+                      A backend that clamped as well would silently accept a
+                      scene the resolver would have rejected, and the two would
+                      disagree about what a malformed document draws. So anything
+                      outside the range is refused before the export starts.
+                    */
+                    val opacity = command.optDouble("opacity", Double.NaN)
+                    if (!finite(opacity)) return Invalid("segment $index opacity is not finite")
+                    if (opacity < 0.0 || opacity > 1.0) {
+                        return Invalid("segment $index opacity $opacity is outside [0, 1]")
                     }
+                    opacities[index] = opacity.toFloat()
                     clips[index] = id
                     windows[index] = window
                 }

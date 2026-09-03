@@ -1053,6 +1053,97 @@ oracle footprint is non-empty. No case exceeds the interior colour floor.
 
 **Corrected transform conformance passes. V3.4b — opacity only — is unblocked.**
 
+## V3.4d — opacity, and the colour space it had to be measured in
+
+Native consumes the `opacity` already on the scene's video command and nothing
+else: no project, no clip, no transform fields. The compositing rule is one rule
+on both sides — **clear/background first, then the transformed video at the
+clip's opacity, source-over**. The file stays opaque; a partly transparent clip
+reveals the scene's clear colour rather than producing an alpha video.
+
+### The working space, measured rather than assumed
+
+Electrical and linear blending do not produce the same pixels, and the
+difference is large enough to matter: at 0.5 opacity over a non-black background
+they differ by up to 18 of 255. So both sides were measured.
+
+**Preview, read straight off the surface with no codec in the path**, against a
+clear of (32, 96, 160) and a source of (0, 0, 93):
+
+| alpha | measured | electrical prediction | linear prediction |
+|---|---|---|---|
+| 0 | 32, 96, 160 | — | — |
+| 0.25 | 24, 72, 143 | 24, 72, 143.25 | ~28, 84, 147 |
+| 0.5 | 16, 48, 126 | 16, 48, 126.5 | ~21, 69, 133 |
+| 0.75 | 8, 24, 110 | 8, 24, 109.75 | ~13, 49, 117 |
+| 1 | 0, 0, 93 | — | — |
+
+Exact on the electrical prediction, to within rounding.
+
+**Native, through the encoder**, with both endpoints measured through the same
+path so codec bias cancels: electrical error 0.63–1.50 across every opacity and
+both backgrounds; linear error 10.5–25.3. Not close.
+
+**Recorded convention: blending is source-over on electrical (gamma-encoded)
+BT.709 values, with straight (non-premultiplied) alpha —
+`SRC_ALPHA`/`ONE_MINUS_SRC_ALPHA` onto an opaque destination.** Blending is left
+disabled entirely at full opacity, so the established max-delta-0 transform floor
+remains a property of the same code path rather than of a rounding mode.
+
+### Controls, frozen first
+
+Reference-through-encoder null pairs at **every** tested opacity and both
+backgrounds: IoU 1000‰, interior mean 0, max 0 — bit-exact in all nine that
+render. The tenth, black at alpha 0, correctly reports **empty union** rather
+than a vacuous perfect score: nothing is drawn, and that is a refusal by design.
+
+One thing the controls established that changed how the rest was read: **the
+reference-through-encoder path is not a good oracle for interior colour.** PNG to
+H.264 shifts a flat blend substantially — preview's alpha 0.25 reads
+(24, 72, 143) raw and (11, 57, 130) after encoding — so reference-versus-treatment
+interior error sits at 13–15 for every alpha below 1, while the alpha 0 null
+control, where both sides draw nothing but the background, already sits at 13.69.
+The reference is authoritative for **geometry**; the analytical source-over
+expectation is authoritative for **colour**.
+
+### Results
+
+| check | result |
+|---|---|
+| alpha 0, 0.25, 0.5, 0.75, 1 · non-black and black clear | interior within **1.5** of the electrical expectation |
+| identity, scale 0.55, rot 30°, flipX, combined at alpha 0.5 | within **1.0** |
+| the same transforms at alpha 1 | within **0.1** — the transform floor holds |
+| alpha 0 | (0,0,0) on black, exactly the clear on non-black: **no source pixels** |
+| exterior of a transformed footprint | deviation 1.0, spread 3 — exact clear, no stale frame |
+| caller alpha × scene alpha (0.5 × 0.5) | equals the alpha 0.25 reference exactly |
+| adjacent clips at alpha 1 and alpha 0.25 | switches exactly at output frame 12; the low side matches its blend to 1.4 |
+| 0.5× cadence at alpha 0.5 | 60 frames as planned, **scene executions 60 == output frames 60** |
+| NaN, infinite, −0.5, 1.5 opacity | all refused before start, counted as refusals, never started |
+| injected mid-opacity failure | started 26 = releases 26, completed 25, no intermediate left |
+| three consecutive runs | native heap 81.4 / 81.5 / 81.4 MB, 110 / 106 / 108 ms, **no GL errors** |
+
+Clamping stays exclusively in the TypeScript resolver. Native refuses anything
+outside `[0, 1]` rather than clamping, because a backend that clamped too would
+silently accept a scene the resolver would have rejected, and the two would then
+disagree about what a malformed document draws.
+
+### The provenance sampler, corrected
+
+`exportGateSample`'s fixed centre region is wrong for a transformed clip: it
+straddles the footprint edge and averages source with cleared pixels. A new
+`exportGateProbe` takes caller-chosen rectangles, and the caller confirms them
+against the corner oracle.
+
+Getting this wrong is not subtle in its effect and is very subtle in its
+appearance: probing an *inset bounding box* of a 30° rotation reported blend
+errors of 20–33 units, which looked exactly like a broken compositing rule. The
+same cases probed at the footprint **centre** — the one region the oracle can
+confirm for any transform that still contains it — came in at 1.0. Nothing about
+the renderer changed between those two readings.
+
+**Opacity conformance passes.** The next decision is native overlay-resource
+portability, not public export.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

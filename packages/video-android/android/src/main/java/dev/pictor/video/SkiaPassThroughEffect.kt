@@ -161,6 +161,7 @@ internal class SkiaPassThroughEffect(
 
         /** Reused, so a per-frame transform allocates nothing. */
         private val matrixScratch = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
+        private var opacity = 1f
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             // GL initialisation, eagerly, so "after init and before the first
@@ -246,6 +247,7 @@ internal class SkiaPassThroughEffect(
                         }
                     }
                     compiled.matrixAt(index, matrixScratch)
+                    opacity = compiled.opacityAt(index)
                     val c = compiled.clearColorAt(index)
                     GLES20.glClearColor(
                         ((c shr 16) and 0xff) / 255f,
@@ -257,6 +259,7 @@ internal class SkiaPassThroughEffect(
                 }
                 val scene = program
                 if (scene != null) {
+                    opacity = 1f
                     matrixScratch[0] = 1f
                     matrixScratch[1] = 0f
                     matrixScratch[2] = 0f
@@ -276,6 +279,27 @@ internal class SkiaPassThroughEffect(
                 prog.use()
                 prog.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 prog.setFloatsUniform("uTransform", clipSpaceTransform())
+                prog.setFloatUniform("uOpacity", opacity)
+                /*
+                  Source-over, onto the clear the scene already drew.
+
+                  The order is the rule: background first, then the transformed
+                  video at the clip's opacity. A partly transparent clip reveals
+                  that background — the file stays opaque and never becomes an
+                  alpha video.
+
+                  Blending is left off at full opacity. `1·src + 0·dst` is src, so
+                  it would be a no-op arithmetically, and skipping it keeps the
+                  established max-delta-0 floor a property of the same code path
+                  rather than of a rounding mode.
+                */
+                val blending = opacity < 1f
+                if (blending) {
+                    GLES20.glEnable(GLES20.GL_BLEND)
+                    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                } else {
+                    GLES20.glDisable(GLES20.GL_BLEND)
+                }
                 prog.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             } catch (e: Exception) {
@@ -433,9 +457,14 @@ internal class SkiaPassThroughEffect(
         const val FRAGMENT_SHADER = """
             precision mediump float;
             uniform sampler2D uTexSampler;
+            uniform float uOpacity;
             varying vec2 vTexCoord;
             void main() {
-              gl_FragColor = texture2D(uTexSampler, vTexCoord);
+              // Straight alpha, paired with SRC_ALPHA/ONE_MINUS_SRC_ALPHA. The
+              // source texture is opaque, so its own alpha carries nothing and
+              // the clip's opacity is the whole of it.
+              vec4 c = texture2D(uTexSampler, vTexCoord);
+              gl_FragColor = vec4(c.rgb, uOpacity);
             }
         """
     }

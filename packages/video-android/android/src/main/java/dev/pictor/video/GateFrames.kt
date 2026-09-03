@@ -502,6 +502,82 @@ internal object GateFrames {
      * question here is "is there source here at all", and the strongest channel
      * answers it without caring which channel carries the signal.
      */
+    /**
+     * Mean and extremes over caller-chosen rectangles.
+     *
+     * The fixed centre region [sample] uses is wrong for a transformed clip: it
+     * straddles the footprint edge, so it averages source pixels with cleared
+     * ones and the recovered source frame reads low. The caller knows where the
+     * footprint is — it has the corner oracle — so it passes the rectangles and
+     * this reports what is in them.
+     *
+     * `max - min` per channel is returned as well as the mean, because a region
+     * that is supposed to be uniform and is not is a different failure from one
+     * whose average is off.
+     */
+    fun probe(context: Context, uri: String, probesJson: String): String {
+        val out = JSONObject()
+        try {
+            val probes = JSONArray(probesJson)
+            Reader(context, uri).use { reader ->
+                val results = JSONArray()
+                var lastUs = Long.MIN_VALUE
+                var bitmap: Bitmap? = null
+                for (i in 0 until probes.length()) {
+                    val p = probes.getJSONObject(i)
+                    val us = p.getLong("timeUs")
+                    if (us != lastUs) {
+                        bitmap?.recycle()
+                        bitmap = reader.frameAt(us)
+                        lastUs = us
+                    }
+                    val bm = bitmap
+                    val entry = JSONObject().put("timeUs", us)
+                        .put("x", p.getInt("x")).put("y", p.getInt("y"))
+                        .put("w", p.getInt("w")).put("h", p.getInt("h"))
+                    if (bm == null) {
+                        results.put(entry.put("error", "no frame")); continue
+                    }
+                    val x0 = p.getInt("x").coerceIn(0, bm.width - 1)
+                    val y0 = p.getInt("y").coerceIn(0, bm.height - 1)
+                    val w = p.getInt("w").coerceIn(1, bm.width - x0)
+                    val h = p.getInt("h").coerceIn(1, bm.height - y0)
+                    val row = IntArray(w)
+                    var r = 0L; var g = 0L; var b = 0L
+                    var rMin = 255; var gMin = 255; var bMin = 255
+                    var rMax = 0; var gMax = 0; var bMax = 0
+                    for (y in y0 until y0 + h) {
+                        bm.getPixels(row, 0, w, x0, y, w, 1)
+                        for (px in row) {
+                            val pr = (px shr 16) and 0xff
+                            val pg = (px shr 8) and 0xff
+                            val pb = px and 0xff
+                            r += pr; g += pg; b += pb
+                            if (pr < rMin) rMin = pr
+                            if (pg < gMin) gMin = pg
+                            if (pb < bMin) bMin = pb
+                            if (pr > rMax) rMax = pr
+                            if (pg > gMax) gMax = pg
+                            if (pb > bMax) bMax = pb
+                        }
+                    }
+                    val n = w.toLong() * h.toLong()
+                    results.put(
+                        entry.put("r", r.toDouble() / n).put("g", g.toDouble() / n).put("b", b.toDouble() / n)
+                            .put("rMin", rMin).put("gMin", gMin).put("bMin", bMin)
+                            .put("rMax", rMax).put("gMax", gMax).put("bMax", bMax)
+                            .put("pixels", n),
+                    )
+                }
+                bitmap?.recycle()
+                out.put("probes", results).put("ok", true)
+            }
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        }
+        return out.toString()
+    }
+
     private fun maskValue(p: Int): Int {
         val r = (p shr 16) and 0xff
         val g = (p shr 8) and 0xff
