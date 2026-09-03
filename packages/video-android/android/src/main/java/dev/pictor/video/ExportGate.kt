@@ -117,7 +117,53 @@ internal class ExportGate(private val context: Context) {
      * the pass-through Skia effect for the gate itself. Blocking, with a
      * timeout, because a gate that hangs is a gate that reports nothing.
      */
-    fun run(uri: String, withSkia: Boolean, timeoutSeconds: Long = 120): Outcome {
+    /**
+     * Run a **validated scene** through the same Transformer path.
+     *
+     * Everything is checked before Transformer starts, so a rejected scene costs
+     * no encoder, no GL thread and no partial file.
+     */
+    fun runScene(uri: String, sceneJson: String, timeoutSeconds: Long = 120): Outcome {
+        val (program, invalid) = SceneProgram.parse(sceneJson)
+        if (program == null) {
+            // Counted as a run so runs and releases stay equal: a caller proving
+            // resources balance must see refusals in the tally too.
+            runs.incrementAndGet()
+            releases.incrementAndGet()
+            return failed("scene rejected: ${invalid?.reason ?: "unknown"}", 0, Thread.currentThread().name)
+        }
+        return run(uri, true, timeoutSeconds, program)
+    }
+
+    private fun failed(error: String, elapsedMs: Long, callerThread: String) = Outcome(
+        ok = false,
+        uri = "",
+        error = error,
+        elapsedMs = elapsedMs,
+        fileBytes = 0,
+        durationMs = 0,
+        width = 0,
+        height = 0,
+        videoFrameCount = 0,
+        hasAudio = false,
+        videoMimeType = "",
+        audioMimeType = "",
+        colorInfo = "",
+        glErrors = "",
+        effectFrames = 0,
+        effectTimestampsUs = "",
+        boundary = "",
+        nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
+        javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
+        callerThread = callerThread,
+    )
+
+    fun run(
+        uri: String,
+        withSkia: Boolean,
+        timeoutSeconds: Long = 120,
+        program: SceneProgram? = null,
+    ): Outcome {
         runs.incrementAndGet()
         val callerThread = Thread.currentThread().name
         val output = File.createTempFile("pictor-gate-", ".mp4", context.cacheDir)
@@ -127,7 +173,7 @@ internal class ExportGate(private val context: Context) {
         val latch = CountDownLatch(1)
         var result: ExportResult? = null
         var failure: ExportException? = null
-        val probe = if (withSkia) SkiaPassThroughEffect() else null
+        val probe = if (withSkia) SkiaPassThroughEffect(program) else null
 
         main.post {
             val effects: ImmutableList<Effect> =

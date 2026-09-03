@@ -89,6 +89,12 @@ describe('a scene is pure and symbolic', () => {
     }
   })
 
+  it('stamps the schema version it was produced by', () => {
+    // The scene crosses a boundary; a native interpreter compiled against one
+    // shape must be able to refuse another rather than guess.
+    expect(resolveVideoScene(project, 0).version).toBe(1)
+  })
+
   it('always clears first', () => {
     for (const t of [0, 5_000_000, 9_999_999, 50_000_000]) {
       expect(resolveVideoScene(project, t).commands[0]!.op, `at ${t}`).toBe('clear')

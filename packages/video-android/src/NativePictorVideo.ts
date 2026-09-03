@@ -58,6 +58,17 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateRun(uri: string, withSkia: boolean, timeoutSeconds: number): string
+  /**
+   * **V3.3 gate only.** Execute one serialized, versioned `VideoScene`.
+   *
+   * Native receives a scene, never a project: ids, indices and numbers that
+   * `resolveVideoScene` already settled. It validates the schema version, the
+   * command order and every identity before Transformer starts, and refuses
+   * anything it cannot execute faithfully rather than skipping it.
+   *
+   * @experimental
+   */
+  exportGateRunScene(uri: string, sceneJson: string, timeoutSeconds: number): string
   /** **V3.3 gate only.** Delete every temporary the gate created. @experimental */
   exportGateReleaseTemporary(): number
   /**

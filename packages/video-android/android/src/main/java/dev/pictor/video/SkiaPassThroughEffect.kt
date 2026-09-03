@@ -36,6 +36,13 @@ import java.util.concurrent.atomic.AtomicLong
  * chain that draws correctly and leaves blending enabled corrupts whatever runs
  * after it, and the failure appears in someone else's effect.
  *
+ * ## It executes a scene, when given one
+ *
+ * With a [SceneProgram] it performs the scene's `clear` and then its identity
+ * `video` command. Without one it is the bare blit that established the frozen
+ * codec control — the two must produce identical pixels for an identity scene,
+ * which is exactly the gate.
+ *
  * ## Not yet Skia
  *
  * This is the first half of the V3.3 gate. It establishes that the hook works,
@@ -46,9 +53,9 @@ import java.util.concurrent.atomic.AtomicLong
  * true either way.
  */
 @UnstableApi
-internal class SkiaPassThroughEffect : GlEffect {
+internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) : GlEffect {
 
-    private val program = AtomicLong(0)
+    private val shaderPrograms = AtomicLong(0)
     private val frames = AtomicLong(0)
     private val releases = AtomicLong(0)
     private val timestamps = StringBuilder()
@@ -89,7 +96,7 @@ internal class SkiaPassThroughEffect : GlEffect {
     override fun toGlShaderProgram(context: Context, useHdr: Boolean): BaseGlShaderProgram {
         val made = PassThroughProgram(useHdr)
         shader = made
-        program.incrementAndGet()
+        shaderPrograms.incrementAndGet()
         return made
     }
 
@@ -129,6 +136,26 @@ internal class SkiaPassThroughEffect : GlEffect {
             val blendWasOn = GLES20.glIsEnabled(GLES20.GL_BLEND)
 
             try {
+                /*
+                  The scene's `clear`, executed rather than assumed redundant.
+
+                  An identity video covers the output, so the clear is invisible
+                  here — and it is still performed, because whether coverage
+                  holds is not this interpreter's judgement to make. When a
+                  transform or a partial opacity arrives it will be the only
+                  thing standing between a fade and the previous frame.
+                */
+                val scene = program
+                if (scene != null) {
+                    val c = scene.clearColor
+                    GLES20.glClearColor(
+                        ((c shr 16) and 0xff) / 255f,
+                        ((c shr 8) and 0xff) / 255f,
+                        (c and 0xff) / 255f,
+                        ((c ushr 24) and 0xff) / 255f,
+                    )
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                }
                 val prog = glProgram ?: makeProgram().also { glProgram = it }
                 prog.use()
                 prog.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)

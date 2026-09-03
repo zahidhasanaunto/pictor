@@ -420,7 +420,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-162 exported names.
+163 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -559,6 +559,7 @@ only when someone deliberately marks it.
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
 | `VIDEO_IDENTITY` | const | yes | pre-1.0 |
 | `VIDEO_MIGRATIONS` | const | yes | pre-1.0 |
+| `VIDEO_SCENE_VERSION` | const | yes | experimental |
 | `VIDEO_SCHEMA_VERSION` | const | yes | pre-1.0 |
 | `VideoClip` | interface | yes | pre-1.0 |
 | `VideoCommand` | type | yes | pre-1.0 |
@@ -897,4 +898,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 818 | 804 | 0 | 464 | 353 | 1 |
+| 819 | 805 | 0 | 464 | 354 | 1 |

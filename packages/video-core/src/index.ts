@@ -148,6 +148,7 @@ export {
   sceneClipIdForWindow,
   sceneMatrixFor,
   SCENE_IDENTITY,
+  VIDEO_SCENE_VERSION,
   type ResolveSceneOptions,
   type SceneClear,
   type SceneCommand,

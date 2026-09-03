@@ -134,6 +134,11 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     .put("error", "gate threw: ${'$'}{it.message}")
                     .toString()
             }
+        return report(outcome, running)
+    }
+
+    @androidx.media3.common.util.UnstableApi
+    private fun report(outcome: ExportGate.Outcome, running: ExportGate): String {
         return org.json.JSONObject()
             .put("ok", outcome.ok)
             .put("uri", outcome.uri)
@@ -158,6 +163,19 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("runs", running.runCount())
             .put("releases", running.releaseCount())
             .toString()
+    }
+
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRunScene(uri: String, sceneJson: String, timeoutSeconds: Double): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val outcome = runCatching { running.runScene(uri, sceneJson, timeoutSeconds.toLong()) }
+            .getOrElse {
+                return org.json.JSONObject()
+                    .put("ok", false)
+                    .put("error", "gate threw: ${'$'}{it.message}")
+                    .toString()
+            }
+        return report(outcome, running)
     }
 
     @androidx.media3.common.util.UnstableApi

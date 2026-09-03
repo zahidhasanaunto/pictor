@@ -3080,6 +3080,86 @@ cross-module imports, and module-private or later-declared functions.
 Not done: the native GL interpreter spike. Preview consumes only the scene now,
 which was the precondition for starting it.
 
+### V3.3c The native scene interpreter — gate passed
+
+A scene resolved in TypeScript now drives Media3's GL thread, and produces the
+same pixels the frozen control does. **No Skia was linked.**
+
+The adapter method takes an input URI, a **serialized, versioned** `VideoScene`,
+and a temporary path the gate owns. Native never receives a `VideoProject` and
+has no timeline arithmetic, no window mapping and no placement decision — those
+exist once, in the resolver, and a copy here is the thing the revised invariant
+forbids.
+
+#### The gate
+
+| comparison, six timestamps each | max delta |
+| --- | --- |
+| **scene interpreter vs frozen GL-blit control** | **0** |
+| scene vs scene, two runs | **0** |
+
+Bit-identical at every sample, including first and last frames. Everything else
+carried through unchanged: display 1080×1920 both sides (stored 1920×1080 with
+rotation 90), colour standard/range/transfer `1/2/3`, audio present, duration
+10008 ms, 300 frames, and the effect's own timestamps `0 … 9966666` on the
+source's 30 fps grid.
+
+#### Refuse, never skip
+
+Nine malformed or unsupported scenes, each rejected **before Transformer
+starts**, each with a reason:
+
+| scene | refusal |
+| --- | --- |
+| `{not json` | `malformed JSON: Expected ':' after not at character 6` |
+| `version: 99` | `unsupported scene version 99, expected 1` |
+| clear only | `no video command` |
+| video before clear | `video command before any clear` |
+| an `overlay` command | `command 1 has unsupported op 'overlay'` |
+| `matrix: [2,0,0,2,0,0]` | `only the identity matrix is supported in this spike` |
+| `matrix[5] = "x"` | `matrix[5] is not finite` |
+| `windowIndex: 5` | `windowIndex 5 has no window in a single-source run` |
+| unopenable source | `2005: Asset loader error` |
+
+A skipped command would be a frame quietly missing something the timeline said
+was there, encoded permanently — and unlike preview, nothing downstream ever
+notices. So an unsupported command fails the run.
+
+#### Balance, plateau and cost
+
+Thirteen runs in one process — five successes, eight refusals:
+
+| | value |
+| --- | --- |
+| runs vs releases | **equal at every point**, 1/1 … 13/13 |
+| native heap | 54.0–56.3 MB, no drift |
+| elapsed, successes | 1775, 1466, 1403, 1394, 1418 ms — settles |
+| GL errors | **none** |
+| temporary files left | **0**, and `released 5` matches exactly the five successes |
+| APK growth | **+1.09 MB** for `media3-transformer`, `-effect`, `-common` |
+| `libpictor_video.so` | 28–71 KB per ABI, **unchanged — no Skia** |
+
+#### The limitation this spike does not solve
+
+**It transports one resolved static scene per export.** That is fine for a gate
+and wrong for a product: a real timeline resolves to a different scene at every
+instant, and sending one scene per frame across the boundary would be tens of
+thousands of JSON documents per export. Reimplementing project timing natively
+to avoid that is the second interpreter again, by another route.
+
+Before V3.4, the transport becomes a **scene program**: the resolver compiles a
+project into a short list of timestamped **segments**, each a scene valid over a
+half-open interval `[fromUs, toUs)`. Clip boundaries and overlay spans are
+static — they move only when the project is edited — so the segment list is
+computed once per export and is as long as the number of distinct scenes, not
+the number of frames. Selecting a segment for a presentation timestamp is a
+binary search over sorted intervals, which is a lookup and not an
+interpretation: native learns nothing about trims, speeds or seams, only which
+interval a timestamp falls in. Within a segment only the source frame changes.
+
+That design is the next thing to write down, and it is deliberately not being
+guessed at here.
+
 ## Why
 
 Every "Instagram-like editor" for React Native is either a paid native SDK or an abandoned bridge around 2019-era native libraries. Pictor is pure TypeScript over `@shopify/react-native-skia` — no pods, no gradle edits, no config plugins, New Architecture native, works in Expo.

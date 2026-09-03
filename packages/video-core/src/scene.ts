@@ -33,6 +33,13 @@ import type { VideoOverlay, VideoProject, VideoTransform } from './types'
  * @experimental
  */
 
+/**
+ * The scene schema this build produces and accepts.
+ *
+ * @experimental
+ */
+export const VIDEO_SCENE_VERSION = 1
+
 /** A 2×3 affine, row-major: `[a, b, c, d, tx, ty]`. @experimental */
 export type SceneMatrix = readonly [number, number, number, number, number, number]
 
@@ -109,6 +116,15 @@ export type SceneCommand = SceneClear | SceneVideo | SceneOverlay
  * @experimental
  */
 export interface VideoScene {
+  /**
+   * Schema version of this command representation.
+   *
+   * Carried because the scene crosses a boundary: a native interpreter compiled
+   * against one shape must **refuse** a scene of another rather than guess at
+   * the fields it recognises. Bumped whenever a command's meaning changes, not
+   * merely when one is added.
+   */
+  version: number
   /** The instant this was resolved for. */
   timeUs: Micros
   /** Project coordinates. Layout and placement are expressed in this space. */
@@ -272,6 +288,7 @@ export function resolveVideoScene(
   }
 
   return {
+    version: VIDEO_SCENE_VERSION,
     timeUs: Math.max(0, Math.round(timeUs)),
     projectSize: { width: project.size.width, height: project.size.height },
     commands,
