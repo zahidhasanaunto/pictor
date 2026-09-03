@@ -932,7 +932,8 @@ it is reported rather than taken. The native side is written to match preview
 deliberately; when `drawSceneVideo` drops its extra centring, the `2·tx` terms in
 `clipSpaceTransform` drop with it, and the two stay one composite.
 
-Transforms are therefore **not** signed off, and V3.4b does not begin.
+Transforms were therefore not signed off at this point; the correction below
+came first, and the gate was then rerun against it.
 
 ### The correction
 
@@ -979,6 +980,78 @@ existing projects, which are all identity, render exactly as before.
 The conformance helper also refuses vacuous agreement now: an empty union is
 reported as a failure rather than as an IoU of 1000 permille, which is how four
 cases previously "passed" while rendering black.
+
+## V3.4a rerun — transform conformance against the corrected preview
+
+Fresh floors, frozen before any treatment was looked at:
+
+```
+reference encoded twice : IoU 1000/1000, symmetric difference 0, edge 0px, interior mean 0
+identity treatment twice: worst max delta 0
+cross-path at identity  : IoU 999/1000, edge 0px, interior mean 7.95
+```
+
+Predeclared from those floors: **IoU ≥ 985‰, edge displacement ≤ 6 px, interior
+mean ≤ 12.72** (1.6× the cross-path floor), and the oracle footprint must be
+**non-empty** — the check whose absence let four cases pass while rendering black.
+
+### One native bug the correction exposed
+
+The first rerun failed almost everything with a linear part: scale 0.25 came out
+at IoU 0 with 362 px of edge displacement, while identity and pure translations
+still matched at 999‰. `clipSpaceTransform` was still carrying the **old**
+constant term, `2·tx/Wp`, which is correct only when the matrix is expressed as
+an offset from the centre. Under the canonical convention `tx` is an absolute
+project coordinate, so a 0.25 scale landed at 405…540 instead of 202…337 —
+exactly twice the offset, the same failure the convention was corrected to
+remove, surviving one layer down.
+
+The general form keeps the constant that the origin shift actually implies:
+
+```
+ax = c·(Hp/Wp)      by = b·(Wp/Hp)
+x' =  a·x − ax·y + (a + ax + 2·tx/Wp − 1)
+y' = −by·x +  d·y + (1 − by − d − 2·ty/Hp)
+```
+
+It still depends only on the **project** size — output cancels — and it was
+checked against the corner oracle before the device saw it: 0.25 scale →
+202.5…337.5, flipX → 0…540, rot90 → −210…750.
+
+### All 27 cases pass
+
+| | IoU ‰ | edge px | interior mean |
+|---|---|---|---|
+| identity, translations (4) | 999–1000 | 0 | 7.91–8.07 |
+| scale 0.25 / 0.55 / 2 | 998–1000 | 0–2 | 7.91–8.19 |
+| rot 90 / 30 / −135 | 997–1000 | 0 | 7.85–8.17 |
+| flipX / flipY / both | 999 | 0 | 7.94–8.00 |
+| combined | 994–995 | 0–4 | 8.10–8.19 |
+
+Run on **portrait, landscape and square** projects with a portrait source, so the
+project-to-output aspect conversion is exercised rather than assumed. Every
+oracle footprint is non-empty. No case exceeds the interior colour floor.
+
+### Mixed seams, cadence, failure, memory
+
+`A[2-5s]@2× scale 0.55 → B[1-3s]@0.5× flipX → A[7-9s]@5× rot30+offset`:
+
+- 177 frames = the planned [45, 120, 12]; grid exact, intervals only 33 333/33 334.
+- **Scene executions equal encoded frames on every shard** — 45/45, 120/120,
+  12/12 — so each transformed output frame was drawn once by the interpreter.
+- Seam provenance: source identity correct at all 12 probes either side of both
+  boundaries. Where the transform preserves full coverage (the flipX shard) the
+  recovered source frames are exact — B 30 at the first seam frame, B 89 at the
+  last. Under scale and rotation the sampled region includes cleared pixels, so
+  the recovered *index* reads low while remaining monotonic; identity is what the
+  seam check turns on.
+- Injected failure mid-transform on the slow, flipped shard: run fails,
+  started 14 = releases 14, completed 13, refusals 0, GL created once and deleted
+  once, and every intermediate removed.
+- Three consecutive mixed exports: native heap 65.0 / 64.9 / 65.3 MB, elapsed
+  782 / 856 / 710 ms, **no GL errors** on any successful path.
+
+**Corrected transform conformance passes. V3.4b — opacity only — is unblocked.**
 
 ## Decisions taken
 

@@ -339,12 +339,29 @@ internal class SkiaPassThroughEffect(
             val d = m[3]
             val tx = m[4]
             val ty = m[5]
-            // x' =  a·x − c·(Hp/Wp)·y + 2·tx/Wp
-            // y' = −b·(Wp/Hp)·x + d·y − 2·ty/Hp
+            /*
+              Clip space is [-1, 1] with y up; project space is [0, size] with y
+              down. Both the scale and the origin shift, so the constant term is
+              not simply the translation: it also carries what the linear part
+              does to the corner the two spaces disagree about.
+
+              An earlier version used `2·tx/Wp` alone, which is the constant only
+              when the matrix is expressed as an offset from the centre. Under the
+              canonical convention `tx` is an absolute project coordinate, and
+              that shortcut put a 0.25 scale at 405..540 instead of 202..337 —
+              exactly twice the offset, the same failure the convention was
+              corrected to remove.
+            */
+            val ax = c * (h / w)
+            val by = b * (w / h)
+            val cx = a + ax + 2f * tx / w - 1f
+            val cy = 1f - by - d - 2f * ty / h
+            // x' =  a·x − ax·y + cx
+            // y' = −by·x +  d·y + cy
             return floatArrayOf(
-                a, -b * (w / h), 0f,
-                -c * (h / w), d, 0f,
-                2f * tx / w, -2f * ty / h, 1f,
+                a, -by, 0f,
+                -ax, d, 0f,
+                cx, cy, 1f,
             )
         }
 
