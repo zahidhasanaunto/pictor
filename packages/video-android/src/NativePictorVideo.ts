@@ -151,7 +151,7 @@ export interface Spec extends TurboModule {
    * **V3.3 gate only.** One Transformer job per clip, then a transmux concat.
    *
    * `shardsJson` is `{ uri, startMs, endMs, speed, timelineOffsetUs,
-   * forceAudioTrack }[]`. Native adds `timelineOffsetUs` to each local
+   * forceAudioTrack, frameDropFps?, encoderRepeatUs? }[]`. Native adds `timelineOffsetUs` to each local
    * presentation timestamp and does segment lookup; it computes no placement,
    * duration or rate. Intermediates are deleted on every path.
    *

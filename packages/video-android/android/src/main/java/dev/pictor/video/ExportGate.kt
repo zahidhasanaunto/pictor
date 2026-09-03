@@ -1,12 +1,14 @@
 package dev.pictor.video
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
 import androidx.media3.common.C
 import androidx.media3.common.audio.SpeedProvider
+import androidx.media3.effect.FrameDropEffect
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
@@ -245,6 +247,10 @@ internal class ExportGate(private val context: Context) {
         /** Compiled in TypeScript. Native adds it to a local timestamp; nothing more. */
         val timelineOffsetUs: Long,
         val forceAudioTrack: Boolean,
+        /** Thin to this rate before the scene interpreter, or 0. */
+        val frameDropFps: Int = 0,
+        /** Encoder repeat interval, or 0. */
+        val encoderRepeatUs: Long = 0,
     )
 
     /**
@@ -305,6 +311,8 @@ internal class ExportGate(private val context: Context) {
                     items = listOf(Item(shard.uri, shard.startMs, shard.endMs, shard.speed)),
                     forceAudioTrack = shard.forceAudioTrack,
                     timelineOffsetUs = shard.timelineOffsetUs,
+                    frameDropFps = shard.frameDropFps,
+                    encoderRepeatUs = shard.encoderRepeatUs,
                 )
                 perShard.put(
                     org.json.JSONObject()
@@ -318,6 +326,8 @@ internal class ExportGate(private val context: Context) {
                         .put("height", outcome.height)
                         .put("colorInfo", outcome.colorInfo)
                         .put("programTrace", outcome.programTrace)
+                        // Scene executions, to compare against output frames.
+                        .put("effectFrames", outcome.effectFrames)
                         .put("timelineOffsetUs", shard.timelineOffsetUs)
                         .put("sampleHashes", GateFrames.sampleHashes(context, outcome.uri)),
                 )
@@ -362,6 +372,10 @@ internal class ExportGate(private val context: Context) {
         forceAudioTrack: Boolean = false,
         timelineOffsetUs: Long = 0,
         transmuxVideo: Boolean = false,
+        /** Thin the stream to this rate **before** the scene interpreter, or 0. */
+        frameDropFps: Int = 0,
+        /** Encoder-level repeat interval, or 0 for the default encoder. */
+        encoderRepeatUs: Long = 0,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -402,9 +416,27 @@ internal class ExportGate(private val context: Context) {
                 } else {
                     MediaItem.fromUri(source)
                 }
+                /*
+                  Drop *upstream* of the scene interpreter.
+
+                  Order decides what the interpreter is asked to draw. Dropping
+                  first means it runs once per output frame, which is the
+                  contract. Dropping after would have it draw frames that are
+                  then thrown away — the same picture, at more cost, with scene
+                  executions no longer equal to output frames.
+                */
+                val chain: ImmutableList<Effect> =
+                    if (frameDropFps > 0) {
+                        val all = ArrayList<Effect>()
+                        all.add(FrameDropEffect.createDefaultFrameDropEffect(frameDropFps.toFloat()))
+                        all.addAll(effects)
+                        ImmutableList.copyOf(all)
+                    } else {
+                        effects
+                    }
                 val edited = EditedMediaItem.Builder(media)
                     // Audio untouched: this gate is about video frames.
-                    .setEffects(Effects(ImmutableList.of(), effects))
+                    .setEffects(Effects(ImmutableList.of(), chain))
                 /*
                   Speed belongs to the *item*, not to its effect list.
 
@@ -433,6 +465,13 @@ internal class ExportGate(private val context: Context) {
                 .setTransmuxVideo(transmuxVideo)
                 .build()
             val transformer = Transformer.Builder(context)
+                .also { builderRef ->
+                    if (encoderRepeatUs > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        builderRef.setEncoderFactory(
+                            RepeatingEncoderFactory(context, encoderRepeatUs, 30),
+                        )
+                    }
+                }
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                         result = exportResult

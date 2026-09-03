@@ -700,6 +700,71 @@ number of output frames per input frame — a custom `GlShaderProgram` — which
 a deliberate piece of work on the interop path and not a detail to fold into
 another slice.
 
+## V3.4b — the cadence experiment, run before writing a shader
+
+Two mechanisms Media3 already has, measured against the frozen rule before
+committing to a custom shader program. The rejection criterion was declared
+first: **if slow-rate repeated frames do not pass through the scene interpreter,
+encoder repetition is rejected however correct its timestamps look** — a frame
+the interpreter never drew cannot carry an overlay, a transform or an opacity.
+
+Three things are measured, not two: output timestamps, provenance, and the scene
+interpreter's **invocation count**. The last is what separates a mechanism that
+produces the right frames from one that produces the right *pictures*.
+
+| rate | rule wants | frames | scene execs | scene == out | on grid | provenance |
+|---|---|---|---|---|---|---|
+| 0.1× | 300 | **30** | 30 | yes | multiples only | 300/300 |
+| 0.5× | 60 | **30** | 30 | yes | multiples only | 60/60 |
+| 1× | 30 | 30 | 30 | yes | **yes** | 30/30 |
+| 2× | 15 | **15** | 15 | yes | **yes** | 15/15 |
+| 5× | 6 | **6** | 6 | yes | **yes** | 6/6 |
+| 10× | 3 | **3** | 3 | yes | **yes** | 3/3 |
+
+### Above 1× — solved, and no shader is needed
+
+`FrameDropEffect.createDefaultFrameDropEffect(30)` placed **upstream of the scene
+interpreter** gives exactly the frozen rule at every rate above 1×: the frame
+count matches, intervals are 33 333/33 334 µs, scene executions equal output
+frames, and provenance confirms the selected source frames are the ones
+`resampleClip` names (30, 32, 34 … at 2×; 30, 35, 40 … at 5×; 30, 40, 50 at 10×).
+
+Order is the whole of it. Dropping first means the interpreter runs once per
+*output* frame. Dropping after would have it draw frames that are then discarded
+— the same picture at more cost, with scene executions no longer equal to output
+frames.
+
+### Below 1× — encoder repetition rejected, for two independent reasons
+
+`MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER`, set through a custom
+`Codec.EncoderFactory` building a `DefaultCodec`, **produced no repeats at all**:
+0.1× still gave 30 frames at 333 333 µs, 0.5× still 30 at 66 666 µs. The
+mechanism is wall-clock driven and designed for capture, where a source can
+genuinely stall. Transformer feeds the encoder input surface as fast as it can,
+so the interval never elapses.
+
+That alone would only mean "needs tuning". The second reason is structural and
+is why it is rejected rather than pursued: **the encoder is downstream of the GL
+pipeline**, so a frame it repeated would never have been drawn by the scene
+interpreter. `scene execs == output frames` held at 30 = 30 in both slow cases
+precisely because nothing extra was produced anywhere; had the encoder repeated,
+the equality would have broken in the direction that matters — output frames the
+interpreter never saw, and so frames with no overlay, transform or opacity on
+them.
+
+The "on grid" column reads *multiples only* for the slow rates deliberately:
+333 333 µs is an exact multiple of the 30 fps period, so a naive grid check
+passes while the file is 3 fps. Grid alignment is necessary and not sufficient;
+the frame count is what fails.
+
+### What this leaves
+
+A cadence-normalising `GlShaderProgram` is needed **only for rates below 1×**,
+and only to emit deterministic repeats. Rates at and above 1× are finished by
+`FrameDropEffect` with no custom GL at all — which is a materially smaller and
+lower-risk piece of work than the whole cadence problem, and worth the
+experiment that established it.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

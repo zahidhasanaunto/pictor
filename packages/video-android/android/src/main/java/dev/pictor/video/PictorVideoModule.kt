@@ -267,6 +267,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optDouble("speed", 1.0).toFloat(),
                     o.optLong("timelineOffsetUs", 0),
                     o.optBoolean("forceAudioTrack", false),
+                    o.optInt("frameDropFps", 0),
+                    o.optLong("encoderRepeatUs", 0),
                 )
             }
         } catch (e: Exception) {
