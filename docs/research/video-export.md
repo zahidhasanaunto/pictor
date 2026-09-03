@@ -844,6 +844,96 @@ intermediate was deleted.
 Mixed-speed sequencing, cadence and one-generation encoding **all pass**.
 Transform rendering is unblocked.
 
+## V3.4a — transform conformance, and the shared defect it found
+
+Native now consumes the six-value matrix `resolveVideoScene` emits and applies
+it as the outermost vertex transform. It never receives or reconstructs `x`,
+`y`, `scale`, `rotation` or `flip`: those are the resolver's inputs, the matrix
+is its output, and decomposing it in a backend would be a second placement rule
+that could disagree with the first. Opacity stays pinned at 1 and overlay
+commands are still refused.
+
+### Conformance was frozen before treatment was looked at
+
+Reference frames come from the **real RNSkia interpreter** — `composeVideoFrame`
+onto an offscreen surface — and are then encoded and decoded through the
+treatment's own encoder, so both sides carry codec loss and what remains is the
+difference in drawing.
+
+Two null controls first. The reference encoded twice is **bit-exact**: IoU
+1000‰, symmetric difference 0, interior error 0. Identity treatment run twice is
+**max delta 0**. The cross-path floor — reference versus treatment at identity,
+where the transform is a no-op — is an interior mean error of **7.95**, which is
+what a PNG→H.264 path costs against an H.264→H.264 one.
+
+Thresholds are separated because a maximum channel delta is close to useless at a
+transformed edge: one row of pixels on the far side of a bright/black boundary
+reads 255 while the picture is right. So geometry (mask IoU, edge displacement)
+and interior colour are measured apart, the interior being the intersection
+eroded by one pixel.
+
+The mask itself needed correcting mid-gate: it first used luminance, which
+weights blue at 11%, so a blue-only source at value 93 scored 13 and the mask
+collapsed onto the burned-in text rather than the footprint. The strongest
+channel answers "is there source here" without caring which channel carries it.
+
+### Native conforms to preview
+
+| case | ref area | treat area | IoU ‰ | edge px | interior mean |
+|---|---|---|---|---|---|
+| identity | 518 392 | 518 399 | 999 | 0 | 7.95 |
+| left / right / top / bottom | 362 87x | 362 87x | 999–1000 | 0 | 7.9–8.1 |
+| scale-down | 157 342 | 157 342 | 999 | 0 | 8.06 |
+| scale-up | 518 400 | 518 400 | 1000 | 0 | 7.91 |
+| rot90 | 113 408 | 113 416 | 999 | 2 | 7.62 |
+| rot30 | 318 470 | 317 949 | 997 | 4 | 7.91 |
+| combined | 529 | 503 | 921 | 2 | 8.44 |
+| rot-135, flipX, flipY, flipXY | **0** | **0** | — | — | — |
+
+Geometry matches to IoU ≥ 997‰ and ≤ 4 px of edge displacement wherever anything
+renders, and no case exceeds the identity colour floor. Malformed matrices refuse
+before anything starts — singular (`det = 0`), collapsed (`[1,2,2,4]`), NaN and
+infinite were each rejected with the export never started and the refusal counted
+separately.
+
+### The gate does not pass: four cases render nothing, on **both** sides
+
+`sceneMatrixFor` already folds the centring into `tx`/`ty`
+(`tx = x − (a·½ + c·½)`). `drawSceneVideo` then centres a **second** time with
+`translate(W/2, H/2) · L · translate(−W/2, −H/2)`. The surplus is `(I − L)·centre`
+— zero for identity and pure translation, which is exactly the set of cases that
+look correct, and non-zero for every scale, rotation and flip.
+
+Applying the matrix directly to normalised coordinates:
+
+```
+scale-down  [0.55, 0, 0, 0.55, 0.225, 0.225]  ->  x 121..419, y 216..744  (centred)
+observed, both reference and treatment        ->  x 242..539, y 432..959  (double offset)
+
+flipX       [-1, 0, 0, 1, 1, 0]               ->  x 0..540 mirrored, fully visible
+observed, both reference and treatment        ->  nothing at all
+```
+
+242 is exactly 2 × 121. A flip is pushed a full frame width off-screen, which is
+why `flipX`, `flipY`, `flipXY` and `rot-135` produce empty frames on both sides
+and their IoU of 1000‰ is over an empty union — vacuous, not passing.
+
+There is a second, smaller discrepancy in the same place: preview applies `L` in
+pixel space with no aspect conversion, although the matrix is defined over
+normalised coordinates where x and y have different pixel scales. A rotation
+therefore shears on a non-square output. The native conversion does carry the
+aspect terms, which is why `rot90` and `rot30` agree only to 997–999‰ rather than
+exactly.
+
+**This is a preview defect, not an export one, and it is live today**: scaling a
+clip in the editor displaces it by `(1 − scale)·half`, and flipping one removes
+it from the frame. Fixing it changes what every existing video project draws, so
+it is reported rather than taken. The native side is written to match preview
+deliberately; when `drawSceneVideo` drops its extra centring, the `2·tx` terms in
+`clipSpaceTransform` drop with it, and the two stay one composite.
+
+Transforms are therefore **not** signed off, and V3.4b does not begin.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

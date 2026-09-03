@@ -322,6 +322,178 @@ internal object GateFrames {
         return out.toString()
     }
 
+    /**
+     * Geometry and colour, separated.
+     *
+     * A maximum channel delta is close to useless around a transformed edge: one
+     * row of pixels landing on the far side of a boundary between a bright source
+     * and a black background produces a delta of 255 while the picture is right.
+     * So the frame is split into a **mask** — where the transformed source landed
+     * — and the colour inside it, and each is measured on its own terms.
+     *
+     * Reports numbers only. Which of them constitute a pass is the caller's
+     * predeclared business.
+     */
+    fun geometry(
+        context: Context,
+        leftUri: String,
+        leftUs: Long,
+        rightUri: String,
+        rightUs: Long,
+        maskThreshold: Int,
+    ): String {
+        val out = JSONObject()
+        try {
+            Reader(context, leftUri).use { l ->
+                Reader(context, rightUri).use { r ->
+                    val a = l.frameAt(leftUs)
+                    val b = r.frameAt(rightUs)
+                    if (a == null || b == null) return out.put("ok", false).put("error", "no frame").toString()
+                    if (a.width != b.width || a.height != b.height) {
+                        return out.put("ok", false)
+                            .put("error", "size ${a.width}x${a.height} vs ${b.width}x${b.height}")
+                            .toString()
+                    }
+                    val w = a.width
+                    val h = a.height
+                    val pa = IntArray(w * h)
+                    val pb = IntArray(w * h)
+                    a.getPixels(pa, 0, w, 0, 0, w, h)
+                    b.getPixels(pb, 0, w, 0, 0, w, h)
+                    a.recycle()
+                    b.recycle()
+
+                    val ma = BooleanArray(w * h)
+                    val mb = BooleanArray(w * h)
+                    var aBox = intArrayOf(w, h, -1, -1)
+                    var bBox = intArrayOf(w, h, -1, -1)
+                    var areaA = 0L
+                    var areaB = 0L
+                    for (y in 0 until h) {
+                        for (x in 0 until w) {
+                            val i = y * w + x
+                            if (maskValue(pa[i]) > maskThreshold) {
+                                ma[i] = true; areaA++
+                                if (x < aBox[0]) aBox[0] = x
+                                if (y < aBox[1]) aBox[1] = y
+                                if (x > aBox[2]) aBox[2] = x
+                                if (y > aBox[3]) aBox[3] = y
+                            }
+                            if (maskValue(pb[i]) > maskThreshold) {
+                                mb[i] = true; areaB++
+                                if (x < bBox[0]) bBox[0] = x
+                                if (y < bBox[1]) bBox[1] = y
+                                if (x > bBox[2]) bBox[2] = x
+                                if (y > bBox[3]) bBox[3] = y
+                            }
+                        }
+                    }
+                    var inter = 0L
+                    var union = 0L
+                    for (i in 0 until w * h) {
+                        if (ma[i] && mb[i]) inter++
+                        if (ma[i] || mb[i]) union++
+                    }
+
+                    /*
+                      Interior only: the intersection, eroded by one pixel.
+
+                      An edge pixel is a blend of source and background whose
+                      value depends on exactly where the boundary fell, so it
+                      reports colour error for what is really sub-pixel geometry.
+                      Eroding separates the two questions instead of letting one
+                      answer the other.
+                    */
+                    var interiorPixels = 0L
+                    var sumErr = 0L
+                    var maxErr = 0
+                    var differing = 0L
+                    for (y in 1 until h - 1) {
+                        for (x in 1 until w - 1) {
+                            val i = y * w + x
+                            if (!(ma[i] && mb[i])) continue
+                            if (!(ma[i - 1] && ma[i + 1] && ma[i - w] && ma[i + w])) continue
+                            if (!(mb[i - 1] && mb[i + 1] && mb[i - w] && mb[i + w])) continue
+                            val p = pa[i]
+                            val q = pb[i]
+                            val dr = abs(((p shr 16) and 0xff) - ((q shr 16) and 0xff))
+                            val dg = abs(((p shr 8) and 0xff) - ((q shr 8) and 0xff))
+                            val db = abs((p and 0xff) - (q and 0xff))
+                            val worst = maxOf(dr, dg, db)
+                            if (worst > maxErr) maxErr = worst
+                            sumErr += (dr + dg + db).toLong()
+                            if (worst > 8) differing++
+                            interiorPixels++
+                        }
+                    }
+
+                    // Edge displacement, as how far the footprints' bounds moved.
+                    var edge = 0
+                    if (aBox[2] >= 0 && bBox[2] >= 0) {
+                        for (k in 0 until 4) edge = maxOf(edge, abs(aBox[k] - bBox[k]))
+                    }
+
+                    out.put("ok", true)
+                        .put("width", w).put("height", h)
+                        .put("maskAreaLeft", areaA).put("maskAreaRight", areaB)
+                        .put("intersection", inter).put("union", union)
+                        .put("iouPermille", if (union == 0L) 1000 else ((inter * 1000) / union).toInt())
+                        .put("symmetricDifference", union - inter)
+                        .put("bboxLeft", JSONArray().put(aBox[0]).put(aBox[1]).put(aBox[2]).put(aBox[3]))
+                        .put("bboxRight", JSONArray().put(bBox[0]).put(bBox[1]).put(bBox[2]).put(bBox[3]))
+                        .put("edgeDisplacementPx", edge)
+                        .put("interiorPixels", interiorPixels)
+                        .put("interiorMeanError", if (interiorPixels == 0L) 0.0 else sumErr.toDouble() / (interiorPixels * 3))
+                        .put("interiorMaxError", maxErr)
+                        .put(
+                            "interiorDifferingPermille",
+                            if (interiorPixels == 0L) 0 else ((differing * 1000) / interiorPixels).toInt(),
+                        )
+                }
+            }
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        }
+        return out.toString()
+    }
+
+    /** One decoded frame as base64 PNG, in display space. */
+    fun framePng(context: Context, uri: String, timeUs: Long): String {
+        val out = JSONObject()
+        try {
+            Reader(context, uri).use { reader ->
+                val bitmap = reader.frameAt(timeUs)
+                    ?: return out.put("ok", false).put("error", "no frame").toString()
+                val stream = java.io.ByteArrayOutputStream()
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                out.put("ok", true)
+                    .put("width", bitmap.width)
+                    .put("height", bitmap.height)
+                    .put("png", android.util.Base64.encodeToString(stream.toByteArray(), android.util.Base64.NO_WRAP))
+                bitmap.recycle()
+            }
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        }
+        return out.toString()
+    }
+
+    /**
+     * Mask test: the brightest channel, not luminance.
+     *
+     * Luminance weights blue at 11%, so a blue-only source at value 93 scores 13
+     * — indistinguishable from black at any usable threshold, and the mask
+     * collapsed to the burned-in text instead of the source's footprint. The
+     * question here is "is there source here at all", and the strongest channel
+     * answers it without caring which channel carries the signal.
+     */
+    private fun maskValue(p: Int): Int {
+        val r = (p shr 16) and 0xff
+        val g = (p shr 8) and 0xff
+        val b = p and 0xff
+        return maxOf(r, maxOf(g, b))
+    }
+
     private class Stats(val maxDelta: Int, val meanDelta: Double, val differingPermille: Int)
 
     private fun diff(a: Bitmap, b: Bitmap): Stats {

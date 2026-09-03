@@ -138,6 +138,39 @@ export interface Spec extends TurboModule {
    */
   exportGateTracks(uri: string): string
   /**
+   * **V3.4 gate only.** One decoded frame as base64 PNG, in display space.
+   *
+   * @experimental
+   */
+  exportGateFramePng(uri: string, timeUs: number): string
+  /**
+   * **V3.4 gate only.** Encode a still through the treatment's encoder.
+   *
+   * A comparison between two renderers is only about the renderers if
+   * everything after them is the same, so the reference is encoded and decoded
+   * exactly as the treatment is.
+   *
+   * @experimental
+   */
+  exportGateEncodeStill(pngBase64: string, frames: number): string
+  /**
+   * **V3.4 gate only.** Geometry and interior colour, measured separately.
+   *
+   * A maximum channel delta is near-useless at a transformed edge: one row of
+   * pixels on the far side of a bright/black boundary reads 255 while the
+   * picture is right. Returns mask overlap, edge displacement and interior
+   * colour error, and draws no conclusion about any of them.
+   *
+   * @experimental
+   */
+  exportGateGeometry(
+    leftUri: string,
+    leftUs: number,
+    rightUri: string,
+    rightUs: number,
+    maskThreshold: number,
+  ): string
+  /**
    * **V3.3 gate only.** Per-sample checksums of the compressed video payload.
    *
    * Transmuxing must move encoded bytes and change only timestamps and container

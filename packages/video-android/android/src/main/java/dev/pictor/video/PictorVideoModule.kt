@@ -294,6 +294,35 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun exportGateSampleHashes(uri: String): String =
         GateFrames.sampleHashes(reactApplicationContext, uri)
 
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateEncodeStill(pngBase64: String, frames: Double): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val bytes = try {
+            android.util.Base64.decode(pngBase64, android.util.Base64.DEFAULT)
+        } catch (e: Exception) {
+            return org.json.JSONObject().put("ok", false).put("error", "base64: " + e.message).toString()
+        }
+        val outcome = runCatching { running.runStill(bytes, frames.toInt()) }
+            .getOrElse {
+                return org.json.JSONObject().put("ok", false)
+                    .put("error", "gate threw: " + it.message).toString()
+            }
+        return report(outcome, running)
+    }
+
+    override fun exportGateGeometry(
+        leftUri: String,
+        leftUs: Double,
+        rightUri: String,
+        rightUs: Double,
+        maskThreshold: Double,
+    ): String = GateFrames.geometry(
+        reactApplicationContext, leftUri, leftUs.toLong(), rightUri, rightUs.toLong(), maskThreshold.toInt(),
+    )
+
+    override fun exportGateFramePng(uri: String, timeUs: Double): String =
+        GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
+
     override fun exportGateTracks(uri: String): String =
         GateFrames.tracks(reactApplicationContext, uri)
 

@@ -28,6 +28,15 @@ internal class SceneProgramNative private constructor(
     private val clearColor: IntArray,
     private val clipIds: Array<String?>,
     private val windowIndex: IntArray,
+    /**
+     * Six affine values per segment, exactly as `resolveVideoScene` emitted them.
+     *
+     * Native never receives x, y, scale, rotation or flip and never reconstructs
+     * them. Those are the resolver's inputs; the matrix is its output, and
+     * decomposing it here would be a second placement rule that could disagree
+     * with the first.
+     */
+    private val matrices: FloatArray,
 ) {
     val segmentCount: Int get() = fromUs.size
 
@@ -57,6 +66,11 @@ internal class SceneProgramNative private constructor(
     fun windowAt(index: Int): Int = windowIndex[index]
 
     fun clipAt(index: Int): String? = clipIds[index]
+
+    /** `[a, b, c, d, tx, ty]` for this segment, in project space. */
+    fun matrixAt(index: Int, out: FloatArray) {
+        System.arraycopy(matrices, index * 6, out, 0, 6)
+    }
 
     class Invalid(val reason: String)
 
@@ -94,6 +108,9 @@ internal class SceneProgramNative private constructor(
             val clears = IntArray(count)
             val clips = arrayOfNulls<String>(count)
             val windows = IntArray(count) { -1 }
+            val matrices = FloatArray(count * 6)
+            for (i in 0 until count) matrices[i * 6] = 1f
+            for (i in 0 until count) matrices[i * 6 + 3] = 1f
 
             for (i in 0 until count) {
                 val segment = segments.optJSONObject(i)
@@ -117,7 +134,7 @@ internal class SceneProgramNative private constructor(
 
                 val commands = segment.optJSONArray("commands")
                     ?: return null to Invalid("segment $i has no commands")
-                val problem = readCommands(i, commands, clears, clips, windows)
+                val problem = readCommands(i, commands, clears, clips, windows, matrices)
                 if (problem != null) return null to problem
             }
             if (to[count - 1] != durationUs) {
@@ -125,7 +142,7 @@ internal class SceneProgramNative private constructor(
             }
 
             return SceneProgramNative(
-                durationUs, width.toInt(), height.toInt(), from, to, clears, clips, windows,
+                durationUs, width.toInt(), height.toInt(), from, to, clears, clips, windows, matrices,
             ) to null
         }
 
@@ -135,6 +152,7 @@ internal class SceneProgramNative private constructor(
             clears: IntArray,
             clips: Array<String?>,
             windows: IntArray,
+            matrices: FloatArray,
         ): Invalid? {
             var sawClear = false
             for (k in 0 until commands.length()) {
@@ -168,12 +186,21 @@ internal class SceneProgramNative private constructor(
                             return Invalid("segment $index matrix[$m] is not finite")
                         }
                     }
-                    if (!(matrix.optDouble(0) == 1.0 && matrix.optDouble(1) == 0.0 &&
-                            matrix.optDouble(2) == 0.0 && matrix.optDouble(3) == 1.0 &&
-                            matrix.optDouble(4) == 0.0 && matrix.optDouble(5) == 0.0)
-                    ) {
-                        return Invalid("segment $index uses a transform, which this spike does not support")
+                    /*
+                      Singular matrices are refused before anything starts.
+
+                      A zero determinant collapses the source to a line or a
+                      point. GL will draw it without complaint — a degenerate
+                      quad rasterises to nothing — and the export would succeed
+                      with a clip silently missing. There is no picture that
+                      correctly represents it, so it is not drawn at all.
+                    */
+                    val det = matrix.optDouble(0) * matrix.optDouble(3) -
+                        matrix.optDouble(1) * matrix.optDouble(2)
+                    if (!finite(det) || det == 0.0) {
+                        return Invalid("segment $index has a singular matrix")
                     }
+                    for (m in 0 until 6) matrices[index * 6 + m] = matrix.optDouble(m).toFloat()
                     if (command.optDouble("opacity", Double.NaN) != 1.0) {
                         return Invalid("segment $index uses opacity, which this spike does not support")
                     }
@@ -184,6 +211,8 @@ internal class SceneProgramNative private constructor(
             if (!sawClear) return Invalid("segment $index has no clear")
             return null
         }
+
+        private fun finite(value: Double) = !value.isNaN() && !value.isInfinite()
 
         private fun parseColor(hex: String): Int? {
             val raw = hex.removePrefix("#")

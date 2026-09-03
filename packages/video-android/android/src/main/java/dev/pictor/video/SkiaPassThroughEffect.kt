@@ -154,10 +154,17 @@ internal class SkiaPassThroughEffect(
     private inner class PassThroughProgram(useHdr: Boolean) : BaseGlShaderProgram(useHdr, 1) {
         private var glProgram: GlProgram? = null
         private var released = false
+        private var outputWidth = 0
+        private var outputHeight = 0
+
+        /** Reused, so a per-frame transform allocates nothing. */
+        private val matrixScratch = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             // GL initialisation, eagerly, so "after init and before the first
             // frame" is a window that actually exists to fail in.
+            outputWidth = inputWidth
+            outputHeight = inputHeight
             if (glProgram == null) {
                 glProgram = makeProgram()
                 glCreated.incrementAndGet()
@@ -232,6 +239,7 @@ internal class SkiaPassThroughEffect(
                             transitions.add(index.toString() + "@" + (timelineOffsetUs + presentationTimeUs))
                         }
                     }
+                    compiled.matrixAt(index, matrixScratch)
                     val c = compiled.clearColorAt(index)
                     GLES20.glClearColor(
                         ((c shr 16) and 0xff) / 255f,
@@ -243,6 +251,12 @@ internal class SkiaPassThroughEffect(
                 }
                 val scene = program
                 if (scene != null) {
+                    matrixScratch[0] = 1f
+                    matrixScratch[1] = 0f
+                    matrixScratch[2] = 0f
+                    matrixScratch[3] = 1f
+                    matrixScratch[4] = 0f
+                    matrixScratch[5] = 0f
                     val c = scene.clearColor
                     GLES20.glClearColor(
                         ((c shr 16) and 0xff) / 255f,
@@ -255,6 +269,7 @@ internal class SkiaPassThroughEffect(
                 val prog = glProgram ?: makeProgram().also { glProgram = it }
                 prog.use()
                 prog.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
+                prog.setFloatsUniform("uTransform", clipSpaceTransform())
                 prog.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             } catch (e: Exception) {
@@ -280,6 +295,54 @@ internal class SkiaPassThroughEffect(
             }
             glProgram = null
             super.release()
+        }
+
+        /**
+         * The scene matrix, converted to clip space. The only conversion applied.
+         *
+         * `resolveVideoScene` emits an affine over normalised project
+         * coordinates, and preview applies it in output pixels as
+         * `translate(tx·W, ty·H) · translate(W/2, H/2) · L · translate(-W/2, -H/2)`.
+         * Clip space is square and pixels are not, so the off-diagonal terms
+         * carry the aspect ratio — without it a rotation would shear on a
+         * non-square output, and would still look plausible on a square one.
+         *
+         * **This reproduces preview exactly, including a defect in it.**
+         * `sceneMatrixFor` already folds the centring into `tx`/`ty`
+         * (`tx = x − (a·½ + c·½)`), and preview centres a second time with its
+         * `translate(±W/2, ±H/2)` pair. The surplus is `(I − L)·centre`, which
+         * is zero for identity and pure translation — the cases that look right
+         * — and non-zero for every scale, rotation and flip. A 0.55 scale lands
+         * at x 242…539 instead of a centred 121…419, and a flip leaves the frame
+         * entirely. Conformance is measured against preview, so matching it is
+         * correct here and the composite is wrong in both places at once; when
+         * `drawSceneVideo` drops its extra centring, the `2·tx` terms below drop
+         * with it. See `docs/research/video-export.md`.
+         *
+         * Nothing else is applied here. The source's own orientation was settled
+         * upstream by Media3's frame processor, which is what keeps it innermost
+         * and this matrix outermost, exactly as preview orders them.
+         *
+         * Column-major, as GLSL wants it.
+         */
+        private fun clipSpaceTransform(): FloatArray {
+            val m = matrixScratch
+            val w = outputWidth.toFloat()
+            val h = outputHeight.toFloat()
+            if (w <= 0f || h <= 0f) return IDENTITY_MAT3
+            val a = m[0]
+            val b = m[1]
+            val c = m[2]
+            val d = m[3]
+            val tx = m[4]
+            val ty = m[5]
+            // x' =  a·x − c·(h/w)·y + 2·tx
+            // y' = −b·(w/h)·x + d·y − 2·ty
+            return floatArrayOf(
+                a, -b * (w / h), 0f,
+                -c * (h / w), d, 0f,
+                2f * tx, -2f * ty, 1f,
+            )
         }
 
         private fun makeProgram(): GlProgram {
@@ -331,12 +394,19 @@ internal class SkiaPassThroughEffect(
     }
 
     private companion object {
+        val IDENTITY_MAT3 = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
+
         const val VERTEX_SHADER = """
             attribute vec4 aFramePosition;
+            uniform mat3 uTransform;
             varying vec2 vTexCoord;
             void main() {
-              gl_Position = aFramePosition;
+              // The texture coordinate stays with the *original* corner, so the
+              // quad moves and the sampling does not. Pixels the quad no longer
+              // covers keep the clear colour instead of stale texture.
               vTexCoord = aFramePosition.xy * 0.5 + 0.5;
+              vec3 p = uTransform * vec3(aFramePosition.xy, 1.0);
+              gl_Position = vec4(p.xy, 0.0, 1.0);
             }
         """
 

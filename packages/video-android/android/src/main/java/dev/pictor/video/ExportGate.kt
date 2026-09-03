@@ -397,6 +397,28 @@ internal class ExportGate(private val context: Context) {
         }
     }
 
+    /**
+     * Encode a still image, through the same encoder the treatment uses.
+     *
+     * The reference is drawn by RNSkia and the treatment by GL, but a comparison
+     * between them is only about the renderers if everything after them is the
+     * same. So the reference is encoded and decoded too: both sides carry
+     * identical codec loss, and what is left is the difference in drawing.
+     */
+    fun runStill(pngBytes: ByteArray, frames: Int, timeoutSeconds: Long = 120): Outcome {
+        val png = File.createTempFile(TEMP_PREFIX + "still-", ".png", context.cacheDir)
+        synchronized(created) { created.add(png) }
+        png.outputStream().use { it.write(pngBytes) }
+        val durationUs = (frames.toLong() * 1_000_000L) / 30L
+        return runSequence(
+            listOf(png.absolutePath),
+            timeoutSeconds,
+            compiled = null,
+            withSkia = false,
+            stillDurationUs = durationUs,
+        )
+    }
+
     private fun runSequence(
         uris: List<String>,
         timeoutSeconds: Long,
@@ -414,6 +436,8 @@ internal class ExportGate(private val context: Context) {
         encoderRepeatUs: Long = 0,
         /** Grid normalisation, upstream of the scene interpreter. */
         cadence: CadenceEffect? = null,
+        /** Non-zero when the sources are still images rather than video. */
+        stillDurationUs: Long = 0,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -441,7 +465,20 @@ internal class ExportGate(private val context: Context) {
             if (forceAudioTrack) builder.experimentalSetForceAudioTrack(true)
             for ((index, source) in uris.withIndex()) {
                 val item = items?.getOrNull(index)
-                val media = if (item != null && item.endUs > 0) {
+                val media = if (stillDurationUs > 0) {
+                    /*
+                      An image needs three things the default path does not
+                      supply: a MIME so the factory routes it to a bitmap loader
+                      rather than the ExoPlayer one, and a duration **on the
+                      MediaItem** — `EditedMediaItem.setDurationUs` is not the
+                      same field, and Media3 says so in the failure it raises.
+                    */
+                    MediaItem.Builder()
+                        .setUri(android.net.Uri.fromFile(File(source)))
+                        .setMimeType(androidx.media3.common.MimeTypes.IMAGE_PNG)
+                        .setImageDurationMs(stillDurationUs / 1000)
+                        .build()
+                } else if (item != null && item.endUs > 0) {
                     MediaItem.Builder()
                         .setUri(source)
                         .setClippingConfiguration(
@@ -486,6 +523,14 @@ internal class ExportGate(private val context: Context) {
                         effects
                     }
                 val edited = EditedMediaItem.Builder(media)
+                    .also { b ->
+                        if (stillDurationUs > 0) {
+                            // An image has no duration or rate of its own; both
+                            // are required before it can become video.
+                            b.setDurationUs(stillDurationUs)
+                            b.setFrameRate(30)
+                        }
+                    }
                     // Audio untouched: this gate is about video frames.
                     .setEffects(Effects(ImmutableList.of(), chain))
                 /*
@@ -516,6 +561,19 @@ internal class ExportGate(private val context: Context) {
                 .setTransmuxVideo(transmuxVideo)
                 .build()
             val transformer = Transformer.Builder(context)
+                .also { builderRef ->
+                    if (stillDurationUs > 0) {
+                        // The default factory routes everything to the ExoPlayer
+                        // asset loader, which looks for tracks a PNG does not
+                        // have. An image needs a loader that can read a bitmap.
+                        builderRef.setAssetLoaderFactory(
+                            androidx.media3.transformer.DefaultAssetLoaderFactory(
+                                context,
+                                androidx.media3.datasource.DataSourceBitmapLoader(context),
+                            ),
+                        )
+                    }
+                }
                 .also { builderRef ->
                     if (encoderRepeatUs > 0 && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                         builderRef.setEncoderFactory(
