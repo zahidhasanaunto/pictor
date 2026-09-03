@@ -148,8 +148,6 @@ internal class ExportGate(private val context: Context) {
         sceneJson: String,
         timeoutSeconds: Long = 120,
         failAfterFrames: Int = -1,
-        items: List<Item>? = null,
-        forceAudioTrack: Boolean = false,
     ): Outcome {
         val (program, invalid) = SceneProgram.parse(sceneJson)
         if (program == null) {
@@ -266,7 +264,7 @@ internal class ExportGate(private val context: Context) {
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
-        val output = File.createTempFile("pictor-gate-", ".mp4", context.cacheDir)
+        val output = File.createTempFile(TEMP_PREFIX, ".mp4", context.cacheDir)
         synchronized(created) { created.add(output) }
 
         val startedNs = System.nanoTime()
@@ -447,11 +445,28 @@ internal class ExportGate(private val context: Context) {
 
     /** Delete every temporary this gate still owns. Idempotent. */
     fun releaseTemporary(): Int {
-        val gone: Int
+        var gone: Int
         synchronized(created) {
             gone = created.count { runCatching { it.delete() }.getOrDefault(false) }
             created.clear()
         }
+        /*
+          Also sweep by name.
+
+          `created` only knows about this instance. A run whose process was
+          killed, or an export deliberately kept for inspection, leaves a file no
+          later instance can see — and the gate writes megabytes per run into a
+          cache directory the user never asked to fill. The prefix is specific
+          enough that nothing else can match it.
+        */
+        gone += runCatching {
+            context.cacheDir.listFiles { f -> f.name.startsWith(TEMP_PREFIX) }
+                ?.count { runCatching { it.delete() }.getOrDefault(false) } ?: 0
+        }.getOrDefault(0)
         return gone
+    }
+
+    private companion object {
+        const val TEMP_PREFIX = "pictor-gate-"
     }
 }
