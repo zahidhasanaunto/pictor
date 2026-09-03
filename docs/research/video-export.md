@@ -765,6 +765,85 @@ and only to emit deterministic repeats. Rates at and above 1× are finished by
 lower-risk piece of work than the whole cadence problem, and worth the
 experiment that established it.
 
+## V3.4c — the cadence-normalising shader, and the seam it exposed
+
+`CadenceEffect` is a `GlShaderProgram` placed **upstream of the scene
+interpreter**. It emits the frozen target grid: below 1x it repeats an input,
+above 1x it drops one, and the interpreter downstream runs exactly once per
+output frame.
+
+It computes nothing. `resampleClip` compiles two arrays — copies owed per
+arriving input, and the timestamp for each copy — and the program walks them. It
+holds no rate, no duration and no grid arithmetic; its only cleverness is
+ownership.
+
+**Ownership.** Outputs are copies made while the input is still borrowed, which
+is what makes repetition safe: the input is released only after its last copy,
+never before. Copies are emitted one at a time, bounded by a texture pool
+allocated once. A frame the plan does not use is released immediately and never
+copied — which is how drops happen without a second mechanism, and why scene
+executions stay equal to output frames.
+
+### Every rate, against the frozen rule
+
+| rate | rule wants | frames | scene execs | scene == out | grid exact | provenance |
+|---|---|---|---|---|---|---|
+| 0.1x | 300 | 300 | 300 | yes | yes | 12/12 |
+| 0.5x | 60 | 60 | 60 | yes | yes | 12/12 |
+| 1x | 30 | 30 | 30 | yes | yes | 12/12 |
+| 2x | 15 | 15 | 15 | yes | yes | 12/12 |
+| 5x | 6 | 6 | 6 | yes | yes | 6/6 |
+| 10x | 3 | 3 | 3 | yes | yes | 3/3 |
+
+All 270 repeats at 0.1x passed through the interpreter — the requirement encoder
+repetition failed.
+
+**Backpressure is exercised, not just bounded.** `peakPending` never exceeded the
+pool at any rate, and 0.1x stalled 269 times: the program ran out of textures,
+stopped, and resumed on `releaseOutputFrame` — 269 times, correctly, in one run.
+
+**Failure paths.** Injected before the first copy and mid-repeat (emit 17): both
+aborted with the injected error, GL created once and deleted once on each, and
+accounting balanced at started 14 / releases 14 / completed 12. `release()`
+reports "released while holding an input" on these paths, which is expected and
+recorded rather than silenced: the run is being torn down mid-frame by design,
+and Media3 owns the teardown of a chain it is destroying.
+
+### The seam the shader exposed
+
+With cadence correct per shard, the concatenation was still wrong: seam intervals
+of 76 034 and 83 734 µs where 33 333 was compiled, and 93 ms of accumulated
+drift.
+
+Each shard was internally perfect. The concatenation lays items out by
+**container** duration, and an intermediate's container runs longer than its
+video because the audio tail is quantised to AAC packets. So the next shard
+started late — a placement error, not a cadence one, and only visible once
+cadence was right.
+
+Clipping each intermediate to the span TypeScript planned removes the tail rather
+than compensating for it. After that:
+
+```
+video 177 frames, duration 5 899 999 us (compiled 5 900 000)
+GRID EXACT: True     distinct intervals: [33333, 33334]
+PAYLOAD IDENTICAL: True   177 -> 177 samples, sizes identical
+scene execs [45, 120, 12] == emitted [45, 120, 12]
+provenance 177/177 match the frozen plan
+```
+
+Seams land exactly where the compiler put them: output 44 is A source 148, output
+45 is B source 31 at exactly 1 500 000 µs; output 164 is B source 89, output 165
+is A source 208 at exactly 5 500 000 µs.
+
+Native heap plateaued at 65.3–65.6 MB across four consecutive exports, and every
+intermediate was deleted.
+
+### Verdict
+
+Mixed-speed sequencing, cadence and one-generation encoding **all pass**.
+Transform rendering is unblocked.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

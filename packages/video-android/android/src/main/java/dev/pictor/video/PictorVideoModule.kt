@@ -269,6 +269,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optBoolean("forceAudioTrack", false),
                     o.optInt("frameDropFps", 0),
                     o.optLong("encoderRepeatUs", 0),
+                    o.optJSONArray("emitsPerInput")?.let { a ->
+                        IntArray(a.length()) { i -> a.getInt(i) }
+                    },
+                    o.optJSONArray("outputPtsUs")?.let { a ->
+                        LongArray(a.length()) { i -> a.getLong(i) }
+                    },
+                    o.optInt("cadenceFailAfterEmits", -1),
+                    o.optLong("spanUs", 0),
                 )
             }
         } catch (e: Exception) {

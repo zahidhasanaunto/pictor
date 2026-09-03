@@ -224,6 +224,8 @@ internal class ExportGate(private val context: Context) {
         val speed: Float,
         /** Source-time length to declare, or 0 to declare nothing. */
         val durationUs: Long = 0,
+        /** Microsecond clip end, for spans a millisecond cannot express. */
+        val endUs: Long = 0,
     )
 
     /**
@@ -251,6 +253,22 @@ internal class ExportGate(private val context: Context) {
         val frameDropFps: Int = 0,
         /** Encoder repeat interval, or 0. */
         val encoderRepeatUs: Long = 0,
+        /** Copies each input frame owes, compiled by `resampleClip`. */
+        val emitsPerInput: IntArray? = null,
+        /** Output timestamps, flattened in emission order. */
+        val outputPtsUs: LongArray? = null,
+        val cadenceFailAfterEmits: Int = -1,
+        /**
+         * The shard's compiled span, used to clip it during concatenation.
+         *
+         * An intermediate's container runs longer than its video: the audio tail
+         * is quantised to AAC packets and the muxer's duration follows it. The
+         * concatenation lays items out by container duration, so without this the
+         * next shard starts late and the seam lands off the grid — 76 034 µs
+         * where 33 333 was compiled. Clipping to the span TypeScript planned
+         * removes the tail rather than compensating for it.
+         */
+        val spanUs: Long = 0,
     )
 
     /**
@@ -304,6 +322,11 @@ internal class ExportGate(private val context: Context) {
         val perShard = org.json.JSONArray()
         try {
             for (shard in shards) {
+                val cadenceEffect = shard.emitsPerInput?.let { per ->
+                    shard.outputPtsUs?.let { pts ->
+                        CadenceEffect(per, pts, failAfterEmits = shard.cadenceFailAfterEmits)
+                    }
+                }
                 val outcome = runSequence(
                     listOf(shard.uri),
                     timeoutSeconds,
@@ -313,7 +336,9 @@ internal class ExportGate(private val context: Context) {
                     timelineOffsetUs = shard.timelineOffsetUs,
                     frameDropFps = shard.frameDropFps,
                     encoderRepeatUs = shard.encoderRepeatUs,
+                    cadence = cadenceEffect,
                 )
+                val cadenceTrace = cadenceEffect?.trace() ?: ""
                 perShard.put(
                     org.json.JSONObject()
                         .put("ok", outcome.ok)
@@ -328,6 +353,7 @@ internal class ExportGate(private val context: Context) {
                         .put("programTrace", outcome.programTrace)
                         // Scene executions, to compare against output frames.
                         .put("effectFrames", outcome.effectFrames)
+                        .put("cadenceTrace", cadenceTrace)
                         .put("timelineOffsetUs", shard.timelineOffsetUs)
                         .put("sampleHashes", GateFrames.sampleHashes(context, outcome.uri)),
                 )
@@ -349,6 +375,16 @@ internal class ExportGate(private val context: Context) {
                 compiled = null,
                 withSkia = false,
                 transmuxVideo = true,
+                items = shards.mapIndexed { i, shard ->
+                    Item(
+                        intermediates[i].absolutePath,
+                        0,
+                        0,
+                        1f,
+                        durationUs = 0,
+                        endUs = shard.spanUs,
+                    )
+                },
             )
             return concat.copy(programTrace = perShard.toString())
         } finally {
@@ -376,6 +412,8 @@ internal class ExportGate(private val context: Context) {
         frameDropFps: Int = 0,
         /** Encoder-level repeat interval, or 0 for the default encoder. */
         encoderRepeatUs: Long = 0,
+        /** Grid normalisation, upstream of the scene interpreter. */
+        cadence: CadenceEffect? = null,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -403,7 +441,17 @@ internal class ExportGate(private val context: Context) {
             if (forceAudioTrack) builder.experimentalSetForceAudioTrack(true)
             for ((index, source) in uris.withIndex()) {
                 val item = items?.getOrNull(index)
-                val media = if (item != null && item.endMs > item.startMs) {
+                val media = if (item != null && item.endUs > 0) {
+                    MediaItem.Builder()
+                        .setUri(source)
+                        .setClippingConfiguration(
+                            MediaItem.ClippingConfiguration.Builder()
+                                .setStartPositionUs(0)
+                                .setEndPositionUs(item.endUs)
+                                .build(),
+                        )
+                        .build()
+                } else if (item != null && item.endMs > item.startMs) {
                     MediaItem.Builder()
                         .setUri(source)
                         .setClippingConfiguration(
@@ -426,9 +474,12 @@ internal class ExportGate(private val context: Context) {
                   executions no longer equal to output frames.
                 */
                 val chain: ImmutableList<Effect> =
-                    if (frameDropFps > 0) {
+                    if (frameDropFps > 0 || cadence != null) {
                         val all = ArrayList<Effect>()
-                        all.add(FrameDropEffect.createDefaultFrameDropEffect(frameDropFps.toFloat()))
+                        if (frameDropFps > 0) {
+                            all.add(FrameDropEffect.createDefaultFrameDropEffect(frameDropFps.toFloat()))
+                        }
+                        if (cadence != null) all.add(cadence)
                         all.addAll(effects)
                         ImmutableList.copyOf(all)
                     } else {
