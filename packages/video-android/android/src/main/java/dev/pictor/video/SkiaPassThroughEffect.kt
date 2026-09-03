@@ -53,7 +53,20 @@ import java.util.concurrent.atomic.AtomicLong
  * true either way.
  */
 @UnstableApi
-internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) : GlEffect {
+internal class SkiaPassThroughEffect(
+    private val program: SceneProgram? = null,
+    /**
+     * Fail deliberately, to prove cleanup.
+     *
+     * `-1` never fails. `0` fails after GL initialisation and before the first
+     * frame — the window where a program exists and nothing has drawn, which is
+     * the leak a naive teardown misses. A positive number fails after that many
+     * frames, mid-run, with an encoder and a muxer already holding state.
+     */
+    private val failAfterFrames: Int = -1,
+    /** A compiled program, selected per frame by presentation timestamp. */
+    private val sceneProgram: SceneProgramNative? = null,
+) : GlEffect {
 
     private val shaderPrograms = AtomicLong(0)
     private val frames = AtomicLong(0)
@@ -67,6 +80,9 @@ internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) 
     @Volatile private var threadName: String = ""
     @Volatile private var threadChanges: Int = 0
     @Volatile private var contextChanges: Int = 0
+    /** Distinct segments the program selected, and when each was first entered. */
+    private val segmentsSeen = mutableSetOf<Int>()
+    private val transitions = mutableListOf<String>()
     @Volatile private var shader: PassThroughProgram? = null
 
     fun frameCount(): Long = frames.get()
@@ -81,6 +97,21 @@ internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) 
 
     /** Times the current EGL context changed under the effect. Must stay 0. */
     fun contextChangeCount(): Int = contextChanges
+
+    /** GL programs created and deleted, and the thread each happened on. */
+    fun programTrace(): String = synchronized(segmentsSeen) {
+        "segments=" + segmentsSeen.sorted().joinToString("/") +
+            " enteredAt=" + transitions.joinToString(",")
+    }
+
+    fun lifecycle(): String =
+        "created=${glCreated.get()} deleted=${glDeleted.get()} " +
+            "createThread=$createThread deleteThread=$deleteThread"
+
+    private val glCreated = AtomicLong(0)
+    private val glDeleted = AtomicLong(0)
+    @Volatile private var createThread: Long = 0
+    @Volatile private var deleteThread: Long = 0
 
     /**
      * Who Transformer ran the effect on, and in which GL context.
@@ -117,6 +148,13 @@ internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) 
         private var released = false
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
+            // GL initialisation, eagerly, so "after init and before the first
+            // frame" is a window that actually exists to fail in.
+            if (glProgram == null) {
+                glProgram = makeProgram()
+                glCreated.incrementAndGet()
+                createThread = Thread.currentThread().id
+            }
             // Pass-through: the output is the input's size, so dimensions and
             // orientation cannot change here and any difference downstream is
             // not this effect's doing.
@@ -124,6 +162,11 @@ internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) 
         }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
+            if (failAfterFrames >= 0 && frames.get() >= failAfterFrames) {
+                throw VideoFrameProcessingException(
+                    RuntimeException("injected failure at frame ${'$'}{frames.get()}"),
+                )
+            }
             recordContext()
             recordTimestamp(presentationTimeUs)
 
@@ -145,6 +188,51 @@ internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) 
                   transform or a partial opacity arrives it will be the only
                   thing standing between a fade and the previous frame.
                 */
+                /*
+                  A program selects per frame; a single scene applies to all of
+                  them. Selection is a binary search over the compiled intervals
+                  — native learns which interval this timestamp falls in and
+                  nothing else about the timeline.
+                */
+                val compiled = sceneProgram
+                if (compiled != null) {
+                    val index = compiled.segmentAt(presentationTimeUs)
+                    if (index < 0) {
+                        throw VideoFrameProcessingException(
+                            RuntimeException("no segment covers " + presentationTimeUs),
+                        )
+                    }
+                    /*
+                      The segment's first timestamp is recorded; its window is
+                      not checked against a decoder.
+
+                      There is no per-frame window signal in this path.
+                      `FrameClock.windowIndex` belongs to the **preview**
+                      player, and Transformer's effect receives a presentation
+                      timestamp and nothing else — comparing the two produced a
+                      confident false failure at the seam, from a counter
+                      another pipeline had left behind. Deriving the window from
+                      the timestamp instead would be timeline arithmetic in
+                      native, which is the thing this design exists to avoid.
+
+                      What *is* observable is which segment each timestamp
+                      selected, so the transitions are recorded and checked
+                      against the program's own boundaries by the caller.
+                    */
+                    synchronized(segmentsSeen) {
+                        if (segmentsSeen.add(index)) {
+                            transitions.add(index.toString() + "@" + presentationTimeUs)
+                        }
+                    }
+                    val c = compiled.clearColorAt(index)
+                    GLES20.glClearColor(
+                        ((c shr 16) and 0xff) / 255f,
+                        ((c shr 8) and 0xff) / 255f,
+                        (c and 0xff) / 255f,
+                        ((c ushr 24) and 0xff) / 255f,
+                    )
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                }
                 val scene = program
                 if (scene != null) {
                     val c = scene.clearColor
@@ -178,6 +266,10 @@ internal class SkiaPassThroughEffect(private val program: SceneProgram? = null) 
             if (released) return
             released = true
             runCatching { glProgram?.delete() }
+            if (glProgram != null) {
+                glDeleted.incrementAndGet()
+                deleteThread = Thread.currentThread().id
+            }
             glProgram = null
             super.release()
         }

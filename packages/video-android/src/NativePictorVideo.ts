@@ -68,7 +68,24 @@ export interface Spec extends TurboModule {
    *
    * @experimental
    */
-  exportGateRunScene(uri: string, sceneJson: string, timeoutSeconds: number): string
+  exportGateRunScene(
+    uri: string,
+    sceneJson: string,
+    timeoutSeconds: number,
+    /** `-1` never fails; `0` fails after GL init before the first frame; `n` after n frames. */
+    failAfterFrames: number,
+  ): string
+  /**
+   * **V3.3 gate only.** Execute a compiled scene *program* over a sequence.
+   *
+   * One document for the whole export: sorted, contiguous, half-open segments
+   * compiled from the project's clip placements and overlay spans. Native
+   * validates coverage, then selects a segment per frame by binary search — a
+   * lookup, not an interpretation.
+   *
+   * @experimental
+   */
+  exportGateRunProgram(uris: string[], programJson: string, timeoutSeconds: number): string
   /** **V3.3 gate only.** Delete every temporary the gate created. @experimental */
   exportGateReleaseTemporary(): number
   /**

@@ -158,6 +158,16 @@ export {
   type VideoScene,
 } from './scene'
 
+export {
+  compileVideoSceneProgram,
+  segmentIndexAt,
+  validateSceneProgram,
+  VIDEO_SCENE_PROGRAM_VERSION,
+  VIDEO_SCENE_PROGRAM_SCENE_VERSION,
+  type VideoSceneProgram,
+  type VideoSceneSegment,
+} from './sceneProgram'
+
 export { reduceVideo } from './reducer'
 
 export {

@@ -3160,6 +3160,86 @@ interval a timestamp falls in. Within a segment only the source frame changes.
 That design is the next thing to write down, and it is deliberately not being
 guessed at here.
 
+### V3.3d Allocated-failure cleanup, and the scene program
+
+#### Failures that had allocated something
+
+Two injection points, chosen for the windows a naive teardown misses:
+
+| injected | frames drawn | Transformer | GL program | next export |
+| --- | --- | --- | --- | --- |
+| after GL init, before frame 0 | **0** | one `5001` failure | created 1, **deleted 1, same thread** | succeeded |
+| after frame 37 of 300 | **37** | one `5001` failure | created 1, **deleted 1, same thread** | succeeded |
+
+Both left **no partial file** — `released 5` matched exactly the five successful
+exports across nine operations — and native heap held between 56.1 and 56.8 MB
+throughout.
+
+#### Refusals are counted apart from started exports
+
+`runs == releases` was ambiguous: a scene refused before Transformer started
+allocated nothing, so counting it beside a real export made a balanced tally
+that proved nothing. The accounting is now `refusals`, `started`, `releases`,
+`completed`, `failures`, and what has to hold is **`started == releases`** with
+`completed + failures == started`. Measured across the run: started and releases
+tracked each other 1/1 through 8/8 while refusals climbed independently to 5.
+
+#### The scene program
+
+`compileVideoSceneProgram(project)` compiles a project into sorted, contiguous,
+half-open `[fromUs, toUs)` segments. Boundaries come **only** from clip
+placements and overlay start/end times, deduplicated and clamped to the
+duration; adjacent segments merge only when their command payloads are
+structurally identical.
+
+The point is that its length depends on how many distinct scenes a project has,
+never on frame rate. A 16 second timeline with one overlay compiles to **four
+segments**, against 480 frames — asserted directly, because a boundary list that
+quietly used 30 fps would still pass every coverage check.
+
+58 tests over ten project shapes — trims, speeds, photos, empty trims,
+simultaneous boundaries, overlays entering and leaving, an overlay spanning the
+whole timeline — assert complete coverage with no gaps, overlaps or zero-length
+segments, and check every boundary at **±1 µs** against the resolver directly.
+Selection is `segmentIndexAt`, a binary search, and a boundary instant always
+belongs to the segment that starts there.
+
+Native validates the program before starting: version, first segment at zero,
+last segment at the duration, and every ordering property. All five malformed
+programs were refused as refusals rather than started exports:
+
+| program | refusal |
+| --- | --- |
+| gap between segments | `gap between segments 0 and 1` |
+| overlapping segments | `segment 1 overlaps 0` |
+| unsorted | `first segment starts at 10000000, not 0` |
+| short of the duration | `last segment ends at 10000000, not 16000000` |
+| a transform or opacity | refused as unsupported |
+
+**Two sources, one program.** A program of two segments — window 0 over
+`[0, 10s)`, window 1 over `[10s, 16s)` — drove a two-item Transformer sequence to
+completion: **480 frames, 16008 ms**, 1920×1080 stored, audio through, colour
+BT709 / limited / SDR. The effect throws when no segment covers a timestamp, so
+every one of the 480 found its interval and both segments were necessarily used.
+
+#### A check that could not exist, and the false failure it produced
+
+The first version of the seam test compared each frame's segment against
+`FrameClock.windowIndex` and **failed confidently at the seam** — after 300
+frames, exactly where clip A ends. The signal was wrong: `FrameClock.windowIndex`
+belongs to the **preview** player, and a Transformer effect receives a
+presentation timestamp and nothing else. It was reading a counter another
+pipeline had left behind.
+
+There is no per-frame window signal in the export path. Deriving one from the
+timestamp would be timeline arithmetic in native, which is the thing this
+architecture exists to remove. So the check is gone, and what the effect records
+instead is which segment each timestamp selected — the part that is actually
+observable. **Exact per-frame window identity at export remains unverified**,
+and it is a real gap rather than a solved one.
+
+Transforms, opacity, native overlays and the public `VideoExporter` stay out.
+
 ## Why
 
 Every "Instagram-like editor" for React Native is either a paid native SDK or an abandoned bridge around 2019-era native libraries. Pictor is pure TypeScript over `@shopify/react-native-skia` — no pods, no gradle edits, no config plugins, New Architecture native, works in Expo.

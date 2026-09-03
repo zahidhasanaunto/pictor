@@ -420,7 +420,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-163 exported names.
+170 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -445,6 +445,7 @@ only when someone deliberately marks it.
 | `clipIdForWindow` | function | yes | pre-1.0 |
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
+| `compileVideoSceneProgram` | function | yes | experimental |
 | `ComposedRate` | interface | yes | experimental |
 | `composeRate` | function | yes | experimental |
 | `createAudioItem` | function | yes | pre-1.0 |
@@ -519,6 +520,7 @@ only when someone deliberately marks it.
 | `SceneOverlay` | interface | yes | experimental |
 | `SceneVideo` | interface | yes | experimental |
 | `secondsToMicros` | function | yes | pre-1.0 |
+| `segmentIndexAt` | function | yes | experimental |
 | `sequenceDuration` | function | yes | pre-1.0 |
 | `serializeSession` | function | yes | experimental |
 | `serializeVideo` | function | yes | pre-1.0 |
@@ -555,10 +557,13 @@ only when someone deliberately marks it.
 | `useVideoStore` | function | yes | experimental |
 | `usToPx` | function | yes | pre-1.0 |
 | `validateProject` | function | yes | pre-1.0 |
+| `validateSceneProgram` | function | yes | experimental |
 | `ValidationIssue` | interface | yes | experimental |
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
 | `VIDEO_IDENTITY` | const | yes | pre-1.0 |
 | `VIDEO_MIGRATIONS` | const | yes | pre-1.0 |
+| `VIDEO_SCENE_PROGRAM_SCENE_VERSION` | const | yes | experimental |
+| `VIDEO_SCENE_PROGRAM_VERSION` | const | yes | experimental |
 | `VIDEO_SCENE_VERSION` | const | yes | experimental |
 | `VIDEO_SCHEMA_VERSION` | const | yes | pre-1.0 |
 | `VideoClip` | interface | yes | pre-1.0 |
@@ -578,6 +583,8 @@ only when someone deliberately marks it.
 | `VideoProviderProps` | interface | yes | experimental |
 | `VideoRuntime` | interface | yes | pre-1.0 |
 | `VideoScene` | interface | yes | experimental |
+| `VideoSceneProgram` | interface | yes | experimental |
+| `VideoSceneSegment` | interface | yes | experimental |
 | `VideoSerializeError` | class | yes | pre-1.0 |
 | `VideoSession` | interface | yes | experimental |
 | `VideoStore` | interface | yes | experimental |
@@ -898,4 +905,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 819 | 805 | 0 | 464 | 354 | 1 |
+| 826 | 812 | 0 | 464 | 361 | 1 |

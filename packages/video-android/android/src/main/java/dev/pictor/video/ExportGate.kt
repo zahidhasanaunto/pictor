@@ -84,6 +84,10 @@ internal class ExportGate(private val context: Context) {
         val effectTimestampsUs: String,
         /** Where Transformer ran the effect: context, thread, and any changes. */
         val boundary: String,
+        /** GL programs created and deleted, and on which threads. */
+        val lifecycle: String,
+        /** Segments the program selected, and any window mismatch. */
+        val programTrace: String,
         /** Native heap allocated after the run, in bytes. */
         val nativeHeapBytes: Long,
         /** Java heap in use after the run, in bytes. */
@@ -103,12 +107,26 @@ internal class ExportGate(private val context: Context) {
      */
     private val created = mutableListOf<File>()
 
-    /** Runs so far. With [releaseCount], shows resources plateau across repeats. */
-    private val runs = AtomicLong(0)
-    private val releases = AtomicLong(0)
+    /*
+      Accounting, split three ways.
 
-    fun runCount(): Long = runs.get()
+      `runs == releases` on its own is ambiguous: a scene refused before
+      Transformer started allocated nothing, so counting it alongside a real
+      export makes a balanced tally that proves nothing about cleanup. What
+      matters is that every export that **started** also released, and refusals
+      are tracked separately so they cannot flatter that number.
+    */
+    private val refusals = AtomicLong(0)
+    private val started = AtomicLong(0)
+    private val releases = AtomicLong(0)
+    private val completed = AtomicLong(0)
+    private val failures = AtomicLong(0)
+
+    fun refusalCount(): Long = refusals.get()
+    fun startedCount(): Long = started.get()
     fun releaseCount(): Long = releases.get()
+    fun completedCount(): Long = completed.get()
+    fun failureCount(): Long = failures.get()
 
     /**
      * Encode `uri` once.
@@ -123,16 +141,36 @@ internal class ExportGate(private val context: Context) {
      * Everything is checked before Transformer starts, so a rejected scene costs
      * no encoder, no GL thread and no partial file.
      */
-    fun runScene(uri: String, sceneJson: String, timeoutSeconds: Long = 120): Outcome {
+    fun runScene(
+        uri: String,
+        sceneJson: String,
+        timeoutSeconds: Long = 120,
+        failAfterFrames: Int = -1,
+    ): Outcome {
         val (program, invalid) = SceneProgram.parse(sceneJson)
         if (program == null) {
-            // Counted as a run so runs and releases stay equal: a caller proving
-            // resources balance must see refusals in the tally too.
-            runs.incrementAndGet()
-            releases.incrementAndGet()
+            // A refusal, not a started export: nothing was allocated, so it must
+            // not appear in the started/released balance at all.
+            refusals.incrementAndGet()
             return failed("scene rejected: ${invalid?.reason ?: "unknown"}", 0, Thread.currentThread().name)
         }
-        return run(uri, true, timeoutSeconds, program)
+        return run(uri, true, timeoutSeconds, program, failAfterFrames)
+    }
+
+    /**
+     * Run a **compiled program** over a sequence of sources.
+     *
+     * The two-source case is the one that matters: window identity changes at
+     * the seam, and the program's segments must agree with what Media3 plays
+     * without native knowing where the seam is.
+     */
+    fun runProgram(uris: List<String>, programJson: String, timeoutSeconds: Long = 180): Outcome {
+        val (compiled, invalid) = SceneProgramNative.parse(programJson)
+        if (compiled == null) {
+            refusals.incrementAndGet()
+            return failed("program rejected: " + (invalid?.reason ?: "unknown"), 0, Thread.currentThread().name)
+        }
+        return runSequence(uris, timeoutSeconds, compiled)
     }
 
     private fun failed(error: String, elapsedMs: Long, callerThread: String) = Outcome(
@@ -153,6 +191,8 @@ internal class ExportGate(private val context: Context) {
         effectFrames = 0,
         effectTimestampsUs = "",
         boundary = "",
+        lifecycle = "",
+        programTrace = "",
         nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
         javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
         callerThread = callerThread,
@@ -163,8 +203,18 @@ internal class ExportGate(private val context: Context) {
         withSkia: Boolean,
         timeoutSeconds: Long = 120,
         program: SceneProgram? = null,
+        failAfterFrames: Int = -1,
+    ): Outcome = runSequence(listOf(uri), timeoutSeconds, null, withSkia, program, failAfterFrames)
+
+    private fun runSequence(
+        uris: List<String>,
+        timeoutSeconds: Long,
+        compiled: SceneProgramNative?,
+        withSkia: Boolean = true,
+        program: SceneProgram? = null,
+        failAfterFrames: Int = -1,
     ): Outcome {
-        runs.incrementAndGet()
+        started.incrementAndGet()
         val callerThread = Thread.currentThread().name
         val output = File.createTempFile("pictor-gate-", ".mp4", context.cacheDir)
         synchronized(created) { created.add(output) }
@@ -173,16 +223,21 @@ internal class ExportGate(private val context: Context) {
         val latch = CountDownLatch(1)
         var result: ExportResult? = null
         var failure: ExportException? = null
-        val probe = if (withSkia) SkiaPassThroughEffect(program) else null
+        val probe = if (withSkia) SkiaPassThroughEffect(program, failAfterFrames, compiled) else null
 
         main.post {
             val effects: ImmutableList<Effect> =
                 if (probe == null) ImmutableList.of() else ImmutableList.of(probe as Effect)
-            val item = EditedMediaItem.Builder(MediaItem.fromUri(uri))
-                // Audio untouched: this gate is about video frames.
-                .setEffects(Effects(ImmutableList.of(), effects))
-                .build()
-            val composition = Composition.Builder(EditedMediaItemSequence.Builder(item).build())
+            val builder = EditedMediaItemSequence.Builder()
+            for (source in uris) {
+                builder.addItem(
+                    EditedMediaItem.Builder(MediaItem.fromUri(source))
+                        // Audio untouched: this gate is about video frames.
+                        .setEffects(Effects(ImmutableList.of(), effects))
+                        .build(),
+                )
+            }
+            val composition = Composition.Builder(builder.build())
                 // Force the decode/encode round trip even with no effect, so the
                 // vanilla run measures the codec rather than a byte copy.
                 .setTransmuxVideo(false)
@@ -222,6 +277,7 @@ internal class ExportGate(private val context: Context) {
             synchronized(created) { created.remove(output) }
             probe?.release()
             releases.incrementAndGet()
+            failures.incrementAndGet()
             return Outcome(
                 ok = false,
                 uri = "",
@@ -244,6 +300,8 @@ internal class ExportGate(private val context: Context) {
                 effectFrames = probe?.frameCount() ?: 0,
                 effectTimestampsUs = probe?.timestamps() ?: "",
                 boundary = probe?.boundary() ?: "",
+                lifecycle = probe?.lifecycle() ?: "",
+                programTrace = probe?.programTrace() ?: "",
                 nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
                 javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
                 callerThread = callerThread,
@@ -271,6 +329,8 @@ internal class ExportGate(private val context: Context) {
             effectFrames = probe?.frameCount() ?: 0,
             effectTimestampsUs = probe?.timestamps() ?: "",
             boundary = probe?.boundary() ?: "",
+            lifecycle = probe?.lifecycle() ?: "",
+            programTrace = probe?.programTrace() ?: "",
             nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
             javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
             callerThread = callerThread,
@@ -278,6 +338,7 @@ internal class ExportGate(private val context: Context) {
         // The effect's own resources go exactly once, whether or not it ran.
         probe?.release()
         releases.incrementAndGet()
+        completed.incrementAndGet()
         return outcome
     }
 

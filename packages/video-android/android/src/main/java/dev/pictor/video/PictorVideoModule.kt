@@ -160,20 +160,48 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("nativeHeapBytes", outcome.nativeHeapBytes)
             .put("javaHeapBytes", outcome.javaHeapBytes)
             .put("callerThread", outcome.callerThread)
-            .put("runs", running.runCount())
+            .put("refusals", running.refusalCount())
+            .put("started", running.startedCount())
             .put("releases", running.releaseCount())
+            .put("completed", running.completedCount())
+            .put("failures", running.failureCount())
+            .put("lifecycle", outcome.lifecycle)
+            .put("programTrace", outcome.programTrace)
             .toString()
     }
 
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateRunScene(uri: String, sceneJson: String, timeoutSeconds: Double): String {
+    override fun exportGateRunScene(
+        uri: String,
+        sceneJson: String,
+        timeoutSeconds: Double,
+        failAfterFrames: Double,
+    ): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
-        val outcome = runCatching { running.runScene(uri, sceneJson, timeoutSeconds.toLong()) }
+        val outcome = runCatching {
+            running.runScene(uri, sceneJson, timeoutSeconds.toLong(), failAfterFrames.toInt())
+        }
             .getOrElse {
                 return org.json.JSONObject()
                     .put("ok", false)
                     .put("error", "gate threw: ${'$'}{it.message}")
                     .toString()
+            }
+        return report(outcome, running)
+    }
+
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRunProgram(
+        uris: ReadableArray,
+        programJson: String,
+        timeoutSeconds: Double,
+    ): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val list = (0 until uris.size()).mapNotNull { uris.getString(it) }
+        val outcome = runCatching { running.runProgram(list, programJson, timeoutSeconds.toLong()) }
+            .getOrElse {
+                return org.json.JSONObject().put("ok", false)
+                    .put("error", "gate threw: " + it.message).toString()
             }
         return report(outcome, running)
     }

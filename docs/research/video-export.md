@@ -174,7 +174,7 @@ before it has an encoder attached.
 | V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
 | V3.3b | Shared scene resolver | ✅ **Done.** Resolver owns all project semantics; preview interprets scenes and imports no resolver |
 | V3.3c | Native scene interpreter spike | ✅ **Passed.** `clear` + identity video on Transformer's GL thread, bit-identical to the frozen control, no Skia linked, +1.09 MB APK |
-| V3.3d | Scene-program segment transport | Next. One static scene per export is a gate's simplification, not a design |
+| V3.3d | Scene-program segment transport | ✅ **Done.** Compiler in `@pictor/video-core`, native validation and binary-search selection, two-source export over one program. Per-frame window identity at export remains unverifiable — no signal exists |
 | V3.2c | Overlay boundary | ✅ **Done.** Resolver in the composition, interpretation in an injected `OverlayRenderer` with a mandatory project-space measure phase. Synthetic renderer only |
 | V3.2d | Text renderer | ✅ **Done.** `@pictor/video-text`, opt-in, over the image editor's extracted paragraph primitives. Layout at project width; prepared on JS, painted on the UI runtime |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect` | ❌ **Architecture C rejected.** The re-encode floor is measured and the threshold frozen at max delta 0, but Transformer's per-export GL thread and EGL context cannot synchronously invoke the existing composition — so "Skia composes inside a GlEffect" would mean rewriting it in C++ |
