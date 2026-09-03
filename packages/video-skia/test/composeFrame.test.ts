@@ -260,11 +260,24 @@ describe('placement maps project space onto the surface, and nothing more', () =
     expect(isIdentitySceneMatrix([1, 0, 0, 1, 1e-9, 0])).toBe(false)
   })
 
-  it('scales the translation by the output and the shape by nothing', () => {
+  it('converts project to output once, and never centres again', () => {
     const { canvas, calls } = fakeCanvas()
-    applySceneMatrix(canvas, [2, 0, 0, 2, 0.25, -0.5], 400, 300)
+    // Matrix in project units on a 200x150 project, drawn into 400x300: the
+    // output is twice the project, so the translation doubles and the linear
+    // part is unchanged.
+    applySceneMatrix(canvas, [2, 0, 0, 2, 50, -75], 400, 300, 200, 150)
     expect(calls[0]).toEqual({ op: 'translate', args: [100, -150] })
-    expect(calls[2]!.args[0]).toEqual([2, 0, 0, 0, 2, 0, 0, 0, 1])
+    expect(calls[1]!.args[0]).toEqual([2, 0, 0, 0, 2, 0, 0, 0, 1])
+    // Two calls, not four: the centring pair is gone.
+    expect(calls.map((c) => c.op)).toEqual(['translate', 'concat'])
+  })
+
+  it('conjugates the linear part when project and output differ in aspect', () => {
+    const { canvas, calls } = fakeCanvas()
+    // 200x150 project into a 400x150 output: x doubles, y does not.
+    applySceneMatrix(canvas, [1, 3, 5, 1, 0, 0], 400, 150, 200, 150)
+    // Off-diagonal terms carry the aspect so a rotation cannot shear.
+    expect(calls[1]!.args[0]).toEqual([1, 10, 0, 1.5, 1, 0, 0, 0, 1])
   })
 
   it('places the same way at every output size', () => {

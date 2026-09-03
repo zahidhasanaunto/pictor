@@ -245,12 +245,26 @@ export function applySceneMatrix(
   m: readonly [number, number, number, number, number, number],
   width: number,
   height: number,
+  projectWidth: number,
+  projectHeight: number,
 ): void {
   'worklet'
-  canvas.translate(m[4] * width, m[5] * height)
-  canvas.translate(width / 2, height / 2)
-  canvas.concat([m[0], m[2], 0, m[1], m[3], 0, 0, 0, 1])
-  canvas.translate(-width / 2, -height / 2)
+  /*
+    Applied, not re-centred.
+
+    The matrix maps the untransformed box into project space and already carries
+    its anchor. Centring it again adds `(I − L)·centre`, which is zero for
+    identity and pure translation — the cases that kept looking right — and
+    non-zero for every scale, rotation and flip.
+
+    Project to output is the only conversion left. It is a similarity when the
+    two share an aspect, and the conjugation below is correct even when they do
+    not, rather than silently shearing.
+  */
+  const sx = width / projectWidth
+  const sy = height / projectHeight
+  canvas.translate(m[4] * sx, m[5] * sy)
+  canvas.concat([m[0], m[2] * (sx / sy), 0, m[1] * (sy / sx), m[3], 0, 0, 0, 1])
 }
 
 /** The overlay ids a scene names, for pruning. @experimental */
@@ -317,10 +331,13 @@ export function drawSceneVideo(
     always presents as `undefined is not a function` raised in the caller.
   */
   if (!(m[0] === 1 && m[1] === 0 && m[2] === 0 && m[3] === 1 && m[4] === 0 && m[5] === 0)) {
-    canvas.translate(m[4] * width, m[5] * height)
-    canvas.translate(width / 2, height / 2)
-    canvas.concat([m[0], m[2], 0, m[1], m[3], 0, 0, 0, 1])
-    canvas.translate(-width / 2, -height / 2)
+    // Applied once, with no second centring: the matrix already carries the
+    // box's anchor. See `applySceneMatrix` for why that mattered.
+    const projectSize = request.scene.projectSize
+    const sx = width / projectSize.width
+    const sy = height / projectSize.height
+    canvas.translate(m[4] * sx, m[5] * sy)
+    canvas.concat([m[0], m[2] * (sx / sy), 0, m[1] * (sy / sx), m[3], 0, 0, 0, 1])
   }
   // Innermost: undo how the decoder stored the pixels. A property of the
   // buffer, not of the scene, so the resolver neither knows nor states it.
@@ -405,7 +422,9 @@ export function drawSceneOverlay(
   // half-extent — the one number the resolver cannot know, and the only thing
   // about placement decided here.
   canvas.scale(width / projectSize.width, height / projectSize.height)
-  canvas.translate(command.matrix[4] * projectSize.width, command.matrix[5] * projectSize.height)
+  // Project units already: the resolver converted the normalised placement
+  // once, so multiplying by the project size here would convert it twice.
+  canvas.translate(command.matrix[4], command.matrix[5])
   canvas.concat([
     command.matrix[0], command.matrix[2], 0,
     command.matrix[1], command.matrix[3], 0,

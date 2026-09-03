@@ -394,6 +394,21 @@ internal object GateFrames {
                         if (ma[i] && mb[i]) inter++
                         if (ma[i] || mb[i]) union++
                     }
+                    /*
+                      An empty union is not a perfect match.
+
+                      Two frames that both drew nothing agree completely and mean
+                      nothing, and IoU over an empty set is whatever the guard
+                      says it is. Four transform cases once "passed" at 1000
+                      permille while rendering black, which is the shape of
+                      failure this refuses to report as success.
+                    */
+                    if (union == 0L) {
+                        return out.put("ok", false)
+                            .put("error", "empty union: neither frame drew a footprint")
+                            .put("maskAreaLeft", areaA).put("maskAreaRight", areaB)
+                            .toString()
+                    }
 
                     /*
                       Interior only: the intersection, eroded by one pixel.

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  VIDEO_SCENE_PROGRAM_VERSION,
   compileVideoSceneProgram,
   createVideoProject,
   projectDuration,
@@ -287,7 +288,7 @@ describe('the program is portable and selection is a lookup', () => {
   })
 
   it('stamps its schema version', () => {
-    expect(compileVideoSceneProgram(project).version).toBe(1)
+    expect(compileVideoSceneProgram(project).version).toBe(VIDEO_SCENE_PROGRAM_VERSION)
   })
 
   it('is deterministic', () => {

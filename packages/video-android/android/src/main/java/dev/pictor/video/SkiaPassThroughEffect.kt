@@ -156,6 +156,8 @@ internal class SkiaPassThroughEffect(
         private var released = false
         private var outputWidth = 0
         private var outputHeight = 0
+        private var projectWidth = 0
+        private var projectHeight = 0
 
         /** Reused, so a per-frame transform allocates nothing. */
         private val matrixScratch = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
@@ -165,6 +167,10 @@ internal class SkiaPassThroughEffect(
             // frame" is a window that actually exists to fail in.
             outputWidth = inputWidth
             outputHeight = inputHeight
+            // Project size, from the scene. The conversion below needs the space
+            // the matrix was written in, not the one it is rendered into.
+            projectWidth = sceneProgram?.projectWidth ?: program?.projectWidth ?: inputWidth
+            projectHeight = sceneProgram?.projectHeight ?: program?.projectHeight ?: inputHeight
             if (glProgram == null) {
                 glProgram = makeProgram()
                 glCreated.incrementAndGet()
@@ -307,17 +313,14 @@ internal class SkiaPassThroughEffect(
          * carry the aspect ratio — without it a rotation would shear on a
          * non-square output, and would still look plausible on a square one.
          *
-         * **This reproduces preview exactly, including a defect in it.**
-         * `sceneMatrixFor` already folds the centring into `tx`/`ty`
-         * (`tx = x − (a·½ + c·½)`), and preview centres a second time with its
-         * `translate(±W/2, ±H/2)` pair. The surplus is `(I − L)·centre`, which
-         * is zero for identity and pure translation — the cases that look right
-         * — and non-zero for every scale, rotation and flip. A 0.55 scale lands
-         * at x 242…539 instead of a centred 121…419, and a flip leaves the frame
-         * entirely. Conformance is measured against preview, so matching it is
-         * correct here and the composite is wrong in both places at once; when
-         * `drawSceneVideo` drops its extra centring, the `2·tx` terms below drop
-         * with it. See `docs/research/video-export.md`.
+         * The matrix already carries the box's anchor, so it is applied and
+         * **not centred again** — the surplus `(I − L)·centre` is what displaced
+         * a 0.55 scale by a half-extent and pushed a flip off the canvas.
+         *
+         * The terms below depend only on the **project** size. Output size
+         * cancels out of the conversion, which is the arithmetic saying the two
+         * spaces agree: a scene means the same thing whatever it is rendered
+         * into.
          *
          * Nothing else is applied here. The source's own orientation was settled
          * upstream by Media3's frame processor, which is what keeps it innermost
@@ -327,8 +330,8 @@ internal class SkiaPassThroughEffect(
          */
         private fun clipSpaceTransform(): FloatArray {
             val m = matrixScratch
-            val w = outputWidth.toFloat()
-            val h = outputHeight.toFloat()
+            val w = projectWidth.toFloat()
+            val h = projectHeight.toFloat()
             if (w <= 0f || h <= 0f) return IDENTITY_MAT3
             val a = m[0]
             val b = m[1]
@@ -336,12 +339,12 @@ internal class SkiaPassThroughEffect(
             val d = m[3]
             val tx = m[4]
             val ty = m[5]
-            // x' =  a·x − c·(h/w)·y + 2·tx
-            // y' = −b·(w/h)·x + d·y − 2·ty
+            // x' =  a·x − c·(Hp/Wp)·y + 2·tx/Wp
+            // y' = −b·(Wp/Hp)·x + d·y − 2·ty/Hp
             return floatArrayOf(
                 a, -b * (w / h), 0f,
                 -c * (h / w), d, 0f,
-                2f * tx, -2f * ty, 1f,
+                2f * tx / w, -2f * ty / h, 1f,
             )
         }
 

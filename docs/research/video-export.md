@@ -934,6 +934,52 @@ deliberately; when `drawSceneVideo` drops its extra centring, the `2·tx` terms 
 
 Transforms are therefore **not** signed off, and V3.4b does not begin.
 
+### The correction
+
+One canonical convention, recorded on `sceneMatrixFor`: **the scene matrix maps
+the untransformed frame box into project space and already includes its
+anchor/centre.** An interpreter applies it and does not centre it again.
+
+Project aspect is accounted for **once**, where the normalised `x`/`y` become
+project coordinates. `R·S` is therefore built in project units and stays
+isotropic, so a rotation on a non-square project is a rotation and not a shear.
+`VideoTransform` stays normalised in the document — this is a renderer
+correction, not a migration — and the scene and program schema versions go to 2
+so a backend compiled against the old meaning refuses rather than guesses.
+
+Both interpreters lost their second centring: `applySceneMatrix` and
+`drawSceneVideo` in preview, and `clipSpaceTransform` in native, whose terms now
+depend only on the **project** size — the output size cancels, which is the
+arithmetic saying a scene means the same thing whatever it is rendered into.
+The overlay path lost a matching double conversion: it multiplied `m[4]` by the
+project width that the resolver had already applied.
+
+Verified against an **independent corner oracle** — one that walks each corner
+through scale, mirror, rotate, place, rather than building an affine — over
+portrait, landscape and square projects. Checking a matrix against another
+matrix built the same way would only prove the arithmetic was copied faithfully,
+which is precisely how the old convention stayed self-consistent while being
+wrong.
+
+On device, through the real interpreter:
+
+| case | drawn footprint | oracle | lit pixels |
+|---|---|---|---|
+| identity | [0, 0, 539, 959] | [0, 0, 539, 959] | 518 400 |
+| scale 0.55 | [121, 216, 417, 743] | [122, 216, 419, 744] | 156 816 = 297x528 |
+| scale 0.25 | [202, 360, 336, 599] | [203, 360, 338, 600] | 32 400 = 135x240 |
+| flipX / flipY / both | full frame | full frame | 518 400 |
+| rot 30 | full frame | full frame | 410 914 |
+| rot -135 | full frame | full frame | 377 496 |
+| combined | [0, 1, 539, 766] | [0, 1, 539, 767] | 231 594 |
+
+Scales are centred, every flip is on canvas, and identity is untouched — so
+existing projects, which are all identity, render exactly as before.
+
+The conformance helper also refuses vacuous agreement now: an empty union is
+reported as a failure rather than as an IoU of 1000 permille, which is how four
+cases previously "passed" while rendering black.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

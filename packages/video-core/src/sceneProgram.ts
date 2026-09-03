@@ -36,7 +36,7 @@ import type { VideoProject } from './types'
  */
 
 /** The program schema this build produces and accepts. @experimental */
-export const VIDEO_SCENE_PROGRAM_VERSION = 1
+export const VIDEO_SCENE_PROGRAM_VERSION = 2
 
 /** @experimental */
 export interface VideoSceneSegment {

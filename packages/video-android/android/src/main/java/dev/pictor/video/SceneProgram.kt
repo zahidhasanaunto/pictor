@@ -33,7 +33,7 @@ internal class SceneProgram private constructor(
 
     companion object {
         /** The only schema this build executes. */
-        const val SUPPORTED_VERSION = 1
+        const val SUPPORTED_VERSION = 2
 
         /** Commands this spike implements. Anything else is refused, not skipped. */
         private val SUPPORTED_OPS = setOf("clear", "video")

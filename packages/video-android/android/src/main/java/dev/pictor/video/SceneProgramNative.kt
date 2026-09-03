@@ -75,8 +75,8 @@ internal class SceneProgramNative private constructor(
     class Invalid(val reason: String)
 
     companion object {
-        const val SUPPORTED_VERSION = 1
-        const val SUPPORTED_SCENE_VERSION = 1
+        const val SUPPORTED_VERSION = 2
+        const val SUPPORTED_SCENE_VERSION = 2
         private val SUPPORTED_OPS = setOf("clear", "video")
 
         fun parse(json: String): Pair<SceneProgramNative?, Invalid?> {

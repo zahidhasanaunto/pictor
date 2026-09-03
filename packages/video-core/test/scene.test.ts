@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { createVideoProject, playlistOf, resolveVideoScene, sceneMatrixFor } from '../src'
+import {
+  createVideoProject,
+  playlistOf,
+  resolveVideoScene,
+  sceneMatrixFor,
+  VIDEO_SCENE_VERSION,
+} from '../src'
 import type { SceneOverlay, SceneVideo, VideoClip, VideoOverlay, VideoProject } from '../src'
 
 /**
@@ -92,7 +98,7 @@ describe('a scene is pure and symbolic', () => {
   it('stamps the schema version it was produced by', () => {
     // The scene crosses a boundary; a native interpreter compiled against one
     // shape must be able to refuse another rather than guess.
-    expect(resolveVideoScene(project, 0).version).toBe(1)
+    expect(resolveVideoScene(project, 0).version).toBe(VIDEO_SCENE_VERSION)
   })
 
   it('always clears first', () => {
@@ -249,18 +255,33 @@ describe('placement and opacity are settled here', () => {
       clip('a', 10_000_000, { transform: { x: 0.25, y: 0.75, scale: 1, rotation: 0 } }),
     ])
     const v = videoOf(moved, 0)!
-    expect(v.matrix[4]).toBeCloseTo(-0.25, 12)
-    expect(v.matrix[5]).toBeCloseTo(0.25, 12)
+    // Project units, not normalised: the resolver converts once. A 1080x1920
+    // project centred at (0.25, 0.75) puts the box origin at 270-540 and
+    // 1440-960.
+    expect(v.matrix[4]).toBeCloseTo(-270, 9)
+    expect(v.matrix[5]).toBeCloseTo(480, 9)
   })
 
   it('encodes flips as negative scale', () => {
-    const flipped = sceneMatrixFor({ x: 0.5, y: 0.5, scale: 2, rotation: 0, flipX: true }, 0.5, 0.5)
+    const flipped = sceneMatrixFor(
+      { x: 0.5, y: 0.5, scale: 2, rotation: 0, flipX: true },
+      1080,
+      1920,
+      540,
+      960,
+    )
     expect(flipped[0]).toBeCloseTo(-2, 12)
     expect(flipped[3]).toBeCloseTo(2, 12)
   })
 
   it('rotates before placing, not after', () => {
-    const turned = sceneMatrixFor({ x: 0.5, y: 0.5, scale: 1, rotation: Math.PI / 2 }, 0.5, 0.5)
+    const turned = sceneMatrixFor(
+      { x: 0.5, y: 0.5, scale: 1, rotation: Math.PI / 2 },
+      1080,
+      1920,
+      540,
+      960,
+    )
     expect(turned[0]).toBeCloseTo(0, 12)
     expect(turned[1]).toBeCloseTo(1, 12)
     expect(turned[2]).toBeCloseTo(-1, 12)

@@ -38,7 +38,7 @@ import type { VideoOverlay, VideoProject, VideoTransform } from './types'
  *
  * @experimental
  */
-export const VIDEO_SCENE_VERSION = 1
+export const VIDEO_SCENE_VERSION = 2
 
 /** A 2×3 affine, row-major: `[a, b, c, d, tx, ty]`. @experimental */
 export type SceneMatrix = readonly [number, number, number, number, number, number]
@@ -168,10 +168,34 @@ export interface ResolveSceneOptions {
  *
  * @experimental
  */
+/**
+ * **The canonical convention.** The matrix maps the untransformed frame box
+ * into **project space**, and already includes the box's anchor/centre.
+ *
+ * An interpreter applies it and nothing else. It must not centre the result
+ * again: `tx`/`ty` place the centre already, and a second centring adds
+ * `(I − L)·centre` — zero for identity and pure translation, which is exactly
+ * the set of cases that still look correct, and non-zero for every scale,
+ * rotation and flip. That defect displaced a 0.55 scale by a full half-extent
+ * and pushed a flip entirely off the canvas.
+ *
+ * Project aspect is accounted for **here and only here**, when the normalised
+ * `x`/`y` become project coordinates. `R·S` is therefore built in project units
+ * and stays isotropic, so a rotation on a non-square project is a rotation and
+ * not a shear.
+ *
+ * `boxHalfWidth`/`boxHalfHeight` are the half-extent of the thing being placed:
+ * half the project for a video, which fills it, and zero for an overlay, whose
+ * extent only its renderer knows.
+ *
+ * @experimental
+ */
 export function sceneMatrixFor(
   transform: VideoTransform,
-  halfWidth: number,
-  halfHeight: number,
+  projectWidth: number,
+  projectHeight: number,
+  boxHalfWidth: number,
+  boxHalfHeight: number,
 ): SceneMatrix {
   'worklet'
   const scale = Number.isFinite(transform.scale) ? transform.scale : 1
@@ -185,9 +209,19 @@ export function sceneMatrixFor(
   const b = sin * sx
   const c = -sin * sy
   const d = cos * sy
-  // then translate(-half) folded in, then the centre
-  const tx = transform.x - (a * halfWidth + c * halfHeight)
-  const ty = transform.y - (b * halfWidth + d * halfHeight)
+  /*
+    The one place a normalised document value becomes a project coordinate.
+
+    `transform.x`/`y` are stored normalised and stay that way; this converts
+    them, once, and nothing downstream converts again. Doing it here is also
+    what makes the linear part isotropic: `R·S` is built in project units, so a
+    rotation is a rotation rather than a shear on a non-square project.
+  */
+  const cx = transform.x * projectWidth
+  const cy = transform.y * projectHeight
+  // The box's own centre, folded in, so the matrix already carries its anchor.
+  const tx = cx - (a * boxHalfWidth + c * boxHalfHeight)
+  const ty = cy - (b * boxHalfWidth + d * boxHalfHeight)
   /*
     Zero, never negative zero — and written out rather than called.
 
@@ -254,8 +288,14 @@ export function resolveVideoScene(
         clipId: clip.id,
         windowIndex,
         sourceTimeUs: active.sourceTime,
-        // The video fills the output, so its half-extent is half the unit box.
-        matrix: sceneMatrixFor(clip.transform, 0.5, 0.5),
+        // The video fills the project, so its half-extent is half the project.
+        matrix: sceneMatrixFor(
+          clip.transform,
+          project.size.width,
+          project.size.height,
+          project.size.width / 2,
+          project.size.height / 2,
+        ),
         opacity: Number.isFinite(clip.opacity)
           ? Math.max(0, Math.min(1, clip.opacity))
           : 1,
@@ -278,7 +318,13 @@ export function resolveVideoScene(
       // Overlay extent is not known to the resolver — a text block sizes to its
       // content — so placement carries the centre and the backend applies its
       // measured half-extent. The rotation and scale are settled here.
-      matrix: sceneMatrixFor(overlay.transform, 0, 0),
+      matrix: sceneMatrixFor(
+        overlay.transform,
+        project.size.width,
+        project.size.height,
+        0,
+        0,
+      ),
       opacity: Number.isFinite(overlay.opacity)
         ? Math.max(0, Math.min(1, overlay.opacity))
         : 1,
