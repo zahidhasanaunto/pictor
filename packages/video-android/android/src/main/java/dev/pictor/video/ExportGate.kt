@@ -225,6 +225,29 @@ internal class ExportGate(private val context: Context) {
     )
 
     /**
+     * One clip, exported alone, then concatenated at 1×.
+     *
+     * Per-item speed inside a sequence is broken: only the first item's rate is
+     * honoured, and a later item at any other rate has its video truncated or
+     * dropped while its duration and audio still look right. Sharding puts every
+     * re-timed clip in the position where `setSpeed` is proven exact — first and
+     * only — and leaves the concatenation nothing to re-time.
+     *
+     * The clip's scene-program segments run in the **same** encoding pass, so a
+     * frame is encoded once. Encoding for speed and again for visuals would put
+     * two generations of loss into every exported clip.
+     */
+    class Shard(
+        val uri: String,
+        val startMs: Long,
+        val endMs: Long,
+        val speed: Float,
+        /** Compiled in TypeScript. Native adds it to a local timestamp; nothing more. */
+        val timelineOffsetUs: Long,
+        val forceAudioTrack: Boolean,
+    )
+
+    /**
      * A constant rate for the whole item.
      *
      * `C.TIME_UNSET` for the next change means "never", which is what makes this
@@ -252,6 +275,82 @@ internal class ExportGate(private val context: Context) {
         )
     }
 
+    /**
+     * Export each clip alone, then concatenate the intermediates by transmux.
+     *
+     * Intermediates are deleted on every path — success, failure, refusal — in a
+     * `finally`. They are full-size encoded video in a cache directory the user
+     * never asked to fill, and a gate that leaves them behind on the one run
+     * that crashed is the gate that fills a phone.
+     */
+    fun runShards(shards: List<Shard>, programJson: String, timeoutSeconds: Long = 240): Outcome {
+        val (compiled, invalid) = SceneProgramNative.parse(programJson)
+        if (compiled == null) {
+            refusals.incrementAndGet()
+            return failed("program rejected: " + (invalid?.reason ?: "unknown"), 0, Thread.currentThread().name)
+        }
+        if (shards.isEmpty()) {
+            refusals.incrementAndGet()
+            return failed("no shards", 0, Thread.currentThread().name)
+        }
+
+        val intermediates = mutableListOf<File>()
+        val perShard = org.json.JSONArray()
+        try {
+            for (shard in shards) {
+                val outcome = runSequence(
+                    listOf(shard.uri),
+                    timeoutSeconds,
+                    compiled,
+                    items = listOf(Item(shard.uri, shard.startMs, shard.endMs, shard.speed)),
+                    forceAudioTrack = shard.forceAudioTrack,
+                    timelineOffsetUs = shard.timelineOffsetUs,
+                )
+                perShard.put(
+                    org.json.JSONObject()
+                        .put("ok", outcome.ok)
+                        .put("error", outcome.error)
+                        .put("videoFrameCount", outcome.videoFrameCount)
+                        .put("durationMs", outcome.durationMs)
+                        .put("hasAudio", outcome.hasAudio)
+                        .put("videoMimeType", outcome.videoMimeType)
+                        .put("width", outcome.width)
+                        .put("height", outcome.height)
+                        .put("colorInfo", outcome.colorInfo)
+                        .put("programTrace", outcome.programTrace)
+                        .put("timelineOffsetUs", shard.timelineOffsetUs)
+                        .put("sampleHashes", GateFrames.sampleHashes(context, outcome.uri)),
+                )
+                if (!outcome.ok) {
+                    return outcome.copy(
+                        error = "shard failed: " + outcome.error,
+                        programTrace = perShard.toString(),
+                    )
+                }
+                intermediates.add(File(outcome.uri))
+            }
+
+            // Concatenate. No effects, no speed, and transmux: the parts are
+            // already normalised, so the final pass must move bytes rather than
+            // decode and re-encode them.
+            val concat = runSequence(
+                intermediates.map { it.absolutePath },
+                timeoutSeconds,
+                compiled = null,
+                withSkia = false,
+                transmuxVideo = true,
+            )
+            return concat.copy(programTrace = perShard.toString())
+        } finally {
+            synchronized(created) {
+                for (file in intermediates) {
+                    runCatching { file.delete() }
+                    created.remove(file)
+                }
+            }
+        }
+    }
+
     private fun runSequence(
         uris: List<String>,
         timeoutSeconds: Long,
@@ -261,6 +360,8 @@ internal class ExportGate(private val context: Context) {
         failAfterFrames: Int = -1,
         items: List<Item>? = null,
         forceAudioTrack: Boolean = false,
+        timelineOffsetUs: Long = 0,
+        transmuxVideo: Boolean = false,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -271,7 +372,8 @@ internal class ExportGate(private val context: Context) {
         val latch = CountDownLatch(1)
         var result: ExportResult? = null
         var failure: ExportException? = null
-        val probe = if (withSkia) SkiaPassThroughEffect(program, failAfterFrames, compiled) else null
+        val probe =
+            if (withSkia) SkiaPassThroughEffect(program, failAfterFrames, compiled, timelineOffsetUs) else null
 
         main.post {
             val effects: ImmutableList<Effect> =
@@ -328,7 +430,7 @@ internal class ExportGate(private val context: Context) {
             val composition = Composition.Builder(builder.build())
                 // Force the decode/encode round trip even with no effect, so the
                 // vanilla run measures the codec rather than a byte copy.
-                .setTransmuxVideo(false)
+                .setTransmuxVideo(transmuxVideo)
                 .build()
             val transformer = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {

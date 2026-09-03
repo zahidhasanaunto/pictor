@@ -249,6 +249,41 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return report(outcome, running)
     }
 
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRunShards(
+        shardsJson: String,
+        programJson: String,
+        timeoutSeconds: Double,
+    ): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val parsed = try {
+            val array = org.json.JSONArray(shardsJson)
+            (0 until array.length()).map {
+                val o = array.getJSONObject(it)
+                ExportGate.Shard(
+                    o.getString("uri"),
+                    o.optLong("startMs", 0),
+                    o.optLong("endMs", 0),
+                    o.optDouble("speed", 1.0).toFloat(),
+                    o.optLong("timelineOffsetUs", 0),
+                    o.optBoolean("forceAudioTrack", false),
+                )
+            }
+        } catch (e: Exception) {
+            return org.json.JSONObject().put("ok", false)
+                .put("error", "shards: " + e.message).toString()
+        }
+        val outcome = runCatching { running.runShards(parsed, programJson, timeoutSeconds.toLong()) }
+            .getOrElse {
+                return org.json.JSONObject().put("ok", false)
+                    .put("error", "gate threw: " + it.message).toString()
+            }
+        return report(outcome, running)
+    }
+
+    override fun exportGateSampleHashes(uri: String): String =
+        GateFrames.sampleHashes(reactApplicationContext, uri)
+
     override fun exportGateTracks(uri: String): String =
         GateFrames.tracks(reactApplicationContext, uri)
 

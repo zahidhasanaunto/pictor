@@ -137,6 +137,27 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateTracks(uri: string): string
+  /**
+   * **V3.3 gate only.** Per-sample checksums of the compressed video payload.
+   *
+   * Transmuxing must move encoded bytes and change only timestamps and container
+   * metadata. Decoded pixels cannot show that — a re-encode that happens to look
+   * identical would pass — so the payload itself is checksummed.
+   *
+   * @experimental
+   */
+  exportGateSampleHashes(uri: string): string
+  /**
+   * **V3.3 gate only.** One Transformer job per clip, then a transmux concat.
+   *
+   * `shardsJson` is `{ uri, startMs, endMs, speed, timelineOffsetUs,
+   * forceAudioTrack }[]`. Native adds `timelineOffsetUs` to each local
+   * presentation timestamp and does segment lookup; it computes no placement,
+   * duration or rate. Intermediates are deleted on every path.
+   *
+   * @experimental
+   */
+  exportGateRunShards(shardsJson: string, programJson: string, timeoutSeconds: number): string
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */

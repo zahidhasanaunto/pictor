@@ -262,6 +262,66 @@ internal object GateFrames {
         return out.toString()
     }
 
+    /**
+     * A checksum per compressed video sample, without decoding.
+     *
+     * Transmuxing must move the encoded bytes and change only timestamps and
+     * container metadata. Comparing decoded pixels cannot show that: a re-encode
+     * that happens to look identical would pass, and this gate exists to tell
+     * those apart. So the payload itself is checksummed.
+     */
+    fun sampleHashes(context: Context, uri: String): String {
+        val out = JSONObject()
+        val extractor = android.media.MediaExtractor()
+        try {
+            if (uri.startsWith("/")) {
+                extractor.setDataSource(uri)
+            } else {
+                extractor.setDataSource(context, Uri.parse(uri), null)
+            }
+            var video = -1
+            for (i in 0 until extractor.trackCount) {
+                val mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) { video = i; break }
+            }
+            if (video < 0) return out.put("ok", false).put("error", "no video track").toString()
+            extractor.selectTrack(video)
+            extractor.seekTo(0, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val buffer = java.nio.ByteBuffer.allocate(4 * 1024 * 1024)
+            val hashes = JSONArray()
+            val sizes = JSONArray()
+            val times = JSONArray()
+            val whole = java.util.zip.CRC32()
+            while (true) {
+                val t = extractor.sampleTime
+                if (t < 0) break
+                buffer.clear()
+                val read = extractor.readSampleData(buffer, 0)
+                if (read <= 0) break
+                val bytes = ByteArray(read)
+                buffer.position(0)
+                buffer.get(bytes, 0, read)
+                val crc = java.util.zip.CRC32()
+                crc.update(bytes, 0, read)
+                whole.update(bytes, 0, read)
+                hashes.put(crc.value)
+                sizes.put(read)
+                times.put(t)
+                if (!extractor.advance()) break
+            }
+            out.put("sampleHashes", hashes)
+                .put("sampleSizes", sizes)
+                .put("timestampsUs", times)
+                .put("payloadCrc", whole.value)
+                .put("ok", true)
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        } finally {
+            runCatching { extractor.release() }
+        }
+        return out.toString()
+    }
+
     private class Stats(val maxDelta: Int, val meanDelta: Double, val differingPermille: Int)
 
     private fun diff(a: Bitmap, b: Bitmap): Stats {

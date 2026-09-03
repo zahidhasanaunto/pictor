@@ -66,6 +66,14 @@ internal class SkiaPassThroughEffect(
     private val failAfterFrames: Int = -1,
     /** A compiled program, selected per frame by presentation timestamp. */
     private val sceneProgram: SceneProgramNative? = null,
+    /**
+     * Where this shard sits on the timeline, compiled in TypeScript.
+     *
+     * Native's whole contribution to placement is one addition. The offset is
+     * the accumulated length of everything before this clip, and accumulating it
+     * is exactly the arithmetic that must not exist twice.
+     */
+    private val timelineOffsetUs: Long = 0,
 ) : GlEffect {
 
     private val shaderPrograms = AtomicLong(0)
@@ -196,7 +204,7 @@ internal class SkiaPassThroughEffect(
                 */
                 val compiled = sceneProgram
                 if (compiled != null) {
-                    val index = compiled.segmentAt(presentationTimeUs)
+                    val index = compiled.segmentAt(timelineOffsetUs + presentationTimeUs)
                     if (index < 0) {
                         throw VideoFrameProcessingException(
                             RuntimeException("no segment covers " + presentationTimeUs),
@@ -221,7 +229,7 @@ internal class SkiaPassThroughEffect(
                     */
                     synchronized(segmentsSeen) {
                         if (segmentsSeen.add(index)) {
-                            transitions.add(index.toString() + "@" + presentationTimeUs)
+                            transitions.add(index.toString() + "@" + (timelineOffsetUs + presentationTimeUs))
                         }
                     }
                     val c = compiled.clearColorAt(index)

@@ -618,6 +618,88 @@ Throughout, the native backend performed **only segment lookup**. It received a
 rate and no boundary. Every expectation in this section was calculated in the
 TypeScript oracle.
 
+## V3.4 — clip sharding, transmux concatenation, and the cadence wall
+
+Per-item speed inside a sequence is broken (previous section). Sharding puts
+every re-timed clip in the one position where `setSpeed` is proven exact —
+first and only — and leaves the concatenation nothing to re-time.
+
+Each clip becomes its own Transformer job. Its scene-program segments run in the
+**same** encoding pass, so a frame is encoded once; encoding for speed and again
+for visuals would put two generations of loss into every clip. Native receives a
+TypeScript-compiled `timelineOffsetUs` and adds it to the local presentation
+timestamp before segment lookup. That addition is the whole of its contribution
+to placement.
+
+### Mixed-speed sequencing — passes
+
+| | frames | clips present | hole |
+|---|---|---|---|
+| one sequence, per-item speed | 150 of 210 | 2 of 3 | 1.517 s |
+| **sharded** | **210** | **3 of 3** | **none** |
+
+`A[2-5s]@2x -> B[1-3s]@0.5x -> A[7-9s]@5x` produces all 210 source frames in
+~6.0 s, audible and in silent/audible combination alike. The dropped third item
+and the 1.5 s hole are both gone.
+
+### One-generation encoding — passes
+
+The final concatenation is `setTransmuxVideo(true)` with no effects. Verified by
+checksumming the **compressed sample payloads**, not decoded pixels — a
+re-encode that happened to look identical would pass a pixel check, and telling
+those apart is the whole point:
+
+```
+mixed-audible   shard samples 210 -> final 210   payload identical: True   sizes identical: True
+mixed-combo     shard samples 210 -> final 210   payload identical: True   sizes identical: True
+```
+
+Every intermediate is deleted in a `finally`, on success, failure and refusal
+alike. A sweep afterwards reported 28 files released and none left behind.
+
+### FPS normalisation — **fails**, and this is the wall
+
+`setSpeed` re-times without resampling. The source frame count survives every
+rate and only the interval moves, so the output is never on the target grid
+except at 1x:
+
+| rate | expected (frozen rule) | produced | effective cadence |
+|---|---|---|---|
+| 0.1x | 300 frames @33 333 us | 30 | 3 fps |
+| 0.5x | 60 @33 333 | 30 | 15 fps |
+| 1x | 30 @33 333 | 30 | **30 fps** |
+| 2x | 15 @33 333 | 30 | 57.7 fps |
+| 5x | 6 @33 333 | 30 | 137 fps |
+| 10x | 3 @33 333 | 30 | 238 fps |
+
+The concatenated mixed timeline inherits this: 210 frames carrying intervals of
+6 666, 16 666 and 66 666 us, with seam intervals of 59 367 and 36 167 us that
+are on no grid at all. Transmux preserves it faithfully — which is exactly the
+problem, since transmux cannot fix a cadence and re-encoding to fix it would
+forfeit the one-generation property just proven.
+
+**Why Media3 cannot close this alone.** `FrameDropEffect` drops toward a target
+rate, so rates above 1x are reachable. There is no public frame-*repeat* effect,
+and rates below 1x need one. `SkiaPassThroughEffect` extends
+`BaseGlShaderProgram`, which emits exactly one output frame per input by
+construction; emitting N outputs per input means implementing `GlShaderProgram`
+directly, in the same code path whose EGL and Skia interop took several gates to
+stabilise.
+
+### Verdict
+
+- Mixed-speed sequencing: **passes**
+- One-generation encoding, transmux, intermediate cleanup: **passes**
+- Cadence: **fails at every rate except 1x**
+
+**Transform rendering does not begin.** The cadence rule is already frozen in
+`@pictor/video-core` (`resampleClip`, `planClipShards`) with tests written before
+any backend existed, so whatever implements it is measured against the contract
+rather than describing itself. What remains is a backend that can emit a planned
+number of output frames per input frame — a custom `GlShaderProgram` — which is
+a deliberate piece of work on the interop path and not a detail to fold into
+another slice.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library
