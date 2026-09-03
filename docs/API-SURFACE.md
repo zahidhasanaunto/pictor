@@ -420,7 +420,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-170 exported names.
+178 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -445,6 +445,7 @@ only when someone deliberately marks it.
 | `clipIdForWindow` | function | yes | pre-1.0 |
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
+| `ClipShard` | interface | yes | experimental |
 | `compileVideoSceneProgram` | function | yes | experimental |
 | `ComposedRate` | interface | yes | experimental |
 | `composeRate` | function | yes | experimental |
@@ -492,6 +493,7 @@ only when someone deliberately marks it.
 | `MIN_PLAYBACK_RATE` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
 | `panToTime` | function | yes | pre-1.0 |
+| `planClipShards` | function | yes | experimental |
 | `playableDuration` | function | yes | pre-1.0 |
 | `PLAYBACK_STATE` | const | yes | experimental |
 | `PlaybackClock` | interface | yes | pre-1.0 |
@@ -508,6 +510,10 @@ only when someone deliberately marks it.
 | `projectTimeToWindow` | function | yes | pre-1.0 |
 | `pxToUs` | function | yes | experimental |
 | `reduceVideo` | function | yes | pre-1.0 |
+| `resampleClip` | function | yes | experimental |
+| `ResampledFrame` | interface | yes | experimental |
+| `ResamplePlan` | interface | yes | experimental |
+| `ResampleRequest` | interface | yes | experimental |
 | `ResolveSceneOptions` | interface | yes | experimental |
 | `resolveVideoScene` | function | yes | experimental |
 | `runVideoMigrations` | function | yes | pre-1.0 |
@@ -557,11 +563,13 @@ only when someone deliberately marks it.
 | `useVideoStore` | function | yes | experimental |
 | `usToPx` | function | yes | pre-1.0 |
 | `validateProject` | function | yes | pre-1.0 |
+| `validateResampleRequest` | function | yes | experimental |
 | `validateSceneProgram` | function | yes | experimental |
 | `ValidationIssue` | interface | yes | experimental |
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
 | `VIDEO_IDENTITY` | const | yes | pre-1.0 |
 | `VIDEO_MIGRATIONS` | const | yes | pre-1.0 |
+| `VIDEO_RESAMPLE_VERSION` | const | yes | experimental |
 | `VIDEO_SCENE_PROGRAM_SCENE_VERSION` | const | yes | experimental |
 | `VIDEO_SCENE_PROGRAM_VERSION` | const | yes | experimental |
 | `VIDEO_SCENE_VERSION` | const | yes | experimental |
@@ -905,4 +913,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 826 | 812 | 0 | 464 | 361 | 1 |
+| 834 | 820 | 0 | 464 | 369 | 1 |

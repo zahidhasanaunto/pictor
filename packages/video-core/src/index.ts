@@ -168,6 +168,17 @@ export {
   type VideoSceneSegment,
 } from './sceneProgram'
 
+export {
+  planClipShards,
+  resampleClip,
+  validateResampleRequest,
+  VIDEO_RESAMPLE_VERSION,
+  type ClipShard,
+  type ResamplePlan,
+  type ResampleRequest,
+  type ResampledFrame,
+} from './resample'
+
 export { reduceVideo } from './reducer'
 
 export {
