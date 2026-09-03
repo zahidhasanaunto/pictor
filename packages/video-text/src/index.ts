@@ -17,3 +17,5 @@ export {
   type TextOverlayRenderer,
   type TextOverlayRendererOptions,
 } from './textOverlay'
+
+export { textVisualBounds, type TextBleed } from './exportRaster'

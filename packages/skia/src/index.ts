@@ -43,3 +43,5 @@ export {
   type TextFillBox,
   type TextParagraphLayout,
 } from './renderers/paragraph'
+
+export { textMetricsFor, type TextMetrics } from './renderers/textMetrics'

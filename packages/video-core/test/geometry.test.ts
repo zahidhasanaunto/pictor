@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   autoscrollVelocity,
+  snapRasterBounds,
   centeredClipRect,
   centeredContentWidthPx,
   centeredPlayheadX,
@@ -295,5 +296,34 @@ describe('the centred-playhead model', () => {
       expect(time).toBeGreaterThanOrEqual(placements[1]!.start)
       expect(time).toBeLessThanOrEqual(placements[1]!.end)
     })
+  })
+})
+
+describe('snapping bounds outward', () => {
+  it('never clips, and records the offset it introduced', () => {
+    const snapped = snapRasterBounds({ x: -0.3, y: 0.2, width: 10.1, height: 5.4 }, 2)
+    // Outward on all four sides: floor the origin, ceil the far edge.
+    expect(snapped.x).toBe(-0.5)
+    expect(snapped.y).toBe(0)
+    expect(snapped.x + snapped.width).toBeCloseTo(10, 9)
+    expect(snapped.y + snapped.height).toBeCloseTo(6, 9)
+  })
+
+  it('produces bounds whose pixel size is a whole number at that scale', () => {
+    for (const scale of [1, 1.5, 2, 3]) {
+      const snapped = snapRasterBounds({ x: -1.37, y: 2.11, width: 33.9, height: 7.2 }, scale)
+      expect(Number.isInteger(Math.round(snapped.width * scale))).toBe(true)
+      expect(Math.abs(snapped.width * scale - Math.round(snapped.width * scale))).toBeLessThan(1e-9)
+      expect(Math.abs(snapped.height * scale - Math.round(snapped.height * scale))).toBeLessThan(1e-9)
+    }
+  })
+
+  it('contains the rectangle it was given', () => {
+    const visual = { x: -0.3, y: 0.2, width: 10.1, height: 5.4 }
+    const snapped = snapRasterBounds(visual, 2)
+    expect(snapped.x).toBeLessThanOrEqual(visual.x)
+    expect(snapped.y).toBeLessThanOrEqual(visual.y)
+    expect(snapped.x + snapped.width).toBeGreaterThanOrEqual(visual.x + visual.width)
+    expect(snapped.y + snapped.height).toBeGreaterThanOrEqual(visual.y + visual.height)
   })
 })

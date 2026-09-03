@@ -75,6 +75,9 @@ importers:
       '@pictor/video-skia':
         specifier: workspace:*
         version: link:../../packages/video-skia
+      '@pictor/video-text':
+        specifier: workspace:*
+        version: link:../../packages/video-text
       '@pictor/video-ui':
         specifier: workspace:*
         version: link:../../packages/video-ui

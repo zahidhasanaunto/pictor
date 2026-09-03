@@ -20,6 +20,18 @@ import type { VideoOverlay } from '@pictor/video-core'
 const layouts: Array<{ docWidth: number; data: TextLayerData; stroke: boolean }> = []
 
 vi.mock('@pictor/skia', () => ({
+  textMetricsFor: (span: { fontSize: number }, data: TextLayerData, docWidth: number) => ({
+    fontSize: span.fontSize * docWidth,
+    ...(data.stroke ? { strokeWidth: data.stroke.width * docWidth } : {}),
+    ...(data.shadow
+      ? {
+          shadow: {
+            blurRadius: data.shadow.blur * docWidth,
+            offset: { x: data.shadow.dx * docWidth, y: data.shadow.dy * docWidth },
+          },
+        }
+      : {}),
+  }),
   layoutTextParagraph: (data: TextLayerData, docWidth: number) => {
     layouts.push({ docWidth, data, stroke: Boolean(data.stroke && data.stroke.width > 0) })
     const widthPx = data.maxWidth * docWidth
@@ -49,10 +61,37 @@ vi.mock('react-native-reanimated', () => ({
   makeMutable: (initial: unknown) => ({ value: initial }),
 }))
 
+let surfacesMade = 0
+let surfacesDisposed = 0
+let readPixelsBytes: number | null = null
+
 vi.mock('@shopify/react-native-skia', () => ({
+  ColorType: { RGBA_8888: 4 },
+  AlphaType: { Premul: 2, Unpremul: 3 },
   Skia: {
     Paint: () => ({ setColor: vi.fn() }),
     Color: (c: string) => c,
+    Surface: {
+      MakeOffscreen: (w: number, h: number) => {
+        surfacesMade += 1
+        return {
+          getCanvas: () => ({
+            clear: vi.fn(),
+            scale: vi.fn(),
+            translate: vi.fn(),
+            drawRRect: vi.fn(),
+          }),
+          flush: vi.fn(),
+          makeImageSnapshot: () => ({
+            readPixels: () =>
+              readPixelsBytes === null ? new Uint8Array(w * h * 4) : new Uint8Array(readPixelsBytes),
+          }),
+          dispose: () => {
+            surfacesDisposed += 1
+          },
+        }
+      },
+    },
   },
 }))
 
@@ -490,5 +529,126 @@ describe('the revision is shared, and one font change costs one layout', () => {
     const after = r.measure(o.id, r.resources()[o.id], context())
     expect(before.status).toBe('ready')
     expect(after.status).toBe('ready')
+  })
+})
+
+describe('rasterising for export', () => {
+  const sink = () => {
+    const staged: string[] = []
+    const removed: string[] = []
+    return {
+      staged,
+      removed,
+      stage: (bytes: Uint8Array, meta: { rasterWidth: number; rasterHeight: number }) => {
+        staged.push(`${meta.rasterWidth}x${meta.rasterHeight}`)
+        return { file: `/tmp/${staged.length}.rgba`, byteLength: bytes.length, checksum: 7 }
+      },
+      remove: (file: string) => {
+        removed.push(file)
+      },
+    }
+  }
+  const context = (rasterScale: number) => ({
+    projectSize: PROJECT,
+    timeUs: 0,
+    rasterScale,
+  })
+
+  beforeEach(() => {
+    surfacesMade = 0
+    surfacesDisposed = 0
+    readPixelsBytes = null
+  })
+
+  it('keeps the logical size identical while the raster scales', () => {
+    const s = sink()
+    const r = createTextOverlayRenderer({ rasterSink: s })
+    const o = overlay(textData())
+    r.prepare([o], PROJECT)
+    const sizes: string[] = []
+    const rasters: string[] = []
+    for (const scale of [1, 2, 3]) {
+      const prep = r.prepareExport!('o1', r.resources()['o1'], context(scale))
+      expect(prep.status).toBe('ready')
+      if (prep.status !== 'ready') return
+      sizes.push(`${prep.resource.size.width}x${prep.resource.size.height}`)
+      rasters.push(`${prep.resource.rasterWidth}x${prep.resource.rasterHeight}`)
+    }
+    // Layout is decided in project units, so it cannot move with the target.
+    expect(new Set(sizes).size).toBe(1)
+    // The raster is a rendering detail of one export, and does move.
+    expect(new Set(rasters).size).toBe(3)
+  })
+
+  it('declares premultiplied rgba, because that is what Skia holds', () => {
+    const r = createTextOverlayRenderer({ rasterSink: sink() })
+    r.prepare([overlay(textData())], PROJECT)
+    const prep = r.prepareExport!('o1', r.resources()['o1'], context(2))
+    expect(prep.status).toBe('ready')
+    if (prep.status !== 'ready') return
+    expect(prep.resource.format).toBe('rgba8888')
+    expect(prep.resource.premultiplied).toBe(true)
+    expect(prep.resource.colorSpace).toBe('srgb')
+  })
+
+  it('ignores the instant it is asked at', () => {
+    const r = createTextOverlayRenderer({ rasterSink: sink() })
+    r.prepare([overlay(textData())], PROJECT)
+    const a = r.prepareExport!('o1', r.resources()['o1'], { ...context(2), timeUs: 0 })
+    const b = r.prepareExport!('o1', r.resources()['o1'], { ...context(2), timeUs: 9_000_000 })
+    expect(a.status).toBe('ready')
+    expect(b.status).toBe('ready')
+    if (a.status !== 'ready' || b.status !== 'ready') return
+    // One static raster per overlay. A segment's timestamp must not be able to
+    // change it, or the export depends on which segment was prepared first.
+    expect(b.resource.rasterBounds).toEqual(a.resource.rasterBounds)
+    expect(b.resource.rasterWidth).toBe(a.resource.rasterWidth)
+  })
+
+  it('is pending before prepare and invalid without a sink', () => {
+    const r = createTextOverlayRenderer({ rasterSink: sink() })
+    expect(r.prepareExport!('o1', undefined, context(1)).status).toBe('pending')
+    const noSink = createTextOverlayRenderer({})
+    noSink.prepare([overlay(textData())], PROJECT)
+    const prep = noSink.prepareExport!('o1', noSink.resources()['o1'], context(1))
+    expect(prep.status).toBe('invalid')
+    if (prep.status === 'invalid') expect(prep.reason).toMatch(/rasterSink/)
+  })
+
+  it('releases the surface on every path, including failures', () => {
+    const r = createTextOverlayRenderer({
+      rasterSink: {
+        stage: () => {
+          throw new Error('disk full')
+        },
+        remove: () => {},
+      },
+    })
+    r.prepare([overlay(textData())], PROJECT)
+    const prep = r.prepareExport!('o1', r.resources()['o1'], context(1))
+    expect(prep.status).toBe('invalid')
+    if (prep.status === 'invalid') expect(prep.reason).toMatch(/disk full/)
+    expect(surfacesMade).toBe(1)
+    // The offscreen surface is not left behind by the path that failed.
+    expect(surfacesDisposed).toBe(1)
+  })
+
+  it('refuses a stride the platform was measured not to produce', () => {
+    readPixelsBytes = 12
+    const r = createTextOverlayRenderer({ rasterSink: sink() })
+    r.prepare([overlay(textData())], PROJECT)
+    const prep = r.prepareExport!('o1', r.resources()['o1'], context(1))
+    expect(prep.status).toBe('invalid')
+    if (prep.status === 'invalid') expect(prep.reason).toMatch(/bytes, not/)
+    expect(surfacesDisposed).toBe(1)
+  })
+
+  it('rejects a non-positive raster scale', () => {
+    const r = createTextOverlayRenderer({ rasterSink: sink() })
+    r.prepare([overlay(textData())], PROJECT)
+    for (const scale of [0, -1, Number.NaN]) {
+      const prep = r.prepareExport!('o1', r.resources()['o1'], context(scale))
+      expect(prep.status).toBe('invalid')
+    }
   })
 })

@@ -1293,6 +1293,100 @@ further refusals were added — bounds inconsistent with the raster
 non-finite origin.
 
 
+## V3.4c2 — text as a portable resource
+
+`@pictor/video-text` rasterises its **already-prepared** paragraph — the same
+`layoutTextParagraph` output preview draws — into a transparent bitmap, and hands
+the bytes to an injected `OverlayRasterSink`. The package does no path, directory
+or checksum work and imports no adapter; the host owns all of that.
+
+### Skia's pixel conventions, measured
+
+An asymmetric fixture — opaque red, half-alpha green, opaque blue, one
+transparent quadrant, and a distinct bottom row — answered all four questions at
+once:
+
+| question | measurement |
+|---|---|
+| channel order | `readPixels` **honours the requested colorType**: `RGBA_8888` gives R,G,B,A; `BGRA_8888` gives B,G,R,A (red reads `0,0,255,255`) |
+| row stride | **tight** — `length == width × height × 4` exactly |
+| vertical orientation | **top-down**; content drawn at y=0 reads at y=0 |
+| premultiplication | **honours the requested alphaType**: `Unpremul` gives `0,255,0,128`, `Premul` gives `0,128,0,128` |
+
+So the producer asks for `RGBA_8888` + **`Premul`** and declares
+`premultiplied: true`. Requesting `Unpremul` would divide every partly
+transparent pixel by its own alpha — a division by a small number exactly on an
+antialiased glyph edge — and the backend selects the matching blend function
+instead.
+
+Getting there cost two false starts worth recording. `Skia.Color` parses
+**`#RRGGBBAA`, not `#AARRGGBB`**: `'#ff0000ff'` is opaque *red*, so every fixture
+colour was wrong in a way that looked exactly like a `readPixels` fault, and the
+unexplained cyan in the first run was `'#00ffffff'` read the other way round.
+
+### Bounds are computed, never scanned
+
+`textVisualBounds` unions the paragraph box, the fill boxes (whose padding is
+already in their own coordinates and may be negative), half the stroke width, and
+the shadow box displaced by its offset and grown by its blur — then
+`snapRasterBounds` grows that outward to whole pixels. Cropping by *scanning* for
+non-empty pixels would move the raster's origin whenever the text changed, so the
+same overlay would sit somewhere slightly different after an edit for reasons
+invisible in the document.
+
+Stroke and shadow metrics come from `textMetricsFor`, the function the layout
+already uses, rather than a second copy of "fraction of document width".
+
+### A real defect this surfaced
+
+`prepareExport` runs on the JS runtime, and the renderer kept its prepared state
+only in a Reanimated shared value. On device:
+
+```
+makeMutable({a: 1});  sv.value = {a: 2};  sv.value  ->  {a: 1}
+```
+
+A write from the JS runtime is not readable there in the same tick. Preview never
+noticed because `measure` and `draw` are worklets reading the UI copy a frame
+later — but an exporter that prepares and then immediately asks what was prepared
+is told "nothing", every time, not as a race that usually works. The renderer now
+keeps a JS-visible mirror alongside the shared value; worklets still read the
+shared value.
+
+### Program-level collection
+
+`prepareProgramOverlayExports` walks **every segment**, so an overlay appearing
+only in a later one is still staged before Transformer starts. Preparation is
+deduplicated by resource id — an overlay spanning forty segments is rasterised
+once — and the same id resolving to *different* content is a refusal rather than
+last-writer-wins. The scene handed to each renderer carries `timeUs: 0`
+deliberately: one static raster per overlay, and a segment's timestamp must not
+be able to change it.
+
+### Results
+
+| check | result |
+|---|---|
+| logical size across export resolutions | **378×114 at scale 1, 2 and 3** |
+| raster at those scales | 392×140 → 783×278 → 1174×418 |
+| bounds origin | **−3, −13** — stroke and shadow bleed, unclipped |
+| timed entry/exit (span = frames 3–8) | frame 2 pure video, **3 and 8 carry the text**, frame 9 video again |
+| upload accounting | 1 upload, 6 draws, 1 freed |
+| halo over white | transparent corner reads **255,255,255** |
+| halo over black | **0,0,0** |
+| halo over coloured | **33,96,159** against a clear of 32,96,160 |
+| sink throws | `invalid: rasterising 'txt1' failed: Error: sink refused`, surface released |
+| no sink supplied | `invalid: no rasterSink was supplied to the text renderer` |
+| unexpected stride | refused, surface released |
+
+The halo probes are the sharp ones: a fully transparent pixel inside
+`rasterBounds` leaves all three backgrounds exactly as they were, which a
+premultiplication mismatch could not do.
+
+Animated overlays remain unsupported by construction — one static raster cannot
+represent time-varying drawing, and `prepareExport` never reads the instant it is
+asked at.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

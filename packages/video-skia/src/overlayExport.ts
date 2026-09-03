@@ -1,4 +1,4 @@
-import type { VideoScene } from '@pictor/video-core'
+import { VIDEO_SCENE_VERSION, type SceneCommand, type Size, type VideoScene } from '@pictor/video-core'
 import { rendererForType, type OverlayExportResource, type OverlayRegistry } from './overlays'
 
 /**
@@ -111,6 +111,89 @@ export function prepareOverlayExports(
   }
 
   return plan
+}
+
+/**
+ * Prepare every overlay a **whole program** names, once each.
+ *
+ * A per-scene pass is not enough. An overlay that appears only in a later
+ * segment must still be staged before Transformer starts — discovering it
+ * mid-export means a partial file and an encoder to unwind, and the frames
+ * already written are silently missing it.
+ *
+ * Preparation is deduplicated by resource id: an overlay spanning forty
+ * segments is rasterised once, not forty times. The same id resolving to
+ * *different* content is a refusal rather than a last-writer-wins, because the
+ * backend uploads one set of bytes under that name and would draw it under
+ * both.
+ *
+ * @experimental
+ */
+export function prepareProgramOverlayExports(
+  program: { segments: readonly { commands: readonly SceneCommand[] }[] },
+  projectSize: Size,
+  registry: OverlayRegistry,
+  resources: Readonly<Record<string, unknown>>,
+  rasterScale: number,
+): OverlayExportPlan {
+  const plan: OverlayExportPlan = { resources: [], pending: [], invalid: [] }
+  const byResourceId: Record<string, OverlayExportResource> = {}
+  const seenOverlay: Record<string, true> = {}
+
+  for (let i = 0; i < program.segments.length; i += 1) {
+    const scene: VideoScene = {
+      version: VIDEO_SCENE_VERSION,
+      // Deliberately zero: a text raster must not depend on which segment
+      // happened to be prepared, so the instant is not part of the input.
+      timeUs: 0,
+      projectSize,
+      commands: program.segments[i]!.commands,
+    }
+    const segment = prepareOverlayExports(scene, registry, resources, rasterScale)
+    for (const id of segment.pending) {
+      if (plan.pending.indexOf(id) < 0) plan.pending.push(id)
+    }
+    for (const problem of segment.invalid) {
+      if (seenOverlay[problem.overlayId] === true) continue
+      seenOverlay[problem.overlayId] = true
+      plan.invalid.push(problem)
+    }
+    for (const resource of segment.resources) {
+      const existing = byResourceId[resource.resourceId]
+      if (existing === undefined) {
+        byResourceId[resource.resourceId] = resource
+        plan.resources.push(resource)
+        continue
+      }
+      if (!sameResource(existing, resource)) {
+        plan.invalid.push({
+          overlayId: resource.overlayId,
+          kind: 'unknown',
+          reason: `resource id '${resource.resourceId}' resolved to different content in a later segment`,
+        })
+      }
+      // Identical: already staged, and staged once.
+    }
+  }
+
+  return plan
+}
+
+/** Whether two descriptors describe the same bytes in the same place. */
+function sameResource(a: OverlayExportResource, b: OverlayExportResource): boolean {
+  return (
+    a.checksum === b.checksum &&
+    a.byteLength === b.byteLength &&
+    a.file === b.file &&
+    a.rasterWidth === b.rasterWidth &&
+    a.rasterHeight === b.rasterHeight &&
+    a.size.width === b.size.width &&
+    a.size.height === b.size.height &&
+    a.rasterBounds.x === b.rasterBounds.x &&
+    a.rasterBounds.y === b.rasterBounds.y &&
+    a.rasterBounds.width === b.rasterBounds.width &&
+    a.rasterBounds.height === b.rasterBounds.height
+  )
 }
 
 /** What is wrong with a descriptor, or `null`. @experimental */

@@ -262,7 +262,7 @@ only when someone deliberately marks it.
 
 ## @pictor/skia
 
-47 exported names.
+49 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -307,6 +307,8 @@ only when someone deliberately marks it.
 | `TextFillBox` | interface | yes | experimental |
 | `textFillBoxes` | function | yes | experimental |
 | `TextMeasureStore` | interface | yes | experimental |
+| `TextMetrics` | interface | yes | pre-1.0 |
+| `textMetricsFor` | function | yes | pre-1.0 |
 | `TextParagraphLayout` | interface | yes | experimental |
 | `UnresolvedAssetsError` | class | yes | pre-1.0 |
 | `useCanvasMetrics` | function | yes | pre-1.0 |
@@ -420,7 +422,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-178 exported names.
+180 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -509,6 +511,7 @@ only when someone deliberately marks it.
 | `projectDuration` | function | yes | pre-1.0 |
 | `projectTimeToWindow` | function | yes | pre-1.0 |
 | `pxToUs` | function | yes | experimental |
+| `Rect` | interface | yes | experimental |
 | `reduceVideo` | function | yes | pre-1.0 |
 | `resampleClip` | function | yes | experimental |
 | `ResampledFrame` | interface | yes | experimental |
@@ -533,6 +536,7 @@ only when someone deliberately marks it.
 | `SESSION_VERSION` | const | yes | pre-1.0 |
 | `SessionRestore` | type | yes | experimental |
 | `Size` | interface | yes | pre-1.0 |
+| `snapRasterBounds` | function | yes | experimental |
 | `snapTime` | function | yes | pre-1.0 |
 | `sourceDuration` | function | yes | pre-1.0 |
 | `sourceToTimeline` | function | yes | pre-1.0 |
@@ -715,19 +719,19 @@ only when someone deliberately marks it.
 | `OverlayExportResource` | interface | yes | experimental |
 | `OverlayMeasurement` | type | yes | experimental |
 | `OverlayMeasurementCache` | interface | yes | experimental |
+| `OverlayRasterSink` | interface | yes | experimental |
 | `OverlayRegistry` | interface | yes | experimental |
 | `OverlayRenderContext` | interface | yes | experimental |
 | `OverlayRenderer` | interface | — | pre-1.0 |
 | `prepareOverlayExports` | function | yes | experimental |
+| `prepareProgramOverlayExports` | function | yes | experimental |
 | `pruneOverlayMeasurements` | function | yes | experimental |
-| `Rect` | interface | yes | experimental |
 | `rememberMeasurement` | function | yes | experimental |
 | `rendererForType` | function | yes | experimental |
 | `revisionOf` | function | yes | experimental |
 | `SampleField` | const | yes | experimental |
 | `sceneOverlayIds` | function | yes | experimental |
 | `SharedRevision` | interface | yes | experimental |
-| `snapRasterBounds` | function | yes | experimental |
 | `TextureMapping` | interface | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
@@ -921,4 +925,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 842 | 827 | 0 | 465 | 376 | 1 |
+| 846 | 831 | 0 | 467 | 378 | 1 |

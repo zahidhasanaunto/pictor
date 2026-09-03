@@ -1,12 +1,19 @@
 import type { Size, TextLayerData } from '@pictor/core'
-import { layoutTextParagraph, type TextFillBox } from '@pictor/skia'
+import { snapRasterBounds } from '@pictor/video-core'
+import { layoutTextParagraph, textMetricsFor, type TextFillBox } from '@pictor/skia'
+import { textVisualBounds } from './exportRaster'
 import type { VideoOverlay } from '@pictor/video-core'
 import type {
+  OverlayExportContext,
+  OverlayExportPreparation,
   OverlayMeasurement,
+  OverlayRasterSink,
   OverlayRenderContext,
   OverlayRenderer,
 } from '@pictor/video-skia'
 import {
+  AlphaType,
+  ColorType,
   Skia,
   type SkCanvas,
   type SkParagraph,
@@ -165,12 +172,46 @@ export function validateTextOverlayData(data: unknown): { ok: true; data: TextLa
   return { ok: true, data: data as TextLayerData }
 }
 
+/**
+ * The draw itself, shared by preview and by export rasterisation.
+ *
+ * One function, so the exported bitmap cannot drift from what preview paints.
+ * It carries the `'worklet'` directive because `draw` calls it from the UI
+ * runtime; `prepareExport` calls the same code on the JS runtime, which is
+ * allowed — a worklet is an ordinary function there.
+ */
+function drawPrepared(canvas: SkCanvas, entry: Prepared): void {
+  'worklet'
+  for (let i = 0; i < entry.fills.length; i += 1) {
+    const box = entry.fills[i]!
+    const paint = Skia.Paint()
+    paint.setColor(Skia.Color(box.color))
+    canvas.drawRRect(
+      { rect: { x: box.x, y: box.y, width: box.width, height: box.height }, rx: box.radius, ry: box.radius },
+      paint,
+    )
+  }
+  if (entry.stroke) entry.stroke.paint(canvas, 0, 0)
+  entry.paragraph.paint(canvas, 0, 0)
+}
+
 /** @experimental */
 export interface TextOverlayRendererOptions {
   /** Fonts to lay out with. Changing them requires a `prepare` and bumps the revision. */
   fonts?: SkTypefaceFontProvider
   /** The overlay type to claim. Defaults to `'text'`. */
   type?: string
+  /**
+   * Where export rasters are stored. Supplied by the host.
+   *
+   * Without it this renderer has no `prepareExport`, and an export naming one of
+   * its overlays fails saying so — which is correct: a host that has not decided
+   * where bytes go cannot export them.
+   *
+   * This package does no path, directory or filesystem work of its own, and
+   * imports no adapter.
+   */
+  rasterSink?: OverlayRasterSink
 }
 
 /**
@@ -188,6 +229,24 @@ export function createTextOverlayRenderer(
     prepared: Record<string, Prepared>
     rejected: Record<string, string>
   }> = makeMutable({ prepared: {}, rejected: {} })
+  /*
+    The same record, kept where the JS runtime can read it synchronously.
+
+    Writing a shared value from the JS runtime does not make it readable there in
+    the same tick: `makeMutable({a: 1})`, then `value = {a: 2}`, then reading,
+    gives `{a: 1}` back on device. The write reaches the UI runtime — which is
+    why `measure` and `draw` work at all — but a JS-side reader sees the previous
+    snapshot until a frame has passed.
+
+    `measure` and `draw` are worklets and must read the shared value. Everything
+    else here runs on the JS runtime, and an exporter that calls `prepare` and
+    then immediately asks what was prepared would otherwise be told "nothing" —
+    not as a race that usually works, but every time.
+  */
+  let local: {
+    prepared: Record<string, Prepared>
+    rejected: Record<string, string>
+  } = { prepared: {}, rejected: {} }
   /*
     The revision is shared, not a JS-local number behind a getter.
 
@@ -217,12 +276,12 @@ export function createTextOverlayRenderer(
     types: [type],
     revision,
     get preparedCount() {
-      return Object.keys(state.value.prepared).length
+      return Object.keys(local.prepared).length
     },
 
     prepare(overlays, projectSize) {
       if (!(projectSize.width > 0) || !Number.isFinite(projectSize.width)) return
-      const current = state.value
+      const current = local
       const nextPrepared: Record<string, Prepared> = {}
       const nextRejected: Record<string, string> = {}
       let changed = false
@@ -269,7 +328,8 @@ export function createTextOverlayRenderer(
         changed = true
       }
       if (changed) {
-        state.value = { prepared: nextPrepared, rejected: nextRejected }
+        local = { prepared: nextPrepared, rejected: nextRejected }
+        state.value = local
         revision.value += 1
       }
     },
@@ -292,14 +352,171 @@ export function createTextOverlayRenderer(
     },
 
     resources() {
-      return state.value.prepared
+      // JS runtime, so the mirror — see the note where `local` is declared.
+      return local.prepared
     },
 
     setFonts(next: SkTypefaceFontProvider | undefined) {
       fonts = next
       resources += 1
-      state.value = { prepared: {}, rejected: state.value.rejected }
+      local = { prepared: {}, rejected: local.rejected }
+      state.value = local
       revision.value += 1
+    },
+
+    /**
+     * Rasterise for export. **Time-independent by construction.**
+     *
+     * The context carries a `timeUs` and this deliberately never reads it: one
+     * static raster is produced per overlay per export, and a segment's
+     * timestamp cannot change it. An overlay whose drawing varies with time
+     * cannot be represented this way at all, and pretending otherwise would
+     * export whichever instant happened to be prepared first.
+     */
+    prepareExport(
+      overlayId: string,
+      resource: unknown,
+      context: OverlayExportContext,
+    ): OverlayExportPreparation {
+      const sink = options.rasterSink
+      if (!sink) {
+        return { status: 'invalid', reason: 'no rasterSink was supplied to the text renderer' }
+      }
+      const entry = resource as Prepared | undefined
+      if (!entry) {
+        // Not prepared yet: a font may still be resolving. An exporter waits.
+        return { status: 'pending' }
+      }
+      const scale = context.rasterScale
+      if (!(Number.isFinite(scale) && scale > 0)) {
+        return { status: 'invalid', reason: `rasterScale ${scale} is not positive and finite` }
+      }
+      if (!(entry.size.width > 0 && entry.size.height > 0)) {
+        // Empty text must fail rather than export as nothing at all.
+        return { status: 'invalid', reason: `overlay '${overlayId}' measured empty` }
+      }
+
+      const parsed = validateTextOverlayData(entry.overlay.data)
+      if (!parsed.ok) return { status: 'invalid', reason: parsed.reason }
+      /*
+        The same scaling formula the layout used, not a second copy of it.
+
+        `stroke.width`, `shadow.blur` and the shadow offset are all fractions of
+        the document width, and re-deriving that here would be one more place for
+        preview and export to disagree about how wide a stroke is. Any span gives
+        the same answer for these three fields, which depend only on `data`.
+      */
+      const firstSpan = parsed.data.spans[0]
+      if (!firstSpan) return { status: 'invalid', reason: `overlay '${overlayId}' has no spans` }
+      const metrics = textMetricsFor(firstSpan, parsed.data, entry.docWidth)
+      const bounds = snapRasterBounds(
+        textVisualBounds(entry.size, entry.fills, {
+          strokeHalfWidth: (metrics.strokeWidth ?? 0) / 2,
+          shadowBlur: metrics.shadow?.blurRadius ?? 0,
+          shadowDx: metrics.shadow?.offset.x ?? 0,
+          shadowDy: metrics.shadow?.offset.y ?? 0,
+        }),
+        scale,
+      )
+      const rasterWidth = Math.round(bounds.width * scale)
+      const rasterHeight = Math.round(bounds.height * scale)
+      if (rasterWidth <= 0 || rasterHeight <= 0) {
+        return { status: 'invalid', reason: `overlay '${overlayId}' rasterises to nothing` }
+      }
+
+      let surface = null
+      let staged: { file: string; byteLength: number; checksum: number } | null = null
+      try {
+        surface = Skia.Surface.MakeOffscreen(rasterWidth, rasterHeight)
+        if (!surface) {
+          return { status: 'invalid', reason: 'could not create an offscreen surface' }
+        }
+        const canvas = surface.getCanvas()
+        canvas.clear(Skia.Color('#00000000'))
+        /*
+          The raster's origin is the bounds' origin, which is usually negative.
+          Translating by it is what keeps the bleed inside the bitmap without
+          moving the text relative to its own box.
+        */
+        canvas.scale(scale, scale)
+        canvas.translate(-bounds.x, -bounds.y)
+        drawPrepared(canvas, entry)
+        surface.flush()
+
+        /*
+          Premultiplied, because that is what Skia already holds.
+
+          Asking for `Unpremul` divides every partially transparent pixel by its
+          own alpha, which on an antialiased glyph edge is a division by a small
+          number and loses precision exactly where the eye is most sensitive.
+          Declaring the native form and letting the backend pick the matching
+          blend function keeps the bytes untouched.
+        */
+        const pixels = surface.makeImageSnapshot().readPixels(0, 0, {
+          width: rasterWidth,
+          height: rasterHeight,
+          colorType: ColorType.RGBA_8888,
+          alphaType: AlphaType.Premul,
+        }) as Uint8Array | null
+        if (!pixels) return { status: 'invalid', reason: 'readPixels returned nothing' }
+        const expected = rasterWidth * rasterHeight * 4
+        if (pixels.length !== expected) {
+          // Measured to be tight on this platform; checked anyway, because a
+          // padded stride would silently skew every row.
+          return {
+            status: 'invalid',
+            reason: `readPixels returned ${pixels.length} bytes, not ${expected}`,
+          }
+        }
+
+        const written = sink.stage(pixels, {
+          overlayId,
+          resourceId: overlayId,
+          rasterWidth,
+          rasterHeight,
+        })
+        staged = written
+        return {
+          status: 'ready',
+          resource: {
+            overlayId,
+            resourceId: overlayId,
+            size: entry.size,
+            rasterBounds: bounds,
+            rasterScale: scale,
+            rasterWidth,
+            rasterHeight,
+            format: 'rgba8888',
+            premultiplied: true,
+            colorSpace: 'srgb',
+            file: written.file,
+            byteLength: written.byteLength,
+            checksum: written.checksum,
+          },
+        }
+      } catch (error) {
+        // Staged and then failed: the sidecar exists and nothing else knows
+        // about it. Removing it here is the only chance.
+        const orphan = staged
+        if (orphan !== null) {
+          try {
+            sink.remove(orphan.file)
+          } catch {
+            // Reported through the preparation, not thrown over it.
+          }
+        }
+        return {
+          status: 'invalid',
+          reason: `rasterising '${overlayId}' failed: ${String(error)}`,
+        }
+      } finally {
+        // Released on every path, including the ones that returned early above.
+        try {
+          surface?.dispose?.()
+        } catch {
+          // A surface that will not dispose is not worth failing an export over.
+        }
+      }
     },
 
     draw(canvas: SkCanvas, overlayId: string, resource: unknown, size: Size): void {
@@ -309,17 +526,7 @@ export function createTextOverlayRenderer(
       // The box is the measured box, in project units, and the paragraph was
       // laid out in exactly those units — so there is nothing to scale and no
       // second chance to disagree about where a line sits.
-      for (let i = 0; i < entry.fills.length; i += 1) {
-        const box = entry.fills[i]!
-        const paint = Skia.Paint()
-        paint.setColor(Skia.Color(box.color))
-        canvas.drawRRect(
-          { rect: { x: box.x, y: box.y, width: box.width, height: box.height }, rx: box.radius, ry: box.radius },
-          paint,
-        )
-      }
-      if (entry.stroke) entry.stroke.paint(canvas, 0, 0)
-      entry.paragraph.paint(canvas, 0, 0)
+      drawPrepared(canvas, entry)
       // `size` is the measured box; it is not re-derived here on purpose.
       void size
     },

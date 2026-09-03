@@ -67,6 +67,8 @@ export {
   MIN_PX_PER_SECOND,
   type Span,
   type TimelineViewport,
+  snapRasterBounds,
+  type Rect,
 } from './geometry'
 
 export {

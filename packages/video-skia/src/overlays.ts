@@ -1,4 +1,4 @@
-import type { Micros, Size } from '@pictor/video-core'
+import type { Micros, Rect, Size } from '@pictor/video-core'
 import type { SkCanvas } from '@shopify/react-native-skia'
 
 /**
@@ -166,31 +166,40 @@ export type OverlayExportPreparation =
   | { status: 'pending' }
   | { status: 'invalid'; reason: string }
 
-/** A rectangle in overlay-local project coordinates. @experimental */
-export interface Rect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
 /**
- * Grow `visual` outward to whole pixels at `scale`.
+ * Where a renderer hands its bytes, so it never touches a filesystem.
  *
- * A visual bound of 0.3 project units at scale 2 is 0.6 of a pixel; rounding it
- * to zero clips the outermost row of an antialiased edge, and rounding to
- * nearest can clip on one side while padding the other. Snapping outward on all
- * four sides cannot clip, and the offset it introduces is preserved in the
- * returned rectangle rather than discarded.
+ * `@pictor/video-text` produces pixels and knows nothing about paths, temporary
+ * directories, checksums or an adapter package. The host owns all of that and
+ * injects this. Keeping it out is what lets the producer be tested in plain Node
+ * and stops a renderer package depending on the Android adapter.
  *
  * @experimental
  */
-export function snapRasterBounds(visual: Rect, scale: number): Rect {
-  const x = Math.floor(visual.x * scale) / scale
-  const y = Math.floor(visual.y * scale) / scale
-  const right = Math.ceil((visual.x + visual.width) * scale) / scale
-  const bottom = Math.ceil((visual.y + visual.height) * scale) / scale
-  return { x, y, width: right - x, height: bottom - y }
+export interface OverlayRasterSink {
+  /**
+   * Store `bytes` and describe where they went.
+   *
+   * Throwing is a legitimate answer — the caller turns it into an `invalid`
+   * preparation rather than letting it escape.
+   */
+  stage(
+    bytes: Uint8Array,
+    meta: {
+      overlayId: string
+      resourceId: string
+      rasterWidth: number
+      rasterHeight: number
+    },
+  ): { file: string; byteLength: number; checksum: number }
+  /**
+   * Discard something previously staged.
+   *
+   * Called when a preparation fails *after* staging succeeded. Without it a
+   * failed export leaves sidecars behind, and the run that failed is exactly
+   * the one nobody cleans up after.
+   */
+  remove(file: string): void
 }
 
 /** What an export tells a renderer about the raster it wants. @experimental */

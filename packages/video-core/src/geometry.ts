@@ -321,3 +321,39 @@ export function centeredTimeAtX(
   const fromCentre = x - view.widthPx / 2
   return clampMicros(playheadUs + pxToUs(fromCentre, view), 0, durationUs)
 }
+
+/**
+ * A rectangle, in whatever space the caller is working in.
+ *
+ * Lives here rather than in a renderer package because both the producer of an
+ * overlay raster and the consumer of one need it, and neither should have to
+ * import the other to say "rectangle".
+ *
+ * @experimental
+ */
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * Grow `visual` outward to whole pixels at `scale`.
+ *
+ * A visual bound of 0.3 units at scale 2 is 0.6 of a pixel; rounding it to zero
+ * clips the outermost row of an antialiased edge, and rounding to nearest can
+ * clip one side while padding the other. Snapping outward on all four sides
+ * cannot clip, and the offset it introduces is returned rather than discarded —
+ * a producer that padded without reporting where it now starts shifts its bitmap
+ * by exactly the amount it grew.
+ *
+ * @experimental
+ */
+export function snapRasterBounds(visual: Rect, scale: number): Rect {
+  const x = Math.floor(visual.x * scale) / scale
+  const y = Math.floor(visual.y * scale) / scale
+  const right = Math.ceil((visual.x + visual.width) * scale) / scale
+  const bottom = Math.ceil((visual.y + visual.height) * scale) / scale
+  return { x, y, width: right - x, height: bottom - y }
+}

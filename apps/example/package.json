@@ -18,6 +18,7 @@
     "@pictor/video-android": "workspace:*",
     "@pictor/video-core": "workspace:*",
     "@pictor/video-skia": "workspace:*",
+    "@pictor/video-text": "workspace:*",
     "@pictor/video-ui": "workspace:*",
     "@react-native-async-storage/async-storage": "2.2.0",
     "@shopify/react-native-skia": "2.2.12",

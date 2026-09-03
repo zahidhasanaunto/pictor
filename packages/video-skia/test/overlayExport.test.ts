@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import type { VideoScene } from '@pictor/video-core'
-import { describeResourceProblem, prepareOverlayExports } from '../src/overlayExport'
-import { createOverlayRegistry, snapRasterBounds } from '../src/overlays'
+import {
+  describeResourceProblem,
+  prepareOverlayExports,
+  prepareProgramOverlayExports,
+} from '../src/overlayExport'
+import { createOverlayRegistry } from '../src/overlays'
 import type {
   OverlayExportPreparation,
   OverlayExportResource,
@@ -122,35 +126,6 @@ describe('a descriptor is checked before it can travel', () => {
 
   it('rejects a missing sidecar path', () => {
     expect(describeResourceProblem(resource({ file: '' }))).toMatch(/sidecar/)
-  })
-})
-
-describe('snapping bounds outward', () => {
-  it('never clips, and records the offset it introduced', () => {
-    const snapped = snapRasterBounds({ x: -0.3, y: 0.2, width: 10.1, height: 5.4 }, 2)
-    // Outward on all four sides: floor the origin, ceil the far edge.
-    expect(snapped.x).toBe(-0.5)
-    expect(snapped.y).toBe(0)
-    expect(snapped.x + snapped.width).toBeCloseTo(10, 9)
-    expect(snapped.y + snapped.height).toBeCloseTo(6, 9)
-  })
-
-  it('produces bounds whose pixel size is a whole number at that scale', () => {
-    for (const scale of [1, 1.5, 2, 3]) {
-      const snapped = snapRasterBounds({ x: -1.37, y: 2.11, width: 33.9, height: 7.2 }, scale)
-      expect(Number.isInteger(Math.round(snapped.width * scale))).toBe(true)
-      expect(Math.abs(snapped.width * scale - Math.round(snapped.width * scale))).toBeLessThan(1e-9)
-      expect(Math.abs(snapped.height * scale - Math.round(snapped.height * scale))).toBeLessThan(1e-9)
-    }
-  })
-
-  it('contains the rectangle it was given', () => {
-    const visual = { x: -0.3, y: 0.2, width: 10.1, height: 5.4 }
-    const snapped = snapRasterBounds(visual, 2)
-    expect(snapped.x).toBeLessThanOrEqual(visual.x)
-    expect(snapped.y).toBeLessThanOrEqual(visual.y)
-    expect(snapped.x + snapped.width).toBeGreaterThanOrEqual(visual.x + visual.width)
-    expect(snapped.y + snapped.height).toBeGreaterThanOrEqual(visual.y + visual.height)
   })
 })
 
@@ -289,5 +264,120 @@ describe('preparing a scene', () => {
     )
     expect(plan.resources).toHaveLength(0)
     expect(plan.invalid).toHaveLength(0)
+  })
+})
+
+describe('collecting across a whole program', () => {
+  const segment = (ids: string[]) => ({
+    commands: ids.map((id, i) => ({
+      op: 'overlay' as const,
+      overlayId: id,
+      kind: 'sticker',
+      resourceId: id,
+      matrix: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number],
+      opacity: 1,
+      z: i,
+    })),
+  })
+
+  it('prepares an overlay that appears only in a later segment', () => {
+    // The reason a per-scene pass is not enough: this one would be discovered
+    // mid-export, after frames without it had already been written.
+    const prepared: string[] = []
+    const registry = createOverlayRegistry([
+      renderer(['sticker'], (id) => {
+        prepared.push(id)
+        return { status: 'ready', resource: resource({ overlayId: id, resourceId: id, file: `/tmp/${id}` }) }
+      }),
+    ])
+    const plan = prepareProgramOverlayExports(
+      { segments: [segment(['a']), segment(['a', 'late'])] },
+      { width: 1080, height: 1920 },
+      registry,
+      {},
+      2,
+    )
+    expect(plan.resources.map((r) => r.resourceId).sort()).toEqual(['a', 'late'])
+    expect(plan.invalid).toHaveLength(0)
+  })
+
+  it('prepares each resource once however many segments name it', () => {
+    let calls = 0
+    const registry = createOverlayRegistry([
+      renderer(['sticker'], (id) => {
+        calls += 1
+        return { status: 'ready', resource: resource({ overlayId: id, resourceId: id, file: `/tmp/${id}` }) }
+      }),
+    ])
+    const plan = prepareProgramOverlayExports(
+      { segments: [segment(['a']), segment(['a']), segment(['a']), segment(['a'])] },
+      { width: 1080, height: 1920 },
+      registry,
+      {},
+      2,
+    )
+    expect(plan.resources).toHaveLength(1)
+    // Asked once per segment, but only one raster is carried forward, and the
+    // identical repeats are recognised rather than duplicated.
+    expect(calls).toBe(4)
+  })
+
+  it('refuses one resource id resolving to different content', () => {
+    let n = 0
+    const registry = createOverlayRegistry([
+      renderer(['sticker'], (id) => {
+        n += 1
+        return {
+          status: 'ready',
+          resource: resource({ overlayId: id, resourceId: id, checksum: n, file: `/tmp/${id}` }),
+        }
+      }),
+    ])
+    const plan = prepareProgramOverlayExports(
+      { segments: [segment(['a']), segment(['a'])] },
+      { width: 1080, height: 1920 },
+      registry,
+      {},
+      2,
+    )
+    expect(plan.resources).toHaveLength(1)
+    expect(plan.invalid[0]!.reason).toMatch(/resolved to different content/)
+  })
+
+  it('does not let a segment timestamp reach the renderer', () => {
+    const seen: number[] = []
+    const registry = createOverlayRegistry([
+      {
+        types: ['sticker'],
+        measure: () => ({ status: 'ready', size: { width: 300, height: 120 } }),
+        draw: () => 'drawn',
+        prepareExport: (_id, _res, context) => {
+          seen.push(context.timeUs)
+          return { status: 'ready', resource: resource() }
+        },
+      },
+    ])
+    prepareProgramOverlayExports(
+      { segments: [segment(['a']), segment(['b'])] },
+      { width: 1080, height: 1920 },
+      registry,
+      {},
+      2,
+    )
+    // One static raster per overlay: which instant it was prepared at must not
+    // be an input, or the export depends on segment order.
+    expect(seen).toEqual([0, 0])
+  })
+
+  it('reports a pending overlay once, not once per segment', () => {
+    const registry = createOverlayRegistry([renderer(['sticker'], () => ({ status: 'pending' }))])
+    const plan = prepareProgramOverlayExports(
+      { segments: [segment(['a']), segment(['a']), segment(['a'])] },
+      { width: 1080, height: 1920 },
+      registry,
+      {},
+      1,
+    )
+    expect(plan.pending).toEqual(['a'])
   })
 })
