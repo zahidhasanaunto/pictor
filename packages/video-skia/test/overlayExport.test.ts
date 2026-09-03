@@ -317,31 +317,78 @@ describe('collecting across a whole program', () => {
       2,
     )
     expect(plan.resources).toHaveLength(1)
-    // Asked once per segment, but only one raster is carried forward, and the
-    // identical repeats are recognised rather than duplicated.
-    expect(calls).toBe(4)
+    /*
+      Asked **once**, not once per segment.
+
+      A rasteriser stages a fresh sidecar every time it is asked, so preparing
+      per segment and deduplicating afterwards produced four files for one
+      caption and then failed its own identity check. It also re-encoded the
+      same bitmap once per segment.
+    */
+    expect(calls).toBe(1)
   })
 
-  it('refuses one resource id resolving to different content', () => {
-    let n = 0
+  it('refuses two overlays claiming one resource id, across segments', () => {
     const registry = createOverlayRegistry([
-      renderer(['sticker'], (id) => {
-        n += 1
-        return {
-          status: 'ready',
-          resource: resource({ overlayId: id, resourceId: id, checksum: n, file: `/tmp/${id}` }),
-        }
-      }),
+      renderer(['sticker'], (id) => ({
+        status: 'ready',
+        resource: resource({ overlayId: id, resourceId: id, file: `/tmp/${id}` }),
+      })),
     ])
+    // Two different overlays, one id: the backend would upload whichever
+    // arrived last and draw it under both names.
+    const collide = {
+      commands: [
+        {
+          op: 'overlay' as const,
+          overlayId: 'second',
+          kind: 'sticker',
+          resourceId: 'a',
+          matrix: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number],
+          opacity: 1,
+          z: 0,
+        },
+      ],
+    }
     const plan = prepareProgramOverlayExports(
-      { segments: [segment(['a']), segment(['a'])] },
+      { segments: [segment(['a']), collide] },
       { width: 1080, height: 1920 },
       registry,
       {},
       2,
     )
     expect(plan.resources).toHaveLength(1)
-    expect(plan.invalid[0]!.reason).toMatch(/resolved to different content/)
+    expect(plan.invalid[0]!.reason).toMatch(/already used by overlay 'a'/)
+  })
+
+  it('refuses one overlay naming different resources in different segments', () => {
+    const registry = createOverlayRegistry([
+      renderer(['sticker'], (id) => ({
+        status: 'ready',
+        resource: resource({ overlayId: id, resourceId: id, file: `/tmp/${id}` }),
+      })),
+    ])
+    const moved = {
+      commands: [
+        {
+          op: 'overlay' as const,
+          overlayId: 'a',
+          kind: 'sticker',
+          resourceId: 'different',
+          matrix: [1, 0, 0, 1, 0, 0] as [number, number, number, number, number, number],
+          opacity: 1,
+          z: 0,
+        },
+      ],
+    }
+    const plan = prepareProgramOverlayExports(
+      { segments: [segment(['a']), moved] },
+      { width: 1080, height: 1920 },
+      registry,
+      {},
+      2,
+    )
+    expect(plan.invalid[0]!.reason).toMatch(/names resource 'a' in one segment and 'different' in another/)
   })
 
   it('does not let a segment timestamp reach the renderer', () => {

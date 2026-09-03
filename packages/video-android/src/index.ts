@@ -94,3 +94,11 @@ export {
   type Phase,
   type PhaseState,
 } from './convergence'
+
+export {
+  createMedia3VideoExporter,
+  VideoExportRejected,
+  type Media3ExporterOptions,
+  type OverlayPreparationResult,
+  type OverlayResourceDescriptor,
+} from './exporter'

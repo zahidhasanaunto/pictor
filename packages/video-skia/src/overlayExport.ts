@@ -1,4 +1,4 @@
-import { VIDEO_SCENE_VERSION, type SceneCommand, type Size, type VideoScene } from '@pictor/video-core'
+import type { SceneCommand, Size, VideoScene } from '@pictor/video-core'
 import { rendererForType, type OverlayExportResource, type OverlayRegistry } from './overlays'
 
 /**
@@ -136,64 +136,102 @@ export function prepareProgramOverlayExports(
   resources: Readonly<Record<string, unknown>>,
   rasterScale: number,
 ): OverlayExportPlan {
+  /*
+    Every distinct overlay first, then one preparation each.
+
+    Preparing per segment and deduplicating afterwards does not work: a
+    rasteriser stages a fresh sidecar every time it is asked, so the same
+    overlay spanning two segments produces two files and then fails its own
+    identity check. It also rasterises text once per segment, which for a
+    caption held across a whole timeline is the same bitmap encoded dozens of
+    times.
+  */
+  const order: { overlayId: string; resourceId: string; kind: string }[] = []
+  const byOverlay: Record<string, string> = {}
+  const owner: Record<string, string> = {}
   const plan: OverlayExportPlan = { resources: [], pending: [], invalid: [] }
-  const byResourceId: Record<string, OverlayExportResource> = {}
-  const seenOverlay: Record<string, true> = {}
 
   for (let i = 0; i < program.segments.length; i += 1) {
-    const scene: VideoScene = {
-      version: VIDEO_SCENE_VERSION,
-      // Deliberately zero: a text raster must not depend on which segment
-      // happened to be prepared, so the instant is not part of the input.
-      timeUs: 0,
-      projectSize,
-      commands: program.segments[i]!.commands,
-    }
-    const segment = prepareOverlayExports(scene, registry, resources, rasterScale)
-    for (const id of segment.pending) {
-      if (plan.pending.indexOf(id) < 0) plan.pending.push(id)
-    }
-    for (const problem of segment.invalid) {
-      if (seenOverlay[problem.overlayId] === true) continue
-      seenOverlay[problem.overlayId] = true
-      plan.invalid.push(problem)
-    }
-    for (const resource of segment.resources) {
-      const existing = byResourceId[resource.resourceId]
-      if (existing === undefined) {
-        byResourceId[resource.resourceId] = resource
-        plan.resources.push(resource)
+    const commands = program.segments[i]!.commands
+    for (let k = 0; k < commands.length; k += 1) {
+      const command = commands[k]!
+      if (command.op !== 'overlay') continue
+      const seen = byOverlay[command.overlayId]
+      if (seen !== undefined) {
+        if (seen !== command.resourceId) {
+          plan.invalid.push({
+            overlayId: command.overlayId,
+            kind: command.kind,
+            reason: `overlay '${command.overlayId}' names resource '${seen}' in one segment and '${command.resourceId}' in another`,
+          })
+        }
         continue
       }
-      if (!sameResource(existing, resource)) {
+      /*
+        One id, one set of bytes.
+
+        Ids address bytes on the far side of a boundary. Two overlays claiming
+        one id would have the backend upload whichever arrived last and draw it
+        under both names — the wrong picture twice, with nothing malformed.
+      */
+      const claimed = owner[command.resourceId]
+      if (claimed !== undefined) {
         plan.invalid.push({
-          overlayId: resource.overlayId,
-          kind: 'unknown',
-          reason: `resource id '${resource.resourceId}' resolved to different content in a later segment`,
+          overlayId: command.overlayId,
+          kind: command.kind,
+          reason: `resource id '${command.resourceId}' is already used by overlay '${claimed}'`,
         })
+        continue
       }
-      // Identical: already staged, and staged once.
+      byOverlay[command.overlayId] = command.resourceId
+      owner[command.resourceId] = command.overlayId
+      order.push({ overlayId: command.overlayId, resourceId: command.resourceId, kind: command.kind })
     }
   }
 
-  return plan
-}
+  for (let i = 0; i < order.length; i += 1) {
+    const entry = order[i]!
+    const renderer = rendererForType(registry, entry.kind)
+    if (!renderer) {
+      plan.invalid.push({
+        overlayId: entry.overlayId,
+        kind: entry.kind,
+        reason: `no renderer claims overlay type '${entry.kind}'`,
+      })
+      continue
+    }
+    if (!renderer.prepareExport) {
+      plan.invalid.push({
+        overlayId: entry.overlayId,
+        kind: entry.kind,
+        reason: `renderer for '${entry.kind}' has no prepareExport, so it cannot be exported`,
+      })
+      continue
+    }
+    const prepared = renderer.prepareExport(entry.overlayId, resources[entry.resourceId], {
+      projectSize,
+      // Deliberately zero. One static raster per overlay: which segment it was
+      // prepared from must not be able to change it.
+      timeUs: 0,
+      rasterScale,
+    })
+    if (prepared.status === 'pending') {
+      plan.pending.push(entry.overlayId)
+      continue
+    }
+    if (prepared.status === 'invalid') {
+      plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: prepared.reason })
+      continue
+    }
+    const problem = describeResourceProblem(prepared.resource)
+    if (problem) {
+      plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: problem })
+      continue
+    }
+    plan.resources.push(prepared.resource)
+  }
 
-/** Whether two descriptors describe the same bytes in the same place. */
-function sameResource(a: OverlayExportResource, b: OverlayExportResource): boolean {
-  return (
-    a.checksum === b.checksum &&
-    a.byteLength === b.byteLength &&
-    a.file === b.file &&
-    a.rasterWidth === b.rasterWidth &&
-    a.rasterHeight === b.rasterHeight &&
-    a.size.width === b.size.width &&
-    a.size.height === b.size.height &&
-    a.rasterBounds.x === b.rasterBounds.x &&
-    a.rasterBounds.y === b.rasterBounds.y &&
-    a.rasterBounds.width === b.rasterBounds.width &&
-    a.rasterBounds.height === b.rasterBounds.height
-  )
+  return plan
 }
 
 /** What is wrong with a descriptor, or `null`. @experimental */

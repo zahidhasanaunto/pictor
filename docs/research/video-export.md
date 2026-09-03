@@ -1387,6 +1387,83 @@ Animated overlays remain unsupported by construction — one static raster canno
 represent time-varying drawing, and `prepareExport` never reads the instant it is
 asked at.
 
+## V3.4e — `createMedia3VideoExporter`, experimental and unwired
+
+Nothing constructs it for you. It is not on `VideoRuntime`, not behind Next, and
+not reachable from `@pictor/video-ui` — a host builds it explicitly, which is
+what makes the surface reviewable before anything depends on it.
+
+### The project is interpreted once, in TypeScript
+
+`planClipShards` and `compileVideoSceneProgram` run once, sources are resolved
+once, overlays are rasterised once, and what crosses is a shard list, a compiled
+program and a resource manifest. A test asserts the payload's shape directly:
+each shard carries only `uri`, `startMs`, `endMs`, `speed`, `timelineOffsetUs`,
+`forceAudioTrack` and the cadence arrays — no clip id, no transform, no opacity —
+and the program JSON matches no `sourceIn`, `sourceOut`, `metadata` or `kind`.
+
+Everything the adapter cannot do itself is **injected**: `resolveSource` turns an
+opaque `MediaSource` into a URI without the exporter ever inspecting a
+descriptor, and `prepareOverlays` wraps the host's registry, resources and raster
+sink. Injecting the whole overlay step rather than its three inputs is what keeps
+`@pictor/video-android` free of a renderer dependency — importing
+`@pictor/video-skia` pulled real Skia into a package whose job is to talk to
+Media3, and made it untestable in Node.
+
+### It refuses rather than approximating
+
+| refused | message |
+|---|---|
+| photo clip | `clip 'p' is a photo, which this exporter does not encode yet` |
+| muted clip | `clip 'a' is muted, which needs the audio milestone` |
+| project audio | `the project has 1 audio item(s), which needs the audio milestone` |
+| `format: 'webm'` | `format 'webm' is not supported; this exporter writes mp4` |
+| `scale: 2`, `fps: 60`, `bitrate` | one message each — honoured or rejected, never ignored |
+| unresolvable source | `clip 'a' could not be resolved to a readable source` |
+| pending overlay | `overlay 'cap' is still preparing; export would omit it` |
+| no overlay preparer | `overlay 'cap': no prepareOverlays was supplied, so this overlay has no portable form` |
+
+`cancel()` throws rather than silently doing nothing on a method a caller may
+reasonably expect to work.
+
+### Rasterise once per export, not once per segment
+
+The first end-to-end run rejected itself: `resource id 'cap' resolved to
+different content in a later segment`. Preparing per segment and deduplicating
+afterwards cannot work — a rasteriser stages a fresh sidecar every time it is
+asked, so one caption spanning two segments produced two files and then failed
+its own identity check, having also encoded the same bitmap twice.
+
+`prepareProgramOverlayExports` now collects every distinct overlay across all
+segments **first**, then prepares each once. The identity checks it kept are the
+ones that are real: two overlays claiming one resource id, and one overlay naming
+different resources in different segments.
+
+### End-to-end
+
+`A[2–5s]@2× scale 0.55 → B[1–3s]@0.5× flipX opacity 0.5 → A[7–9s]@5× rot30`,
+with a text overlay crossing the first seam:
+
+| check | result |
+|---|---|
+| video frames | **177**, the planned 45 + 120 + 12 |
+| duration | 5 899 999 µs against a compiled 5 900 000 |
+| grid | exact — intervals only 33 333/33 334 |
+| audio | present, 256 AAC samples to 5 908 027 µs |
+| metadata | `video/avc` + `audio/mp4a-latm` |
+| provenance | boundaries land exactly at output frames 45 and 165; A→B→A source identity holds either side |
+| sidecars per export | **1** — the caption rasterised once, released once |
+| three exports in one process | all succeeded, one staged and one released each |
+| final concatenation | **177 → 177 samples, payload and sizes byte-identical** |
+
+The sample-copy check builds the identical request from the same public helpers
+and calls the gate directly, because the exporter deletes its intermediates by
+design — which also independently confirms the exporter's payload is the one
+those helpers imply.
+
+Injected failures — unresolvable source, invalid overlay, missing preparer — each
+rejected before any native work, with no uri returned and no partial file.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

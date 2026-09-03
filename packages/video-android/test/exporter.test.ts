@@ -1,0 +1,226 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/video-core'
+
+/**
+ * What the exporter refuses, and what it hands to native.
+ *
+ * The two things worth pinning. Everything this slice cannot encode must fail
+ * **naming** the clip or the field — a photo silently skipped or a bitrate
+ * silently ignored produces a file that is plausible and wrong, which nothing
+ * downstream can tell from a correct one. And what crosses the boundary must be
+ * shards, a program and descriptors: never a project.
+ */
+
+const calls: { shards: string; program: string; overlays: string }[] = []
+let nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
+let released = 0
+
+vi.mock('../src/NativePictorVideo', () => ({
+  default: {
+    exportGateRunShards: (shards: string, program: string, _t: number, overlays: string) => {
+      calls.push({ shards, program, overlays })
+      return JSON.stringify(nativeResult)
+    },
+    exportGateReleaseTemporary: () => {
+      released += 1
+      return 0
+    },
+  },
+}))
+
+const { createMedia3VideoExporter } = await import('../src/exporter')
+
+const clip = (id: string, over: Record<string, unknown> = {}) =>
+  createVideoClip(
+    'video',
+    { id },
+    { duration: 10_000_000, size: { width: 1080, height: 1920 }, fps: 30 },
+    { id, sourceIn: 0, sourceOut: 4_000_000, ...over },
+  )
+
+const projectOf = (clips: ReturnType<typeof clip>[], over: Partial<VideoProject> = {}): VideoProject => ({
+  ...createVideoProject(),
+  clips,
+  ...over,
+})
+
+const exporter = (over: Record<string, unknown> = {}) =>
+  createMedia3VideoExporter({
+    resolveSource: () => 'file:///a.mp4',
+    ...over,
+  })
+
+beforeEach(() => {
+  calls.length = 0
+  released = 0
+  nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
+})
+
+describe('what it refuses, by name', () => {
+  it('refuses a photo clip rather than skipping it', async () => {
+    const photo = createVideoClip('photo', { id: 'p' }, { size: { width: 10, height: 10 } }, {
+      id: 'p',
+      sourceIn: 0,
+      sourceOut: 2_000_000,
+    })
+    await expect(exporter().export(projectOf([clip('a'), photo]), {})).rejects.toThrow(/'p' is a photo/)
+  })
+
+  it('refuses a muted clip until audio exists', async () => {
+    await expect(
+      exporter().export(projectOf([clip('a', { muted: true })]), {}),
+    ).rejects.toThrow(/'a' is muted/)
+  })
+
+  it('refuses project audio', async () => {
+    const project = projectOf([clip('a')])
+    const withAudio = {
+      ...project,
+      audio: [
+        {
+          id: 'm',
+          kind: 'audio' as const,
+          source: {},
+          metadata: {},
+          start: 0,
+          duration: 1_000_000,
+          sourceIn: 0,
+          sourceOut: 1_000_000,
+          gain: 1,
+        },
+      ],
+    }
+    await expect(exporter().export(withAudio as unknown as VideoProject, {})).rejects.toThrow(/audio item/)
+  })
+
+  it('refuses spec fields it cannot honour, one message each', async () => {
+    const project = projectOf([clip('a')])
+    await expect(exporter().export(project, { format: 'webm' })).rejects.toThrow(/format 'webm'/)
+    await expect(exporter().export(project, { scale: 2 })).rejects.toThrow(/scale 2/)
+    await expect(exporter().export(project, { fps: 60 })).rejects.toThrow(/fps 60/)
+    await expect(exporter().export(project, { bitrate: 8_000_000 })).rejects.toThrow(/bitrate/)
+  })
+
+  it('accepts the spec fields it does honour', async () => {
+    await expect(
+      exporter().export(projectOf([clip('a')]), { format: 'mp4', scale: 1, fps: 30 }),
+    ).resolves.toEqual({ uri: '/tmp/out.mp4' })
+  })
+
+  it('refuses a source the host cannot resolve, naming the clip', async () => {
+    await expect(
+      exporter({ resolveSource: () => null }).export(projectOf([clip('a')]), {}),
+    ).rejects.toThrow(/'a' could not be resolved/)
+    // Nothing native ran.
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses an empty project', async () => {
+    await expect(exporter().export(projectOf([]), {})).rejects.toThrow(/no playable clips/)
+  })
+
+  it('refuses an overlay when no preparer was supplied, naming it', async () => {
+    const project = projectOf([clip('a')], {
+      overlays: [
+        {
+          id: 'o1',
+          type: 'confetti',
+          start: 0,
+          duration: 1_000_000,
+          transform: { x: 0.5, y: 0.5, scale: 1, rotation: 0, flipX: false, flipY: false },
+          opacity: 1,
+          data: {},
+        },
+      ],
+    })
+    await expect(exporter().export(project, {})).rejects.toThrow(/overlay 'o1'/)
+    expect(calls).toHaveLength(0)
+  })
+
+  it('refuses a pending overlay rather than exporting without it', async () => {
+    const project = projectOf([clip('a')], {
+      overlays: [
+        {
+          id: 'o1',
+          type: 'text',
+          start: 0,
+          duration: 1_000_000,
+          transform: { x: 0.5, y: 0.5, scale: 1, rotation: 0, flipX: false, flipY: false },
+          opacity: 1,
+          data: {},
+        },
+      ],
+    })
+    const pending = exporter({
+      prepareOverlays: () => ({ resources: [], pending: ['o1'], invalid: [] }),
+    })
+    await expect(pending.export(project, {})).rejects.toThrow(/still preparing/)
+    expect(calls).toHaveLength(0)
+  })
+})
+
+describe('what crosses to native', () => {
+  it('sends shards, a program and descriptors — never a project', async () => {
+    await exporter().export(projectOf([clip('a'), clip('b')]), {})
+    expect(calls).toHaveLength(1)
+    const sent = calls[0]!
+    const shards = JSON.parse(sent.shards) as Record<string, unknown>[]
+    expect(shards).toHaveLength(2)
+    for (const shard of shards) {
+      // A URI, a source window, a rate, an offset and a cadence. No clip id, no
+      // transform, no opacity: those live in the program's commands.
+      expect(Object.keys(shard).sort()).toEqual(
+        [
+          'emitsPerInput',
+          'endMs',
+          'forceAudioTrack',
+          'outputPtsUs',
+          'spanUs',
+          'speed',
+          'startMs',
+          'timelineOffsetUs',
+          'uri',
+        ].sort(),
+      )
+    }
+    const program = JSON.parse(sent.program) as { segments: unknown[]; projectSize: unknown }
+    expect(program.segments.length).toBeGreaterThan(0)
+    expect(program.projectSize).toEqual({ width: 1080, height: 1920 })
+    // No project semantics anywhere in the payload.
+    expect(sent.program).not.toMatch(/sourceIn|sourceOut|metadata|"kind"/)
+  })
+
+  it('compiles the plan once, not once per clip', async () => {
+    await exporter().export(projectOf([clip('a'), clip('b'), clip('c')]), {})
+    expect(calls).toHaveLength(1)
+  })
+
+  it('offsets each shard by the frames planned before it', async () => {
+    await exporter().export(projectOf([clip('a'), clip('b')]), {})
+    const shards = JSON.parse(calls[0]!.shards) as { timelineOffsetUs: number; spanUs: number }[]
+    expect(shards[0]!.timelineOffsetUs).toBe(0)
+    expect(shards[1]!.timelineOffsetUs).toBe(shards[0]!.spanUs)
+  })
+})
+
+describe('failure leaves nothing behind', () => {
+  it('returns no uri and releases temporaries when native fails', async () => {
+    nativeResult = { ok: false, uri: '', error: 'encoder died' }
+    await expect(exporter().export(projectOf([clip('a')]), {})).rejects.toThrow(/encoder died/)
+    // A partial file plays and is the wrong length; nothing is handed back.
+    expect(released).toBe(1)
+  })
+
+  it('releases overlay sidecars on success and on failure alike', async () => {
+    const seen: string[][] = []
+    const opts = { releaseResources: (files: readonly string[]) => seen.push([...files]) }
+    await exporter(opts).export(projectOf([clip('a')]), {})
+    nativeResult = { ok: false, uri: '', error: 'nope' }
+    await expect(exporter(opts).export(projectOf([clip('a')]), {})).rejects.toThrow()
+    expect(seen).toHaveLength(2)
+  })
+
+  it('refuses to pretend cancellation works', () => {
+    expect(() => exporter().cancel()).toThrow(/not implemented until V3.6/)
+  })
+})

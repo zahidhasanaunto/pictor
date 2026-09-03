@@ -609,7 +609,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-53 exported names.
+58 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -619,6 +619,7 @@ only when someone deliberately marks it.
 | `beginPhase` | function | — | pre-1.0 |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `createAndroidThumbnailProvider` | function | yes | experimental |
+| `createMedia3VideoExporter` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
 | `createSurfaceOwner` | function | yes | experimental |
 | `createSyncTrace` | function | — | pre-1.0 |
@@ -633,6 +634,7 @@ only when someone deliberately marks it.
 | `isCurrentGeneration` | function | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `Media3` | const | yes | experimental |
+| `Media3ExporterOptions` | interface | yes | experimental |
 | `Media3Playback` | interface | yes | experimental |
 | `Media3State` | interface | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
@@ -640,6 +642,8 @@ only when someone deliberately marks it.
 | `NO_SURFACE` | const | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
 | `observeMemory` | function | yes | pre-1.0 |
+| `OverlayPreparationResult` | interface | yes | experimental |
+| `OverlayResourceDescriptor` | interface | yes | experimental |
 | `Phase` | type | yes | pre-1.0 |
 | `PhaseState` | interface | — | pre-1.0 |
 | `PlaylistIntent` | interface | yes | experimental |
@@ -662,6 +666,7 @@ only when someone deliberately marks it.
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
 | `useVideoSurface` | function | yes | experimental |
+| `VideoExportRejected` | class | yes | experimental |
 | `VideoSurface` | interface | yes | experimental |
 | `VideoSurfaceHandle` | interface | yes | experimental |
 | `VideoSurfaceOptions` | interface | yes | experimental |
@@ -925,4 +930,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 846 | 831 | 0 | 467 | 378 | 1 |
+| 851 | 836 | 0 | 467 | 383 | 1 |

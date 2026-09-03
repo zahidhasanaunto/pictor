@@ -1,0 +1,363 @@
+import {
+  compileVideoSceneProgram,
+  isPlayableWindow,
+  layout,
+  planClipShards,
+  projectDuration,
+  validateProject,
+  VIDEO_SCENE_PROGRAM_VERSION,
+  type MediaSource,
+  type ResampleRequest,
+  type VideoClip,
+  type VideoExportSpec,
+  type VideoExporter,
+  type VideoProject,
+} from '@pictor/video-core'
+import NativePictorVideoModule from './NativePictorVideo'
+
+/** The turbo module, or a failure that says so rather than a null dereference. */
+function nativeModule(): NonNullable<typeof NativePictorVideoModule> {
+  if (!NativePictorVideoModule) {
+    throw new VideoExportRejected(['the Pictor video native module is not installed'])
+  }
+  return NativePictorVideoModule
+}
+
+/**
+ * The Media3 exporter — **experimental, and not wired to anything yet**.
+ *
+ * Nothing constructs this for you. It is not on `VideoRuntime`, not behind the
+ * editor's Next button, and not reachable from `@pictor/video-ui`. A host builds
+ * it explicitly, which is what makes the surface reviewable before it is
+ * something people depend on.
+ *
+ * ## The whole project is interpreted here, in TypeScript
+ *
+ * `planClipShards` and `compileVideoSceneProgram` run once, sources are resolved
+ * once, overlays are rasterised once, and what crosses to native is a list of
+ * shards, a compiled program and a resource manifest — all JSON and file paths.
+ * Native never sees a `VideoProject`, a `VideoClip`, a trim, a speed or a
+ * transform field. It looks up segments by timestamp and draws what they say.
+ *
+ * ## It refuses rather than approximating
+ *
+ * Every clip kind, spec field and overlay state this slice does not implement is
+ * rejected by name before anything is encoded. A photo clip silently skipped, or
+ * a bitrate silently ignored, produces a file that is plausible and wrong — and
+ * a plausible wrong file is worse than no file, because nothing downstream can
+ * tell it apart from a correct one.
+ *
+ * @experimental
+ */
+
+/**
+ * An overlay raster, described structurally.
+ *
+ * Deliberately not imported from `@pictor/video-skia`. The adapter has no
+ * opinion about how an overlay is rendered — that is the whole point of the
+ * boundary — and importing the renderer would drag Skia into a package whose
+ * job is to talk to Media3. What it needs is the shape of a descriptor, which
+ * is JSON.
+ *
+ * @experimental
+ */
+export interface OverlayResourceDescriptor {
+  overlayId: string
+  resourceId: string
+  size: { width: number; height: number }
+  rasterBounds: { x: number; y: number; width: number; height: number }
+  rasterScale: number
+  rasterWidth: number
+  rasterHeight: number
+  format: string
+  premultiplied: boolean
+  colorSpace: string
+  file: string
+  byteLength: number
+  checksum: number
+}
+
+/** What preparing a program's overlays produced. @experimental */
+export interface OverlayPreparationResult {
+  resources: readonly OverlayResourceDescriptor[]
+  /** Still resolving. An export must not proceed and omit them. */
+  pending: readonly string[]
+  /** Cannot be exported at all. */
+  invalid: readonly { overlayId: string; kind: string; reason: string }[]
+}
+
+/** Everything the host must supply. @experimental */
+export interface Media3ExporterOptions {
+  /**
+   * Turn an opaque `MediaSource` into something Android can open.
+   *
+   * The exporter never inspects a descriptor: `MediaSource` is `JsonValue` and
+   * only the host knows whether it is an asset id, a content URI or a row in a
+   * database. Returning `null` fails the export naming the clip.
+   */
+  resolveSource(source: MediaSource, clip: VideoClip): string | null
+  /**
+   * Rasterise every overlay the compiled program names.
+   *
+   * The host wires its registry, its prepared resources and its raster sink
+   * behind this — typically `prepareProgramOverlayExports` from
+   * `@pictor/video-skia`. Injecting the whole step rather than its three inputs
+   * is what keeps this package free of a renderer dependency, and it is the same
+   * reason `resolveSource` is injected rather than a media library being.
+   *
+   * Omitted means "no overlays are exportable": a project that has any then
+   * fails naming each one, rather than exporting without them.
+   */
+  prepareOverlays?(
+    program: { segments: readonly { commands: readonly unknown[] }[] },
+    projectSize: { width: number; height: number },
+    rasterScale: number,
+  ): OverlayPreparationResult
+  /**
+   * Called after an export finishes, successfully or not.
+   *
+   * The sidecars belong to the host's raster sink, so the host removes them.
+   * Passing the list rather than the sink keeps this from having to know how
+   * they were stored.
+   */
+  releaseResources?(files: readonly string[]): void
+}
+
+/** Why an export will not start. @experimental */
+export class VideoExportRejected extends Error {
+  readonly reasons: readonly string[]
+  constructor(reasons: readonly string[]) {
+    super(`export rejected: ${reasons.join('; ')}`)
+    this.name = 'VideoExportRejected'
+    this.reasons = reasons
+  }
+}
+
+/** The frame rate an export runs at when the spec does not say. */
+const DEFAULT_FPS = 30
+
+
+/**
+ * What this slice cannot encode, stated rather than skipped.
+ *
+ * Each of these has a milestone. Until then the export fails naming the clip or
+ * the field, because the alternative is a file that looks finished.
+ */
+function describeUnsupported(project: VideoProject, spec: VideoExportSpec): string[] {
+  const reasons: string[] = []
+
+  for (const clip of project.clips) {
+    if (clip.kind === 'photo') {
+      reasons.push(`clip '${clip.id}' is a photo, which this exporter does not encode yet`)
+      continue
+    }
+    if (clip.muted === true) {
+      // Muting is an audio decision and audio is V3.5. Exporting it unmuted
+      // would put sound in a file the timeline says is silent.
+      reasons.push(`clip '${clip.id}' is muted, which needs the audio milestone`)
+    }
+  }
+  if (project.audio.length > 0) {
+    reasons.push(`the project has ${project.audio.length} audio item(s), which needs the audio milestone`)
+  }
+
+  if (spec.format !== undefined && spec.format !== 'mp4') {
+    reasons.push(`format '${spec.format}' is not supported; this exporter writes mp4`)
+  }
+  if (spec.scale !== undefined && spec.scale !== 1) {
+    // Honoured or rejected, never quietly ignored.
+    reasons.push(`scale ${spec.scale} is not supported yet; only 1 is`)
+  }
+  if (spec.fps !== undefined && spec.fps !== DEFAULT_FPS) {
+    reasons.push(`fps ${spec.fps} is not supported yet; only ${DEFAULT_FPS} is`)
+  }
+  if (spec.bitrate !== undefined) {
+    reasons.push('bitrate is not supported yet; the encoder default is used')
+  }
+  return reasons
+}
+
+/**
+ * Build an exporter.
+ *
+ * @experimental
+ */
+export function createMedia3VideoExporter(options: Media3ExporterOptions): VideoExporter {
+  return {
+    async export(project: VideoProject, spec: VideoExportSpec) {
+      const issues = validateProject(project)
+      if (issues.length > 0) {
+        throw new VideoExportRejected(issues.map((issue) => issue.message))
+      }
+      const unsupported = describeUnsupported(project, spec)
+      if (unsupported.length > 0) throw new VideoExportRejected(unsupported)
+
+      const playable = project.clips.filter((clip) => isPlayableWindow(clip))
+      if (playable.length === 0) throw new VideoExportRejected(['the project has no playable clips'])
+      if (!(projectDuration(project) > 0)) {
+        throw new VideoExportRejected(['the project has no duration'])
+      }
+
+      // Resolved without inspecting the descriptor: only the host knows what a
+      // `MediaSource` is, and this must not learn.
+      const uris: string[] = []
+      const unresolved: string[] = []
+      for (const clip of playable) {
+        const uri = options.resolveSource(clip.source, clip)
+        if (typeof uri !== 'string' || uri.length === 0) {
+          unresolved.push(`clip '${clip.id}' could not be resolved to a readable source`)
+          continue
+        }
+        uris.push(uri)
+      }
+      if (unresolved.length > 0) throw new VideoExportRejected(unresolved)
+
+      const fps = DEFAULT_FPS
+      const placements = layout(project)
+      const requests: ResampleRequest[] = playable.map((clip) => ({
+        sourceStartUs: clip.sourceIn,
+        sourceEndUs: clip.sourceOut,
+        speed: clip.speed,
+        sourceFps: clip.metadata.fps ?? fps,
+        targetFps: fps,
+      }))
+      const plan = planClipShards(requests, fps)
+      const program = compileVideoSceneProgram(project)
+      if (program.segments.length === 0) {
+        throw new VideoExportRejected(['the compiled program has no segments'])
+      }
+      void placements
+
+      /*
+        Overlays are rasterised and checked **before** any native work.
+
+        A resource discovered missing once encoding has started leaves a partial
+        file, and the frames already written are silently missing something the
+        timeline said was on screen.
+      */
+      const named = new Set<string>()
+      for (const segment of program.segments) {
+        for (const command of segment.commands) {
+          if (command.op === 'overlay') named.add(command.overlayId)
+        }
+      }
+      const overlayPlan: OverlayPreparationResult = options.prepareOverlays
+        ? options.prepareOverlays(program, project.size, 1)
+        : {
+            resources: [],
+            pending: [],
+            invalid: [...named].map((overlayId) => ({
+              overlayId,
+              kind: 'unknown',
+              reason: 'no prepareOverlays was supplied, so this overlay has no portable form',
+            })),
+          }
+      /*
+        Anything already staged is released on every failure path below.
+
+        A rejection after rasterising leaves sidecars nothing else will come back
+        for, and the run that failed is exactly the one nobody cleans up after.
+      */
+      const stagedNow = overlayPlan.resources.map((resource) => resource.file)
+      if (overlayPlan.pending.length > 0) {
+        options.releaseResources?.(stagedNow)
+        throw new VideoExportRejected(
+          overlayPlan.pending.map(
+            (id: string) => `overlay '${id}' is still preparing; export would omit it`,
+          ),
+        )
+      }
+      if (overlayPlan.invalid.length > 0) {
+        options.releaseResources?.(stagedNow)
+        throw new VideoExportRejected(
+          overlayPlan.invalid.map(
+            (bad: { overlayId: string; kind: string; reason: string }) =>
+              `overlay '${bad.overlayId}' (${bad.kind}): ${bad.reason}`,
+          ),
+        )
+      }
+      const resources = overlayPlan.resources
+
+      const shards = plan.map((shard, index) => {
+        const clip = playable[index]!
+        const cadence = cadenceFor(shard.plan.frames)
+        return {
+          uri: uris[index]!,
+          startMs: Math.round(clip.sourceIn / 1000),
+          endMs: Math.round(clip.sourceOut / 1000),
+          speed: clip.speed,
+          timelineOffsetUs: shard.timelineOffsetUs,
+          // Media3's speed path is driven through audio; a silent source fails
+          // outright at any rate other than 1 without a generated track.
+          forceAudioTrack: true,
+          emitsPerInput: cadence.emitsPerInput,
+          outputPtsUs: cadence.outputPtsUs,
+          spanUs: Math.round((shard.plan.frameCount * 1_000_000) / fps),
+        }
+      })
+
+      const staged = resources.map((resource) => resource.file)
+      let outcome: { ok: boolean; uri: string; error: string }
+      try {
+        outcome = JSON.parse(
+          nativeModule().exportGateRunShards(
+            JSON.stringify(shards),
+            JSON.stringify({
+              version: VIDEO_SCENE_PROGRAM_VERSION,
+              projectSize: { width: project.size.width, height: project.size.height },
+              durationUs: program.durationUs,
+              segments: program.segments,
+            }),
+            /* timeoutSeconds= */ 600,
+            JSON.stringify(resources),
+          ),
+        ) as { ok: boolean; uri: string; error: string }
+      } finally {
+        // Every path, including the one that threw: the sidecars are this
+        // export's and nothing else will come back for them.
+        options.releaseResources?.(staged)
+      }
+
+      if (!outcome.ok) {
+        /*
+          No uri on failure.
+
+          A partial file is worse than none — it plays, it is the wrong length,
+          and a caller that took the uri would have no way to know. The adapter
+          deletes what it created; nothing is returned.
+        */
+        nativeModule().exportGateReleaseTemporary()
+        throw new VideoExportRejected([outcome.error || 'the export failed'])
+      }
+      return { uri: outcome.uri }
+    },
+
+    cancel() {
+      // V3.6. Stated rather than silently doing nothing on a method a caller
+      // may reasonably expect to work.
+      throw new Error('cancellation is not implemented until V3.6')
+    },
+  }
+}
+
+/**
+ * The cadence transport: copies owed per arriving input, and their timestamps.
+ *
+ * Straight from `resampleClip`'s plan. Native walks these arrays and computes no
+ * grid arithmetic of its own.
+ */
+function cadenceFor(
+  frames: readonly { outputPtsUs: number; sourceFrameIndex: number }[],
+): { emitsPerInput: number[]; outputPtsUs: number[] } {
+  const first = frames[0]!.sourceFrameIndex
+  const last = frames[frames.length - 1]!.sourceFrameIndex
+  const emitsPerInput: number[] = []
+  for (let i = 0; i <= last - first; i += 1) emitsPerInput.push(0)
+  const outputPtsUs: number[] = []
+  for (const frame of frames) {
+    const slot = frame.sourceFrameIndex - first
+    emitsPerInput[slot] = (emitsPerInput[slot] ?? 0) + 1
+    outputPtsUs.push(frame.outputPtsUs)
+  }
+  return { emitsPerInput, outputPtsUs }
+}
