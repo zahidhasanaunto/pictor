@@ -39,7 +39,23 @@ internal class SceneProgramNative private constructor(
     private val matrices: FloatArray,
     /** Per-segment clip opacity, exactly as the resolver emitted it. */
     private val opacities: FloatArray,
+    /** Overlay draws per segment, already in the resolver's z order. */
+    private val overlays: Array<List<Overlay>>,
 ) {
+    /**
+     * One overlay draw: a name, a placement and an alpha.
+     *
+     * No extent. The resolver cannot know how big a text block is, so it places
+     * the centre and the backend applies the measured half-extent that arrived
+     * with the resource — the same split preview uses.
+     */
+    class Overlay(
+        val overlayId: String,
+        val resourceId: String,
+        val matrix: FloatArray,
+        val opacity: Float,
+        val z: Int,
+    )
     val segmentCount: Int get() = fromUs.size
 
     /**
@@ -69,6 +85,16 @@ internal class SceneProgramNative private constructor(
 
     fun clipAt(index: Int): String? = clipIds[index]
 
+    /** Overlay draws for this segment, in z order. */
+    fun overlaysAt(index: Int): List<Overlay> = overlays[index]
+
+    /** Every resource id the program references, for preloading. */
+    fun requiredResourceIds(): Set<String> {
+        val ids = LinkedHashSet<String>()
+        for (list in overlays) for (o in list) ids.add(o.resourceId)
+        return ids
+    }
+
     /** Clip opacity for this segment, in `[0, 1]`. */
     fun opacityAt(index: Int): Float = opacities[index]
 
@@ -82,7 +108,7 @@ internal class SceneProgramNative private constructor(
     companion object {
         const val SUPPORTED_VERSION = 2
         const val SUPPORTED_SCENE_VERSION = 2
-        private val SUPPORTED_OPS = setOf("clear", "video")
+        private val SUPPORTED_OPS = setOf("clear", "video", "overlay")
 
         fun parse(json: String): Pair<SceneProgramNative?, Invalid?> {
             val root = try {
@@ -114,6 +140,7 @@ internal class SceneProgramNative private constructor(
             val clips = arrayOfNulls<String>(count)
             val windows = IntArray(count) { -1 }
             val opacities = FloatArray(count) { 1f }
+            val overlays = Array(count) { mutableListOf<Overlay>() }
             val matrices = FloatArray(count * 6)
             for (i in 0 until count) matrices[i * 6] = 1f
             for (i in 0 until count) matrices[i * 6 + 3] = 1f
@@ -140,7 +167,7 @@ internal class SceneProgramNative private constructor(
 
                 val commands = segment.optJSONArray("commands")
                     ?: return null to Invalid("segment $i has no commands")
-                val problem = readCommands(i, commands, clears, clips, windows, matrices, opacities)
+                val problem = readCommands(i, commands, clears, clips, windows, matrices, opacities, overlays[i])
                 if (problem != null) return null to problem
             }
             if (to[count - 1] != durationUs) {
@@ -150,6 +177,7 @@ internal class SceneProgramNative private constructor(
             return SceneProgramNative(
                 durationUs, width.toInt(), height.toInt(), from, to, clears, clips, windows, matrices,
                 opacities,
+                Array(count) { overlays[it].sortedBy { o -> o.z } },
             ) to null
         }
 
@@ -161,6 +189,7 @@ internal class SceneProgramNative private constructor(
             windows: IntArray,
             matrices: FloatArray,
             opacities: FloatArray,
+            overlays: MutableList<Overlay>,
         ): Invalid? {
             var sawClear = false
             for (k in 0 until commands.length()) {
@@ -178,6 +207,31 @@ internal class SceneProgramNative private constructor(
                         ?: return Invalid("segment $index has an unparseable clear color")
                     clears[index] = color
                     sawClear = true
+                } else if (op == "overlay") {
+                    if (!sawClear) return Invalid("segment $index has an overlay before clear")
+                    val overlayId = command.optString("overlayId", "")
+                    if (overlayId.isEmpty()) return Invalid("segment $index overlay has no overlayId")
+                    val resourceId = command.optString("resourceId", "")
+                    if (resourceId.isEmpty()) return Invalid("segment $index overlay has no resourceId")
+                    val matrix = command.optJSONArray("matrix")
+                        ?: return Invalid("segment $index overlay has no matrix")
+                    if (matrix.length() != 6) return Invalid("segment $index overlay matrix is not six numbers")
+                    val m = FloatArray(6)
+                    for (k in 0 until 6) {
+                        val v = matrix.optDouble(k, Double.NaN)
+                        if (!finite(v)) return Invalid("segment $index overlay matrix[$k] is not finite")
+                        m[k] = v.toFloat()
+                    }
+                    val det = m[0] * m[3] - m[1] * m[2]
+                    if (det == 0f) return Invalid("segment $index overlay matrix is singular")
+                    val alpha = command.optDouble("opacity", Double.NaN)
+                    if (!finite(alpha)) return Invalid("segment $index overlay opacity is not finite")
+                    if (alpha < 0.0 || alpha > 1.0) {
+                        return Invalid("segment $index overlay opacity $alpha is outside [0, 1]")
+                    }
+                    overlays.add(
+                        Overlay(overlayId, resourceId, m, alpha.toFloat(), command.optInt("z", overlays.size)),
+                    )
                 } else {
                     if (!sawClear) return Invalid("segment $index has video before clear")
                     if (clips[index] != null) return Invalid("segment $index has two video commands")

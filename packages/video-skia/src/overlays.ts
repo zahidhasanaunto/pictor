@@ -83,6 +83,77 @@ export type OverlayMeasurement =
   | { status: 'invalid'; reason: string }
 
 /** @experimental */
+/**
+ * A rasterised overlay, ready to cross into a backend that has no Skia.
+ *
+ * **Pixels, not a program.** An `SkPicture`, a glyph run, a font file or a
+ * second native Skia would all require the backend to re-execute layout, and a
+ * second layout is a second answer. A tightly cropped RGBA bitmap has one
+ * interpretation, and the backend's only job is to put it where the scene says.
+ *
+ * The scene stays resolution-independent: `size` is the **project-space
+ * measurement**, identical at every export resolution, and it is what placement
+ * uses. `rasterWidth`/`rasterHeight` are a rendering detail of this particular
+ * export, chosen from output pixels per project unit. Scale must never reach
+ * measurement, wrapping or placement — a renderer that wrapped differently
+ * because the export was larger would produce a different picture from preview
+ * and nothing in the composition could detect it.
+ *
+ * Binary pixels never enter the scene. The scene names a `resourceId`; the
+ * bytes travel beside it in `file`, with `byteLength` and `checksum` so a
+ * backend can refuse a truncated or altered one rather than upload it.
+ *
+ * @experimental
+ */
+export interface OverlayExportResource {
+  /** The overlay this belongs to. */
+  overlayId: string
+  /** What the scene's `resourceId` refers to. */
+  resourceId: string
+  /** Project-space measurement. Identical at every export resolution. */
+  size: Size
+  /** Raster dimensions for this export. A detail, never an input to layout. */
+  rasterWidth: number
+  rasterHeight: number
+  /** Only one layout is supported, and it is stated rather than assumed. */
+  format: 'rgba8888'
+  /** Whether the stored RGB is already multiplied by A. */
+  premultiplied: boolean
+  /** The transfer the stored values are encoded with. */
+  colorSpace: 'srgb'
+  /** Sidecar holding exactly `byteLength` bytes of raw pixels. */
+  file: string
+  byteLength: number
+  /** CRC32 of the sidecar's bytes. */
+  checksum: number
+}
+
+/**
+ * A resource, or why there is not one yet.
+ *
+ * `pending` and `invalid` are distinct on purpose: an exporter may wait for the
+ * first and must fail on the second. Neither may be treated as "no overlay" —
+ * silently dropping an overlay the timeline says is on screen produces a file
+ * that is wrong in a way nothing downstream can notice.
+ *
+ * @experimental
+ */
+export type OverlayExportPreparation =
+  | { status: 'ready'; resource: OverlayExportResource }
+  | { status: 'pending' }
+  | { status: 'invalid'; reason: string }
+
+/** What an export tells a renderer about the raster it wants. @experimental */
+export interface OverlayExportContext extends OverlayRenderContext {
+  /**
+   * Output pixels per project unit.
+   *
+   * The only thing that scales. Measurement, wrapping and placement are
+   * computed in project units and must not consult this.
+   */
+  rasterScale: number
+}
+
 export interface OverlayRenderer {
   /**
    * Overlay types this renderer claims.
@@ -126,6 +197,22 @@ export interface OverlayRenderer {
    * overlay and the same project size must give the same answer every time, or
    * preview and export can size differently and nothing will say so.
    */
+  /**
+   * Rasterise this overlay for an export, or say why not yet.
+   *
+   * Optional: a renderer without it cannot be exported, and an export that
+   * needs one must **fail naming the overlay and its type** rather than omit it.
+   *
+   * Called off the frame path, once per overlay per export. Unlike `measure`
+   * and `draw` it is an ordinary function on the JS runtime — there is no
+   * worklet here, because there is no frame.
+   */
+  prepareExport?(
+    overlayId: string,
+    resource: unknown,
+    context: OverlayExportContext,
+  ): OverlayExportPreparation
+
   measure(
     overlayId: string,
     resource: unknown,

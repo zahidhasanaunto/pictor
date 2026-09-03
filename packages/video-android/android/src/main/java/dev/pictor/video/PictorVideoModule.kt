@@ -167,6 +167,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("failures", running.failureCount())
             .put("lifecycle", outcome.lifecycle)
             .put("programTrace", outcome.programTrace)
+            .put("overlayUploads", outcome.overlayUploads)
+            .put("overlayTexturesFreed", outcome.overlayTexturesFreed)
             .toString()
     }
 
@@ -254,6 +256,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         shardsJson: String,
         programJson: String,
         timeoutSeconds: Double,
+        overlaysJson: String,
     ): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val parsed = try {
@@ -277,13 +280,16 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     },
                     o.optInt("cadenceFailAfterEmits", -1),
                     o.optLong("spanUs", 0),
+                    o.optInt("overlayFailAfterDraws", -1),
                 )
             }
         } catch (e: Exception) {
             return org.json.JSONObject().put("ok", false)
                 .put("error", "shards: " + e.message).toString()
         }
-        val outcome = runCatching { running.runShards(parsed, programJson, timeoutSeconds.toLong()) }
+        val outcome = runCatching {
+            running.runShards(parsed, programJson, timeoutSeconds.toLong(), overlaysJson)
+        }
             .getOrElse {
                 return org.json.JSONObject().put("ok", false)
                     .put("error", "gate threw: " + it.message).toString()
@@ -322,6 +328,24 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun exportGateFramePng(uri: String, timeUs: Double): String =
         GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
+
+    override fun exportGateStageResource(base64: String, width: Double, height: Double): String {
+        val out = org.json.JSONObject()
+        try {
+            val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+            val file = java.io.File.createTempFile(
+                "pictor-gate-overlay-", ".rgba", reactApplicationContext.cacheDir,
+            )
+            file.writeBytes(bytes)
+            val crc = java.util.zip.CRC32()
+            crc.update(bytes)
+            out.put("ok", true).put("file", file.absolutePath)
+                .put("byteLength", bytes.size).put("checksum", crc.value)
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        }
+        return out.toString()
+    }
 
     override fun exportGateProbe(uri: String, probesJson: String): String =
         GateFrames.probe(reactApplicationContext, uri, probesJson)

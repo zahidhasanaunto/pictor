@@ -74,8 +74,21 @@ internal class SkiaPassThroughEffect(
      * is exactly the arithmetic that must not exist twice.
      */
     private val timelineOffsetUs: Long = 0,
+    /** Rasters, already loaded and checked before Transformer started. */
+    private val overlayResources: OverlayResources? = null,
+    /**
+     * Fail during overlay drawing, after N draws.
+     *
+     * `0` fails on the first draw — after the texture exists but before anything
+     * has used it, which is the window where an upload could leak. A positive
+     * number fails mid-sequence with textures bound and a partial frame drawn.
+     */
+    private val overlayFailAfterDraws: Int = -1,
 ) : GlEffect {
 
+    val overlayUploads = AtomicLong(0)
+    val overlayDraws = AtomicLong(0)
+    val overlayTexturesFreed = AtomicLong(0)
     private val shaderPrograms = AtomicLong(0)
     private val frames = AtomicLong(0)
     private val releases = AtomicLong(0)
@@ -162,6 +175,17 @@ internal class SkiaPassThroughEffect(
         /** Reused, so a per-frame transform allocates nothing. */
         private val matrixScratch = floatArrayOf(1f, 0f, 0f, 1f, 0f, 0f)
         private var opacity = 1f
+        private var segmentIndex = -1
+
+        /**
+         * One texture per resource, uploaded on first use and reused after.
+         *
+         * Not per frame: a large raster re-uploaded 300 times is 300 transfers
+         * of bytes that never changed. Freed in [release], which Transformer
+         * calls on the thread that created them.
+         */
+        private val overlayTextures = HashMap<String, Int>()
+        private var overlayProgram: GlProgram? = null
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
             // GL initialisation, eagerly, so "after init and before the first
@@ -248,6 +272,7 @@ internal class SkiaPassThroughEffect(
                     }
                     compiled.matrixAt(index, matrixScratch)
                     opacity = compiled.opacityAt(index)
+                    segmentIndex = index
                     val c = compiled.clearColorAt(index)
                     GLES20.glClearColor(
                         ((c shr 16) and 0xff) / 255f,
@@ -280,6 +305,8 @@ internal class SkiaPassThroughEffect(
                 prog.setSamplerTexIdUniform("uTexSampler", inputTexId, 0)
                 prog.setFloatsUniform("uTransform", clipSpaceTransform())
                 prog.setFloatUniform("uOpacity", opacity)
+                prog.setFloatUniform("uUseAttrCoord", 0f)
+                prog.setBufferAttribute("aTexCoord", OVERLAY_TEX_COORDS, 2)
                 /*
                   Source-over, onto the clear the scene already drew.
 
@@ -302,6 +329,7 @@ internal class SkiaPassThroughEffect(
                 }
                 prog.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                drawOverlays()
             } catch (e: Exception) {
                 throw VideoFrameProcessingException(e)
             } finally {
@@ -318,6 +346,14 @@ internal class SkiaPassThroughEffect(
             // the program was made on.
             if (released) return
             released = true
+            if (overlayTextures.isNotEmpty()) {
+                val ids = overlayTextures.values.toIntArray()
+                runCatching { GLES20.glDeleteTextures(ids.size, ids, 0) }
+                overlayTexturesFreed.addAndGet(ids.size.toLong())
+                overlayTextures.clear()
+            }
+            runCatching { overlayProgram?.delete() }
+            overlayProgram = null
             runCatching { glProgram?.delete() }
             if (glProgram != null) {
                 glDeleted.incrementAndGet()
@@ -389,6 +425,87 @@ internal class SkiaPassThroughEffect(
             )
         }
 
+        /**
+         * Overlays, after the video and in the resolver's z order.
+         *
+         * Placement mirrors preview exactly: the scene matrix positions the
+         * overlay's **centre**, and the measured half-extent that arrived with
+         * the resource turns that into a box. The four corners are computed in
+         * project units and converted to clip space directly — a quad needs no
+         * matrix conversion, and deriving one would be a second place for the
+         * aspect terms to disagree.
+         */
+        private fun drawOverlays() {
+            val compiled = sceneProgram ?: return
+            val resources = overlayResources ?: return
+            if (segmentIndex < 0) return
+            val draws = compiled.overlaysAt(segmentIndex)
+            if (draws.isEmpty()) return
+
+            val program = overlayProgram ?: GlProgram(VERTEX_SHADER, FRAGMENT_SHADER).also {
+                overlayProgram = it
+            }
+            val pw = projectWidth.toFloat()
+            val ph = projectHeight.toFloat()
+            GLES20.glEnable(GLES20.GL_BLEND)
+            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+            for (draw in draws) {
+                val entry = resources.entries[draw.resourceId] ?: throw VideoFrameProcessingException(
+                    RuntimeException("overlay resource '" + draw.resourceId + "' was not preloaded"),
+                )
+                val texId = overlayTextures.getOrPut(draw.resourceId) { upload(entry) }
+                if (overlayFailAfterDraws >= 0 && overlayDraws.get() >= overlayFailAfterDraws) {
+                    throw VideoFrameProcessingException(
+                        RuntimeException("injected overlay failure after " + overlayDraws.get() + " draws"),
+                    )
+                }
+                overlayDraws.incrementAndGet()
+                val m = draw.matrix
+                val halfW = entry.projectWidth / 2f
+                val halfH = entry.projectHeight / 2f
+                val local = floatArrayOf(-halfW, -halfH, halfW, -halfH, -halfW, halfH, halfW, halfH)
+                val quad = FloatArray(8)
+                for (k in 0 until 4) {
+                    val lx = local[k * 2]
+                    val ly = local[k * 2 + 1]
+                    val px = m[0] * lx + m[2] * ly + m[4]
+                    val py = m[1] * lx + m[3] * ly + m[5]
+                    quad[k * 2] = 2f * px / pw - 1f
+                    quad[k * 2 + 1] = 1f - 2f * py / ph
+                }
+                program.use()
+                program.setBufferAttribute("aFramePosition", quad, 2)
+                program.setBufferAttribute("aTexCoord", OVERLAY_TEX_COORDS, 2)
+                program.setSamplerTexIdUniform("uTexSampler", texId, 0)
+                program.setFloatsUniform("uTransform", IDENTITY_MAT3)
+                program.setFloatUniform("uOpacity", draw.opacity)
+                program.setFloatUniform("uUseAttrCoord", 1f)
+                program.bindAttributesAndUniforms()
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            }
+        }
+
+        private fun upload(entry: OverlayResources.Entry): Int {
+            val ids = IntArray(1)
+            GLES20.glGenTextures(1, ids, 0)
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, ids[0])
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            val buffer = java.nio.ByteBuffer.allocateDirect(entry.pixels.size)
+                .order(java.nio.ByteOrder.nativeOrder())
+            buffer.put(entry.pixels)
+            buffer.position(0)
+            GLES20.glTexImage2D(
+                GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA,
+                entry.rasterWidth, entry.rasterHeight, 0,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, buffer,
+            )
+            overlayUploads.incrementAndGet()
+            return ids[0]
+        }
+
         private fun makeProgram(): GlProgram {
             val program = GlProgram(VERTEX_SHADER, FRAGMENT_SHADER)
             program.setBufferAttribute(
@@ -440,15 +557,28 @@ internal class SkiaPassThroughEffect(
     private companion object {
         val IDENTITY_MAT3 = floatArrayOf(1f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 1f)
 
+        /**
+         * TL, TR, BL, BR — matching the order the overlay quad is built in.
+         *
+         * `v = 0` at the top: a raster's first row is its top row, and the
+         * corner it belongs with is the one at project `y = 0`. Getting this
+         * backwards gives a vertically mirrored overlay that is otherwise
+         * perfectly placed, which is why the gate's synthetic pattern has four
+         * differently coloured quadrants.
+         */
+        val OVERLAY_TEX_COORDS = floatArrayOf(0f, 0f, 1f, 0f, 0f, 1f, 1f, 1f)
+
         const val VERTEX_SHADER = """
             attribute vec4 aFramePosition;
+            attribute vec2 aTexCoord;
             uniform mat3 uTransform;
+            uniform highp float uUseAttrCoord;
             varying vec2 vTexCoord;
             void main() {
               // The texture coordinate stays with the *original* corner, so the
               // quad moves and the sampling does not. Pixels the quad no longer
               // covers keep the clear colour instead of stale texture.
-              vTexCoord = aFramePosition.xy * 0.5 + 0.5;
+              vTexCoord = mix(aFramePosition.xy * 0.5 + 0.5, aTexCoord, uUseAttrCoord);
               vec3 p = uTransform * vec3(aFramePosition.xy, 1.0);
               gl_Position = vec4(p.xy, 0.0, 1.0);
             }
@@ -458,13 +588,27 @@ internal class SkiaPassThroughEffect(
             precision mediump float;
             uniform sampler2D uTexSampler;
             uniform float uOpacity;
+            // Declared in both stages, and explicitly `highp` in both: a
+            // uniform is per-program, and a vertex `float` defaults to highp
+            // while a fragment one here would be mediump. The link then fails
+            // with "the precision does not match" rather than anything about
+            // the variable being undeclared.
+            uniform highp float uUseAttrCoord;
             varying vec2 vTexCoord;
             void main() {
-              // Straight alpha, paired with SRC_ALPHA/ONE_MINUS_SRC_ALPHA. The
-              // source texture is opaque, so its own alpha carries nothing and
-              // the clip's opacity is the whole of it.
+              /*
+                Straight alpha, paired with SRC_ALPHA/ONE_MINUS_SRC_ALPHA.
+
+                Video carries no per-pixel alpha, so the clip's opacity is the
+                whole of it and the texture's own channel is ignored -- which
+                keeps that path bit-identical to before overlays existed. An
+                overlay raster is the opposite: its shape *is* its alpha, and
+                discarding it drew a solid rectangle where a soft one belonged.
+                `uUseAttrCoord` already distinguishes the two.
+              */
               vec4 c = texture2D(uTexSampler, vTexCoord);
-              gl_FragColor = vec4(c.rgb, uOpacity);
+              float a = mix(uOpacity, c.a * uOpacity, uUseAttrCoord);
+              gl_FragColor = vec4(c.rgb, a);
             }
         """
     }

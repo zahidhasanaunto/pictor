@@ -51,6 +51,9 @@ export {
   type OverlayMeasurement,
   type OverlayMeasurementCache,
   type OverlayRegistry,
+  type OverlayExportContext,
+  type OverlayExportPreparation,
+  type OverlayExportResource,
   type OverlayRenderContext,
   type OverlayRenderer,
   type SharedRevision,
@@ -93,3 +96,9 @@ export {
   type ExternalTextureInfo,
   type TextureTransform,
 } from './externalTexture'
+
+export {
+  describeResourceProblem,
+  prepareOverlayExports,
+  type OverlayExportPlan,
+} from './overlayExport'

@@ -203,7 +203,21 @@ export interface Spec extends TurboModule {
    *
    * @experimental
    */
-  exportGateRunShards(shardsJson: string, programJson: string, timeoutSeconds: number): string
+  exportGateRunShards(
+    shardsJson: string,
+    programJson: string,
+    timeoutSeconds: number,
+    overlaysJson: string,
+  ): string
+  /**
+   * **V3.4 gate only.** Write raw RGBA bytes to a sidecar and checksum them.
+   *
+   * Pixels never travel in scene JSON. This stages them beside it and returns
+   * the path, length and CRC32 a descriptor must declare.
+   *
+   * @experimental
+   */
+  exportGateStageResource(base64: string, width: number, height: number): string
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */

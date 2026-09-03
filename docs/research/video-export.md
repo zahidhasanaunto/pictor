@@ -1144,6 +1144,105 @@ the renderer changed between those two readings.
 **Opacity conformance passes.** The next decision is native overlay-resource
 portability, not public export.
 
+## V3.4c1 — portable overlay resources
+
+The backend has no Skia, no fonts and no layout. An overlay reaches it as a
+**tightly cropped RGBA bitmap** that a renderer already produced, and the
+backend's whole contribution is to put it where the scene says. An `SkPicture`,
+a glyph run, a font file or a second native Skia would all require re-executing
+layout, and a second layout is a second answer.
+
+### The boundary
+
+`OverlayRenderer` gains an optional `prepareExport`, returning a descriptor or
+`pending`/`invalid`. Those three are distinct on purpose: an exporter may wait
+for `pending` and must fail on `invalid`, and neither may be read as "no
+overlay". A host type that draws in preview and has no portable form **fails the
+export naming the overlay and its type** — omitting it produces a file missing
+something the timeline said was on screen, which nothing downstream can tell
+from a file that never had it.
+
+The descriptor carries ids, the **project-space measured size**, raster
+dimensions, `rgba8888`, premultiplication and colour-space metadata, and a
+sidecar path with `byteLength` and CRC32. Binary pixels never enter scene JSON;
+the scene names a `resourceId` and the bytes travel beside it.
+
+`rasterScale` is output pixels per project unit. It reaches the renderer and
+nothing else — measurement, wrapping and placement are computed in project units
+— so the scene stays resolution-independent while the raster is prepared for one
+export.
+
+### Everything is checked before Transformer starts
+
+A resource discovered bad mid-run leaves a partial file and an encoder to unwind.
+All six refusals were exercised on device, each counted as a refusal with the
+export never started:
+
+```
+missing      overlay resource 'q' is referenced by the program but not supplied
+duplicate    duplicate overlay resourceId 'q'
+corrupt      checksum 2833720862 does not match declared 12345
+oversized    resource 'q' is 9000x9000, over the 4096 limit
+dimMismatch  declares 160000 bytes, not 199x200x4 = 159200
+badFormat    resource 'q' is not rgba8888
+```
+
+### Conventions, measured
+
+Synthetic patterns were built so orientation and alpha are measurements rather
+than assumptions: four differently-coloured quadrants, and a left-to-right alpha
+ramp over a solid colour.
+
+| probe | measured | expected |
+|---|---|---|
+| top-left | 221, 20, 21 | 220, 20, 20 |
+| top-right | 20, 201, 20 | 20, 200, 20 |
+| bottom-left | 21, 20, 221 | 20, 20, 220 |
+| bottom-right | 230, 230, 230 | 230, 230, 230 |
+| outside the overlay | 0, 5, 97 | the video, untouched |
+
+Orientation is correct to within 1: a raster's first row is its top row, and
+`v = 0` belongs with the corner at project `y = 0`. Getting that backwards gives
+a vertically mirrored overlay that is otherwise perfectly placed, which is why
+the pattern has four distinguishable quadrants.
+
+The alpha ramp over the video matches **straight-alpha source-over on electrical
+values** to within **1.6** at every sampled alpha — the same convention measured
+for clip opacity:
+
+```
+a=0.10  measured 26.1, 29.4, 87.8   expected 25.5, 30.0, 87.3
+a=0.50  measured 128.1, 129.9, 48.9 expected 127.5, 130.0, 48.5
+a=0.90  measured 231.0, 231.1, 8.1  expected 229.5, 230.0, 9.7
+```
+
+**Recorded: `rgba8888`, straight (non-premultiplied) alpha, sRGB/BT.709
+electrical, composited source-over after the video.**
+
+One bug this caught: the fragment shader discarded the texture's own alpha and
+substituted the clip opacity, which is right for opaque video and drew the
+overlay as a solid rectangle. The two paths now differ by the same uniform that
+already distinguishes them, so the video path stays bit-identical.
+
+### Results
+
+| check | result |
+|---|---|
+| one overlay, orientation and colour | within 1 |
+| alpha ramp, straight-alpha electrical | within 1.6 |
+| two overlapping overlays, both z orders | the later z wins, both ways |
+| transform and opacity on an overlay | placed by the scene matrix and its measured half-extent |
+| seam, different overlay per segment | switches exactly at output frame 6 |
+| 0.5× cadence with an overlay | 24 frames, **24 scene executions, 24 overlay draws, 1 upload** |
+| upload accounting | one upload per resource per export, not per frame |
+| failure after upload, before any draw | uploads 1, draws 0, **freed 1** |
+| failure mid-draw | uploads 1, draws 7, **freed 1** |
+| resource accounting on failure | started 17 = releases 17, and 18 = 18 |
+| three consecutive runs | uploads 2 / freed 2 each, 68.0–68.3 MB, 56–86 ms, no GL errors |
+
+Textures are deleted in `release`, which Transformer calls on the thread that
+created them.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

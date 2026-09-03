@@ -92,6 +92,10 @@ internal class ExportGate(private val context: Context) {
         val lifecycle: String,
         /** Segments the program selected, and any window mismatch. */
         val programTrace: String,
+        /** Rasters uploaded, and textures freed, for leak accounting. */
+        val overlayUploads: Long,
+        val overlayDraws: Long,
+        val overlayTexturesFreed: Long,
         /** Native heap allocated after the run, in bytes. */
         val nativeHeapBytes: Long,
         /** Java heap in use after the run, in bytes. */
@@ -197,6 +201,9 @@ internal class ExportGate(private val context: Context) {
         boundary = "",
         lifecycle = "",
         programTrace = "",
+        overlayUploads = 0,
+        overlayDraws = 0,
+        overlayTexturesFreed = 0,
         nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
         javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
         callerThread = callerThread,
@@ -269,6 +276,8 @@ internal class ExportGate(private val context: Context) {
          * removes the tail rather than compensating for it.
          */
         val spanUs: Long = 0,
+        /** Fail during overlay drawing, after N draws. */
+        val overlayFailAfterDraws: Int = -1,
     )
 
     /**
@@ -307,11 +316,40 @@ internal class ExportGate(private val context: Context) {
      * never asked to fill, and a gate that leaves them behind on the one run
      * that crashed is the gate that fills a phone.
      */
-    fun runShards(shards: List<Shard>, programJson: String, timeoutSeconds: Long = 240): Outcome {
+    fun runShards(
+        shards: List<Shard>,
+        programJson: String,
+        timeoutSeconds: Long = 240,
+        overlaysJson: String = "[]",
+    ): Outcome {
         val (compiled, invalid) = SceneProgramNative.parse(programJson)
         if (compiled == null) {
             refusals.incrementAndGet()
             return failed("program rejected: " + (invalid?.reason ?: "unknown"), 0, Thread.currentThread().name)
+        }
+        /*
+          Overlays are loaded and checked before anything is encoded.
+
+          A resource discovered missing mid-run leaves a partial file and an
+          encoder to unwind, and the frames already written are silently missing
+          something the timeline said was on screen.
+        */
+        val (resources, badResource) = OverlayResources.parse(context, overlaysJson)
+        if (resources == null) {
+            refusals.incrementAndGet()
+            return failed(
+                "overlay resources rejected: " + (badResource?.reason ?: "unknown"),
+                0, Thread.currentThread().name,
+            )
+        }
+        for (id in compiled.requiredResourceIds()) {
+            if (!resources.entries.containsKey(id)) {
+                refusals.incrementAndGet()
+                return failed(
+                    "overlay resource '" + id + "' is referenced by the program but not supplied",
+                    0, Thread.currentThread().name,
+                )
+            }
         }
         if (shards.isEmpty()) {
             refusals.incrementAndGet()
@@ -337,6 +375,8 @@ internal class ExportGate(private val context: Context) {
                     frameDropFps = shard.frameDropFps,
                     encoderRepeatUs = shard.encoderRepeatUs,
                     cadence = cadenceEffect,
+                    overlays = resources,
+                    overlayFailAfterDraws = shard.overlayFailAfterDraws,
                 )
                 val cadenceTrace = cadenceEffect?.trace() ?: ""
                 perShard.put(
@@ -354,6 +394,9 @@ internal class ExportGate(private val context: Context) {
                         // Scene executions, to compare against output frames.
                         .put("effectFrames", outcome.effectFrames)
                         .put("cadenceTrace", cadenceTrace)
+                        .put("overlayUploads", outcome.overlayUploads)
+                        .put("overlayDraws", outcome.overlayDraws)
+                        .put("overlayTexturesFreed", outcome.overlayTexturesFreed)
                         .put("timelineOffsetUs", shard.timelineOffsetUs)
                         .put("sampleHashes", GateFrames.sampleHashes(context, outcome.uri)),
                 )
@@ -438,6 +481,9 @@ internal class ExportGate(private val context: Context) {
         cadence: CadenceEffect? = null,
         /** Non-zero when the sources are still images rather than video. */
         stillDurationUs: Long = 0,
+        /** Preloaded overlay rasters, or null when the scene names none. */
+        overlays: OverlayResources? = null,
+        overlayFailAfterDraws: Int = -1,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -449,7 +495,13 @@ internal class ExportGate(private val context: Context) {
         var result: ExportResult? = null
         var failure: ExportException? = null
         val probe =
-            if (withSkia) SkiaPassThroughEffect(program, failAfterFrames, compiled, timelineOffsetUs) else null
+            if (withSkia) {
+                SkiaPassThroughEffect(
+                    program, failAfterFrames, compiled, timelineOffsetUs, overlays, overlayFailAfterDraws,
+                )
+            } else {
+                null
+            }
 
         main.post {
             val effects: ImmutableList<Effect> =
@@ -653,6 +705,9 @@ internal class ExportGate(private val context: Context) {
                 boundary = probe?.boundary() ?: "",
                 lifecycle = probe?.lifecycle() ?: "",
                 programTrace = probe?.programTrace() ?: "",
+                overlayUploads = probe?.overlayUploads?.get() ?: 0,
+                overlayDraws = probe?.overlayDraws?.get() ?: 0,
+                overlayTexturesFreed = probe?.overlayTexturesFreed?.get() ?: 0,
                 nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
                 javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
                 callerThread = callerThread,
@@ -682,6 +737,9 @@ internal class ExportGate(private val context: Context) {
             boundary = probe?.boundary() ?: "",
             lifecycle = probe?.lifecycle() ?: "",
             programTrace = probe?.programTrace() ?: "",
+            overlayUploads = probe?.overlayUploads?.get() ?: 0,
+            overlayDraws = probe?.overlayDraws?.get() ?: 0,
+            overlayTexturesFreed = probe?.overlayTexturesFreed?.get() ?: 0,
             nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
             javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
             callerThread = callerThread,

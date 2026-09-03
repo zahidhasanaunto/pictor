@@ -665,7 +665,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-64 exported names.
+70 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -683,6 +683,7 @@ only when someone deliberately marks it.
 | `createOverlayMeasurementCache` | function | yes | experimental |
 | `createOverlayRegistry` | function | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
+| `describeResourceProblem` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
 | `drawSceneOverlay` | function | yes | experimental |
 | `drawSceneVideo` | function | yes | experimental |
@@ -708,11 +709,16 @@ only when someone deliberately marks it.
 | `isUsableMatrix` | function | yes | experimental |
 | `mapCorner` | function | yes | experimental |
 | `mapCorners` | function | yes | experimental |
+| `OverlayExportContext` | interface | yes | experimental |
+| `OverlayExportPlan` | interface | yes | experimental |
+| `OverlayExportPreparation` | type | yes | experimental |
+| `OverlayExportResource` | interface | yes | experimental |
 | `OverlayMeasurement` | type | yes | experimental |
 | `OverlayMeasurementCache` | interface | yes | experimental |
 | `OverlayRegistry` | interface | yes | experimental |
 | `OverlayRenderContext` | interface | yes | experimental |
-| `OverlayRenderer` | interface | yes | experimental |
+| `OverlayRenderer` | interface | — | pre-1.0 |
+| `prepareOverlayExports` | function | yes | experimental |
 | `pruneOverlayMeasurements` | function | yes | experimental |
 | `rememberMeasurement` | function | yes | experimental |
 | `rendererForType` | function | yes | experimental |
@@ -913,4 +919,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 834 | 820 | 0 | 464 | 369 | 1 |
+| 840 | 825 | 0 | 465 | 374 | 1 |
