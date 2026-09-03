@@ -1464,6 +1464,67 @@ those helpers imply.
 Injected failures — unresolvable source, invalid overlay, missing preparer — each
 rejected before any native work, with no uri returned and no partial file.
 
+### Closing the end-to-end gate
+
+The architecture passed before this; the evidence did not. Frame-level comparison
+against the **real preview interpreter** at every required instant, plus explicit
+property checks and the four failures exercised on device.
+
+#### Decoded export against preview reference
+
+Each reference is `composeVideoFrame` on an offscreen surface, given the decoded
+source frame that `resampleClip` says that output frame shows, and then put
+through the same encoder as the treatment.
+
+| instant | frame | IoU ‰ | edge px | interior mean |
+|---|---|---|---|---|
+| clip A mid (2×, scale 0.55) | 22 | 999 | 2 | 8.68 |
+| caption before / first | 35 / 36 | 999 / 998 | 2 | 9.04 / 8.98 |
+| seam 1 before / after | 44 / 45 | 998 / 995 | 2 / 0 | 9.00 / 7.80 |
+| clip B mid (0.5×, flipX, opacity 0.5) | 105 | 999 | 0 | 9.40 |
+| caption last / after | 83 / 84 | 999 / 999 | 0 | 7.97 / 7.83 |
+| seam 2 before / after | 164 / 165 | 999 / 997 | 0 | 9.01 / 8.51 |
+| clip C mid (5×, rot 30°) | 171 | 997 | 0 | 9.94 |
+
+Every instant reports `drawn`, so the reference genuinely composed video and
+overlay rather than agreeing by both being empty. Interior error sits at the
+established cross-path floor of ~7.95.
+
+#### Properties, measured directly
+
+| property | result |
+|---|---|
+| cleared exterior | outside clip A's 0.55 footprint reads **0,0,0 with spread 0** — the project background exactly, no stale frame, no bleed |
+| opacity | clip B source reads 96,0,1; at opacity 0.5 the export reads **53,6,0** against an analytic 48,0,1 |
+| text line breaks | preview measured **324×88**; the export's logical size is **324×88** — identical, so wrapping is the same |
+| text bleed | raster bounds `-3, -13, 336×114` — stroke and shadow outside the box, carried not clipped |
+| text ordering | the caption composites over the video at every caption instant above |
+
+#### Three runs in one process
+
+| pass | elapsed | native heap | java heap |
+|---|---|---|---|
+| 0 | 3061 ms | 80.8 MB | 68.6 MB |
+| 1 | 3043 ms | 81.0 MB | 59.0 MB |
+| 2 | 2944 ms | 81.8 MB | 46.4 MB |
+
+#### Failures, on device
+
+| injected | result |
+|---|---|
+| source resolution | no uri; rejected before any native work |
+| overlay preparation | no uri; rejected before any native work |
+| shard processing (`2005: Asset loader error`) | no uri, and a subsequent sweep found **0** files — nothing left behind |
+| final concatenation (an intermediate destroyed before the transmux) | no uri, `started 38 = releases 38` |
+
+**A full export succeeded after every one of them** — source, overlay, shard and
+concatenation alike.
+
+`cancel()` throws by design, and says so:
+`createMedia3VideoExporter: cancellation is not implemented until V3.6; do not
+wire this exporter behind a user-visible cancel`.
+
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

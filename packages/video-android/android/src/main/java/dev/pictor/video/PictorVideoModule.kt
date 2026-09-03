@@ -281,6 +281,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optInt("cadenceFailAfterEmits", -1),
                     o.optLong("spanUs", 0),
                     o.optInt("overlayFailAfterDraws", -1),
+                    o.optBoolean("failConcat", false),
                 )
             }
         } catch (e: Exception) {

@@ -332,10 +332,26 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       return { uri: outcome.uri }
     },
 
-    cancel() {
-      // V3.6. Stated rather than silently doing nothing on a method a caller
-      // may reasonably expect to work.
-      throw new Error('cancellation is not implemented until V3.6')
+    /**
+     * **Not implemented. Throws.**
+     *
+     * `VideoExporter` declares `cancel`, and this factory cannot honour it yet:
+     * an export in flight owns a Transformer, encoders, GL resources and
+     * intermediate files, and stopping it safely is the V3.6 slice.
+     *
+     * It throws rather than returning quietly, because a silent no-op is the
+     * worse failure — a host would show a cancelled state over a still-running
+     * export and produce a file nobody is waiting for.
+     *
+     * **Do not wire this factory as a production `VideoExporter` until V3.6.**
+     * Anything offering a user-visible cancel must not be backed by an exporter
+     * that ignores it.
+     */
+    cancel(): never {
+      throw new Error(
+        'createMedia3VideoExporter: cancellation is not implemented until V3.6; ' +
+          'do not wire this exporter behind a user-visible cancel',
+      )
     },
   }
 }

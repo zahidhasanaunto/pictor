@@ -278,6 +278,14 @@ internal class ExportGate(private val context: Context) {
         val spanUs: Long = 0,
         /** Fail during overlay drawing, after N draws. */
         val overlayFailAfterDraws: Int = -1,
+        /**
+         * Destroy an intermediate before the concatenation reads it.
+         *
+         * The one failure mode with no other way in: shards have all succeeded,
+         * the encoders are gone, and the remaining work is a transmux. Proving
+         * that path cleans up needs it to actually fail, not to be skipped.
+         */
+        val failConcat: Boolean = false,
     )
 
     /**
@@ -409,6 +417,11 @@ internal class ExportGate(private val context: Context) {
                 intermediates.add(File(outcome.uri))
             }
 
+            if (shards.any { it.failConcat } && intermediates.isNotEmpty()) {
+                // A real failure, not a synthetic one: the concatenation is left
+                // to discover a source it cannot read, so the same cleanup runs.
+                runCatching { intermediates[0].delete() }
+            }
             // Concatenate. No effects, no speed, and transmux: the parts are
             // already normalised, so the final pass must move bytes rather than
             // decode and re-encode them.
