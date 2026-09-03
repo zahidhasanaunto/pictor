@@ -226,19 +226,31 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optLong("startMs", 0),
                     o.optLong("endMs", 0),
                     o.optDouble("speed", 1.0).toFloat(),
+                    o.optLong("durationUs", 0),
                 )
             }
         } catch (e: Exception) {
             return org.json.JSONObject().put("ok", false)
                 .put("error", "items: " + e.message).toString()
         }
-        val outcome = runCatching { running.runItems(parsed, programJson, timeoutSeconds.toLong()) }
+        // Sequence-level, not per item: reading it off the first entry alone
+        // would silently ignore it anywhere else in the list.
+        val force = try {
+            val array = org.json.JSONArray(itemsJson)
+            (0 until array.length()).any { array.optJSONObject(it)?.optBoolean("forceAudioTrack", false) == true }
+        } catch (e: Exception) {
+            false
+        }
+        val outcome = runCatching { running.runItems(parsed, programJson, timeoutSeconds.toLong(), force) }
             .getOrElse {
                 return org.json.JSONObject().put("ok", false)
                     .put("error", "gate threw: " + it.message).toString()
             }
         return report(outcome, running)
     }
+
+    override fun exportGateTracks(uri: String): String =
+        GateFrames.tracks(reactApplicationContext, uri)
 
     override fun exportGateSample(uri: String, timestampsUs: ReadableArray): String {
         val times = LongArray(timestampsUs.size()) { timestampsUs.getDouble(it).toLong() }

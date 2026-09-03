@@ -90,9 +90,14 @@ export interface Spec extends TurboModule {
   /**
    * **V3.3 gate only.** A sequence whose clipping and speed TypeScript chose.
    *
-   * `itemsJson` is `{ uri, startMs, endMs, speed }[]`. Native hands these to
-   * Media3 and computes none of them: which part of a source plays, and how
-   * fast, is timeline interpretation and belongs to the compiler.
+   * `itemsJson` is `{ uri, startMs, endMs, speed, durationUs?, forceAudioTrack? }[]`.
+   * Native hands these to Media3 and computes none of them: which part of a
+   * source plays, and how fast, is timeline interpretation and belongs to the
+   * compiler.
+   *
+   * `forceAudioTrack` is sequence-level and honoured if any item sets it. A
+   * source with no audio track fails outright at any rate other than 1 without
+   * it — Media3 drives its speed path through audio.
    *
    * @experimental
    */
@@ -122,6 +127,16 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateSample(uri: string, timestampsUs: number[]): string
+  /**
+   * **V3.3 gate only.** Muxed sample timestamps and per-track durations.
+   *
+   * A frame count and a whole-file duration cannot tell a held tail frame from a
+   * correctly-timed one, or a gap from a slow rate. The written timestamps can.
+   * Reports them; judges nothing.
+   *
+   * @experimental
+   */
+  exportGateTracks(uri: string): string
   media3Play(): void
   media3Pause(): void
   /** Microseconds, like every other time in Pictor. */

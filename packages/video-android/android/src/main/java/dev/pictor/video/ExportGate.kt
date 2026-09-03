@@ -5,8 +5,9 @@ import android.os.Handler
 import android.os.Looper
 import androidx.media3.common.Effect
 import androidx.media3.common.MediaItem
+import androidx.media3.common.C
+import androidx.media3.common.audio.SpeedProvider
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.SpeedChangeEffect
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -148,6 +149,7 @@ internal class ExportGate(private val context: Context) {
         timeoutSeconds: Long = 120,
         failAfterFrames: Int = -1,
         items: List<Item>? = null,
+        forceAudioTrack: Boolean = false,
     ): Outcome {
         val (program, invalid) = SceneProgram.parse(sceneJson)
         if (program == null) {
@@ -215,15 +217,41 @@ internal class ExportGate(private val context: Context) {
      * rate, and hands them to Media3. Deciding which part of a source plays, and
      * how fast, is timeline interpretation and lives in the compiler.
      */
-    class Item(val uri: String, val startMs: Long, val endMs: Long, val speed: Float)
+    class Item(
+        val uri: String,
+        val startMs: Long,
+        val endMs: Long,
+        val speed: Float,
+        /** Source-time length to declare, or 0 to declare nothing. */
+        val durationUs: Long = 0,
+    )
 
-    fun runItems(items: List<Item>, programJson: String, timeoutSeconds: Long = 180): Outcome {
+    /**
+     * A constant rate for the whole item.
+     *
+     * `C.TIME_UNSET` for the next change means "never", which is what makes this
+     * constant. Media3 asks; it is not told, and no duration is computed here.
+     */
+    private class ConstantSpeed(private val speed: Float) : SpeedProvider {
+        override fun getSpeed(timeUs: Long): Float = speed
+        override fun getNextSpeedChangeTimeUs(timeUs: Long): Long = C.TIME_UNSET
+    }
+
+    fun runItems(
+        items: List<Item>,
+        programJson: String,
+        timeoutSeconds: Long = 180,
+        forceAudioTrack: Boolean = false,
+    ): Outcome {
         val (compiled, invalid) = SceneProgramNative.parse(programJson)
         if (compiled == null) {
             refusals.incrementAndGet()
             return failed("program rejected: " + (invalid?.reason ?: "unknown"), 0, Thread.currentThread().name)
         }
-        return runSequence(items.map { it.uri }, timeoutSeconds, compiled, items = items)
+        return runSequence(
+            items.map { it.uri }, timeoutSeconds, compiled,
+            items = items, forceAudioTrack = forceAudioTrack,
+        )
     }
 
     private fun runSequence(
@@ -234,6 +262,7 @@ internal class ExportGate(private val context: Context) {
         program: SceneProgram? = null,
         failAfterFrames: Int = -1,
         items: List<Item>? = null,
+        forceAudioTrack: Boolean = false,
     ): Outcome {
         started.incrementAndGet()
         val callerThread = Thread.currentThread().name
@@ -250,6 +279,14 @@ internal class ExportGate(private val context: Context) {
             val effects: ImmutableList<Effect> =
                 if (probe == null) ImmutableList.of() else ImmutableList.of(probe as Effect)
             val builder = EditedMediaItemSequence.Builder()
+            /*
+              Media3's speed path is driven through audio. A source with no audio
+              track fails outright at any rate other than 1, with the muxer
+              aborting on "no output sample written" — so a silent clip is not a
+              smaller case of an audible one. Generating silence gives the path
+              the track it is waiting for.
+            */
+            if (forceAudioTrack) builder.experimentalSetForceAudioTrack(true)
             for ((index, source) in uris.withIndex()) {
                 val item = items?.getOrNull(index)
                 val media = if (item != null && item.endMs > item.startMs) {
@@ -265,23 +302,30 @@ internal class ExportGate(private val context: Context) {
                 } else {
                     MediaItem.fromUri(source)
                 }
-                // Speed first, then the scene probe: the probe should see the
-                // timeline the composition actually encodes, not the source's.
-                val video: ImmutableList<Effect> =
-                    if (item != null && item.speed != 1f) {
-                        val all = ArrayList<Effect>()
-                        all.add(SpeedChangeEffect(item.speed))
-                        all.addAll(effects)
-                        ImmutableList.copyOf(all)
-                    } else {
-                        effects
-                    }
-                builder.addItem(
-                    EditedMediaItem.Builder(media)
-                        // Audio untouched: this gate is about video frames.
-                        .setEffects(Effects(ImmutableList.of(), video))
-                        .build(),
-                )
+                val edited = EditedMediaItem.Builder(media)
+                    // Audio untouched: this gate is about video frames.
+                    .setEffects(Effects(ImmutableList.of(), effects))
+                /*
+                  Speed belongs to the *item*, not to its effect list.
+
+                  `SpeedChangeEffect` in the effect list changed content sampling
+                  without moving the item's boundaries: the content ran out
+                  mid-slot, the last frame repeated, and the seam landed 15
+                  frames from where the compiler put it. `setSpeed` re-times the
+                  item itself, so the composition's duration follows the rate and
+                  the compiled segments keep describing what is on screen.
+                */
+                if (item != null && item.durationUs > 0) {
+                    // Source-time length, which is what the clip actually is.
+                    // Declared, not invented: Media3 cannot always determine an
+                    // item's duration itself, and a sequence that guesses wrong
+                    // lays out the following items at the wrong offset.
+                    edited.setDurationUs(item.durationUs)
+                }
+                if (item != null && item.speed != 1f) {
+                    edited.setSpeed(ConstantSpeed(item.speed))
+                }
+                builder.addItem(edited.build())
             }
             val composition = Composition.Builder(builder.build())
                 // Force the decode/encode round trip even with no effect, so the

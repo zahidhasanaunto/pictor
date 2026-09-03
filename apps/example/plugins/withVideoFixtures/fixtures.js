@@ -35,7 +35,15 @@ const EDITOR_FIXTURE_FILES = ['clipa.mp4', 'clipb.mp4']
  * measured, not composed. Requiring the screen to name them would mean adding a
  * reference for the sake of a test.
  */
-const GATE_FIXTURE_FILES = ['prova.mp4', 'provb.mp4']
+const GATE_FIXTURE_FILES = [
+  'prova.mp4',
+  'provb.mp4',
+  // The same ramps with a tone attached. Media3's speed path coordinates audio
+  // and video, so "does speed keep the timeline honest" has a different answer
+  // for a clip with an audio track than for one without, and both are tested.
+  'provasnd.mp4',
+  'provbsnd.mp4',
+]
 
 /** Everything the plugin copies and the APK must carry. */
 const FIXTURE_FILES = [...EDITOR_FIXTURE_FILES, ...GATE_FIXTURE_FILES]

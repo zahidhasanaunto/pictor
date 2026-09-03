@@ -514,6 +514,110 @@ Per-frame window identity at export. The seam is proven by pixels; the claim
 that a given frame belongs to a given *window* is not independently checked,
 and the preview player's `FrameClock.windowIndex` is the wrong counter for it.
 
+## V3.3e — the speed-sequencing gate, which does **not** pass
+
+`SpeedChangeEffect` was replaced with `EditedMediaItem.Builder.setSpeed(SpeedProvider)`
+— a constant provider returning `C.TIME_UNSET` for the next change. Clipping
+stays in source time. Nothing is padded, truncated, or nudged to make a boundary
+line up: the compiler computes each item's output length as source length ÷ rate
+and the measurements are compared against that.
+
+Measurement is by muxed sample timestamps (`exportGateTracks`), not by frame
+counts, because a count and a whole-file duration cannot tell a held tail frame
+from a correctly-timed one, or a gap from a slow rate. The written timestamps
+can.
+
+### Single item — passes at every rate
+
+One item, `prova`/`provasnd` clipped `[1s, 2s)` in source time, 30 source frames:
+
+| rate | frame interval | expected | frames | verdict |
+|---|---|---|---|---|
+| 0.1× | 333 333 / 333 334 | 10 000 000 | 30 | exact |
+| 0.5× | 66 666 / 66 667 | 2 000 000 | 30 | exact |
+| 1× | 33 333 / 33 334 | 1 000 000 | 30 | exact |
+| 2× | 16 666 / 16 667 | 500 000 | 30 | exact |
+| 5× | 6 666 / 6 667 | 200 000 | 30 | exact |
+| 10× | 3 333 / 3 334 | 100 000 | 30 | exact |
+
+The interval is exactly `(1/30)/rate` at every rate; the source frame count is
+preserved, so timestamps are remapped and frames are neither resampled nor
+duplicated. **No gaps, no duplicates, no held tail frames, no uncovered program
+timestamps.** Duration lands on the compiled boundary exactly — well inside the
+one-output-frame tolerance.
+
+### Silent sources fail entirely, and `forceAudioTrack` is the fix
+
+A source with **no audio track** fails at every rate other than 1:
+
+```
+7002: Muxer error <- IllegalStateException:
+      Abort: no output sample written in the last 10000 milliseconds
+```
+
+Speed 1 succeeds; every other rate aborts. Media3 drives the speed path through
+audio, so a silent clip is not a smaller case of an audible one — it is a
+different one. `EditedMediaItemSequence.Builder.experimentalSetForceAudioTrack(true)`
+generates the track the path is waiting for and converts the failure into a
+clean pass: silent at 2× then produces 30 frames at a 16 666 µs interval,
+497 ms against an expected 500 ms.
+
+This is why the brief asked for the no-audio case separately, and it was right
+to: testing only audible clips would have shipped a path that fails on every
+silent one.
+
+### Sequences: only the first item's rate is honoured
+
+This is the blocking result. Same two sources, same trims, only the per-item
+rates differ:
+
+| sequence | video frames | expected | output span | verdict |
+|---|---|---|---|---|
+| A 1× → B 1× | 150 | 150 | 0..4 966 666 @33 333 | correct |
+| A 2× → B 1× | 150 | 150 | 0..1 500 000 @16 666, then @33 333 | correct |
+| A 1× → B 2× | **90** | 150 | 0..2 966 666 @33 333 only | **item 2's video absent** |
+| A 2× → B 2× | **105** | 150 | 0..1 733 333 @16 666 only | **item 2's video truncated** |
+| A 2× → B 0.5× → A 5× | **150** | 210 | gap 1 483 333..3 000 000; third item absent | **gap + dropped item** |
+
+**A non-first item with a rate other than 1 has its video truncated or dropped
+entirely, while its audio and the total duration remain correct.** In
+`A 1× → B 2×` the audio runs to 4 027 210 µs — exactly 3 s + 1 s — and the video
+stops at 2 966 666. The container therefore reports a plausible duration for a
+file whose second clip is not in the picture at all.
+
+In the three-item run, item 1 starts at 3 000 000 — item 0's *source* end —
+rather than 1 500 000, its speed-adjusted output end, leaving a **1.517 s hole
+with no video samples**, and item 2 never appears. The provenance ramps confirm
+the content independently: the output is A source frames 60→149 at 2×, then B
+source frames 30→89 at 0.5×, and never returns to A.
+
+`EditedMediaItem.Builder.setDurationUs` was tested as the possible missing input
+and changes nothing — byte-identical results with and without it.
+
+### Verdict
+
+**The gate does not pass, so V3.4a does not begin.** The exact boundary:
+
+- Per-item speed is sound for a **single item** at every rate from 0.1× to 10×,
+  and for a sequence in which **only the first item** is re-timed.
+- Per-item speed is **unusable for a sequence** where any later item has a rate
+  other than 1. The failure is silent in the worst way: duration and audio look
+  right while video frames are missing.
+- Silent sources need `experimentalSetForceAudioTrack(true)`; without it every
+  non-unity rate aborts.
+
+Candidate directions for V3.4, none implemented and none yet measured: export
+each re-timed clip as its own single-item composition and concatenate; or hold
+speed outside `EditedMediaItem` altogether and express it as source-time
+sampling the compiler performs, so Media3 only ever sees rate 1. The second
+keeps all rate arithmetic in the shared resolver, which is where this
+architecture wants it anyway.
+
+Throughout, the native backend performed **only segment lookup**. It received a
+`SpeedProvider`, a clip range and a compiled program; it computed no duration, no
+rate and no boundary. Every expectation in this section was calculated in the
+TypeScript oracle.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

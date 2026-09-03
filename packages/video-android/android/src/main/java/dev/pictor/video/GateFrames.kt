@@ -184,6 +184,84 @@ internal object GateFrames {
         return out.toString()
     }
 
+    /**
+     * Every sample timestamp, per track, read from the container.
+     *
+     * `MediaMetadataRetriever` reports a frame *count* and a whole-file
+     * duration, neither of which can distinguish a held tail frame from a
+     * correctly-timed one, or a gap from a slow rate. The muxed sample
+     * timestamps can: they are exactly what was written.
+     *
+     * As with everything else here, it reports and concludes nothing. Whether an
+     * interval is a gap, a duplicate or expected slow-motion resampling is a
+     * judgement the TypeScript oracle makes against a rate it declared first.
+     */
+    fun tracks(context: Context, uri: String): String {
+        val out = JSONObject()
+        val extractor = android.media.MediaExtractor()
+        try {
+            if (uri.startsWith("/")) {
+                extractor.setDataSource(uri)
+            } else {
+                extractor.setDataSource(context, Uri.parse(uri), null)
+            }
+            val tracks = JSONArray()
+            val count = extractor.trackCount
+            val mimes = arrayOfNulls<String>(count)
+            val counts = IntArray(count)
+            val firsts = LongArray(count) { -1L }
+            val lasts = LongArray(count) { -1L }
+            val videoTimes = HashMap<Int, JSONArray>()
+            for (i in 0 until count) {
+                val format = extractor.getTrackFormat(i)
+                mimes[i] = format.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                // Every track selected, one pass, sorted by the reader itself.
+                // Selecting and seeking per track made an empty audio track and
+                // an unseekable one indistinguishable; reading the interleaved
+                // stream and asking which track each sample belongs to cannot
+                // confuse the two.
+                extractor.selectTrack(i)
+                if (mimes[i]!!.startsWith("video/")) videoTimes[i] = JSONArray()
+            }
+            extractor.seekTo(0, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            while (true) {
+                val track = extractor.sampleTrackIndex
+                if (track < 0) break
+                val t = extractor.sampleTime
+                if (counts[track] == 0) firsts[track] = t
+                lasts[track] = t
+                videoTimes[track]?.put(t)
+                counts[track] += 1
+                if (!extractor.advance()) break
+            }
+            for (i in 0 until count) {
+                val format = extractor.getTrackFormat(i)
+                val track = JSONObject()
+                    .put("index", i)
+                    .put("mime", mimes[i])
+                    .put(
+                        "formatDurationUs",
+                        if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) {
+                            format.getLong(android.media.MediaFormat.KEY_DURATION)
+                        } else {
+                            -1L
+                        },
+                    )
+                    .put("sampleCount", counts[i])
+                    .put("firstPtsUs", firsts[i])
+                    .put("lastPtsUs", lasts[i])
+                videoTimes[i]?.let { track.put("timestampsUs", it) }
+                tracks.put(track)
+            }
+            out.put("tracks", tracks).put("ok", true)
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        } finally {
+            runCatching { extractor.release() }
+        }
+        return out.toString()
+    }
+
     private class Stats(val maxDelta: Int, val meanDelta: Double, val differingPermille: Int)
 
     private fun diff(a: Bitmap, b: Bitmap): Stats {
