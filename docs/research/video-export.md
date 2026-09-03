@@ -1243,6 +1243,56 @@ already distinguishes them, so the video path stays bit-identical.
 Textures are deleted in `release`, which Transformer calls on the thread that
 created them.
 
+### Correction: `rasterBounds`, because a tight raster clips
+
+`size` plus raster dimensions cannot describe drawing that leaves the measured
+box, and text routinely does: fill padding, stroke width, blur radius and shadow
+offset all extend past the paragraph, often into **negative** local coordinates.
+A raster cropped to `size` clips them. A raster grown to fit them, without
+recording where it now starts, shifts the bitmap by exactly the amount it grew.
+
+So the descriptor carries both:
+
+```ts
+size: Size          // logical measurement — transform and anchor use this
+rasterBounds: Rect  // visual bounds in overlay-local project units, x/y may be negative
+rasterScale: number // pixels per project unit this raster was produced at
+```
+
+Native anchors on `size` and lays the bitmap into `rasterBounds`. `rasterBounds`
+does not replace `size`; neither is derivable from the other.
+
+`snapRasterBounds` grows the visual rectangle outward to whole pixels at the
+requested scale. Rounding to nearest can clip one side while padding the other,
+and the offset that snapping introduces is preserved in the returned rectangle
+rather than discarded. The raster must then be exactly the size its bounds and
+scale imply — two numbers that can disagree will, and a producer that snapped
+its bounds but rasterised at the unsnapped size bakes a fractional-pixel shift
+into every frame, which reads as soft text rather than as a bug.
+
+Native also selects the **blend function from the declared premultiplication**:
+`ONE`/`ONE_MINUS_SRC_ALPHA` for premultiplied, `SRC_ALPHA`/`ONE_MINUS_SRC_ALPHA`
+for straight, with the shader scaling premultiplied colour by the same opacity
+its alpha gets. Using one convention's function on the other's bytes haloes every
+antialiased edge, subtly enough to pass for a font-rendering difference.
+
+Re-run on device with a 300×300 logical box and a 20-unit magenta bleed ring on
+every side, at scale 2 (680×680 raster):
+
+| probe | measured | meaning |
+|---|---|---|
+| logical TL / TR / BL / BR | 221,20,21 · 20,201,20 · 21,20,221 · 230,230,230 | anchored on `size`, unshifted |
+| ring left / right / top | 255,0,255 each | bleed present, nothing clipped |
+| outside everything | 0,5,97 | the video, untouched |
+
+Both failure modes are excluded by the same picture: anchoring on bounds would
+move the quadrants 20 units, and anchoring on `size` would lose the ring.
+Transform, opacity and ordering were re-run with the bleed present, and three
+further refusals were added — bounds inconsistent with the raster
+(`raster is 680x680, but bounds imply 1020x1020`), empty bounds, and a
+non-finite origin.
+
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

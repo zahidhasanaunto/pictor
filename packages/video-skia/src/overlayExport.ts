@@ -120,11 +120,33 @@ export function describeResourceProblem(resource: OverlayExportResource): string
   if (!positive(resource.size.width) || !positive(resource.size.height)) {
     return 'project-space size is not positive and finite'
   }
+  const bounds = resource.rasterBounds
+  if (!bounds) return 'resource has no rasterBounds'
+  if (!Number.isFinite(bounds.x) || !Number.isFinite(bounds.y)) {
+    // Negative is expected; non-finite is not.
+    return 'rasterBounds origin is not finite'
+  }
+  if (!positive(bounds.width) || !positive(bounds.height)) {
+    return 'rasterBounds is empty'
+  }
+  if (!positive(resource.rasterScale)) return 'rasterScale is not positive and finite'
   if (!Number.isInteger(resource.rasterWidth) || !positive(resource.rasterWidth)) {
     return 'rasterWidth is not a positive integer'
   }
   if (!Number.isInteger(resource.rasterHeight) || !positive(resource.rasterHeight)) {
     return 'rasterHeight is not a positive integer'
+  }
+  /*
+    The raster must be exactly the size its bounds and scale imply.
+
+    Two numbers that can disagree will: a producer that snapped its bounds but
+    rasterised at the unsnapped size shifts the bitmap by a fraction of a pixel
+    everywhere, which reads as soft text rather than as a bug.
+  */
+  const expectedW = Math.round(bounds.width * resource.rasterScale)
+  const expectedH = Math.round(bounds.height * resource.rasterScale)
+  if (resource.rasterWidth !== expectedW || resource.rasterHeight !== expectedH) {
+    return `raster is ${resource.rasterWidth}x${resource.rasterHeight}, but bounds ${bounds.width}x${bounds.height} at scale ${resource.rasterScale} imply ${expectedW}x${expectedH}`
   }
   if (resource.format !== 'rgba8888') return `unsupported format '${resource.format}'`
   if (resource.colorSpace !== 'srgb') return `unsupported colour space '${resource.colorSpace}'`

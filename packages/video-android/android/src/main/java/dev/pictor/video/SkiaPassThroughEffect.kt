@@ -306,6 +306,7 @@ internal class SkiaPassThroughEffect(
                 prog.setFloatsUniform("uTransform", clipSpaceTransform())
                 prog.setFloatUniform("uOpacity", opacity)
                 prog.setFloatUniform("uUseAttrCoord", 0f)
+                prog.setFloatUniform("uPremultiplied", 0f)
                 prog.setBufferAttribute("aTexCoord", OVERLAY_TEX_COORDS, 2)
                 /*
                   Source-over, onto the clear the scene already drew.
@@ -448,7 +449,6 @@ internal class SkiaPassThroughEffect(
             val pw = projectWidth.toFloat()
             val ph = projectHeight.toFloat()
             GLES20.glEnable(GLES20.GL_BLEND)
-            GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
             for (draw in draws) {
                 val entry = resources.entries[draw.resourceId] ?: throw VideoFrameProcessingException(
                     RuntimeException("overlay resource '" + draw.resourceId + "' was not preloaded"),
@@ -460,10 +460,28 @@ internal class SkiaPassThroughEffect(
                     )
                 }
                 overlayDraws.incrementAndGet()
+                /*
+                  The blend function follows what the producer declared.
+
+                  Straight and premultiplied describe the same picture with
+                  different stored numbers, and using one function on the other's
+                  bytes darkens or haloes every antialiased edge — subtly enough
+                  to look like a font-rendering difference rather than a bug.
+                */
+                if (entry.premultiplied) {
+                    GLES20.glBlendFunc(GLES20.GL_ONE, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                } else {
+                    GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA, GLES20.GL_ONE_MINUS_SRC_ALPHA)
+                }
                 val m = draw.matrix
+                // Anchored on the logical size, laid out over the visual bounds.
                 val halfW = entry.projectWidth / 2f
                 val halfH = entry.projectHeight / 2f
-                val local = floatArrayOf(-halfW, -halfH, halfW, -halfH, -halfW, halfH, halfW, halfH)
+                val x0 = entry.boundsX - halfW
+                val y0 = entry.boundsY - halfH
+                val x1 = x0 + entry.boundsWidth
+                val y1 = y0 + entry.boundsHeight
+                val local = floatArrayOf(x0, y0, x1, y0, x0, y1, x1, y1)
                 val quad = FloatArray(8)
                 for (k in 0 until 4) {
                     val lx = local[k * 2]
@@ -480,6 +498,7 @@ internal class SkiaPassThroughEffect(
                 program.setFloatsUniform("uTransform", IDENTITY_MAT3)
                 program.setFloatUniform("uOpacity", draw.opacity)
                 program.setFloatUniform("uUseAttrCoord", 1f)
+                program.setFloatUniform("uPremultiplied", if (entry.premultiplied) 1f else 0f)
                 program.bindAttributesAndUniforms()
                 GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
             }
@@ -573,6 +592,7 @@ internal class SkiaPassThroughEffect(
             attribute vec2 aTexCoord;
             uniform mat3 uTransform;
             uniform highp float uUseAttrCoord;
+            uniform highp float uPremultiplied;
             varying vec2 vTexCoord;
             void main() {
               // The texture coordinate stays with the *original* corner, so the
@@ -594,6 +614,7 @@ internal class SkiaPassThroughEffect(
             // with "the precision does not match" rather than anything about
             // the variable being undeclared.
             uniform highp float uUseAttrCoord;
+            uniform highp float uPremultiplied;
             varying vec2 vTexCoord;
             void main() {
               /*
@@ -608,7 +629,10 @@ internal class SkiaPassThroughEffect(
               */
               vec4 c = texture2D(uTexSampler, vTexCoord);
               float a = mix(uOpacity, c.a * uOpacity, uUseAttrCoord);
-              gl_FragColor = vec4(c.rgb, a);
+              // Premultiplied colour must be scaled by the same opacity its
+              // alpha is, or a faded overlay brightens instead of fading.
+              vec3 rgb = mix(c.rgb, c.rgb * uOpacity, uPremultiplied);
+              gl_FragColor = vec4(rgb, a);
             }
         """
     }

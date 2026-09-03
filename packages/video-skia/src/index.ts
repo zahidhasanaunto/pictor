@@ -51,11 +51,13 @@ export {
   type OverlayMeasurement,
   type OverlayMeasurementCache,
   type OverlayRegistry,
+  snapRasterBounds,
   type OverlayExportContext,
   type OverlayExportPreparation,
   type OverlayExportResource,
   type OverlayRenderContext,
   type OverlayRenderer,
+  type Rect,
   type SharedRevision,
 } from './overlays'
 

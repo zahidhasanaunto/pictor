@@ -30,6 +30,11 @@ internal class OverlayResources private constructor(
         val projectHeight: Float,
         val rasterWidth: Int,
         val rasterHeight: Int,
+        /** Visual bounds in overlay-local project units. x/y may be negative. */
+        val boundsX: Float,
+        val boundsY: Float,
+        val boundsWidth: Float,
+        val boundsHeight: Float,
         val premultiplied: Boolean,
         val pixels: ByteArray,
     )
@@ -77,6 +82,41 @@ internal class OverlayResources private constructor(
                 if (rw > MAX_DIMENSION || rh > MAX_DIMENSION) {
                     return null to Invalid("resource '$resourceId' is ${rw}x$rh, over the $MAX_DIMENSION limit")
                 }
+                /*
+                  Bounds, not just a size.
+
+                  A stroke, a blur or a shadow draws outside the measured box, so
+                  the raster is wider than `size` and starts at a negative
+                  offset. Placing it on `size` would shift it by exactly the
+                  bleed; placing it on bounds and anchoring on `size` is the only
+                  arrangement where neither is wrong.
+                */
+                val bounds = o.optJSONObject("rasterBounds")
+                    ?: return null to Invalid("resource '$resourceId' has no rasterBounds")
+                val bx = bounds.optDouble("x", Double.NaN)
+                val by = bounds.optDouble("y", Double.NaN)
+                val bw = bounds.optDouble("width", Double.NaN)
+                val bh = bounds.optDouble("height", Double.NaN)
+                if (bx.isNaN() || by.isNaN()) {
+                    return null to Invalid("resource '$resourceId' rasterBounds origin is not finite")
+                }
+                if (bw.isNaN() || bh.isNaN() || bw <= 0 || bh <= 0) {
+                    return null to Invalid("resource '$resourceId' rasterBounds is empty")
+                }
+                val scale = o.optDouble("rasterScale", Double.NaN)
+                if (scale.isNaN() || scale <= 0) {
+                    return null to Invalid("resource '$resourceId' rasterScale is not positive")
+                }
+                // The raster must be the size its bounds and scale imply, or a
+                // fraction-of-a-pixel shift is baked into every frame.
+                val impliedW = Math.round(bw * scale).toInt()
+                val impliedH = Math.round(bh * scale).toInt()
+                if (rw != impliedW || rh != impliedH) {
+                    return null to Invalid(
+                        "resource '$resourceId' raster is ${rw}x$rh, but bounds imply ${impliedW}x$impliedH",
+                    )
+                }
+
                 val size = o.optJSONObject("size")
                     ?: return null to Invalid("resource '$resourceId' has no project size")
                 val pw = size.optDouble("width", Double.NaN)
@@ -119,6 +159,7 @@ internal class OverlayResources private constructor(
                 }
                 entries[resourceId] = Entry(
                     resourceId, overlayId, pw.toFloat(), ph.toFloat(), rw, rh,
+                    bx.toFloat(), by.toFloat(), bw.toFloat(), bh.toFloat(),
                     o.optBoolean("premultiplied", false), bytes,
                 )
             }

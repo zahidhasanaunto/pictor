@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { VideoScene } from '@pictor/video-core'
 import { describeResourceProblem, prepareOverlayExports } from '../src/overlayExport'
-import { createOverlayRegistry } from '../src/overlays'
+import { createOverlayRegistry, snapRasterBounds } from '../src/overlays'
 import type {
   OverlayExportPreparation,
   OverlayExportResource,
@@ -12,6 +12,8 @@ const resource = (over: Partial<OverlayExportResource> = {}): OverlayExportResou
   overlayId: 'o1',
   resourceId: 'r1',
   size: { width: 300, height: 120 },
+  rasterBounds: { x: 0, y: 0, width: 300, height: 120 },
+  rasterScale: 2,
   rasterWidth: 600,
   rasterHeight: 240,
   format: 'rgba8888',
@@ -58,6 +60,42 @@ describe('a descriptor is checked before it can travel', () => {
     expect(describeResourceProblem(resource())).toBeNull()
   })
 
+  it('accepts bleed outside the logical box, including a negative origin', () => {
+    // Stroke and shadow draw outside the measured paragraph; a raster cropped
+    // to `size` would clip them, and padding without recording the offset would
+    // shift the bitmap by the amount it grew.
+    expect(
+      describeResourceProblem(
+        resource({
+          rasterBounds: { x: -10, y: -6, width: 320, height: 132 },
+          rasterWidth: 640,
+          rasterHeight: 264,
+          byteLength: 640 * 264 * 4,
+        }),
+      ),
+    ).toBeNull()
+  })
+
+  it('rejects bounds that are empty or not finite', () => {
+    expect(
+      describeResourceProblem(resource({ rasterBounds: { x: 0, y: 0, width: 0, height: 120 } })),
+    ).toMatch(/rasterBounds is empty/)
+    expect(
+      describeResourceProblem(
+        resource({ rasterBounds: { x: Number.NaN, y: 0, width: 300, height: 120 } }),
+      ),
+    ).toMatch(/origin is not finite/)
+  })
+
+  it('rejects a raster that is not the size its bounds and scale imply', () => {
+    expect(describeResourceProblem(resource({ rasterWidth: 601, byteLength: 601 * 240 * 4 })))
+      .toMatch(/imply 600x240/)
+  })
+
+  it('rejects a non-positive raster scale', () => {
+    expect(describeResourceProblem(resource({ rasterScale: 0 }))).toMatch(/rasterScale/)
+  })
+
   it('rejects a byte length that is not width x height x 4', () => {
     // The one relation that makes a raw sidecar self-checking. Without it a
     // truncated file is only discovered by a backend reading past its end.
@@ -84,6 +122,35 @@ describe('a descriptor is checked before it can travel', () => {
 
   it('rejects a missing sidecar path', () => {
     expect(describeResourceProblem(resource({ file: '' }))).toMatch(/sidecar/)
+  })
+})
+
+describe('snapping bounds outward', () => {
+  it('never clips, and records the offset it introduced', () => {
+    const snapped = snapRasterBounds({ x: -0.3, y: 0.2, width: 10.1, height: 5.4 }, 2)
+    // Outward on all four sides: floor the origin, ceil the far edge.
+    expect(snapped.x).toBe(-0.5)
+    expect(snapped.y).toBe(0)
+    expect(snapped.x + snapped.width).toBeCloseTo(10, 9)
+    expect(snapped.y + snapped.height).toBeCloseTo(6, 9)
+  })
+
+  it('produces bounds whose pixel size is a whole number at that scale', () => {
+    for (const scale of [1, 1.5, 2, 3]) {
+      const snapped = snapRasterBounds({ x: -1.37, y: 2.11, width: 33.9, height: 7.2 }, scale)
+      expect(Number.isInteger(Math.round(snapped.width * scale))).toBe(true)
+      expect(Math.abs(snapped.width * scale - Math.round(snapped.width * scale))).toBeLessThan(1e-9)
+      expect(Math.abs(snapped.height * scale - Math.round(snapped.height * scale))).toBeLessThan(1e-9)
+    }
+  })
+
+  it('contains the rectangle it was given', () => {
+    const visual = { x: -0.3, y: 0.2, width: 10.1, height: 5.4 }
+    const snapped = snapRasterBounds(visual, 2)
+    expect(snapped.x).toBeLessThanOrEqual(visual.x)
+    expect(snapped.y).toBeLessThanOrEqual(visual.y)
+    expect(snapped.x + snapped.width).toBeGreaterThanOrEqual(visual.x + visual.width)
+    expect(snapped.y + snapped.height).toBeGreaterThanOrEqual(visual.y + visual.height)
   })
 })
 

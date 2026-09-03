@@ -110,8 +110,31 @@ export interface OverlayExportResource {
   overlayId: string
   /** What the scene's `resourceId` refers to. */
   resourceId: string
-  /** Project-space measurement. Identical at every export resolution. */
+  /**
+   * The **logical** measurement, in project units, identical at every export
+   * resolution. Transform and anchor use this and only this.
+   */
   size: Size
+  /**
+   * What is actually drawn, in **overlay-local project coordinates** — the same
+   * space the logical box occupies as `[0, size.width] x [0, size.height]`.
+   *
+   * `x` and `y` may be **negative**. Fill padding, a stroke, a blur or a shadow
+   * offset all draw outside the measured paragraph box, and a raster cropped to
+   * `size` would clip them. Growing the raster without recording where it starts
+   * would be worse: the bitmap would silently shift by the amount it grew.
+   *
+   * So the bleed is carried explicitly. Placement still anchors on `size`; the
+   * bitmap is laid into `rasterBounds`.
+   */
+  rasterBounds: Rect
+  /**
+   * Output pixels per project unit this raster was produced at.
+   *
+   * Kept so a backend can check the raster is the size the bounds imply rather
+   * than trusting two numbers that could disagree.
+   */
+  rasterScale: number
   /** Raster dimensions for this export. A detail, never an input to layout. */
   rasterWidth: number
   rasterHeight: number
@@ -142,6 +165,33 @@ export type OverlayExportPreparation =
   | { status: 'ready'; resource: OverlayExportResource }
   | { status: 'pending' }
   | { status: 'invalid'; reason: string }
+
+/** A rectangle in overlay-local project coordinates. @experimental */
+export interface Rect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+/**
+ * Grow `visual` outward to whole pixels at `scale`.
+ *
+ * A visual bound of 0.3 project units at scale 2 is 0.6 of a pixel; rounding it
+ * to zero clips the outermost row of an antialiased edge, and rounding to
+ * nearest can clip on one side while padding the other. Snapping outward on all
+ * four sides cannot clip, and the offset it introduces is preserved in the
+ * returned rectangle rather than discarded.
+ *
+ * @experimental
+ */
+export function snapRasterBounds(visual: Rect, scale: number): Rect {
+  const x = Math.floor(visual.x * scale) / scale
+  const y = Math.floor(visual.y * scale) / scale
+  const right = Math.ceil((visual.x + visual.width) * scale) / scale
+  const bottom = Math.ceil((visual.y + visual.height) * scale) / scale
+  return { x, y, width: right - x, height: bottom - y }
+}
 
 /** What an export tells a renderer about the raster it wants. @experimental */
 export interface OverlayExportContext extends OverlayRenderContext {

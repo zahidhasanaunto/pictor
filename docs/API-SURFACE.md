@@ -665,7 +665,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-70 exported names.
+72 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -720,12 +720,14 @@ only when someone deliberately marks it.
 | `OverlayRenderer` | interface | — | pre-1.0 |
 | `prepareOverlayExports` | function | yes | experimental |
 | `pruneOverlayMeasurements` | function | yes | experimental |
+| `Rect` | interface | yes | experimental |
 | `rememberMeasurement` | function | yes | experimental |
 | `rendererForType` | function | yes | experimental |
 | `revisionOf` | function | yes | experimental |
 | `SampleField` | const | yes | experimental |
 | `sceneOverlayIds` | function | yes | experimental |
 | `SharedRevision` | interface | yes | experimental |
+| `snapRasterBounds` | function | yes | experimental |
 | `TextureMapping` | interface | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
@@ -919,4 +921,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 840 | 825 | 0 | 465 | 374 | 1 |
+| 842 | 827 | 0 | 465 | 376 | 1 |
