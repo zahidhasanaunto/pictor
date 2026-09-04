@@ -284,7 +284,13 @@ internal object GateFrames {
                 val mime = extractor.getTrackFormat(i).getString(android.media.MediaFormat.KEY_MIME) ?: ""
                 if (mime.startsWith("video/")) { video = i; break }
             }
-            if (video < 0) return out.put("ok", false).put("error", "no video track").toString()
+            /*
+              An audio-only file is a legitimate input here.
+
+              The audio timeline intermediate has no video track, and refusing it
+              made the payload comparison unreadable — it reported "no audio
+              hashes" for the one file that was nothing but audio.
+            */
             /*
               One interleaved pass over every track.
 

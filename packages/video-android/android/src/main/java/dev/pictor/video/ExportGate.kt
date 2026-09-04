@@ -22,6 +22,7 @@ import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONObject
 
 /**
  * The V3.3 Transformer–Skia GL interoperability **gate**.
@@ -92,6 +93,8 @@ internal class ExportGate(private val context: Context) {
         val lifecycle: String,
         /** Segments the program selected, and any window mismatch. */
         val programTrace: String,
+        /** What the final mux copied, against what produced it. */
+        val muxTrace: String = "",
         /** Rasters uploaded, and textures freed, for leak accounting. */
         val overlayUploads: Long,
         val overlayDraws: Long,
@@ -503,6 +506,249 @@ internal class ExportGate(private val context: Context) {
             withSkia = false,
             stillDurationUs = durationUs,
         )
+    }
+
+    /**
+     * Video shards, audio timeline, then a muxer-level copy of both.
+     *
+     * The two pipelines never meet until the last step, and that step decodes
+     * nothing. Video keeps the one-generation encode and sample-copy
+     * concatenation it already proved; audio is encoded exactly once from the
+     * original sources; `MediaMuxer` writes both sets of encoded samples
+     * unchanged.
+     */
+    fun runProject(
+        shards: List<Shard>,
+        programJson: String,
+        overlaysJson: String,
+        audio: List<AudioSpan>,
+        timeoutSeconds: Long = 600,
+    ): Outcome {
+        var videoUri: String? = null
+        var audioUri: String? = null
+        try {
+            val video = runShards(shards, programJson, timeoutSeconds, overlaysJson)
+            if (!video.ok) return video
+            videoUri = video.uri
+            val sound = runAudioTimeline(audio, timeoutSeconds)
+            if (!sound.ok) return sound.copy(error = "audio timeline: " + sound.error)
+            audioUri = sound.uri
+
+            val output = File.createTempFile(TEMP_PREFIX + "final-", ".mp4", context.cacheDir)
+            synchronized(created) { created.add(output) }
+            // The compiled end, so the AAC tail cannot make the file longer
+            // than the timeline it was built from.
+            val compiledEndUs = shards.sumOf { it.spanUs }
+            /*
+              Both payloads are checked against what produced them, before the
+              intermediates go. After that there is nothing left to compare to.
+            */
+            val videoBefore = JSONObject(GateFrames.sampleHashes(context, video.uri))
+            val audioBefore = JSONObject(GateFrames.sampleHashes(context, sound.uri))
+            val muxed = JSONObject(
+                GateMux.mux(context, video.uri, sound.uri, output, compiledEndUs),
+            )
+            if (!muxed.optBoolean("ok", false)) {
+                runCatching { output.delete() }
+                synchronized(created) { created.remove(output) }
+                return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
+            }
+            val after = JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
+            val trace = JSONObject()
+                .put("videoBefore", videoBefore.optJSONArray("sampleHashes")?.length() ?: -1)
+                .put("videoAfter", after.optJSONArray("sampleHashes")?.length() ?: -1)
+                .put(
+                    "videoIdentical",
+                    videoBefore.optJSONArray("sampleHashes")?.toString() ==
+                        after.optJSONArray("sampleHashes")?.toString(),
+                )
+                .put("audioBefore", audioBefore.optJSONArray("audioHashes")?.length() ?: -1)
+                .put("audioAfter", after.optJSONArray("audioHashes")?.length() ?: -1)
+                .put("audioPrefixIdentical", prefixMatches(audioBefore, after))
+                .put("muxVideoSamples", muxed.optInt("videoSamples"))
+                .put("muxAudioSamples", muxed.optInt("audioSamples"))
+            return video.copy(
+                uri = output.absolutePath,
+                fileBytes = output.length(),
+                hasAudio = true,
+                programTrace = video.programTrace,
+                muxTrace = trace.toString(),
+            )
+        } finally {
+            /*
+              The intermediates go on every path.
+
+              They are full-size encoded media, and the run that failed is
+              exactly the one nobody comes back for.
+            */
+            for (path in listOfNotNull(videoUri, audioUri)) {
+                val file = File(path)
+                runCatching { file.delete() }
+                synchronized(created) { created.remove(file) }
+            }
+        }
+    }
+
+    /**
+     * One audio-only pass over the whole timeline.
+     *
+     * The video pipeline is separate and already proven: video shards carry
+     * video only, concatenate by sample copy, and never touch audio. Audio is
+     * built once, here, straight from the original sources — so it is encoded
+     * exactly once and the final step has nothing left to re-encode.
+     *
+     * A muted or audio-less span becomes a **gap of exactly its compiled
+     * duration**. Not a silent media item: a gap cannot drift by an encoder's
+     * priming, and every clip after it keeps the timeline position the compiler
+     * gave it.
+     */
+    fun runAudioTimeline(items: List<AudioSpan>, timeoutSeconds: Long = 240): Outcome {
+        started.incrementAndGet()
+        val callerThread = Thread.currentThread().name
+        val output = File.createTempFile(TEMP_PREFIX + "audio-", ".mp4", context.cacheDir)
+        synchronized(created) { created.add(output) }
+
+        val startedNs = System.nanoTime()
+        val latch = CountDownLatch(1)
+        var result: ExportResult? = null
+        var failure: ExportException? = null
+        var buildFailure: Throwable? = null
+
+        main.post {
+            try {
+            val builder = EditedMediaItemSequence.Builder()
+            builder.experimentalSetForceAudioTrack(true)
+            for (span in items) {
+                if (span.silent) {
+                    builder.addGap(span.durationUs)
+                    continue
+                }
+                val media = MediaItem.Builder()
+                    .setUri(span.uri)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(span.startMs)
+                            .setEndPositionMs(span.endMs)
+                            .build(),
+                    )
+                    .build()
+                val edited = EditedMediaItem.Builder(media).setRemoveVideo(true)
+                val processors = ArrayList<androidx.media3.common.audio.AudioProcessor>()
+                // One channel layout across the whole timeline, so nothing later
+                // has to reconcile a mono span with a stereo one.
+                val mixer = androidx.media3.common.audio.ChannelMixingAudioProcessor()
+                for (inChannels in 1..2) {
+                    mixer.putChannelMixingMatrix(
+                        androidx.media3.common.audio.ChannelMixingMatrix.createForConstantPower(inChannels, 2),
+                    )
+                }
+                processors.add(mixer)
+                if (span.speed != 1f) {
+                    edited.setSpeed(ConstantSpeed(span.speed))
+                    if (span.speedMode != "resample") {
+                        val sonic = androidx.media3.common.audio.SonicAudioProcessor()
+                        sonic.setPitch(1f / span.speed)
+                        processors.add(sonic)
+                    }
+                }
+                edited.setEffects(Effects(ImmutableList.copyOf(processors), ImmutableList.of()))
+                builder.addItem(edited.build())
+            }
+            /*
+              The sequence forces the audio track, not the composition.
+
+              Setting it at composition level on an audio-only composition throws
+              `trackTypes must only contain TRACK_TYPE_AUDIO and/or
+              TRACK_TYPE_VIDEO` from inside `Composition.Builder.build`, which
+              took the process with it before this was wrapped.
+            */
+            val composition = Composition.Builder(builder.build()).build()
+            val transformer = Transformer.Builder(context)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(c: Composition, r: ExportResult) {
+                        result = r; latch.countDown()
+                    }
+                    override fun onError(c: Composition, r: ExportResult, e: ExportException) {
+                        result = r; failure = e; latch.countDown()
+                    }
+                })
+                .build()
+            transformer.start(composition, output.absolutePath)
+            } catch (e: Throwable) {
+                /*
+                  A malformed composition must fail the export, not the process.
+
+                  Media3 validates on `build()` and throws on the main thread; an
+                  unwrapped throw here killed the app outright, which loses the
+                  error, the cleanup and every other run in the session.
+                */
+                buildFailure = e
+                latch.countDown()
+            }
+        }
+
+        val finished = latch.await(timeoutSeconds, TimeUnit.SECONDS)
+        val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
+        val ok = finished && failure == null && buildFailure == null
+        if (!ok) {
+            runCatching { output.delete() }
+            failures.incrementAndGet()
+        }
+        releases.incrementAndGet()
+        if (ok) completed.incrementAndGet()
+        return Outcome(
+            ok = ok,
+            uri = if (ok) output.absolutePath else "",
+            error = when {
+                buildFailure != null -> "audio composition rejected: " +
+                    buildFailure!!.javaClass.simpleName + ": " + buildFailure!!.message
+                !finished -> "audio timeline timed out after ${'$'}timeoutSeconds s"
+                failure != null -> "${'$'}{failure!!.errorCode}: ${'$'}{failure!!.message}"
+                else -> ""
+            },
+            elapsedMs = elapsedMs,
+            fileBytes = if (ok) output.length() else 0,
+            durationMs = result?.durationMs ?: 0,
+            width = 0, height = 0, videoFrameCount = 0,
+            hasAudio = true,
+            videoMimeType = "", audioMimeType = result?.audioEncoderName ?: "",
+            colorInfo = "", glErrors = "", effectFrames = 0, effectTimestampsUs = "",
+            boundary = "", lifecycle = "", programTrace = "",
+            overlayUploads = 0, overlayDraws = 0, overlayTexturesFreed = 0,
+            nativeHeapBytes = android.os.Debug.getNativeHeapAllocatedSize(),
+            javaHeapBytes = Runtime.getRuntime().let { it.totalMemory() - it.freeMemory() },
+            callerThread = callerThread,
+        )
+    }
+
+    /** One span of the audio timeline: a clipped source, or silence. */
+    class AudioSpan(
+        val uri: String,
+        val startMs: Long,
+        val endMs: Long,
+        val speed: Float,
+        val speedMode: String,
+        /** Silence of exactly [durationUs]; `uri` and the trim are ignored. */
+        val silent: Boolean,
+        val durationUs: Long,
+    )
+
+    /**
+     * Whether the final's audio is the timeline's audio, minus a trimmed tail.
+     *
+     * Exact equality is the wrong test: the tail is deliberately dropped so the
+     * container cannot outlast the compiled timeline. What must hold is that
+     * every sample kept is byte-identical and in order — copied, never
+     * re-encoded.
+     */
+    private fun prefixMatches(before: JSONObject, after: JSONObject): Boolean {
+        val a = before.optJSONArray("audioHashes") ?: return false
+        val b = after.optJSONArray("audioHashes") ?: return false
+        if (b.length() > a.length()) return false
+        for (i in 0 until b.length()) {
+            if (a.optLong(i) != b.optLong(i)) return false
+        }
+        return b.length() > 0
     }
 
     private fun runSequence(

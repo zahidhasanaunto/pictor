@@ -1611,6 +1611,56 @@ MB, no GL errors, `started == releases` each time. An injected concatenation
 failure returns no uri with started 31 = releases 31, and a full export succeeds
 immediately afterwards.
 
+### Separating the pipelines, and the muxer-level copy
+
+The previous slice left audio taking a second generation because shards carried
+audio and a concatenation cannot copy samples between separately-encoded tracks.
+The pipelines are now separate and never meet until a step that decodes nothing.
+
+**Video** shards carry no source audio and concatenate exactly as before. They do
+carry a *generated silent* track, because Media3 drives its speed path through
+audio and a video-only item at any rate other than 1 stalls with "no output
+sample written" — measured, at every rate. That track exists to satisfy the
+re-timing and is discarded by the mux.
+
+**Audio** is one audio-only Transformer pass over the whole timeline, straight
+from the original sources, with the trims, per-clip speed, Sonic pitch correction
+and channel normalisation applied there. A muted or audio-less span becomes
+`addGap` of exactly its compiled duration — not a silent media item, which would
+drift by its encoder's priming and move every clip after it.
+
+**The final step is `MediaMuxer`, not Transformer.** Transformer was already
+measured re-encoding audio when combining inputs, and the brief's instruction was
+to stop rather than accept a second AAC encode. `MediaMuxer` has no encoder: it
+writes the sample bytes it is given, so both payloads survive by construction
+rather than by a flag being honoured.
+
+Two crashes were fixed on the way. `Composition.Builder.experimentalSetForceAudioTrack`
+on an audio-only composition throws `trackTypes must only contain
+TRACK_TYPE_AUDIO and/or TRACK_TYPE_VIDEO` from inside `build()` — on the main
+thread, taking the process with it. The force belongs on the sequence, and the
+main-thread body is now wrapped so a malformed composition fails the export
+instead of the app.
+
+#### Gates
+
+| gate | result |
+|---|---|
+| final video payload = concatenated video payload | **135 → 135, byte-identical** |
+| final audio payload = audio-only timeline output | **196 → 195, every kept sample byte-identical in order** |
+| audible / muted / silent / audible seams | 441 Hz · 0 · 0 · 441 Hz, purity 1.000 |
+| non-first-item speed, audio | the fourth span runs at 0.5× and holds 441 Hz |
+| compiled duration | video track is exactly 4 500 000 µs |
+| AAC tail | trimmed at the compiled end; the last audio sample starts at 4 491 609 µs |
+| click / flash alignment | white flash on output frame 0; audio energy in decoded window 1, which is the 1 600-sample (36.3 ms) encoder delay — within one video frame once it is subtracted |
+| three runs | 2788 / 2652 / 2873 ms, native heap 68.0 / 68.6 / 67.7 MB, `started == releases` |
+
+The one remaining overhang is inherent: the last audio sample *starts* before the
+compiled end, and its own AAC frame length extends the declared audio duration by
+one frame. Removing that would mean re-encoding, which is the thing this
+architecture exists to avoid.
+
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

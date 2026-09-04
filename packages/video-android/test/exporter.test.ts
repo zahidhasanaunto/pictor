@@ -11,14 +11,20 @@ import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/
  * shards, a program and descriptors: never a project.
  */
 
-const calls: { shards: string; program: string; overlays: string }[] = []
+const calls: { shards: string; program: string; overlays: string; audio: string }[] = []
 let nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
 let released = 0
 
 vi.mock('../src/NativePictorVideo', () => ({
   default: {
-    exportGateRunShards: (shards: string, program: string, _t: number, overlays: string) => {
-      calls.push({ shards, program, overlays })
+    exportGateRunProject: (
+      shards: string,
+      program: string,
+      overlays: string,
+      audio: string,
+      _t: number,
+    ) => {
+      calls.push({ shards, program, overlays, audio })
       return JSON.stringify(nativeResult)
     },
     exportGateReleaseTemporary: () => {
@@ -66,21 +72,40 @@ describe('what it refuses, by name', () => {
     await expect(exporter().export(projectOf([clip('a'), photo]), {})).rejects.toThrow(/'p' is a photo/)
   })
 
-  it('exports a muted clip as silence rather than refusing it', async () => {
+  it('exports a muted clip as an exact-duration silent span', async () => {
     await expect(
       exporter().export(projectOf([clip('a', { muted: true })]), {}),
     ).resolves.toEqual({ uri: '/tmp/out.mp4' })
-    const shards = JSON.parse(calls[0]!.shards) as { removeAudio: boolean; forceAudioTrack: boolean }[]
-    // Silence, not absence: the track stays so shards remain concatenable by
-    // copying samples.
-    expect(shards[0]!.removeAudio).toBe(true)
-    expect(shards[0]!.forceAudioTrack).toBe(true)
+    const audio = JSON.parse(calls[0]!.audio) as { silent: boolean; durationUs: number }[]
+    // A gap of the clip's compiled length, so later clips keep their positions.
+    expect(audio[0]!.silent).toBe(true)
+    expect(audio[0]!.durationUs).toBeGreaterThan(0)
   })
 
-  it('keeps an unmuted clip audio track', async () => {
+  it('keeps an unmuted clip audible in the audio timeline', async () => {
     await exporter().export(projectOf([clip('a')]), {})
-    const shards = JSON.parse(calls[0]!.shards) as { removeAudio: boolean }[]
-    expect(shards[0]!.removeAudio).toBe(false)
+    const audio = JSON.parse(calls[0]!.audio) as { silent: boolean; speed: number }[]
+    expect(audio[0]!.silent).toBe(false)
+  })
+
+  it('keeps the source audio out of the video shards', async () => {
+    await exporter().export(projectOf([clip('a'), clip('b')]), {})
+    const shards = JSON.parse(calls[0]!.shards) as { removeAudio: boolean; forceAudioTrack: boolean }[]
+    /*
+      The source's audio never enters the video pipeline. A generated silent
+      track does, because Media3's speed path stalls without one, and the mux
+      discards it.
+    */
+    for (const shard of shards) {
+      expect(shard.removeAudio).toBe(true)
+      expect(shard.forceAudioTrack).toBe(true)
+    }
+  })
+
+  it('gives the audio timeline one span per clip, in order', async () => {
+    await exporter().export(projectOf([clip('a'), clip('b'), clip('c')]), {})
+    const audio = JSON.parse(calls[0]!.audio) as unknown[]
+    expect(audio).toHaveLength(3)
   })
 
   it('refuses project audio', async () => {

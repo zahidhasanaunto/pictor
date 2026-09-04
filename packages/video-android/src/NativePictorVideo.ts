@@ -228,6 +228,22 @@ export interface Spec extends TurboModule {
    *
    * @experimental
    */
+  /**
+   * **V3.5 gate only.** Video shards, an audio timeline, then a muxer copy.
+   *
+   * The two pipelines never meet until the last step, and that step decodes
+   * nothing: `MediaMuxer` writes both sets of encoded samples unchanged, so
+   * neither takes a second generation.
+   *
+   * @experimental
+   */
+  exportGateRunProject(
+    shardsJson: string,
+    programJson: string,
+    overlaysJson: string,
+    audioJson: string,
+    timeoutSeconds: number,
+  ): string
   exportGateStageResource(base64: string, width: number, height: number): string
   media3Play(): void
   media3Pause(): void

@@ -290,19 +290,46 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
           speed: clip.speed,
           timelineOffsetUs: shard.timelineOffsetUs,
           /*
-            A track always, silence when muted.
+            The shard's own audio is dropped and replaced with generated silence.
 
-            Media3's speed path is driven through audio, so a silent source fails
-            outright at any rate other than 1 without a generated track. It is
-            also what makes shards concatenable: a muted clip that dropped its
-            track entirely could not be sample-copied together with one that
-            kept it.
+            Not because anything wants that silence — the final mux takes only
+            the video track from this pipeline — but because Media3 drives its
+            speed path through audio, and a video-only item at any rate other
+            than 1 stalls with "no output sample written". So the track exists to
+            satisfy the re-timing and is discarded.
+
+            What matters is that the *source's* audio never enters this pipeline:
+            a per-shard audio track has to be re-encoded to concatenate, which is
+            what put a second generation on everything the user hears.
           */
           forceAudioTrack: true,
-          removeAudio: clip.muted === true,
+          removeAudio: true,
           emitsPerInput: cadence.emitsPerInput,
           outputPtsUs: cadence.outputPtsUs,
           spanUs: Math.round((shard.plan.frameCount * 1_000_000) / fps),
+        }
+      })
+
+      /*
+        The audio timeline, one span per clip, in compiled order.
+
+        A muted clip and a source with no audio track both become a **gap of
+        exactly the clip's compiled duration**, so every later clip keeps the
+        position the compiler gave it. A silent media item would drift by its
+        encoder's priming; a gap cannot.
+      */
+      const audioSpans = plan.map((shard, index) => {
+        const clip = playable[index]!
+        const durationUs = Math.round((shard.plan.frameCount * 1_000_000) / fps)
+        const silent = clip.muted === true || clip.metadata.hasAudio === false
+        return {
+          uri: uris[index]!,
+          startMs: Math.round(clip.sourceIn / 1000),
+          endMs: Math.round(clip.sourceOut / 1000),
+          speed: clip.speed,
+          speedMode: 'preserve',
+          silent,
+          durationUs,
         }
       })
 
@@ -310,7 +337,7 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       let outcome: { ok: boolean; uri: string; error: string }
       try {
         outcome = JSON.parse(
-          nativeModule().exportGateRunShards(
+          nativeModule().exportGateRunProject(
             JSON.stringify(shards),
             JSON.stringify({
               version: VIDEO_SCENE_PROGRAM_VERSION,
@@ -318,8 +345,9 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
               durationUs: program.durationUs,
               segments: program.segments,
             }),
-            /* timeoutSeconds= */ 600,
             JSON.stringify(resources),
+            JSON.stringify(audioSpans),
+            /* timeoutSeconds= */ 600,
           ),
         ) as { ok: boolean; uri: string; error: string }
       } finally {

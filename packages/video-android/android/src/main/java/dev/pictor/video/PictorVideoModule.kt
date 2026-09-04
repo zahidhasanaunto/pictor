@@ -167,6 +167,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("failures", running.failureCount())
             .put("lifecycle", outcome.lifecycle)
             .put("programTrace", outcome.programTrace)
+            .put("muxTrace", outcome.muxTrace)
             .put("overlayUploads", outcome.overlayUploads)
             .put("overlayTexturesFreed", outcome.overlayTexturesFreed)
             .toString()
@@ -333,6 +334,56 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun exportGateFramePng(uri: String, timeUs: Double): String =
         GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
+
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRunProject(
+        shardsJson: String,
+        programJson: String,
+        overlaysJson: String,
+        audioJson: String,
+        timeoutSeconds: Double,
+    ): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        val shards = try {
+            val array = org.json.JSONArray(shardsJson)
+            (0 until array.length()).map {
+                val o = array.getJSONObject(it)
+                ExportGate.Shard(
+                    o.getString("uri"), o.optLong("startMs", 0), o.optLong("endMs", 0),
+                    o.optDouble("speed", 1.0).toFloat(), o.optLong("timelineOffsetUs", 0),
+                    o.optBoolean("forceAudioTrack", false), o.optInt("frameDropFps", 0),
+                    o.optLong("encoderRepeatUs", 0),
+                    o.optJSONArray("emitsPerInput")?.let { a -> IntArray(a.length()) { i -> a.getInt(i) } },
+                    o.optJSONArray("outputPtsUs")?.let { a -> LongArray(a.length()) { i -> a.getLong(i) } },
+                    o.optInt("cadenceFailAfterEmits", -1), o.optLong("spanUs", 0),
+                    o.optBoolean("removeAudio", false), o.optString("speedMode", "preserve"),
+                    o.optInt("overlayFailAfterDraws", -1), o.optBoolean("failConcat", false),
+                )
+            }
+        } catch (e: Exception) {
+            return org.json.JSONObject().put("ok", false).put("error", "shards: " + e.message).toString()
+        }
+        val audio = try {
+            val array = org.json.JSONArray(audioJson)
+            (0 until array.length()).map {
+                val o = array.getJSONObject(it)
+                ExportGate.AudioSpan(
+                    o.optString("uri", ""), o.optLong("startMs", 0), o.optLong("endMs", 0),
+                    o.optDouble("speed", 1.0).toFloat(), o.optString("speedMode", "preserve"),
+                    o.optBoolean("silent", false), o.optLong("durationUs", 0),
+                )
+            }
+        } catch (e: Exception) {
+            return org.json.JSONObject().put("ok", false).put("error", "audio: " + e.message).toString()
+        }
+        val outcome = runCatching {
+            running.runProject(shards, programJson, overlaysJson, audio, timeoutSeconds.toLong())
+        }.getOrElse {
+            return org.json.JSONObject().put("ok", false)
+                .put("error", "gate threw: " + it.message).toString()
+        }
+        return report(outcome, running)
+    }
 
     override fun exportGateStageResource(base64: String, width: Double, height: Double): String {
         val out = org.json.JSONObject()
