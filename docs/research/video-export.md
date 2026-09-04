@@ -1560,7 +1560,53 @@ audio and video the same length.
 lands 9.3 Hz low — inside one 10.8 Hz analysis bin, against a 440 Hz error
 without the correction — and spectral purity drops from 1.000 to 0.998. Holding
 a fundamental is not the same as sounding right, and **human judgement of
-time-stretch artefacts remains pending**.
+time-stretch artefacts remains pending** — narrowed, but not closed, by the
+analysis recorded below.
+
+### What the modulation and harmonic analysis does and does not clear
+
+The V3.5.3 soak's objective gates pass, and two narrow perceptual risks were
+then measured directly on the tonal fixture. Method and thresholds were frozen
+and logged before any treatment section was read: 4096-frame Hann windows at a
+1024 hop, dominant frequency refined by parabolic interpolation on the log
+spectrum, interiors only (200 ms in from every boundary, far outside the 5 ms
+de-click ramps), and the 2 kHz marker bursts excluded at ±100 ms. Modulation
+counts as detected above 3× the control's standard deviation or peak-to-peak;
+harmonic content counts as changed above 6 dB from the 1× reference.
+
+| section | median Hz | sd Hz | peak-to-peak Hz | 880 Hz | 1320 Hz | 1760 Hz |
+|---|---|---|---|---|---|---|
+| source (pre-encode) | 439.89 | 0.000 | 0.00 | −105.95 | −110.38 | −113.15 |
+| 1× | 439.92 | 0.007 | 0.03 | −93.15 | −94.91 | −99.64 |
+| 0.5× | 440.37 | 0.007 | 0.03 | −94.10 | −93.22 | −99.45 |
+| 2× | 439.07 | 0.005 | 0.02 | −91.56 | −90.79 | −99.17 |
+
+**Cleared.** No detectable pitch modulation: the spread is 0.03 Hz on 440 Hz,
+0.007 %, and the ratios against the control are at or below 1.0 where 3.0 was
+the threshold. No chipmunking or deepening: 2× sits 3.7 cents flat and 0.5× 1.5
+cents sharp, both inside 4 cents.
+
+**Not cleared — and the table must not be read as clearing it.** Thinness is
+untested. `avtone` is a pure sine, so there is no harmonic structure to
+preserve; every ratio sits between −90 and −100 dB, which is to say at nothing.
+What the harmonic columns actually show is that stretching added no large
+distortion product, which is a different and much weaker claim than preserving
+the timbre of voice or music. The ~13–17 dB the encode adds over the source is
+the pipeline's distortion floor, present identically at 1×, and is not a stretch
+artefact.
+
+**The null control was degenerate.** Two independent exports produced
+byte-identical audio, so it quantified encode repeatability as zero rather than
+establishing a noise floor. The floor used above is the within-section spread.
+This is worth recording because a control that measures nothing looks exactly
+like a control that passed.
+
+Further analysis of this fixture would yield diminishing evidence. **V3.5 and
+the carried M4.1 audio gate remain open on a human pass**, on three questions no
+instrument here answers: naturalness and thinness at 0.5× and 2×, seam pops
+(especially the 6 s join, 2×→0.5×, which measured worst before the de-click
+ramp), and perceived synchronisation across the whole of `listen-mixed.mp4`
+rather than at one marker. The staged listening files are unchanged.
 
 ### Silence is silence
 
