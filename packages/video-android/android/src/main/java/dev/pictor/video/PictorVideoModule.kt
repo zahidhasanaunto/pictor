@@ -404,6 +404,28 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         reactApplicationContext, uri, fromUs.toLong(), toUs.toLong(), warmupUs.toLong(),
     )
 
+    /**
+     * Copy a gate output somewhere a person can play it.
+     *
+     * The human gates need to hear and watch the file, and the adapter's own
+     * temporaries live in app-private cache where nothing else can open them.
+     * This copies, so the cleanup accounting over the originals stays true.
+     */
+    override fun exportGateStage(uri: String, name: String): String {
+        val out = org.json.JSONObject()
+        return try {
+            val dir = reactApplicationContext.getExternalFilesDir(null)
+                ?: return out.put("ok", false).put("error", "no external files dir").toString()
+            val target = java.io.File(dir, name)
+            java.io.File(uri).inputStream().use { input ->
+                target.outputStream().use { output -> input.copyTo(output) }
+            }
+            out.put("ok", true).put("path", target.absolutePath).put("bytes", target.length()).toString()
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        }
+    }
+
     override fun exportGatePrimingProbe(
         rate: Double,
         channels: Double,

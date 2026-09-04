@@ -264,6 +264,8 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateDecodeProbe(uri: string, fromUs: number, toUs: number, speed: number): string
+  /** Copy a gate output to external files, for the human gates. @experimental */
+  exportGateStage(uri: string, name: string): string
   /** Measure this encoder configuration's priming from a burst at `at`. @experimental */
   exportGatePrimingProbe(rate: number, channels: number, bitrate: number, at: number): string
   /** Decode a window under a simulated decoder warm-up requirement. @experimental */
