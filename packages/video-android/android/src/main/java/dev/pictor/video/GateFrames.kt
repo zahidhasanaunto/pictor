@@ -285,16 +285,30 @@ internal object GateFrames {
                 if (mime.startsWith("video/")) { video = i; break }
             }
             if (video < 0) return out.put("ok", false).put("error", "no video track").toString()
-            extractor.selectTrack(video)
+            /*
+              One interleaved pass over every track.
+
+              Selecting and seeking per track reads nothing when a track's first
+              sample has a negative timestamp, which AAC's encoder delay routinely
+              produces -- the audio hashes came back empty for exactly the files
+              that had audio. Reading the stream as the extractor orders it and
+              asking which track each sample belongs to cannot make that mistake.
+            */
+            for (i in 0 until extractor.trackCount) extractor.selectTrack(i)
             extractor.seekTo(0, android.media.MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val buffer = java.nio.ByteBuffer.allocate(4 * 1024 * 1024)
+
             val hashes = JSONArray()
             val sizes = JSONArray()
             val times = JSONArray()
+            val audioHashes = JSONArray()
+            val audioSizes = JSONArray()
+            val audioTimes = JSONArray()
             val whole = java.util.zip.CRC32()
             while (true) {
+                val track = extractor.sampleTrackIndex
+                if (track < 0) break
                 val t = extractor.sampleTime
-                if (t < 0) break
                 buffer.clear()
                 val read = extractor.readSampleData(buffer, 0)
                 if (read <= 0) break
@@ -303,15 +317,24 @@ internal object GateFrames {
                 buffer.get(bytes, 0, read)
                 val crc = java.util.zip.CRC32()
                 crc.update(bytes, 0, read)
-                whole.update(bytes, 0, read)
-                hashes.put(crc.value)
-                sizes.put(read)
-                times.put(t)
+                if (track == video) {
+                    whole.update(bytes, 0, read)
+                    hashes.put(crc.value)
+                    sizes.put(read)
+                    times.put(t)
+                } else {
+                    audioHashes.put(crc.value)
+                    audioSizes.put(read)
+                    audioTimes.put(t)
+                }
                 if (!extractor.advance()) break
             }
             out.put("sampleHashes", hashes)
                 .put("sampleSizes", sizes)
                 .put("timestampsUs", times)
+                .put("audioHashes", audioHashes)
+                .put("audioSizes", audioSizes)
+                .put("audioTimestampsUs", audioTimes)
                 .put("payloadCrc", whole.value)
                 .put("ok", true)
         } catch (e: Exception) {

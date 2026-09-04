@@ -146,6 +146,17 @@ export interface Spec extends TurboModule {
    *
    * @experimental
    */
+  /**
+   * **V3.5 gate only.** Decoded audio: loudness and spectrum per window.
+   *
+   * A pitch-shifting speed change and a pitch-preserving one produce files whose
+   * duration and sample count are identical, so counting cannot tell them apart.
+   * Also reports AAC encoder delay, padding and the first presentation time,
+   * which a seam alignment check needs.
+   *
+   * @experimental
+   */
+  exportGateAudio(uri: string, windowsJson: string): string
   exportGateProbe(uri: string, probesJson: string): string
   exportGateTracks(uri: string): string
   /**

@@ -228,6 +228,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optLong("startMs", 0),
                     o.optLong("endMs", 0),
                     o.optDouble("speed", 1.0).toFloat(),
+                    o.optBoolean("removeAudio", false),
+                    o.optString("speedMode", "preserve"),
                     o.optLong("durationUs", 0),
                 )
             }
@@ -280,6 +282,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     },
                     o.optInt("cadenceFailAfterEmits", -1),
                     o.optLong("spanUs", 0),
+                    o.optBoolean("removeAudio", false),
+                    o.optString("speedMode", "preserve"),
                     o.optInt("overlayFailAfterDraws", -1),
                     o.optBoolean("failConcat", false),
                 )
@@ -347,6 +351,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
         return out.toString()
     }
+
+    override fun exportGateAudio(uri: String, windowsJson: String): String =
+        GateAudio.analyse(reactApplicationContext, uri, windowsJson)
 
     override fun exportGateProbe(uri: String, probesJson: String): String =
         GateFrames.probe(reactApplicationContext, uri, probesJson)

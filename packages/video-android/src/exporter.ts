@@ -151,12 +151,14 @@ function describeUnsupported(project: VideoProject, spec: VideoExportSpec): stri
       reasons.push(`clip '${clip.id}' is a photo, which this exporter does not encode yet`)
       continue
     }
-    if (clip.muted === true) {
-      // Muting is an audio decision and audio is V3.5. Exporting it unmuted
-      // would put sound in a file the timeline says is silent.
-      reasons.push(`clip '${clip.id}' is muted, which needs the audio milestone`)
-    }
   }
+  /*
+    Timeline audio is a different slice.
+
+    Per-clip audio and muting are handled; background music, voice-over and
+    mixing are not, and a project carrying them would export missing exactly the
+    thing the user added last.
+  */
   if (project.audio.length > 0) {
     reasons.push(`the project has ${project.audio.length} audio item(s), which needs the audio milestone`)
   }
@@ -287,9 +289,17 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
           endMs: Math.round(clip.sourceOut / 1000),
           speed: clip.speed,
           timelineOffsetUs: shard.timelineOffsetUs,
-          // Media3's speed path is driven through audio; a silent source fails
-          // outright at any rate other than 1 without a generated track.
+          /*
+            A track always, silence when muted.
+
+            Media3's speed path is driven through audio, so a silent source fails
+            outright at any rate other than 1 without a generated track. It is
+            also what makes shards concatenable: a muted clip that dropped its
+            track entirely could not be sample-copied together with one that
+            kept it.
+          */
           forceAudioTrack: true,
+          removeAudio: clip.muted === true,
           emitsPerInput: cadence.emitsPerInput,
           outputPtsUs: cadence.outputPtsUs,
           spanUs: Math.round((shard.plan.frameCount * 1_000_000) / fps),

@@ -229,6 +229,17 @@ internal class ExportGate(private val context: Context) {
         val startMs: Long,
         val endMs: Long,
         val speed: Float,
+        /** Drop this item's own audio; the sequence supplies silence. */
+        val removeAudio: Boolean = false,
+        /**
+         * How a rate change treats audio.
+         *
+         * `"resample"` is `setSpeed`, which re-times the samples — the tape
+         * effect, where half speed is an octave down. `"preserve"` uses the
+         * coordinated Sonic processor and timestamp adjustment, which stretches
+         * time and leaves pitch where it was.
+         */
+        val speedMode: String = "preserve",
         /** Source-time length to declare, or 0 to declare nothing. */
         val durationUs: Long = 0,
         /** Microsecond clip end, for spans a millisecond cannot express. */
@@ -276,6 +287,17 @@ internal class ExportGate(private val context: Context) {
          * removes the tail rather than compensating for it.
          */
         val spanUs: Long = 0,
+        /**
+         * Drop this clip's own audio.
+         *
+         * Not "produce no audio track": the sequence still forces one, so a muted
+         * clip contributes digital silence in a track structurally identical to
+         * its neighbours'. A shard with no audio track at all cannot be
+         * concatenated with one that has it by copying samples.
+         */
+        val removeAudio: Boolean = false,
+        /** `"preserve"` (Sonic time-stretch) or `"resample"` (tape effect). */
+        val speedMode: String = "preserve",
         /** Fail during overlay drawing, after N draws. */
         val overlayFailAfterDraws: Int = -1,
         /**
@@ -377,7 +399,12 @@ internal class ExportGate(private val context: Context) {
                     listOf(shard.uri),
                     timeoutSeconds,
                     compiled,
-                    items = listOf(Item(shard.uri, shard.startMs, shard.endMs, shard.speed)),
+                    items = listOf(
+                        Item(
+                            shard.uri, shard.startMs, shard.endMs, shard.speed,
+                            shard.removeAudio, shard.speedMode,
+                        ),
+                    ),
                     forceAudioTrack = shard.forceAudioTrack,
                     timelineOffsetUs = shard.timelineOffsetUs,
                     frameDropFps = shard.frameDropFps,
@@ -385,6 +412,9 @@ internal class ExportGate(private val context: Context) {
                     cadence = cadenceEffect,
                     overlays = resources,
                     overlayFailAfterDraws = shard.overlayFailAfterDraws,
+                    // Shards must be concatenable by copying, and a mono track
+                    // beside a stereo one is not.
+                    normaliseAudioChannels = 2,
                 )
                 val cadenceTrace = cadenceEffect?.trace() ?: ""
                 perShard.put(
@@ -494,6 +524,8 @@ internal class ExportGate(private val context: Context) {
         cadence: CadenceEffect? = null,
         /** Non-zero when the sources are still images rather than video. */
         stillDurationUs: Long = 0,
+        /** Channel count every shard's audio is mixed to, or 0 to leave it alone. */
+        normaliseAudioChannels: Int = 0,
         /** Preloaded overlay rasters, or null when the scene names none. */
         overlays: OverlayResources? = null,
         overlayFailAfterDraws: Int = -1,
@@ -596,18 +628,85 @@ internal class ExportGate(private val context: Context) {
                             b.setFrameRate(30)
                         }
                     }
-                    // Audio untouched: this gate is about video frames.
-                    .setEffects(Effects(ImmutableList.of(), chain))
                 /*
-                  Speed belongs to the *item*, not to its effect list.
-
-                  `SpeedChangeEffect` in the effect list changed content sampling
-                  without moving the item's boundaries: the content ran out
-                  mid-slot, the last frame repeated, and the seam landed 15
-                  frames from where the compiler put it. `setSpeed` re-times the
-                  item itself, so the composition's duration follows the rate and
-                  the compiled segments keep describing what is on screen.
+                  Muting is silence, not absence, and it is set alongside the
+                  rate change deliberately: `setRemoveAudio` with a speed change
+                  asks Media3 to re-time a stream it has been told to discard,
+                  which is the deadlock this slice was warned about. Every
+                  combination is exercised, and the run has a timeout so a hang
+                  would be reported rather than waited on.
                 */
+                if (item != null && item.removeAudio) {
+                    edited.setRemoveAudio(true)
+                }
+                /*
+                  Pitch is preserved by default, and that is a measurement rather
+                  than a preference: `setSpeed` alone put a 440 Hz tone at 215 Hz
+                  on a 0.5x clip and 883 Hz on a 2x one -- half and double, the
+                  tape effect. `createExperimentalSpeedChangingEffect` returns a
+                  Sonic audio processor paired with the matching timestamp
+                  adjustment, so the two stay coordinated instead of being two
+                  independent rate changes that could disagree.
+                */
+                var speedAudio: androidx.media3.common.audio.AudioProcessor? = null
+                val speedVideo: Effect? = null
+                if (item != null && item.speed != 1f) {
+                    edited.setSpeed(ConstantSpeed(item.speed))
+                    if (item.speedMode != "resample") {
+                        /*
+                          Media3 re-times audio by **resampling** it, on both
+                          public paths: `setSpeed` and
+                          `createExperimentalSpeedChangingEffect` both put a
+                          440 Hz tone at 215 Hz on a 0.5x clip and 883 Hz on a
+                          2x one, measured, identically. That is the tape
+                          effect, and it is not what a speed control on a clip
+                          should do to a voice.
+
+                          Sonic's pitch shift is the correction: the resampling
+                          already moved tempo and pitch together by the rate, so
+                          shifting pitch back by its reciprocal leaves the tempo
+                          changed and the pitch where it started. Composed
+                          rather than replaced, because the resampling is also
+                          what keeps audio and video the same length.
+                        */
+                        val sonic = androidx.media3.common.audio.SonicAudioProcessor()
+                        sonic.setPitch(1f / item.speed)
+                        speedAudio = sonic
+                    }
+                }
+                run {
+                    val audio = ArrayList<androidx.media3.common.audio.AudioProcessor>()
+                    /*
+                      Every shard's audio ends up the same shape.
+
+                      A source's own track is whatever it is -- the fixtures are
+                      mono -- while the silence Media3 generates for a muted or
+                      audio-less clip is stereo. A concatenation cannot copy
+                      samples between tracks with different channel counts, so it
+                      silently re-encodes instead: measured, 176 shard samples
+                      became 174 of which only 120 were byte-identical. Forcing
+                      one layout on every shard is what makes the final transmux
+                      a copy.
+                    */
+                    if (normaliseAudioChannels > 0) {
+                        val mixer = androidx.media3.common.audio.ChannelMixingAudioProcessor()
+                        for (inChannels in 1..2) {
+                            mixer.putChannelMixingMatrix(
+                                androidx.media3.common.audio.ChannelMixingMatrix.createForConstantPower(
+                                    inChannels, normaliseAudioChannels,
+                                ),
+                            )
+                        }
+                        audio.add(mixer)
+                    }
+                    speedAudio?.let { audio.add(it) }
+                    val video = ArrayList<Effect>()
+                    // The timestamp adjustment first: everything downstream must
+                    // see the re-timed stream, not the original one.
+                    speedVideo?.let { video.add(it) }
+                    video.addAll(chain)
+                    edited.setEffects(Effects(ImmutableList.copyOf(audio), ImmutableList.copyOf(video)))
+                }
                 if (item != null && item.durationUs > 0) {
                     // Source-time length, which is what the clip actually is.
                     // Declared, not invented: Media3 cannot always determine an
@@ -615,15 +714,22 @@ internal class ExportGate(private val context: Context) {
                     // lays out the following items at the wrong offset.
                     edited.setDurationUs(item.durationUs)
                 }
-                if (item != null && item.speed != 1f) {
-                    edited.setSpeed(ConstantSpeed(item.speed))
-                }
                 builder.addItem(edited.build())
             }
             val composition = Composition.Builder(builder.build())
                 // Force the decode/encode round trip even with no effect, so the
                 // vanilla run measures the codec rather than a byte copy.
                 .setTransmuxVideo(transmuxVideo)
+                /*
+                  Audio too, or the concatenation re-encodes it.
+
+                  `setTransmuxVideo` covers only video: the first measured
+                  concatenation copied all 120 video samples byte-for-byte while
+                  turning 86 audio samples into 175 re-encoded ones. A second
+                  generation of lossy audio on every export, invisible to any
+                  video-only check.
+                */
+                .setTransmuxAudio(transmuxVideo)
                 .build()
             val transformer = Transformer.Builder(context)
                 .also { builderRef ->

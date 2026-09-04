@@ -66,10 +66,21 @@ describe('what it refuses, by name', () => {
     await expect(exporter().export(projectOf([clip('a'), photo]), {})).rejects.toThrow(/'p' is a photo/)
   })
 
-  it('refuses a muted clip until audio exists', async () => {
+  it('exports a muted clip as silence rather than refusing it', async () => {
     await expect(
       exporter().export(projectOf([clip('a', { muted: true })]), {}),
-    ).rejects.toThrow(/'a' is muted/)
+    ).resolves.toEqual({ uri: '/tmp/out.mp4' })
+    const shards = JSON.parse(calls[0]!.shards) as { removeAudio: boolean; forceAudioTrack: boolean }[]
+    // Silence, not absence: the track stays so shards remain concatenable by
+    // copying samples.
+    expect(shards[0]!.removeAudio).toBe(true)
+    expect(shards[0]!.forceAudioTrack).toBe(true)
+  })
+
+  it('keeps an unmuted clip audio track', async () => {
+    await exporter().export(projectOf([clip('a')]), {})
+    const shards = JSON.parse(calls[0]!.shards) as { removeAudio: boolean }[]
+    expect(shards[0]!.removeAudio).toBe(false)
   })
 
   it('refuses project audio', async () => {
@@ -175,6 +186,7 @@ describe('what crosses to native', () => {
           'endMs',
           'forceAudioTrack',
           'outputPtsUs',
+          'removeAudio',
           'spanUs',
           'speed',
           'startMs',

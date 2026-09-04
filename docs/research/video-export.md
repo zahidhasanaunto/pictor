@@ -1525,6 +1525,92 @@ concatenation alike.
 wire this exporter behind a user-visible cancel`.
 
 
+## V3.5.1 — per-clip mute and pitch-preserved clip audio
+
+The blanket muted-clip refusal is gone; `project.audio` stays refused, because
+background music, voice-over and mixing are the next slices and a project
+carrying them would export missing exactly what the user added last.
+
+### Fixtures that can be heard as well as seen
+
+`avtone.mp4` carries a 440 Hz reference tone with a 2 kHz burst on each whole
+second, and a **white video flash on exactly those frames**, so a click can be
+aligned to a frame rather than to a timestamp. `avmute.mp4` is the same video
+with no audio track at all — genuinely audio-less, which is a different case
+from a clip the timeline mutes.
+
+### Pitch is preserved, and it took a correction
+
+Media3 re-times audio by **resampling** it, on both public paths. Measured, with
+a 440 Hz source:
+
+| path | 0.5× | 1× | 2× |
+|---|---|---|---|
+| `setSpeed` | 215.3 Hz | 441.4 Hz | 882.9 Hz |
+| `createExperimentalSpeedChangingEffect` | 215.3 Hz | 441.4 Hz | 882.9 Hz |
+| **with Sonic pitch correction** | **441.4 Hz** | **441.4 Hz** | **430.7 Hz** |
+
+Half and double — the tape effect — from both, identically. The correction
+composes rather than replaces: the resampling already moved tempo and pitch
+together by the rate, so shifting pitch back by its reciprocal leaves the tempo
+changed and the pitch where it started, and the resampling is still what keeps
+audio and video the same length.
+
+**Quality is reported separately and is not claimed.** At 2× the fundamental
+lands 9.3 Hz low — inside one 10.8 Hz analysis bin, against a 440 Hz error
+without the correction — and spectral purity drops from 1.000 to 0.998. Holding
+a fundamental is not the same as sounding right, and **human judgement of
+time-stretch artefacts remains pending**.
+
+### Silence is silence
+
+Muted clips use `setRemoveAudio` while the sequence still forces a track, so they
+contribute digital silence in a structurally compatible stream rather than no
+stream at all — a shard with no audio track cannot be concatenated with one that
+has it. Audio-less sources get the same generated track.
+
+Measured floor: **rms 0.000000, peak 0.000000** for muted, silent, and
+silent-with-removeAudio, at every rate. Not "below a threshold" — exactly zero,
+with no source leakage. A seam sequence audible → muted → silent → audible reads
+441 Hz / 0 / 0 / 441 Hz, switching exactly at the compiled boundaries.
+
+### `removeAudio` + `setSpeed` does not deadlock
+
+All 30 combinations — audible, audible-resampled, muted, silent, and
+silent-with-removeAudio, each at 0.1×, 0.5×, 1×, 2×, 5× and 10× — completed with
+the planned frame count and a duration within one frame. Nothing hung; the
+0.1× cases take ~3.9 s and the rest under a second.
+
+### Click alignment, within one frame
+
+The white flash lands on output frames 30 and 60. Audio rms in those frames is
+**0.437 and 0.436** against 0.317–0.319 either side, so the burst is in the same
+frame as the flash. AAC encoder delay and padding were read and applied rather
+than assumed: both were 0 here, with a first presentation time of 21 700 µs.
+The dominant frequency stays 440 across all six windows because a 30 ms burst
+does not out-energise a continuous tone in a 33 ms window — the rms spike is what
+localises it, and the two are reported separately.
+
+### Open: audio is not sample-copied at concatenation
+
+Video is: 120 shard samples become 120 byte-identical final samples. Audio is
+not. With `setTransmuxAudio(true)` and a uniform channel layout, 180 shard
+samples became 175 final ones of which only 120 are byte-identical in order.
+
+One cause was found and fixed: a source's own track was **mono** while the
+silence Media3 generates for a muted or audio-less clip was **stereo**, and a
+concatenation cannot copy samples between tracks with different channel counts.
+Every shard is now mixed to one layout, and all three read 44 100 Hz stereo — but
+the concatenation still re-encodes. **Audio therefore takes a second generation
+on export.** The visual one-generation property is unaffected.
+
+### Resources
+
+Three consecutive exports: 1898 / 1876 / 1899 ms, native heap 69.3 / 69.6 / 69.4
+MB, no GL errors, `started == releases` each time. An injected concatenation
+failure returns no uri with started 31 = releases 31, and a full export succeeds
+immediately afterwards.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library

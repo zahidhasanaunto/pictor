@@ -43,6 +43,17 @@ const GATE_FIXTURE_FILES = [
   // for a clip with an audio track than for one without, and both are tested.
   'provasnd.mp4',
   'provbsnd.mp4',
+  /*
+    Audiovisual, for the audio milestone.
+
+    `avtone` carries a 440 Hz reference tone with a 2 kHz burst on each whole
+    second, and a white video flash on exactly those frames, so a click can be
+    aligned to a frame rather than to a timestamp. `avmute` is the same video
+    with no audio track at all -- genuinely audio-less, which is a different case
+    from a clip the timeline mutes.
+  */
+  'avtone.mp4',
+  'avmute.mp4',
 ]
 
 /** Everything the plugin copies and the APK must carry. */
