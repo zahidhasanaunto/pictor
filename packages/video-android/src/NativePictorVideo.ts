@@ -264,6 +264,8 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateDecodeProbe(uri: string, fromUs: number, toUs: number, speed: number): string
+  /** Per-window dominant-frequency trajectory and harmonic band energies. @experimental */
+  exportGateTrajectory(uri: string, spec: string): string
   /** Copy a gate output to external files, for the human gates. @experimental */
   exportGateStage(uri: string, name: string): string
   /** Measure this encoder configuration's priming from a burst at `at`. @experimental */

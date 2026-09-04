@@ -411,6 +411,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * temporaries live in app-private cache where nothing else can open them.
      * This copies, so the cleanup accounting over the originals stays true.
      */
+    override fun exportGateTrajectory(uri: String, spec: String): String =
+        GateAudio.trajectory(reactApplicationContext, uri, spec)
+
     override fun exportGateStage(uri: String, name: String): String {
         val out = org.json.JSONObject()
         return try {

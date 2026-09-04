@@ -8,6 +8,7 @@ import android.net.Uri
 import java.nio.ByteBuffer
 import kotlin.math.abs
 import kotlin.math.cos
+import kotlin.math.ln
 import kotlin.math.sin
 import kotlin.math.sqrt
 import org.json.JSONArray
@@ -24,6 +25,193 @@ import org.json.JSONObject
  * or "quiet enough to be silence" is the caller's predeclared business.
  */
 internal object GateAudio {
+
+    /**
+     * A dominant-frequency trajectory and harmonic band energies, per window.
+     *
+     * A single window over a whole section answers "what note is this" and
+     * nothing else: a steady 434 Hz and a 434 Hz wobbling by fifteen either way
+     * both report 434. Modulation only exists between windows, so this reports
+     * the sequence and lets the caller decide what its spread means.
+     *
+     * The peak is refined by parabolic interpolation, because the raw bin
+     * spacing at a window short enough to see modulation is wider than the
+     * modulation being looked for -- 11.7 Hz bins cannot resolve a few Hz of
+     * wander, and a trajectory quantised to the bin grid would report a flat
+     * line for any wobble smaller than one bin.
+     *
+     * Reports numbers only. Nothing here decides what is natural.
+     */
+    fun trajectory(context: Context, uri: String, specJson: String): String {
+        val out = JSONObject()
+        val extractor = MediaExtractor()
+        var codec: MediaCodec? = null
+        try {
+            if (uri.startsWith("/")) extractor.setDataSource(uri)
+            else extractor.setDataSource(context, Uri.parse(uri), null)
+            var track = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
+                    track = i; format = f; break
+                }
+            }
+            if (track < 0 || format == null) {
+                return out.put("ok", false).put("error", "no audio track").toString()
+            }
+            extractor.selectTrack(track)
+            val mime = format.getString(MediaFormat.KEY_MIME)!!
+            val rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            codec = MediaCodec.createDecoderByType(mime)
+            codec.configure(format, null, null, 0)
+            codec.start()
+            val pcm = ArrayList<Float>(rate * 12)
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var outputDone = false
+            var guard = 0
+            while (!outputDone && guard < 100_000) {
+                guard += 1
+                if (!inputDone) {
+                    val index = codec.dequeueInputBuffer(10_000)
+                    if (index >= 0) {
+                        val buffer = codec.getInputBuffer(index)!!
+                        val size = extractor.readSampleData(buffer, 0)
+                        if (size < 0) {
+                            codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            inputDone = true
+                        } else {
+                            codec.queueInputBuffer(index, 0, size, extractor.sampleTime, 0)
+                            extractor.advance()
+                        }
+                    }
+                }
+                val index = codec.dequeueOutputBuffer(info, 10_000)
+                if (index >= 0) {
+                    if (info.size > 0) {
+                        val buffer = codec.getOutputBuffer(index)!!
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        val shorts = buffer.asShortBuffer()
+                        var i = 0
+                        while (i + channels <= shorts.limit()) {
+                            var sum = 0f
+                            for (c in 0 until channels) sum += shorts.get(i + c) / 32768f
+                            pcm.add(sum / channels)
+                            i += channels
+                        }
+                    }
+                    codec.releaseOutputBuffer(index, false)
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+                }
+            }
+
+            val spec = JSONObject(specJson)
+            val n = spec.optInt("windowFrames", 4096)
+            val hop = spec.optInt("hopFrames", 1024)
+            val loHz = spec.optDouble("searchLoHz", 300.0)
+            val hiHz = spec.optDouble("searchHiHz", 600.0)
+            val bandHz = spec.optDouble("bandHz", 40.0)
+            val harmonics = spec.optJSONArray("harmonicsHz") ?: JSONArray()
+            val exclude = spec.optJSONArray("excludeUs") ?: JSONArray()
+            val from = ((spec.getLong("startUs") * rate) / 1_000_000L).toInt().coerceAtLeast(0)
+            val to = ((spec.getLong("endUs") * rate) / 1_000_000L).toInt().coerceAtMost(pcm.size)
+
+            val f0s = JSONArray()
+            val times = JSONArray()
+            val harmDb = Array(harmonics.length()) { ArrayList<Double>() }
+            var skipped = 0
+            var start = from
+            while (start + n <= to) {
+                val centreUs = (start + n / 2).toLong() * 1_000_000L / rate
+                var excluded = false
+                for (e in 0 until exclude.length()) {
+                    val pair = exclude.getJSONArray(e)
+                    if (centreUs >= pair.getLong(0) && centreUs <= pair.getLong(1)) { excluded = true; break }
+                }
+                if (excluded) { skipped += 1; start += hop; continue }
+
+                val w = DoubleArray(n)
+                for (i in 0 until n) {
+                    val hann = 0.5 - 0.5 * cos(2.0 * Math.PI * i / (n - 1))
+                    w[i] = pcm[start + i].toDouble() * hann
+                }
+                fun power(k: Int): Double {
+                    var re = 0.0; var im = 0.0
+                    val step = 2.0 * Math.PI * k / n
+                    for (i in 0 until n) { re += w[i] * cos(step * i); im += w[i] * sin(step * i) }
+                    return re * re + im * im
+                }
+                val kLo = (loHz * n / rate).toInt().coerceAtLeast(1)
+                val kHi = (hiHz * n / rate).toInt().coerceAtMost(n / 2 - 2)
+                var bestK = kLo; var bestP = -1.0
+                for (k in kLo..kHi) { val p = power(k); if (p > bestP) { bestP = p; bestK = k } }
+                // Parabolic on the log spectrum: sub-bin, which is the only way a
+                // window short enough to show modulation can measure it.
+                val pm = ln(power(bestK - 1) + 1e-30)
+                val p0 = ln(bestP + 1e-30)
+                val pp = ln(power(bestK + 1) + 1e-30)
+                val denom = pm - 2 * p0 + pp
+                val delta = if (denom != 0.0) 0.5 * (pm - pp) / denom else 0.0
+                val f0 = (bestK + delta.coerceIn(-1.0, 1.0)) * rate / n
+                f0s.put(Math.round(f0 * 100.0) / 100.0)
+                times.put(centreUs)
+
+                fun bandPower(centre: Double): Double {
+                    val a = ((centre - bandHz) * n / rate).toInt().coerceAtLeast(1)
+                    val b = ((centre + bandHz) * n / rate).toInt().coerceAtMost(n / 2 - 1)
+                    var sum = 0.0
+                    for (k in a..b) sum += power(k)
+                    return sum
+                }
+                val fund = bandPower(f0)
+                for (h in 0 until harmonics.length()) {
+                    val hz = harmonics.getDouble(h)
+                    val p = bandPower(hz)
+                    harmDb[h].add(10.0 * kotlin.math.log10((p + 1e-30) / (fund + 1e-30)))
+                }
+                start += hop
+            }
+
+            fun stats(v: List<Double>): JSONObject {
+                if (v.isEmpty()) return JSONObject().put("count", 0)
+                val sorted = v.sorted()
+                val median = sorted[sorted.size / 2]
+                val mean = v.sum() / v.size
+                var s2 = 0.0
+                for (x in v) s2 += (x - mean) * (x - mean)
+                val sd = sqrt(s2 / v.size)
+                var outliers = 0
+                for (x in v) if (sd > 0 && abs(x - median) > 3 * sd) outliers += 1
+                return JSONObject()
+                    .put("count", v.size)
+                    .put("median", Math.round(median * 100.0) / 100.0)
+                    .put("sd", Math.round(sd * 1000.0) / 1000.0)
+                    .put("peakToPeak", Math.round((sorted.last() - sorted.first()) * 100.0) / 100.0)
+                    .put("outliers", outliers)
+            }
+            val f0List = ArrayList<Double>()
+            for (i in 0 until f0s.length()) f0List.add(f0s.getDouble(i))
+            val harmonicStats = JSONArray()
+            for (h in 0 until harmonics.length()) {
+                harmonicStats.put(
+                    JSONObject().put("hz", harmonics.getDouble(h)).put("db", stats(harmDb[h])),
+                )
+            }
+            out.put("ok", true).put("sampleRate", rate).put("windows", f0s.length())
+                .put("skipped", skipped).put("f0", stats(f0List))
+                .put("harmonics", harmonicStats)
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
+        } finally {
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
+            runCatching { extractor.release() }
+        }
+        return out.toString()
+    }
 
     /** Bins are 44100/4096 ≈ 10.8 Hz apart, which resolves 440 from 220 and 880. */
     private const val WINDOW = 4096
