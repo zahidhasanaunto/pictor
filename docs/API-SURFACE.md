@@ -422,15 +422,19 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-180 exported names.
+188 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `AbortLike` | interface | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
+| `AUDIO_MIX_RULE` | const | yes | experimental |
 | `audioDuration` | function | yes | pre-1.0 |
+| `AudioGainRamp` | interface | yes | experimental |
 | `AudioItem` | interface | yes | pre-1.0 |
+| `AudioMixProgram` | interface | yes | experimental |
+| `AudioMixSpan` | interface | yes | experimental |
 | `autoscrollVelocity` | function | yes | pre-1.0 |
 | `availablePreviewRates` | function | yes | experimental |
 | `canHoldClip` | function | yes | pre-1.0 |
@@ -448,6 +452,7 @@ only when someone deliberately marks it.
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
 | `ClipShard` | interface | yes | experimental |
+| `compileAudioMixProgram` | function | yes | experimental |
 | `compileVideoSceneProgram` | function | yes | experimental |
 | `ComposedRate` | interface | yes | experimental |
 | `composeRate` | function | yes | experimental |
@@ -471,6 +476,7 @@ only when someone deliberately marks it.
 | `equalValue` | function | yes | pre-1.0 |
 | `formatMicros` | function | yes | pre-1.0 |
 | `frameToMicros` | function | yes | pre-1.0 |
+| `gainAt` | function | yes | experimental |
 | `isDuration` | function | yes | pre-1.0 |
 | `isJsonValue` | function | yes | pre-1.0 |
 | `isMicros` | function | yes | pre-1.0 |
@@ -566,10 +572,12 @@ only when someone deliberately marks it.
 | `useVideoSelector` | function | yes | experimental |
 | `useVideoStore` | function | yes | experimental |
 | `usToPx` | function | yes | pre-1.0 |
+| `validateAudioMixProgram` | function | yes | experimental |
 | `validateProject` | function | yes | pre-1.0 |
 | `validateResampleRequest` | function | yes | experimental |
 | `validateSceneProgram` | function | yes | experimental |
 | `ValidationIssue` | interface | yes | experimental |
+| `VIDEO_AUDIO_MIX_VERSION` | const | yes | experimental |
 | `VIDEO_HISTORY_CAP` | const | yes | pre-1.0 |
 | `VIDEO_IDENTITY` | const | yes | pre-1.0 |
 | `VIDEO_MIGRATIONS` | const | yes | pre-1.0 |
@@ -930,4 +938,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 851 | 836 | 0 | 467 | 383 | 1 |
+| 859 | 844 | 0 | 467 | 391 | 1 |

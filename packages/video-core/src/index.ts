@@ -171,6 +171,17 @@ export {
 } from './sceneProgram'
 
 export {
+  AUDIO_MIX_RULE,
+  compileAudioMixProgram,
+  gainAt,
+  validateAudioMixProgram,
+  VIDEO_AUDIO_MIX_VERSION,
+  type AudioGainRamp,
+  type AudioMixProgram,
+  type AudioMixSpan,
+} from './audioMix'
+
+export {
   planClipShards,
   resampleClip,
   validateResampleRequest,

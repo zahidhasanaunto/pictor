@@ -1,0 +1,318 @@
+import { describe, expect, it } from 'vitest'
+import {
+  AUDIO_MIX_RULE,
+  compileAudioMixProgram,
+  createVideoClip,
+  createVideoProject,
+  gainAt,
+  validateAudioMixProgram,
+  VIDEO_AUDIO_MIX_VERSION,
+  type AudioItem,
+  type AudioMixProgram,
+  type VideoClip,
+  type VideoProject,
+} from '../src'
+
+/**
+ * The mix plan, and the definitions it exists to fix in one place.
+ *
+ * Boundaries are probed at **±1 audio sample** rather than at round numbers:
+ * a plan that is right at 1.000 s and wrong 22 µs later is wrong, and only a
+ * sample-resolution probe catches an interval that is closed where it should be
+ * half-open.
+ */
+
+/** One sample at 44.1 kHz, to the nearest microsecond. */
+const SAMPLE = Math.round(1_000_000 / 44_100)
+
+const clip = (id: string, over: Partial<VideoClip> = {}): VideoClip =>
+  createVideoClip(
+    'video',
+    { id },
+    { duration: 10_000_000, size: { width: 100, height: 100 }, fps: 30 },
+    { id, sourceIn: 0, sourceOut: 2_000_000, ...over },
+  )
+
+const audio = (id: string, over: Partial<AudioItem> = {}): AudioItem => ({
+  id,
+  kind: 'music',
+  source: { id },
+  metadata: { duration: 30_000_000 },
+  start: 0,
+  sourceIn: 0,
+  sourceOut: 1_000_000,
+  gain: 1,
+  ...over,
+})
+
+const projectOf = (
+  clips: VideoClip[],
+  items: AudioItem[] = [],
+  over: Partial<VideoProject> = {},
+): VideoProject => ({ ...createVideoProject(), clips, audio: items, ...over })
+
+const spanOf = (program: AudioMixProgram, id: string) => program.spans.find((s) => s.id === id)!
+
+describe('the plan is portable and self-describing', () => {
+  it('stamps its schema and its mixing rule', () => {
+    const program = compileAudioMixProgram(projectOf([clip('a')]))
+    expect(program.version).toBe(VIDEO_AUDIO_MIX_VERSION)
+    // Summed then saturated, stated in the document rather than assumed by a
+    // backend that could reasonably have chosen averaging.
+    expect(program.rule).toBe(AUDIO_MIX_RULE)
+    expect(AUDIO_MIX_RULE).toBe('sum-then-saturate')
+  })
+
+  it('carries no project semantics a backend would have to interpret', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { kind: 'voice' })]),
+    )
+    const json = JSON.stringify(program)
+    // No kind, no duration policy, no metadata: placements and gains only.
+    expect(json).not.toMatch(/"kind"|durationPolicy|"metadata"|sourceOut":\s*null/)
+    for (const span of program.spans) {
+      expect(Object.keys(span).sort()).toEqual(
+        ['endUs', 'gain', 'id', 'ramps', 'silent', 'source', 'sourceInUs', 'sourceOutUs', 'speed', 'startUs'].sort(),
+      )
+    }
+  })
+
+  it('validates a plan it produced', () => {
+    expect(
+      validateAudioMixProgram(compileAudioMixProgram(projectOf([clip('a')], [audio('m')]))),
+    ).toEqual([])
+  })
+
+  it('does not read the organisational label', () => {
+    const asMusic = compileAudioMixProgram(projectOf([clip('a')], [audio('m', { kind: 'music' })]))
+    const asVoice = compileAudioMixProgram(projectOf([clip('a')], [audio('m', { kind: 'voice' })]))
+    const asEffect = compileAudioMixProgram(projectOf([clip('a')], [audio('m', { kind: 'effect' })]))
+    // Ducking is not designed yet; inferring behaviour from these would be
+    // designing it by accident.
+    expect(asVoice).toEqual(asMusic)
+    expect(asEffect).toEqual(asMusic)
+  })
+})
+
+describe('clip audio, muted clips and audio-less clips', () => {
+  it('gives every clip a span, in timeline order', () => {
+    const program = compileAudioMixProgram(projectOf([clip('a'), clip('b'), clip('c')]))
+    expect(program.spans.map((s) => s.id)).toEqual(['a', 'b', 'c'])
+    expect(program.spans[0]!.startUs).toBe(0)
+    expect(program.spans[1]!.startUs).toBe(program.spans[0]!.endUs)
+  })
+
+  it('marks a muted clip silent but keeps its place', () => {
+    const program = compileAudioMixProgram(projectOf([clip('a', { muted: true }), clip('b')]))
+    const a = spanOf(program, 'a')
+    expect(a.silent).toBe(true)
+    expect(a.source).toBeNull()
+    // The place is kept, so everything after it stays where the compiler put it.
+    expect(a.endUs).toBe(2_000_000)
+    expect(spanOf(program, 'b').startUs).toBe(2_000_000)
+  })
+
+  it('marks a source with no audio silent', () => {
+    // Metadata is the third argument, not an override: passing it in `over`
+    // silently kept the default and the clip looked audible.
+    const noAudio = createVideoClip(
+      'video',
+      { id: 'a' },
+      { duration: 10_000_000, size: { width: 100, height: 100 }, fps: 30, hasAudio: false },
+      { id: 'a', sourceIn: 0, sourceOut: 2_000_000 },
+    )
+    expect(spanOf(compileAudioMixProgram(projectOf([noAudio])), 'a').silent).toBe(true)
+  })
+
+  it('carries the clip trim and speed through', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a', { sourceIn: 3_000_000, sourceOut: 5_000_000, speed: 2 })]),
+    )
+    const a = spanOf(program, 'a')
+    expect(a.sourceInUs).toBe(3_000_000)
+    expect(a.sourceOutUs).toBe(5_000_000)
+    expect(a.speed).toBe(2)
+    // Two seconds of source at 2x occupies one second of timeline.
+    expect(a.endUs - a.startUs).toBe(1_000_000)
+  })
+})
+
+describe('placement, trims and moves', () => {
+  it('places an item where the document puts it', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { start: 500_000, sourceOut: 1_000_000 })]),
+    )
+    const m = spanOf(program, 'm')
+    expect(m.startUs).toBe(500_000)
+    expect(m.endUs).toBe(1_500_000)
+  })
+
+  it('clips an item that begins before zero, and moves its source offset with it', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { start: -400_000, sourceIn: 1_000_000, sourceOut: 2_000_000 })]),
+    )
+    const m = spanOf(program, 'm')
+    expect(m.startUs).toBe(0)
+    expect(m.endUs).toBe(600_000)
+    // The part actually under the timeline, not the start of the file.
+    expect(m.sourceInUs).toBe(1_400_000)
+    expect(m.sourceOutUs).toBe(2_000_000)
+  })
+
+  it('trims an item running past the end under the sequence policy', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { sourceOut: 30_000_000 })], { durationPolicy: 'sequence' }),
+    )
+    expect(program.durationUs).toBe(2_000_000)
+    expect(spanOf(program, 'm').endUs).toBe(2_000_000)
+    expect(validateAudioMixProgram(program)).toEqual([])
+  })
+
+  it('keeps it whole under the extend policy', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { sourceOut: 6_000_000 })], { durationPolicy: 'extend' }),
+    )
+    expect(program.durationUs).toBe(6_000_000)
+    expect(spanOf(program, 'm').endUs).toBe(6_000_000)
+  })
+
+  it('drops an item entirely outside the timeline rather than emitting an empty span', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { start: 9_000_000 })], { durationPolicy: 'sequence' }),
+    )
+    expect(program.spans.map((s) => s.id)).toEqual(['a'])
+  })
+})
+
+describe('overlaps and gaps', () => {
+  it('keeps overlapping items as separate spans', () => {
+    const program = compileAudioMixProgram(
+      projectOf(
+        [clip('a')],
+        [audio('m1', { start: 0, sourceOut: 1_500_000 }), audio('m2', { start: 1_000_000, sourceOut: 1_000_000 })],
+      ),
+    )
+    // Summed at the overlap; nothing here decides which one wins, because
+    // neither does.
+    expect(program.spans.map((s) => s.id)).toEqual(['a', 'm1', 'm2'])
+    expect(spanOf(program, 'm1').endUs).toBeGreaterThan(spanOf(program, 'm2').startUs)
+  })
+
+  it('leaves a gap between items as genuinely nothing', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m1', { sourceOut: 500_000 }), audio('m2', { start: 1_200_000 })]),
+    )
+    const at = (t: number) =>
+      program.spans.filter((s) => t >= s.startUs && t < s.endUs && !s.silent).map((s) => s.id)
+    expect(at(600_000)).toEqual(['a'])
+    expect(at(1_300_000)).toEqual(['a', 'm2'])
+  })
+})
+
+describe('gain and fades', () => {
+  it('applies gain 0, 0.5 and 1 as linear amplitude', () => {
+    for (const gain of [0, 0.5, 1]) {
+      const program = compileAudioMixProgram(projectOf([clip('a')], [audio('m', { gain })]))
+      expect(gainAt(spanOf(program, 'm'), 500_000)).toBeCloseTo(gain, 9)
+    }
+  })
+
+  it('ramps a fade-in linearly from zero to full', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { fadeIn: 400_000 })]),
+    )
+    const m = spanOf(program, 'm')
+    expect(gainAt(m, 0)).toBeCloseTo(0, 9)
+    expect(gainAt(m, 200_000)).toBeCloseTo(0.5, 9)
+    expect(gainAt(m, 400_000)).toBeCloseTo(1, 9)
+    expect(gainAt(m, 700_000)).toBeCloseTo(1, 9)
+  })
+
+  it('ramps a fade-out linearly to zero at the end', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { fadeOut: 400_000 })]),
+    )
+    const m = spanOf(program, 'm')
+    expect(gainAt(m, 500_000)).toBeCloseTo(1, 9)
+    expect(gainAt(m, 800_000)).toBeCloseTo(0.5, 9)
+    // The end is exclusive, so the last audible sample is just before it.
+    expect(gainAt(m, 1_000_000 - SAMPLE)).toBeLessThan(0.05)
+  })
+
+  it('multiplies gain into the ramps rather than replacing it', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { gain: 0.5, fadeIn: 400_000 })]),
+    )
+    expect(gainAt(spanOf(program, 'm'), 200_000)).toBeCloseTo(0.25, 9)
+  })
+
+  it('clamps a fade longer than the item to the item', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { sourceOut: 500_000, fadeIn: 2_000_000 })]),
+    )
+    const m = spanOf(program, 'm')
+    // A two-second fade on a half-second sound is a half-second fade, not a
+    // ramp that never reaches full.
+    expect(m.ramps[0]!.toUs).toBe(500_000)
+    expect(gainAt(m, 500_000 - SAMPLE)).toBeGreaterThan(0.99)
+    expect(validateAudioMixProgram(program)).toEqual([])
+  })
+
+  it('multiplies overlapping fades, so a short item never reaches full', () => {
+    const program = compileAudioMixProgram(
+      projectOf([clip('a')], [audio('m', { sourceOut: 1_000_000, fadeIn: 800_000, fadeOut: 800_000 })]),
+    )
+    const m = spanOf(program, 'm')
+    expect(m.ramps).toHaveLength(2)
+    // At the midpoint both ramps are partly through: 0.625 * 0.625.
+    expect(gainAt(m, 500_000)).toBeCloseTo(0.625 * 0.625, 6)
+    // And nowhere does it reach 1, which is what "fade in and out" means when
+    // there is not room for both.
+    let peak = 0
+    for (let t = 0; t < 1_000_000; t += 10_000) peak = Math.max(peak, gainAt(m, t))
+    expect(peak).toBeLessThan(1)
+  })
+
+  it('keeps every ramp inside its own span', () => {
+    const program = compileAudioMixProgram(
+      projectOf(
+        [clip('a')],
+        [audio('m', { start: -300_000, sourceOut: 1_000_000, fadeIn: 500_000, fadeOut: 500_000 })],
+      ),
+    )
+    expect(validateAudioMixProgram(program)).toEqual([])
+  })
+})
+
+describe('boundaries, at one audio sample', () => {
+  const program = compileAudioMixProgram(
+    projectOf([clip('a'), clip('b')], [audio('m', { start: 1_000_000, sourceOut: 1_000_000 })]),
+  )
+
+  it('is half-open, so an item ending where another starts does not overlap', () => {
+    const m = spanOf(program, 'm')
+    expect(gainAt(m, m.startUs - SAMPLE)).toBe(0)
+    expect(gainAt(m, m.startUs)).toBeGreaterThan(0)
+    expect(gainAt(m, m.endUs - SAMPLE)).toBeGreaterThan(0)
+    // Exclusive at the end: the sample at `endUs` belongs to whatever is next.
+    expect(gainAt(m, m.endUs)).toBe(0)
+  })
+
+  it('hands over between clips at exactly one sample', () => {
+    const a = spanOf(program, 'a')
+    const b = spanOf(program, 'b')
+    expect(a.endUs).toBe(b.startUs)
+    expect(gainAt(a, a.endUs - SAMPLE)).toBeGreaterThan(0)
+    expect(gainAt(a, a.endUs)).toBe(0)
+    expect(gainAt(b, b.startUs)).toBeGreaterThan(0)
+  })
+
+  it('counts exactly one clip contribution at every probed instant', () => {
+    for (let t = 0; t < program.durationUs; t += SAMPLE * 997) {
+      const clips = program.spans.filter(
+        (s) => (s.id === 'a' || s.id === 'b') && t >= s.startUs && t < s.endUs,
+      )
+      expect(clips).toHaveLength(1)
+    }
+  })
+})
