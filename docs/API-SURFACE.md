@@ -762,7 +762,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-168 exported names.
+181 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -782,6 +782,7 @@ only when someone deliberately marks it.
 | `createReorderDrag` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
 | `createSpeedSession` | function | yes | experimental |
+| `createTrimSession` | function | yes | experimental |
 | `decideGesture` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
@@ -797,6 +798,7 @@ only when someone deliberately marks it.
 | `EditorTokens` | interface | yes | experimental |
 | `EMPHASIS` | const | yes | experimental |
 | `fitInStage` | function | yes | experimental |
+| `formatMicrosWorklet` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
 | `fractionAtSpeed` | function | yes | experimental |
 | `GestureContext` | interface | yes | experimental |
@@ -827,6 +829,7 @@ only when someone deliberately marks it.
 | `IconSplit` | function | yes | experimental |
 | `IconText` | function | yes | experimental |
 | `IconUndo` | function | yes | experimental |
+| `IDLE_TRIM` | const | yes | experimental |
 | `idleArena` | function | yes | experimental |
 | `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
@@ -882,9 +885,19 @@ only when someone deliberately marks it.
 | `TransportLayout` | interface | yes | experimental |
 | `TransportMetrics` | interface | yes | experimental |
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
+| `TrimAnchor` | interface | yes | experimental |
 | `trimAtX` | function | yes | experimental |
+| `trimBounds` | function | yes | experimental |
+| `TrimDraft` | interface | yes | experimental |
+| `trimDraftAt` | function | yes | experimental |
+| `trimDraftDuration` | function | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
 | `trimHandleContentX` | function | yes | experimental |
+| `TrimSession` | interface | yes | experimental |
+| `trimShift` | function | yes | experimental |
+| `TrimVisual` | interface | yes | experimental |
+| `TrimVisualValue` | type | yes | experimental |
+| `trimWidthDelta` | function | yes | experimental |
 | `TYPE` | const | yes | experimental |
 | `UNITY_FRACTION` | const | yes | experimental |
 | `useAnimatedPlayhead` | function | yes | experimental |
@@ -939,4 +952,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 860 | 845 | 0 | 467 | 392 | 1 |
+| 873 | 858 | 0 | 467 | 405 | 1 |

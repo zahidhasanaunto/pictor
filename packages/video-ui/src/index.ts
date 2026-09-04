@@ -251,3 +251,21 @@ export {
   trimAtX,
   type TrimDrag,
 } from './interactions'
+
+export {
+  createTrimSession,
+  trimBounds,
+  trimDraftAt,
+  trimDraftDuration,
+  type TrimAnchor,
+  type TrimDraft,
+  type TrimSession,
+} from './trimSession'
+export {
+  IDLE_TRIM,
+  formatMicrosWorklet,
+  trimShift,
+  trimWidthDelta,
+  type TrimVisual,
+  type TrimVisualValue,
+} from './trimVisual'

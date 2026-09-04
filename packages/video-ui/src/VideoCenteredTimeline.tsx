@@ -11,12 +11,26 @@ import {
   useVideoSelection,
   type ClipPlacement,
   type Micros,
+  type Span,
   type ThumbnailProvider,
   type TimelineViewport,
 } from '@pictor/video-core'
 import React, { useMemo, type ReactNode } from 'react'
-import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
-import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated'
+import { StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native'
+import Animated, {
+  useAnimatedProps,
+  useAnimatedStyle,
+  type SharedValue,
+} from 'react-native-reanimated'
+import {
+  formatMicrosWorklet,
+  trimShift,
+  trimWidthDelta,
+  type TrimVisualValue,
+} from './trimVisual'
+
+/** A `Text` cannot take a shared value; a read-only input's `text` prop can. */
+const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
 import { TYPE } from './tokens'
@@ -175,6 +189,14 @@ export interface VideoCenteredTimelineProps {
     selected: boolean
     rect: { x: number; width: number }
   }) => ReactNode
+  /**
+   * The in-flight trim, when one is running.
+   *
+   * Supplied by the gesture hook. While it is active the clip body, the handles
+   * and the clips after the dragged one paint from it on the UI runtime, so a
+   * drag moves at display cadence without a store command or a React render.
+   */
+  trim?: TrimVisualValue
   /** Replace the trim handles. Receives each one's rect, already offset. */
   renderHandle?: (state: {
     edge: 'start' | 'end'
@@ -248,7 +270,7 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         playheadValue={props.playheadValue}
         pxPerSecond={view.pxPerSecond}
       >
-      {placements.map((placement) => {
+      {placements.map((placement, index) => {
         const rect = centeredClipRect(placement, view)
         const selected = selection.includes(placement.clip.id)
 
@@ -257,82 +279,44 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         // when React knows the scroll; see the note on `playheadValue`.
         if (!animated && (rect.x > view.widthPx || rect.x + rect.width < 0)) return null
 
-        return (
-          <View key={placement.clip.id} pointerEvents="box-none">
-            {props.renderClip ? (
-              props.renderClip({ placement, selected, rect })
-            ) : (
-              <View
-                style={[
-                  styles.clip,
-                  {
-                    left: rect.x,
-                    width: rect.width,
-                    height,
-                    backgroundColor: theme.clip,
-                    borderColor: selected ? theme.clipSelected : 'transparent',
-                  },
-                ]}
-              >
-                <VideoThumbnailStrip
-                  clip={placement.clip}
-                  // Inside the border on both sides, at whatever width the
-                  // border is. Deriving it keeps the strip and the outline from
-                  // disagreeing when one of them changes.
-                  widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
-                  heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
-                  provider={props.provider}
-                />
-                {selected ? (
-                  <Text style={[styles.badge, { color: theme.text }]} numberOfLines={1}>
-                    {formatMicros(clipDuration(placement.clip))}
-                  </Text>
-                ) : null}
-              </View>
-            )}
+        /*
+          Handle geometry stays here, in the parent, because publication does.
 
-            {/*
-              Handles last and outside the clip's own view, so they can reach
-              past its edges without being clipped by its overflow. They are
-              drawn over the neighbours by design and carry no layout weight.
-            */}
-            {selected
-              ? (['start', 'end'] as const).map((edge) => {
-                  // One definition of the edge-specific offset, shared with the
-                  // hit test. See `trimHandleContentX`.
-                  const placed = trimHandleContentX(rect, edge)
-                  const x = placed.contentX
-                  // Recorded from the same value that positions the view below.
-                  drawnHandles.push({
-                    clipId: placement.clip.id,
-                    edge,
-                    contentX: placed.contentX,
-                    width: placed.width,
-                    seq: publishSeq.current,
-                  })
-                  return props.renderHandle ? (
-                    <React.Fragment key={edge}>
-                      {props.renderHandle({ edge, x, width: TRIM_HANDLE_WIDTH, height })}
-                    </React.Fragment>
-                  ) : (
-                    <View
-                      key={edge}
-                      style={[
-                        styles.handle,
-                        {
-                          left: x,
-                          width: TRIM_HANDLE_WIDTH,
-                          height,
-                          backgroundColor: theme.clipSelected,
-                        },
-                      ]}
-                    >
-                      <View style={[styles.grip, { backgroundColor: theme.background }]} />
-                    </View>
-                  )
-                })
-              : null}
-          </View>
+          The rects a consumer reads describe the **committed** layout, and a
+          drag deliberately leaves the model alone — so during one the paint runs
+          ahead of the publication and resynchronises on release. Computing them
+          in the child would reorder that against the parent's collection and
+          publish a frame late for every clip.
+        */
+        const drawn = selected
+          ? (['start', 'end'] as const).map((edge) => {
+              const placed = trimHandleContentX(rect, edge)
+              drawnHandles.push({
+                clipId: placement.clip.id,
+                edge,
+                contentX: placed.contentX,
+                width: placed.width,
+                seq: publishSeq.current,
+              })
+              return { edge, contentX: placed.contentX, width: placed.width }
+            })
+          : []
+
+        return (
+          <PlacedClip
+            key={placement.clip.id}
+            placement={placement}
+            index={index}
+            rect={rect}
+            selected={selected}
+            height={height}
+            theme={theme}
+            handles={drawn}
+            trim={props.trim}
+            renderClip={props.renderClip}
+            renderHandle={props.renderHandle}
+            provider={props.provider}
+          />
         )
       })}
 
@@ -418,6 +402,170 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
  * a whole number of seconds does not come back as 7.000000000000001 — and
  * `centeredTimeline.test.ts` pins the two against each other.
  */
+/**
+ * One clip, its selection outline and its handles, able to move without React.
+ *
+ * Extracted so the drag can paint from a shared value: hooks cannot live in a
+ * `map`, and an animated style is a hook. Everything it draws comes either from
+ * the committed layout (`rect`) or from the in-flight draft (`trim`) — never
+ * from a store read during a gesture.
+ */
+function PlacedClip(props: {
+  placement: ClipPlacement
+  index: number
+  rect: Span
+  selected: boolean
+  height: number
+  theme: TimelineTheme
+  handles: readonly { edge: 'start' | 'end'; contentX: number; width: number }[]
+  trim?: TrimVisualValue
+  renderClip?: (args: { placement: ClipPlacement; selected: boolean; rect: Span }) => ReactNode
+  renderHandle?: (args: {
+    edge: 'start' | 'end'
+    x: number
+    width: number
+    height: number
+  }) => ReactNode
+  provider?: ThumbnailProvider
+}) {
+  const { rect, trim, placement, index, height, theme } = props
+  const clipId = placement.clip.id
+
+  const bodyStyle = useAnimatedStyle(() => {
+    if (!trim) return { width: rect.width, transform: [{ translateX: 0 }] }
+    return {
+      // Width for the clip being dragged, translation for the ones after it:
+      // the same delta, applied where each clip actually needs it.
+      width: Math.max(0, rect.width + trimWidthDelta(trim.value, clipId)),
+      transform: [{ translateX: trimShift(trim.value, index) }],
+    }
+  })
+
+  const shiftStyle = useAnimatedStyle(() => {
+    if (!trim) return { transform: [{ translateX: 0 }] }
+    return { transform: [{ translateX: trimShift(trim.value, index) }] }
+  })
+
+  const badgeProps = useAnimatedProps(() => {
+    if (!trim || !trim.value.active || trim.value.clipId !== clipId) return {}
+    // The live length, updated on the UI runtime. A `Text` cannot take a shared
+    // value, so the badge is a read-only input whose text is an animated prop.
+    return { text: formatMicrosWorklet(trim.value.durationUs) } as never
+  })
+
+  return (
+    <View pointerEvents="box-none">
+      {props.renderClip ? (
+        props.renderClip({ placement, selected: props.selected, rect })
+      ) : (
+        <Animated.View
+          style={[
+            styles.clip,
+            {
+              left: rect.x,
+              height,
+              backgroundColor: theme.clip,
+              borderColor: props.selected ? theme.clipSelected : 'transparent',
+            },
+            bodyStyle,
+          ]}
+        >
+          <VideoThumbnailStrip
+            clip={placement.clip}
+            // Inside the border on both sides, at whatever width the border is.
+            // Deriving it keeps the strip and the outline from disagreeing when
+            // one of them changes.
+            widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
+            heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
+            provider={props.provider}
+          />
+          {props.selected ? (
+            <AnimatedTextInput
+              editable={false}
+              style={[styles.badge, { color: theme.text }]}
+              defaultValue={formatMicros(clipDuration(placement.clip))}
+              animatedProps={badgeProps}
+            />
+          ) : null}
+        </Animated.View>
+      )}
+
+      {/*
+        Handles last and outside the clip's own view, so they can reach past its
+        edges without being clipped by its overflow. They are drawn over the
+        neighbours by design and carry no layout weight.
+      */}
+      {props.handles.map((handle) => (
+        <AnimatedHandle
+          key={handle.edge}
+          edge={handle.edge}
+          contentX={handle.contentX}
+          width={handle.width}
+          height={height}
+          theme={theme}
+          clipId={clipId}
+          index={index}
+          trim={trim}
+          render={props.renderHandle}
+          shiftStyle={shiftStyle}
+        />
+      ))}
+    </View>
+  )
+}
+
+/**
+ * A trim handle that follows the draft.
+ *
+ * Only the end handle of the dragged clip moves with the finger; a start handle
+ * stays where the packed layout pins it, and every handle on a later clip slides
+ * with its clip.
+ */
+function AnimatedHandle(props: {
+  edge: 'start' | 'end'
+  contentX: number
+  width: number
+  height: number
+  theme: TimelineTheme
+  clipId: string
+  index: number
+  trim?: TrimVisualValue
+  render?: (args: { edge: 'start' | 'end'; x: number; width: number; height: number }) => ReactNode
+  shiftStyle: ReturnType<typeof useAnimatedStyle>
+}) {
+  const { trim, clipId, edge, index } = props
+  const style = useAnimatedStyle(() => {
+    if (!trim) return { transform: [{ translateX: 0 }] }
+    const own = trim.value.active && trim.value.clipId === clipId
+    if (own && edge === 'end') return { transform: [{ translateX: trim.value.deltaPx }] }
+    if (own) return { transform: [{ translateX: 0 }] }
+    return { transform: [{ translateX: trimShift(trim.value, index) }] }
+  })
+  if (props.render) {
+    return (
+      <Animated.View style={style}>
+        {props.render({ edge, x: props.contentX, width: TRIM_HANDLE_WIDTH, height: props.height })}
+      </Animated.View>
+    )
+  }
+  return (
+    <Animated.View
+      style={[
+        styles.handle,
+        {
+          left: props.contentX,
+          width: TRIM_HANDLE_WIDTH,
+          height: props.height,
+          backgroundColor: props.theme.clipSelected,
+        },
+        style,
+      ]}
+    >
+      <View style={[styles.grip, { backgroundColor: props.theme.background }]} />
+    </Animated.View>
+  )
+}
+
 function Track(props: {
   playheadValue?: SharedValue<Micros>
   /**

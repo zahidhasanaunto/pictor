@@ -4,8 +4,6 @@ import {
   clipDuration,
   layout as layoutClips,
   projectDuration,
-  trimTo,
-  useVideoEditor,
   useVideoProject,
   useVideoSelection,
   useVideoStore,
@@ -25,6 +23,8 @@ import {
 import type { View } from 'react-native'
 import type { AnimatedPlayhead } from './useAnimatedPlayhead'
 import { trimHandleContentX, type DrawnHandle } from './VideoCenteredTimeline'
+import { createTrimSession, trimBounds } from './trimSession'
+import { IDLE_TRIM, type TrimVisual } from './trimVisual'
 
 /**
  * What a finger on the centred timeline means.
@@ -590,6 +590,14 @@ export interface TimelineGestures {
   /** What the touch is currently doing, readable from the UI thread. */
   mode: SharedValue<TimelineGestureMode>
   counters: GestureCounters
+  /**
+   * The in-flight trim, for the timeline to paint from.
+   *
+   * Pass to `<VideoCenteredTimeline trim={...} />`. While a drag runs this is
+   * the only thing that changes: no store command, no React render, no
+   * `runOnJS` on the movement path at all.
+   */
+  trim: SharedValue<TrimVisual>
   /** Classification inputs from the last touch-down. Development only. */
   probe: GestureProbe
 }
@@ -598,7 +606,6 @@ export interface TimelineGestures {
 export function useTimelineGestures(options: TimelineGestureOptions): TimelineGestures {
   const store = useVideoStore()
   const project = useVideoProject()
-  const editor = useVideoEditor()
   const [selection, select] = useVideoSelection()
 
   const { playhead: clock, widthPx, pxPerSecond } = options
@@ -612,6 +619,19 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const arena = useSharedValue<ArenaState>(idleArena())
   const mode = useSharedValue<TimelineGestureMode>('idle')
   const lastSeekMs = useSharedValue(0)
+  /*
+    The whole of a trim drag, on the UI runtime.
+
+    One shared value for the visual and one for the clamp, written by the
+    gesture worklet and read by animated styles. Nothing here crosses to JS
+    while the finger is down.
+  */
+  const trimVisual = useSharedValue<TrimVisual>(IDLE_TRIM)
+  const trimBoundsPx = useSharedValue({ min: 0, max: 0 })
+  const trimBaseUs = useSharedValue(0)
+  const trimSpeed = useSharedValue(1)
+  const lastTrimSeekMs = useSharedValue(0)
+  const trimSession = useMemo(() => createTrimSession(store), [store])
   const pinchBase = useSharedValue(pxPerSecond)
 
   /**
@@ -743,21 +763,18 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const callbacks = useRef(options)
   callbacks.current = options
 
-  const batchOpen = useRef(false)
   const trimOrigin = useRef<{ clip: VideoClip; edge: 'start' | 'end' } | null>(null)
 
-  const closeBatch = useCallback(
-    (cancelled: boolean) => {
-      if (!batchOpen.current) return
-      batchOpen.current = false
-      store.dispatch({ type: cancelled ? 'history/cancelBatch' : 'history/endBatch' })
-    },
-    [store],
-  )
+  /*
+    An unmount mid-drag discards the draft, and that is the whole of it.
 
-  // An unmount mid-gesture must not leave a batch open: the next unrelated edit
-  // would join it and one undo would walk back two things.
-  useEffect(() => () => closeBatch(true), [closeBatch])
+    There used to be a history batch here, because the drag edited the project on
+    every movement and those edits had to be collapsed into one entry and rolled
+    back if the gesture never finished. A drag no longer edits anything until it
+    is released, so there is nothing to collapse and nothing to roll back — the
+    batch machinery was bookkeeping for a problem that has been removed.
+  */
+  useEffect(() => () => trimSession.cancel(), [trimSession])
 
   const seekPlayer = useCallback((timeUs: number) => {
     callbacks.current.onSeek?.(timeUs)
@@ -797,35 +814,74 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   )
 
   const startTrim = useCallback(
-    (clipId: string) => {
+    (clipId: string, edge: 'start' | 'end') => {
       const clip = store.getState().project.clips.find((c) => c.id === clipId)
       if (!clip) return
-      trimOrigin.current = { clip, edge: 'start' }
-      batchOpen.current = true
-      store.dispatch({ type: 'history/beginBatch' })
+      trimOrigin.current = { clip, edge }
+      if (!trimSession.begin(clipId, edge, pxPerSecond)) return
+      /*
+        Seeded on the JS runtime, then never touched from here again.
+
+        The bounds are converted to pixels once, at touch-down, so the drag's
+        clamp is two numbers on the UI thread rather than a call into
+        `@pictor/video-core` that a worklet cannot make.
+      */
+      const speed = clip.speed > 0 ? clip.speed : 1
+      const bounds = trimBounds(clip, edge)
+      const anchorUs = edge === 'start' ? clip.sourceIn : clip.sourceOut
+      const toPx = (us: number) => ((us - anchorUs) / speed / 1_000_000) * pxPerSecond
+      trimBoundsPx.value = { min: toPx(bounds.lo), max: toPx(bounds.hi) }
+      trimBaseUs.value = clipDuration(clip)
+      trimSpeed.value = speed
+      trimVisual.value = {
+        active: true,
+        clipId,
+        index: store.getState().project.clips.findIndex((c) => c.id === clipId),
+        edge,
+        deltaPx: 0,
+        durationUs: clipDuration(clip),
+      }
     },
-    [store],
+    [store, pxPerSecond, trimSession, trimBoundsPx, trimBaseUs, trimSpeed, trimVisual],
   )
 
-  const updateTrim = useCallback(
+  /**
+   * The preview seek during a trim, and nothing else.
+   *
+   * Explicitly separate from the draft geometry and explicitly throttled.
+   * Drawing a handle is cheap and must happen every frame; decoding a frame is
+   * not and cannot, and throttling them together is what makes a handle step
+   * visibly.
+   */
+  const seekTrimPreview = useCallback(
     (clipId: string, edge: 'start' | 'end', deltaPx: number, currentScale: number) => {
       const origin = trimOrigin.current
       if (!origin || origin.clip.id !== clipId) return
       const clip = origin.clip
       const speed = clip.speed > 0 ? clip.speed : 1
-      // Measured from the clip as it was at touch-down, never from the clip as
-      // it is becoming: applying each frame to the previous result makes the
-      // handle creep away from the finger.
       const deltaUs = Math.round((deltaPx / currentScale) * 1_000_000 * speed)
-      const sourceTime = edge === 'start' ? clip.sourceIn + deltaUs : clip.sourceOut + deltaUs
-      editor.trim(clip.id, trimTo(clip, edge === 'start' ? 'left' : 'right', sourceTime))
+      void deltaUs
+      // Where the edited edge sits on the timeline, for the player only. The
+      // model is not consulted and not changed.
+      let cursor = 0
+      for (const c of store.getState().project.clips) {
+        if (c.id === clipId) break
+        cursor += clipDuration(c)
+      }
+      const draft = trimSession.draft
+      const at = edge === 'start' ? cursor : cursor + (draft ? draft.durationUs : clipDuration(clip))
+      callbacks.current.onSeek?.(clampMicros(Math.round(at), 0, projectDuration(store.getState().project)))
     },
-    [editor],
+    [store, trimSession],
   )
 
   const endTrim = useCallback(
-    (clipId: string, edge: 'start' | 'end', cancelled: boolean) => {
-      closeBatch(cancelled)
+    (clipId: string, edge: 'start' | 'end', cancelled: boolean, deltaPx: number) => {
+      // The final draft, computed once from the same anchor every frame used.
+      if (!cancelled) trimSession.move(deltaPx)
+      if (cancelled) trimSession.cancel()
+      else trimSession.commit()
+      trimVisual.value = IDLE_TRIM
       trimOrigin.current = null
       if (cancelled) return
       // Measured: on release the edited edge is scrolled to the playhead. Under
@@ -851,7 +907,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         cursor += span
       }
     },
-    [closeBatch, store, clock],
+    [store, clock, trimSession, trimVisual],
   )
 
   const applyZoom = useCallback((next: number) => {
@@ -1005,7 +1061,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           runOnJS(beginScrub)()
         } else if (next.mode === 'trim' && next.handle) {
           trimStarts.value += 1
-          runOnJS(startTrim)(next.handle.clipId)
+          runOnJS(startTrim)(next.handle.clipId, next.handle.edge)
         }
       })
       .onUpdate((event) => {
@@ -1033,12 +1089,44 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           return
         }
         if (state.mode === 'trim' && state.handle) {
-          runOnJS(updateTrim)(
-            state.handle.clipId,
-            state.handle.edge,
-            event.translationX,
-            scale.value,
-          )
+          /*
+            The entire movement path: two shared-value writes.
+
+            No `runOnJS`, no store command, no React render. The clamp is the
+            pixel range computed at touch-down, so the draft cannot leave the
+            source or fall under the minimum length even though nothing here
+            knows what those are.
+          */
+          const bounds = trimBoundsPx.value
+          const deltaPx = Math.min(bounds.max, Math.max(bounds.min, event.translationX))
+          const current = trimVisual.value
+          if (!current.active) return
+          const speed = trimSpeed.value > 0 ? trimSpeed.value : 1
+          void speed
+          trimVisual.value = {
+            ...current,
+            deltaPx,
+            durationUs: Math.max(
+              0,
+              Math.round(
+                trimBaseUs.value +
+                  ((current.edge === 'end' ? deltaPx : -deltaPx) / scale.value) * 1_000_000,
+              ),
+            ),
+          }
+
+          // The preview alone is throttled, and separately: the geometry above
+          // has already moved this frame.
+          const now = Date.now()
+          if (now - lastTrimSeekMs.value >= SEEK_INTERVAL_MS) {
+            lastTrimSeekMs.value = now
+            runOnJS(seekTrimPreview)(
+              state.handle.clipId,
+              state.handle.edge,
+              deltaPx,
+              scale.value,
+            )
+          }
         }
       })
       .onFinalize((_event, success) => {
@@ -1057,7 +1145,12 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           // A gesture that did not succeed was interrupted — a call arriving, a
           // navigation. Rolling the batch back is the same as Cancel, and better
           // than leaving half a drag in the history.
-          runOnJS(endTrim)(state.handle.clipId, state.handle.edge, success !== true)
+          runOnJS(endTrim)(
+            state.handle.clipId,
+            state.handle.edge,
+            success !== true,
+            trimVisual.value.deltaPx,
+          )
         } else {
           unrecognised.value += 1
         }
@@ -1109,8 +1202,13 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     tapAt,
     beginScrub,
     startTrim,
-    updateTrim,
+    seekTrimPreview,
     endTrim,
+    trimVisual,
+    trimBoundsPx,
+    trimBaseUs,
+    trimSpeed,
+    lastTrimSeekMs,
     endScrub,
     seekPlayer,
     applyZoom,
@@ -1154,5 +1252,5 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     probeChosen,
   ])
 
-  return { gesture, mode, counters, probe, viewportRef }
+  return { gesture, mode, counters, probe, viewportRef, trim: trimVisual }
 }

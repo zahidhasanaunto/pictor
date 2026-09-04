@@ -843,6 +843,7 @@ function Editor() {
             onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
           >
             <VideoCenteredTimeline
+              trim={gestures.trim}
               rect={rect}
               pxPerSecond={pxPerSecond}
               playheadUs={playheadUs}
