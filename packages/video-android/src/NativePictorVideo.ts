@@ -254,6 +254,22 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateMixAudio(programJson: string, urisJson: string): string
+  /**
+   * **V3.5 gate only.** Decode one window and report every stage.
+   *
+   * Running the identical window at 1x and another rate settles which stage is
+   * responsible: matching cropped counts with differing stretched counts point
+   * at the stretch, differing cropped counts at the decode.
+   *
+   * @experimental
+   */
+  exportGateDecodeProbe(uri: string, fromUs: number, toUs: number, speed: number): string
+  /**
+   * **V3.5 gate only.** Run the time-stretch alone on synthetic PCM.
+   *
+   * @experimental
+   */
+  exportGateStretchProbe(rate: number, channels: number, frames: number, speed: number): string
   exportGateStageResource(base64: string, width: number, height: number): string
   media3Play(): void
   media3Pause(): void

@@ -166,7 +166,10 @@ internal object AudioMixer {
                     contributed.put(span.id, 0)
                     continue
                 }
-                val pcm = decodeToOutputFormat(context, span.uri!!, span.sourceInUs, span.sourceOutUs, span.speed)
+                val decoded = decodeToOutputFormat(
+                    context, span.uri!!, span.sourceInUs, span.sourceOutUs, span.speed,
+                )
+                val pcm = decoded.pcm
                 var written = 0L
                 val wanted = span.endSample - span.startSample
                 var i = 0L
@@ -198,12 +201,19 @@ internal object AudioMixer {
                         .put(
                             "error",
                             "span '" + span.id + "' contributed no samples " +
-                                "(source window " + span.sourceInUs + ".." + span.sourceOutUs +
-                                " at speed " + span.speed + ")",
+                                "(window " + span.sourceInUs + ".." + span.sourceOutUs +
+                                " at speed " + span.speed + "; decoded " + decoded.decodedFrames +
+                                ", cropped " + decoded.croppedFrames +
+                                ", stretched " + decoded.stretchedFrames +
+                                ", output " + decoded.outputFrames +
+                                ", source " + decoded.sourceRate + "Hz x" + decoded.sourceChannels +
+                                " " + decoded.encoding + ")",
                         )
                         .toString()
                 }
-                contributed.put(span.id, written)
+                // Recorded against what was asked for: a decoder can only start
+                // on a frame boundary, so a window may be short by part of one.
+                contributed.put(span.id, written.toString() + "/" + wanted.toString())
             }
 
             // Saturated once, after every contribution.
@@ -227,6 +237,59 @@ internal object AudioMixer {
         return out.toString()
     }
 
+    /**
+     * Decode one window and report every stage, without mixing.
+     *
+     * The point is to run the identical window at 1x and at another rate: if
+     * the cropped frame counts match and only the stretched count differs, the
+     * stretch is responsible; if the cropped counts differ, the decode is.
+     */
+    fun probeDecode(context: Context, uri: String, fromUs: Long, toUs: Long, speed: Float): String {
+        val out = JSONObject()
+        return try {
+            val d = decodeToOutputFormat(context, uri, fromUs, toUs, speed)
+            out.put("ok", true).put("stage", "complete")
+                .put("decodedFrames", d.decodedFrames)
+                .put("croppedFrames", d.croppedFrames)
+                .put("stretchedFrames", d.stretchedFrames)
+                .put("outputFrames", d.outputFrames)
+                .put("sourceRate", d.sourceRate)
+                .put("sourceChannels", d.sourceChannels)
+                .put("encoding", d.encoding)
+                .toString()
+        } catch (e: DecodeFailure) {
+            out.put("ok", false).put("stage", e.stage).put("error", e.message).toString()
+        } catch (e: Exception) {
+            out.put("ok", false).put("stage", "unexpected")
+                .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        }
+    }
+
+    /**
+     * Run [stretch] alone on synthetic PCM.
+     *
+     * No decoder, no file: a tone generated in memory, so a wrong answer here
+     * cannot be blamed on a source.
+     */
+    fun probeStretch(rate: Int, channels: Int, frames: Int, speed: Float): String {
+        val out = JSONObject()
+        return try {
+            val pcm = ShortArray(frames * channels)
+            for (f in 0 until frames) {
+                val v = (Math.sin(2.0 * Math.PI * 440.0 * f / rate) * 16000).toInt().toShort()
+                for (c in 0 until channels) pcm[f * channels + c] = v
+            }
+            val stretched = stretch(pcm, rate, channels, speed)
+            out.put("ok", true)
+                .put("inFrames", frames)
+                .put("outFrames", if (channels > 0) stretched.size / channels else 0)
+                .put("expected", (frames / speed).toInt())
+                .toString()
+        } catch (e: Exception) {
+            out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        }
+    }
+
     /** The plan's envelope, evaluated at an absolute instant. */
     private fun gainAt(span: Span, timeUs: Long): Double {
         var factor = span.gain
@@ -243,13 +306,39 @@ internal object AudioMixer {
         return factor
     }
 
+    /** What each stage produced, so a failure names the stage that caused it. */
+    class Decoded(
+        val pcm: FloatArray,
+        val decodedFrames: Int,
+        val croppedFrames: Int,
+        val stretchedFrames: Int,
+        val outputFrames: Int,
+        val sourceRate: Int,
+        val sourceChannels: Int,
+        val encoding: String,
+    )
+
+    /** A stage failed. Never converted to silence. */
+    class DecodeFailure(val stage: String, message: String) : Exception(message)
+
     /**
      * Decode one source window into the fixed output format.
      *
-     * Speed is applied by Sonic on the decoded samples, which stretches time and
-     * leaves pitch alone — unlike Media3's item-level speed, which resamples.
-     * Rate conversion is linear interpolation and channel mapping duplicates a
-     * mono source into both channels.
+     * **Nothing here turns an exception into empty PCM.** The previous version
+     * caught everything and returned a zero-length array, so a decode that never
+     * ran and a window that was genuinely silent looked identical — and a clip
+     * whose audio vanished reported success. Each stage now records what it
+     * produced and a failure names the stage.
+     *
+     * The window is intersected with `[sourceIn, sourceOut)` in **source frame
+     * indices**, computed rationally from each buffer's own timestamp. Both ends
+     * are cropped: the earlier code trimmed only the front, so the final buffer
+     * ran past `sourceOut` by up to one decoder frame.
+     *
+     * The decoder's **actual output format** is used, not the compressed input
+     * format. A decoder may resample, downmix, or emit float; assuming the
+     * compressed header describes the decoded buffers is how a correct decode
+     * gets read at the wrong stride.
      */
     private fun decodeToOutputFormat(
         context: Context,
@@ -257,44 +346,67 @@ internal object AudioMixer {
         fromUs: Long,
         toUs: Long,
         speed: Float,
-    ): FloatArray {
+    ): Decoded {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
             if (uri.startsWith("/")) extractor.setDataSource(uri)
             else extractor.setDataSource(context, Uri.parse(uri), null)
             var track = -1
-            var format: MediaFormat? = null
+            var inputFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {
                 val f = extractor.getTrackFormat(i)
                 if ((f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) {
-                    track = i; format = f; break
+                    track = i; inputFormat = f; break
                 }
             }
-            if (track < 0 || format == null) return FloatArray(0)
+            if (track < 0 || inputFormat == null) {
+                throw DecodeFailure("find-track", "no audio track in $uri")
+            }
             extractor.selectTrack(track)
-            extractor.seekTo(fromUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            /*
+              Seek a run-up before the window, not to its edge.
 
-            val sourceRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-            val sourceChannels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-            codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
-            codec.configure(format, null, null, 0)
+              An AAC decoder discards its first output frames after a seek as
+              priming, so seeking to `fromUs` loses the head of the very window
+              being asked for -- measured at 683 of 88 200 frames, which showed
+              up as each clip's audio ending ~15 ms early rather than as an
+              obvious failure. Starting earlier gives the decoder that priming
+              room; the exact half-open crop below discards the surplus, so the
+              run-up costs decode time and changes no sample.
+            */
+            val PRIMING_US = 250_000L
+            extractor.seekTo(maxOf(0L, fromUs - PRIMING_US), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+
+            codec = MediaCodec.createDecoderByType(inputFormat.getString(MediaFormat.KEY_MIME)!!)
+            codec.configure(inputFormat, null, null, 0)
             codec.start()
 
+            // Replaced the moment the decoder announces its real output format.
+            var rate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            var channels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            var encoding = android.media.AudioFormat.ENCODING_PCM_16BIT
+
             val raw = ArrayList<Short>()
+            var decodedFrames = 0
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
-            var guard = 0
-            while (!outputDone && guard < 200_000) {
-                guard += 1
+            var iterations = 0
+            while (!outputDone) {
+                iterations += 1
+                if (iterations > 1_000_000) {
+                    // A guard that is hit is a failure, not a result.
+                    throw DecodeFailure("decode-loop", "decoder did not finish within 1e6 iterations")
+                }
                 if (!inputDone) {
                     val index = codec.dequeueInputBuffer(10_000)
                     if (index >= 0) {
                         val buffer = codec.getInputBuffer(index)!!
                         val size = extractor.readSampleData(buffer, 0)
                         val time = extractor.sampleTime
-                        if (size < 0 || time > toUs) {
+                        // A sample *at* sourceOut is outside a half-open window.
+                        if (size < 0 || time >= toUs) {
                             codec.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
@@ -304,25 +416,54 @@ internal object AudioMixer {
                     }
                 }
                 val index = codec.dequeueOutputBuffer(info, 10_000)
-                if (index >= 0) {
-                    if (info.size > 0 && info.presentationTimeUs + 100_000 >= fromUs) {
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val actual = codec.outputFormat
+                    rate = actual.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                    channels = actual.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    if (actual.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                        encoding = actual.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                    }
+                    if (encoding != android.media.AudioFormat.ENCODING_PCM_16BIT &&
+                        encoding != android.media.AudioFormat.ENCODING_PCM_FLOAT
+                    ) {
+                        throw DecodeFailure("pcm-encoding", "unsupported PCM encoding $encoding")
+                    }
+                } else if (index >= 0) {
+                    if (info.size > 0) {
                         val buffer = codec.getOutputBuffer(index)!!
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
-                        val shorts = buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
-                        // The decoder emits whole frames, so the window starts
-                        // mid-buffer; the sample offset is computed from the
-                        // buffer's own timestamp rather than assumed to be zero.
-                        val bufferStart = info.presentationTimeUs
-                        val skipFrames = if (bufferStart < fromUs) {
-                            (((fromUs - bufferStart) * sourceRate) / 1_000_000L).toInt()
-                        } else {
-                            0
-                        }
-                        var f = skipFrames
-                        while (f * sourceChannels + sourceChannels <= shorts.limit()) {
-                            for (c in 0 until sourceChannels) raw.add(shorts.get(f * sourceChannels + c))
-                            f += 1
+                        val bytesPerSample = if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
+                        val frames = info.size / (bytesPerSample * channels)
+                        decodedFrames += frames
+                        /*
+                          Intersected in source frame indices, from this buffer's
+                          own timestamp. Rational, not accumulated, so a long
+                          window cannot drift away from the plan.
+                        */
+                        val bufferStart = Math.floorDiv(info.presentationTimeUs * rate, 1_000_000L)
+                        val windowStart = Math.floorDiv(fromUs * rate, 1_000_000L)
+                        val windowEnd = Math.floorDiv(toUs * rate, 1_000_000L)
+                        val take0 = max(bufferStart, windowStart)
+                        val take1 = min(bufferStart + frames, windowEnd)
+                        if (take1 > take0) {
+                            val ordered = buffer.order(ByteOrder.nativeOrder())
+                            if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
+                                val floats = ordered.asFloatBuffer()
+                                for (f in take0 until take1) {
+                                    val local = (f - bufferStart).toInt()
+                                    for (c in 0 until channels) {
+                                        val v = floats.get(local * channels + c)
+                                        raw.add((max(-1f, min(1f, v)) * 32767f).toInt().toShort())
+                                    }
+                                }
+                            } else {
+                                val shorts = ordered.asShortBuffer()
+                                for (f in take0 until take1) {
+                                    val local = (f - bufferStart).toInt()
+                                    for (c in 0 until channels) raw.add(shorts.get(local * channels + c))
+                                }
+                            }
                         }
                     }
                     codec.releaseOutputBuffer(index, false)
@@ -330,11 +471,16 @@ internal object AudioMixer {
                 }
             }
 
-            var pcm = ShortArray(raw.size) { raw[it] }
-            if (speed != 1f) pcm = stretch(pcm, sourceRate, sourceChannels, speed)
-            return toOutputFormat(pcm, sourceRate, sourceChannels)
-        } catch (e: Exception) {
-            return FloatArray(0)
+            val cropped = ShortArray(raw.size) { raw[it] }
+            val croppedFrames = if (channels > 0) cropped.size / channels else 0
+            val stretched = if (speed != 1f) stretch(cropped, rate, channels, speed) else cropped
+            val stretchedFrames = if (channels > 0) stretched.size / channels else 0
+            val out = toOutputFormat(stretched, rate, channels)
+            return Decoded(
+                out, decodedFrames, croppedFrames, stretchedFrames, out.size / CHANNELS,
+                rate, channels,
+                if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) "float" else "pcm16",
+            )
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }
@@ -356,7 +502,16 @@ internal object AudioMixer {
         sonic.setSpeed(speed)
         val format = AudioProcessor.AudioFormat(rate, channels, android.media.AudioFormat.ENCODING_PCM_16BIT)
         sonic.configure(format)
-        sonic.flush()
+        /*
+          The overload that exists, not the one that reads better.
+
+          `AudioProcessor.flush()` is a `default` method that throws
+          "AudioProcessor must implement at least one #flush() overload" — so
+          every rate change failed here, at every sample rate, channel count and
+          input size. The old code caught that and returned empty PCM, which is
+          how a clip's audio disappeared while the export reported success.
+        */
+        sonic.flush(AudioProcessor.StreamMetadata.DEFAULT)
         val input = ByteBuffer.allocateDirect(pcm.size * 2).order(ByteOrder.nativeOrder())
         input.asShortBuffer().put(pcm)
         input.limit(pcm.size * 2)

@@ -386,6 +386,22 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return result
     }
 
+    override fun exportGateDecodeProbe(
+        uri: String,
+        fromUs: Double,
+        toUs: Double,
+        speed: Double,
+    ): String = AudioMixer.probeDecode(
+        reactApplicationContext, uri, fromUs.toLong(), toUs.toLong(), speed.toFloat(),
+    )
+
+    override fun exportGateStretchProbe(
+        rate: Double,
+        channels: Double,
+        frames: Double,
+        speed: Double,
+    ): String = AudioMixer.probeStretch(rate.toInt(), channels.toInt(), frames.toInt(), speed.toFloat())
+
     override fun exportGateStageResource(base64: String, width: Double, height: Double): String {
         val out = org.json.JSONObject()
         try {
