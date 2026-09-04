@@ -34,7 +34,7 @@ exists, how it is built, and what was actually verified.
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
 | M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle, gesture arena and reorder are device-verified with real media; the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering |
-| M4.1 | Core editor stabilization | **Open on three human gates only.** Everything automatable passes; pinch direction, audio pitch quality and subjective smoothness need a person at the device |
+| M4.1 | Core editor stabilization | **Open on human gates only.** Everything automatable passes; pinch direction, audio pitch quality, subjective smoothness and the trim finger test need a person at the device |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
 | V3 | Video export | In progress. **V3.1 through V3.2d complete**, V3.3 gate started and not passed: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor/video-text`. Transformer dependencies deliberately not added until V3.3 |
@@ -94,6 +94,34 @@ to core across a grid of inputs. Pixel 7 release APK for drag, snapping, delete,
 
 **Research.** [`story-editor-ux.md`](./docs/research/story-editor-ux.md) and
 [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
+
+### Duplicated boundary logic — a register
+
+The UI runtime cannot call into `@pictor/core` or `@pictor/video-core`: those
+packages have no Reanimated dependency and must not gain one. Where a gesture
+genuinely needs a rule at display cadence, the rule is duplicated as a worklet —
+and every such twin is listed here, because a duplicate that nobody is tracking
+is a divergence waiting to happen.
+
+**The rule for all of them: a twin is only acceptable with an exhaustive parity
+test against the original, and changing either side means changing both.**
+
+| Twin | Original | Parity test |
+|---|---|---|
+| `composeLayerGesture` worklet in `@pictor/ui` | `@pictor/core` | `worklet-parity.test.ts`, across a grid of inputs |
+| `formatMicrosWorklet` in `@pictor/video-ui` | `formatMicros` in `@pictor/video-core` | `trimVisual.test.ts`, ~460 values plus every padding boundary |
+
+`formatMicrosWorklet` exists because the trim badge updates on the UI runtime
+while a drag is in flight. Calling the original from an animated prop crashes
+the process with "Object is not a function" — found on the device, not
+predicted.
+
+Two things are deliberately **not** duplicated, and are worth contrasting.
+`trimBounds` derives the trim clamps by asking `trimTo` itself for an
+unreachable target in each direction, so the UI runtime clamps with two numbers
+rather than a second copy of the rule. And `MIN_CLIP_MICROS` never crosses the
+boundary at all. Prefer both of those shapes; reach for a twin only when the
+thing being duplicated cannot be reduced to data.
 
 **Limitations.** Focal pinch and rotation on overlays could not be driven by synthetic
 pointers, so those specific behaviours rest on unit tests plus a real-finger pass. This
@@ -2279,8 +2307,24 @@ publishing are absent entirely — out of scope, not deferred UI.
 The scrub p99 of 11 ms against a pre-ruler baseline of 8 ms is the **ruler cost**,
 still inside the ±4 ms recorded when the windowing fix landed. The pinch
 adaptation remains **unit-tested only** — it has never been confirmed on a
-device, and the three M4.1 human gates (pinch direction, audio pitch, subjective
+device, and the M4.1 human gates (pinch direction, audio pitch, subjective
 smoothness) stay open.
+
+**Trim: mechanically passed, human confirmation pending.** A drag no longer
+edits the project on every movement — 103 store commands and 672 React renders
+for one 1.2 s drag became **one command**, with the clip body, handles and live
+length painting from a draft on the UI runtime. Measured on the device: endpoint
+arithmetic exact through `translation / pxPerSecond × speed` in all four
+edge-and-direction cases, the classified edge stable through five reversals
+inside one gesture, the minimum clamp holding at 1 ms with **zero** dispatches
+when a drag pushes past it, one Undo restoring `0:34.958` exactly, and an
+isolated drag at **p99 13 ms with no janky frames and no missed vsync**.
+
+Two things are deliberately not claimed. **Tactile smoothness has not been
+tested** — synthetic input cannot establish how a drag feels under a finger, and
+that gate is now part of the M4.1 human set. **Device Redo is unverified**; unit
+coverage reduces the risk, and it is deferred to a throwaway session rather than
+disturbing the restored project.
 
 The populated gates ran read-only against the real six-clip project, because the
 fixture button is compiled out of non-diagnostic builds. Nothing was mutated:

@@ -76,7 +76,9 @@ export function trimShift(trim: TrimVisual, index: number): number {
  *
  * A second implementation of a format is a second thing to get wrong, so
  * `trimVisual.test.ts` checks it against the original across a grid rather than
- * trusting that they were written to match.
+ * trusting that they were written to match. **Changing either side means
+ * changing both** — this twin is on the register in `README.md` under
+ * "Duplicated boundary logic".
  *
  * @experimental
  */
