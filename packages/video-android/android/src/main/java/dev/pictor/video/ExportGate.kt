@@ -1,6 +1,8 @@
 package dev.pictor.video
 
 import android.content.Context
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -517,6 +519,35 @@ internal class ExportGate(private val context: Context) {
      * original sources; `MediaMuxer` writes both sets of encoded samples
      * unchanged.
      */
+    /**
+     * The priming the finished audio track carries, for its own configuration.
+     *
+     * Read from the track that will actually be muxed rather than from the
+     * settings we asked for, because the encoder is free to have chosen
+     * otherwise, and a delay measured for the wrong configuration is a
+     * confident number about a different file.
+     */
+    private fun primingFramesFor(context: Context, audioUri: String): Int {
+        val extractor = MediaExtractor()
+        try {
+            if (audioUri.startsWith("/")) extractor.setDataSource(audioUri)
+            else extractor.setDataSource(context, android.net.Uri.parse(audioUri), null)
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (!(f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) continue
+                val rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                val channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                val bitrate =
+                    if (f.containsKey(MediaFormat.KEY_BIT_RATE)) f.getInteger(MediaFormat.KEY_BIT_RATE)
+                    else 128_000
+                return AacPriming.measure(rate, channels, bitrate).delayFrames
+            }
+        } finally {
+            runCatching { extractor.release() }
+        }
+        return 0
+    }
+
     fun runProject(
         shards: List<Shard>,
         programJson: String,
@@ -572,7 +603,10 @@ internal class ExportGate(private val context: Context) {
             val videoBefore = JSONObject(GateFrames.sampleHashes(context, video.uri))
             val audioBefore = JSONObject(GateFrames.sampleHashes(context, sound.uri))
             val muxed = JSONObject(
-                GateMux.mux(context, video.uri, sound.uri, output, compiledEndUs),
+                GateMux.mux(
+                    context, video.uri, sound.uri, output, compiledEndUs,
+                    primingFramesFor(context, sound.uri),
+                ),
             )
             if (!muxed.optBoolean("ok", false)) {
                 runCatching { output.delete() }
@@ -590,7 +624,12 @@ internal class ExportGate(private val context: Context) {
                 )
                 .put("audioBefore", audioBefore.optJSONArray("audioHashes")?.length() ?: -1)
                 .put("audioAfter", after.optJSONArray("audioHashes")?.length() ?: -1)
-                .put("audioPrefixIdentical", prefixMatches(audioBefore, after))
+                .put("audioPrimingUnitsDropped", muxed.optInt("primingUnitsDropped"))
+                .put("audioPrimingResidualFrames", muxed.optInt("primingResidualFrames"))
+                .put(
+                    "audioPrefixIdentical",
+                    prefixMatches(audioBefore, after, muxed.optInt("primingUnitsDropped")),
+                )
                 .put("muxVideoSamples", muxed.optInt("videoSamples"))
                 .put("muxAudioSamples", muxed.optInt("audioSamples"))
             return video.copy(
@@ -767,12 +806,22 @@ internal class ExportGate(private val context: Context) {
      * every sample kept is byte-identical and in order — copied, never
      * re-encoded.
      */
-    private fun prefixMatches(before: JSONObject, after: JSONObject): Boolean {
+    /**
+     * Whether the muxed audio is the encoder's own bytes, allowing for the
+     * priming units the mux removed.
+     *
+     * The comparison starts at `skip` rather than at zero, because removing
+     * priming is exactly a change to the beginning of the stream. Comparing from
+     * zero would report every correctly trimmed file as a payload mismatch --
+     * an alarm that fires on the fix -- while ignoring the offset entirely would
+     * stop checking the one thing this exists to check.
+     */
+    private fun prefixMatches(before: JSONObject, after: JSONObject, skip: Int): Boolean {
         val a = before.optJSONArray("audioHashes") ?: return false
         val b = after.optJSONArray("audioHashes") ?: return false
-        if (b.length() > a.length()) return false
+        if (skip < 0 || b.length() + skip > a.length()) return false
         for (i in 0 until b.length()) {
-            if (a.optLong(i) != b.optLong(i)) return false
+            if (a.optLong(i + skip) != b.optLong(i)) return false
         }
         return b.length() > 0
     }

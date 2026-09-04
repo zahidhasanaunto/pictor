@@ -32,6 +32,8 @@ internal object GateMux {
         output: File,
         /** Drop audio samples starting at or after this, or 0 to keep them all. */
         audioLimitUs: Long = 0,
+        /** Encoder priming to remove, in output frames. Measured, never assumed. */
+        audioPrimingFrames: Int = 0,
     ): String {
         val out = JSONObject()
         val video = MediaExtractor()
@@ -56,7 +58,33 @@ internal object GateMux {
             val outAudio = muxer.addTrack(audioFormat)
             muxer.start()
 
-            val videoSamples = copy(video, muxer, outVideo, 0)
+            /*
+              Priming is removed in whole access units, because that is the only
+              granularity available without decoding.
+
+              AAC carries 1024 frames per unit and its priming is a whole number
+              of them, so the measured delay is quantised to that grid and the
+              residual reported rather than absorbed. Rounding to the nearest
+              unit is not the same as assuming a value: 2045 measured frames
+              become two units and a residual of -3 frames (-0.06 ms), while a
+              measurement that genuinely disagreed with the grid would show up as
+              a residual worth looking at instead of a silent 21 ms error.
+            */
+            val frameSize = 1024
+            val dropUnits =
+                if (audioPrimingFrames > 0) Math.round(audioPrimingFrames.toDouble() / frameSize).toInt()
+                else 0
+            val audioRate =
+                if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
+                    audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                else 48_000
+            val shiftUs = dropUnits.toLong() * frameSize * 1_000_000L / audioRate
+            out.put("primingFrames", audioPrimingFrames)
+                .put("primingUnitsDropped", dropUnits)
+                .put("primingResidualFrames", audioPrimingFrames - dropUnits * frameSize)
+                .put("primingShiftUs", shiftUs)
+
+            val videoSamples = copy(video, muxer, outVideo, 0, 0, 0)
             /*
               The AAC tail is dropped rather than carried.
 
@@ -67,7 +95,7 @@ internal object GateMux {
               are entirely after the last visible frame, so dropping them removes
               the overhang without removing anything audible.
             */
-            val audioSamples = copy(audio, muxer, outAudio, audioLimitUs)
+            val audioSamples = copy(audio, muxer, outAudio, audioLimitUs, dropUnits, shiftUs)
 
             out.put("ok", true)
                 .put("videoSamples", videoSamples)
@@ -97,10 +125,18 @@ internal object GateMux {
         return -1
     }
 
-    private fun copy(extractor: MediaExtractor, muxer: MediaMuxer, track: Int, limitUs: Long): Int {
+    private fun copy(
+        extractor: MediaExtractor,
+        muxer: MediaMuxer,
+        track: Int,
+        limitUs: Long,
+        dropUnits: Int,
+        shiftUs: Long,
+    ): Int {
         val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
         val info = MediaCodec.BufferInfo()
         var count = 0
+        var skipped = 0
         while (true) {
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
@@ -112,7 +148,23 @@ internal object GateMux {
               into the audible timeline and shift everything after them; the
               muxer is given exactly what the source said.
             */
-            val pts = extractor.sampleTime
+            var pts = extractor.sampleTime
+            if (skipped < dropUnits) {
+                // Priming units are discarded whole; nothing decodable is lost
+                // because nothing in them is content.
+                skipped += 1
+                if (!extractor.advance()) break
+                continue
+            }
+            /*
+              Rebased, then limited.
+
+              The tail limit is a statement about the finished timeline, so it
+              has to be applied to the timestamps the file will actually carry --
+              comparing against the pre-shift value would trim a different
+              amount of audio than the caller asked for.
+            */
+            pts -= shiftUs
             if (limitUs > 0 && pts >= limitUs) break
             info.offset = 0
             info.size = size

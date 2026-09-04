@@ -404,6 +404,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         reactApplicationContext, uri, fromUs.toLong(), toUs.toLong(), warmupUs.toLong(),
     )
 
+    override fun exportGatePrimingProbe(
+        rate: Double,
+        channels: Double,
+        bitrate: Double,
+        at: Double,
+    ): String = AacPriming.probe(rate.toInt(), channels.toInt(), bitrate.toInt(), at.toInt())
+
     override fun exportGateStretchProbe(
         rate: Double,
         channels: Double,

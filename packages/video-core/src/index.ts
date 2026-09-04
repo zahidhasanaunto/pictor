@@ -171,6 +171,7 @@ export {
 } from './sceneProgram'
 
 export {
+  AUDIO_DECLICK_US,
   AUDIO_MIX_RULE,
   compileAudioMixProgram,
   gainAt,

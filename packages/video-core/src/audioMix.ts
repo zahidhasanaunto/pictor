@@ -42,6 +42,23 @@ import type { MediaSource, VideoProject } from './types'
 /** The plan schema this build produces and accepts. @experimental */
 export const VIDEO_AUDIO_MIX_VERSION = 1
 
+/**
+ * How long a non-silent span ramps from and to zero at its own edges.
+ *
+ * Butt-splicing two unrelated sources produces a discontinuity, and a
+ * discontinuity is a click. Measured on a mixed export before this existed: a
+ * step of 0.324 between adjacent samples at a speed-change seam, where the
+ * signal itself could produce at most 0.026.
+ *
+ * Five milliseconds is short enough to be inaudible as a fade and long enough to
+ * bound the step: a full-scale ramp over 5 ms at 48 kHz steps by 1/240 per
+ * sample, so any seam step above roughly that plus the signal's own slope is a
+ * splice that survived the ramp.
+ *
+ * @experimental
+ */
+export const AUDIO_DECLICK_US = 5_000
+
 /** How mixed contributions are combined. @experimental */
 export const AUDIO_MIX_RULE = 'sum-then-saturate' as const
 
@@ -159,7 +176,7 @@ export function compileAudioMixProgram(project: VideoProject): AudioMixProgram {
       // Clip audio has no gain control yet; the field exists so a backend never
       // has to ask whether one applies.
       gain: 1,
-      ramps: [],
+      ramps: silent ? [] : declickRamps(startUs, endUs),
       silent,
     })
   }
@@ -205,6 +222,8 @@ export function compileAudioMixProgram(project: VideoProject): AudioMixProgram {
       ramps.push({ fromUs: endUs - fadeOut, toUs: endUs, fromGain: 1, toGain: 0 })
     }
 
+    ramps.push(...declickRamps(startUs, endUs))
+
     spans.push({
       id: item.id,
       source: item.source,
@@ -220,6 +239,28 @@ export function compileAudioMixProgram(project: VideoProject): AudioMixProgram {
   }
 
   return { version: VIDEO_AUDIO_MIX_VERSION, rule: AUDIO_MIX_RULE, durationUs, spans }
+}
+
+/**
+ * The two ramps that keep a span's own edges from clicking.
+ *
+ * Only its *own* edges: a music bed laid across several clips is one span, so it
+ * runs through the seams underneath it untouched. Ramping there would put a dip
+ * in continuous music every time the video cut, which is a worse artefact than
+ * the one being removed.
+ *
+ * On a span too short for both, each ramp takes half, so they meet at the middle
+ * instead of overlapping. Overlapping ramps would multiply into a span that
+ * never reaches its own gain -- quieter for a reason the document does not
+ * record.
+ */
+function declickRamps(startUs: Micros, endUs: Micros): AudioGainRamp[] {
+  const half = Math.min(AUDIO_DECLICK_US, Math.floor((endUs - startUs) / 2))
+  if (half <= 0) return []
+  return [
+    { fromUs: startUs, toUs: startUs + half, fromGain: 0, toGain: 1 },
+    { fromUs: endUs - half, toUs: endUs, fromGain: 1, toGain: 0 },
+  ]
 }
 
 /** What is wrong with a plan, or an empty list. @experimental */

@@ -422,13 +422,14 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-188 exported names.
+189 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `AbortLike` | interface | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
+| `AUDIO_DECLICK_US` | const | yes | experimental |
 | `AUDIO_MIX_RULE` | const | yes | experimental |
 | `audioDuration` | function | yes | pre-1.0 |
 | `AudioGainRamp` | interface | yes | experimental |
@@ -938,4 +939,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 859 | 844 | 0 | 467 | 391 | 1 |
+| 860 | 845 | 0 | 467 | 392 | 1 |
