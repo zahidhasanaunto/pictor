@@ -395,6 +395,15 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         reactApplicationContext, uri, fromUs.toLong(), toUs.toLong(), speed.toFloat(),
     )
 
+    override fun exportGatePrerollProbe(
+        uri: String,
+        fromUs: Double,
+        toUs: Double,
+        warmupUs: Double,
+    ): String = AudioMixer.probePreroll(
+        reactApplicationContext, uri, fromUs.toLong(), toUs.toLong(), warmupUs.toLong(),
+    )
+
     override fun exportGateStretchProbe(
         rate: Double,
         channels: Double,

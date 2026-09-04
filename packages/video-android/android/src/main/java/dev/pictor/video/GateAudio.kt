@@ -150,6 +150,65 @@ internal object GateAudio {
                 entry.put("rms", sqrt(energy / (to - from)))
                 entry.put("peak", peak.toDouble())
 
+                /*
+                  The largest sample-to-sample step in the window.
+
+                  A seam click is a discontinuity, and a discontinuity is not
+                  visible in rms or in a spectrum peak -- a window containing a
+                  hard splice and one containing a clean tone can have the same
+                  loudness and the same dominant frequency. A tone of amplitude a
+                  at frequency f steps by at most 2*pi*f*a/rate between samples,
+                  so a step far above that is a splice rather than a signal.
+                */
+                var maxStep = 0f
+                for (i in from + 1 until to) {
+                    val step = abs(pcm[i] - pcm[i - 1])
+                    if (step > maxStep) maxStep = step
+                }
+                entry.put("maxStep", maxStep.toDouble())
+                if (spec.optBoolean("stepAt")) {
+                    // Where the largest step is, in microseconds: one splice and
+                    // a rough passage look the same in a maximum alone.
+                    var at = from
+                    var best = 0f
+                    for (i in from + 1 until to) {
+                        val step = abs(pcm[i] - pcm[i - 1])
+                        if (step > best) { best = step; at = i }
+                    }
+                    entry.put("stepAtUs", at.toLong() * 1_000_000L / sampleRate)
+                }
+
+                /*
+                  Energy in a narrow band, when the caller names one.
+
+                  Alignment is measured by asking which frame carries the marker
+                  burst, and "which frame is loudest at 2 kHz" is a different
+                  question from "what is the dominant frequency" -- under a music
+                  bed the burst can be present and clearly located without ever
+                  being dominant.
+                */
+                if (spec.has("bandHz")) {
+                    val target = spec.getDouble("bandHz")
+                    val n2 = minOf(WINDOW, to - from)
+                    var band = 0.0
+                    if (n2 >= 128) {
+                        val half = (100.0 * n2 / sampleRate).toInt().coerceAtLeast(1)
+                        val centre = (target * n2 / sampleRate).toInt()
+                        for (k in (centre - half).coerceAtLeast(1)..(centre + half).coerceAtMost(n2 / 2 - 1)) {
+                            var re = 0.0
+                            var im = 0.0
+                            val step = 2.0 * Math.PI * k / n2
+                            for (i in 0 until n2) {
+                                val hann = 0.5 - 0.5 * cos(2.0 * Math.PI * i / (n2 - 1))
+                                re += pcm[from + i] * hann * cos(step * i)
+                                im += pcm[from + i] * hann * sin(step * i)
+                            }
+                            band += re * re + im * im
+                        }
+                    }
+                    entry.put("bandEnergy", band)
+                }
+
                 val n = minOf(WINDOW, to - from)
                 if (n >= 256) {
                     // Hann, so a tone that does not fit a whole number of cycles

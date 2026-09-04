@@ -213,7 +213,12 @@ internal object AudioMixer {
                 }
                 // Recorded against what was asked for: a decoder can only start
                 // on a frame boundary, so a window may be short by part of one.
-                contributed.put(span.id, written.toString() + "/" + wanted.toString())
+                contributed.put(
+                    span.id,
+                    written.toString() + "/" + wanted.toString() +
+                        " preroll=" + decoded.prerollUs + " retries=" + decoded.retries +
+                        (if (decoded.primingGapFrames > 0) " priming=" + decoded.primingGapFrames else ""),
+                )
             }
 
             // Saturated once, after every contribution.
@@ -244,11 +249,32 @@ internal object AudioMixer {
      * the cropped frame counts match and only the stretched count differs, the
      * stretch is responsible; if the cropped counts differ, the decode is.
      */
+    /** Decode one window under a simulated decoder warm-up requirement. */
+    fun probePreroll(context: Context, uri: String, fromUs: Long, toUs: Long, warmupUs: Long): String {
+        warmupSimUs = warmupUs
+        try {
+            val out = JSONObject().put("warmupUs", warmupUs)
+            return try {
+                val d = decodeToOutputFormat(context, uri, fromUs, toUs, 1f)
+                out.put("ok", true).put("prerollUs", d.prerollUs).put("retries", d.retries)
+                    .put("priming", d.primingGapFrames).put("croppedFrames", d.croppedFrames).put("outputFrames", d.outputFrames).toString()
+            } catch (e: DecodeFailure) {
+                out.put("ok", false).put("stage", e.stage).put("error", e.message).toString()
+            } catch (e: Exception) {
+                out.put("ok", false).put("stage", "unexpected")
+                    .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+            }
+        } finally {
+            warmupSimUs = 0
+        }
+    }
+
     fun probeDecode(context: Context, uri: String, fromUs: Long, toUs: Long, speed: Float): String {
         val out = JSONObject()
         return try {
             val d = decodeToOutputFormat(context, uri, fromUs, toUs, speed)
             out.put("ok", true).put("stage", "complete")
+                .put("prerollUs", d.prerollUs).put("retries", d.retries)
                 .put("decodedFrames", d.decodedFrames)
                 .put("croppedFrames", d.croppedFrames)
                 .put("stretchedFrames", d.stretchedFrames)
@@ -316,6 +342,12 @@ internal object AudioMixer {
         val sourceRate: Int,
         val sourceChannels: Int,
         val encoding: String,
+        /** How far before `sourceIn` the decode finally started. */
+        val prerollUs: Long,
+        /** How many attempts it took to cover the window. Zero means the first worked. */
+        val retries: Int,
+        /** Source frames at the head of the window the codec could not produce. */
+        val primingGapFrames: Long,
     )
 
     /** A stage failed. Never converted to silence. */
@@ -347,6 +379,139 @@ internal object AudioMixer {
         toUs: Long,
         speed: Float,
     ): Decoded {
+        /*
+          Preroll is discovered, not assumed.
+
+          A decoder discards some number of output frames after a seek as
+          priming, and that number is the decoder's business: it varies by codec,
+          by device, and by whether the seek landed on a sync sample. A fixed
+          250 ms run-up was a guess that happened to fit one AAC decoder on one
+          phone. Too small and the head of the window is silently missing -- the
+          failure this replaces, which read as clips ending early rather than as
+          an error. Too large and every span pays for the worst case.
+
+          So each attempt reports the first source frame it actually covered, and
+          the run-up expands backward until that frame is at or before the window
+          start. Attempts stop at the source's own beginning: if decoding from
+          zero still cannot reach `sourceIn`, that is a failure named by span,
+          because padding an audible span with silence is the class of quiet
+          wrongness this whole path exists to eliminate.
+        */
+        var preroll = 0L
+        var retries = 0
+        while (true) {
+            val attempt = decodeAttempt(context, uri, fromUs, toUs, preroll)
+            val covered = attempt.firstCoveredFrame <= attempt.windowStartFrame &&
+                attempt.firstCoveredFrame != Long.MAX_VALUE
+            if (covered) return finish(attempt, speed, preroll, retries, 0)
+            if (preroll >= fromUs) {
+                /*
+                  At the very start of a file there is nowhere earlier to seek.
+
+                  A lossy encoder prepends priming samples, so the first frames a
+                  decoder emits are delay rather than content and the head of a
+                  window at source zero is genuinely not in the file. That is a
+                  property of the format, not a decode that went wrong -- but it
+                  is only that when the missing part is priming-sized. So the
+                  shortfall is checked against the encoder's declared delay
+                  (falling back to two decoder frames when it declares none), and
+                  represented as silence *at its own position* so nothing after
+                  it shifts earlier. Anything larger is a failure named by span,
+                  because a hole in the middle of a clip's audio and a codec's
+                  priming are not the same thing and must not be treated alike.
+                */
+                if (attempt.croppedFrames == 0) {
+                    throw DecodeFailure(
+                        "preroll",
+                        "decoding from source start produced nothing for [" + fromUs + ", " + toUs + ")",
+                    )
+                }
+                val gap = attempt.firstCoveredFrame - attempt.windowStartFrame
+                if (gap > attempt.primingAllowanceFrames) {
+                    throw DecodeFailure(
+                        "preroll",
+                        "window [" + fromUs + ", " + toUs + ") is missing " + gap +
+                            " frames at its head, beyond the codec priming allowance of " +
+                            attempt.primingAllowanceFrames,
+                    )
+                }
+                return finish(attempt, speed, preroll, retries, gap)
+            }
+            retries += 1
+            // Geometric, from nothing: a decoder needing no warm-up pays no cost,
+            // and one needing a lot reaches it in a few attempts rather than many.
+            preroll = if (preroll == 0L) 40_000L else preroll * 4
+            if (preroll > fromUs) preroll = fromUs
+        }
+    }
+
+    /** One decode attempt at a chosen run-up. */
+    private class Attempt(
+        val raw: ShortArray,
+        val decodedFrames: Int,
+        val croppedFrames: Int,
+        val rate: Int,
+        val channels: Int,
+        val encoding: Int,
+        /** First source frame index actually captured, or MAX_VALUE if none. */
+        val firstCoveredFrame: Long,
+        val windowStartFrame: Long,
+        /** How much head loss this codec's declared priming can explain. */
+        val primingAllowanceFrames: Long,
+    )
+
+    /** Stretch and resample an attempt into the mixer's format. */
+    private fun finish(
+        attempt: Attempt,
+        speed: Float,
+        prerollUs: Long,
+        retries: Int,
+        primingGapFrames: Long,
+    ): Decoded {
+        /*
+          The gap is restored as silence before the stretch, not after.
+
+          Its position is what matters: dropping it would move every later sample
+          of the span earlier by the gap, which is an A/V sync error that grows
+          with nothing and is invisible in a sample count. Prepending it here
+          lets the stretch and resample carry it to the right place by the same
+          arithmetic as the real samples.
+        */
+        val raw = if (primingGapFrames > 0) {
+            val pad = (primingGapFrames * attempt.channels).toInt()
+            ShortArray(pad + attempt.raw.size).also { attempt.raw.copyInto(it, pad) }
+        } else attempt.raw
+        val stretched =
+            if (speed != 1f) stretch(raw, attempt.rate, attempt.channels, speed) else raw
+        val stretchedFrames = if (attempt.channels > 0) stretched.size / attempt.channels else 0
+        val out = toOutputFormat(stretched, attempt.rate, attempt.channels)
+        return Decoded(
+            out, attempt.decodedFrames, if (attempt.channels > 0) raw.size / attempt.channels else 0,
+            stretchedFrames, out.size / CHANNELS,
+            attempt.rate, attempt.channels,
+            if (attempt.encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) "float" else "pcm16",
+            prerollUs, retries, primingGapFrames,
+        )
+    }
+
+    @Volatile private var warmupSimUs: Long = 0
+
+    private fun decodeAttempt(
+        context: Context,
+        uri: String,
+        fromUs: Long,
+        toUs: Long,
+        prerollUs: Long,
+    ): Attempt {
+        /*
+          `warmupSimUs` models a decoder that needs more run-up than this one.
+
+          Real decoders differ in how much output they discard after a seek, and
+          the adaptive search has to be correct for a decoder we do not have.
+          Setting this drops output covering the first N microseconds after the
+          seek point, which is exactly what a longer-priming decoder does. It is
+          zero everywhere except the probe.
+        */
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -364,19 +529,9 @@ internal object AudioMixer {
                 throw DecodeFailure("find-track", "no audio track in $uri")
             }
             extractor.selectTrack(track)
-            /*
-              Seek a run-up before the window, not to its edge.
-
-              An AAC decoder discards its first output frames after a seek as
-              priming, so seeking to `fromUs` loses the head of the very window
-              being asked for -- measured at 683 of 88 200 frames, which showed
-              up as each clip's audio ending ~15 ms early rather than as an
-              obvious failure. Starting earlier gives the decoder that priming
-              room; the exact half-open crop below discards the surplus, so the
-              run-up costs decode time and changes no sample.
-            */
-            val PRIMING_US = 250_000L
-            extractor.seekTo(maxOf(0L, fromUs - PRIMING_US), MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val seekUs = maxOf(0L, fromUs - prerollUs)
+            extractor.seekTo(seekUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val warmUntilUs = if (warmupSimUs > 0) seekUs + warmupSimUs else Long.MIN_VALUE
 
             codec = MediaCodec.createDecoderByType(inputFormat.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(inputFormat, null, null, 0)
@@ -389,6 +544,8 @@ internal object AudioMixer {
 
             val raw = ArrayList<Short>()
             var decodedFrames = 0
+            var firstCovered = Long.MAX_VALUE
+            var observedWindowStart = 0L
             val info = MediaCodec.BufferInfo()
             var inputDone = false
             var outputDone = false
@@ -429,7 +586,7 @@ internal object AudioMixer {
                         throw DecodeFailure("pcm-encoding", "unsupported PCM encoding $encoding")
                     }
                 } else if (index >= 0) {
-                    if (info.size > 0) {
+                    if (info.size > 0 && info.presentationTimeUs >= warmUntilUs) {
                         val buffer = codec.getOutputBuffer(index)!!
                         buffer.position(info.offset)
                         buffer.limit(info.offset + info.size)
@@ -447,6 +604,8 @@ internal object AudioMixer {
                         val take0 = max(bufferStart, windowStart)
                         val take1 = min(bufferStart + frames, windowEnd)
                         if (take1 > take0) {
+                            if (firstCovered == Long.MAX_VALUE) firstCovered = take0
+                            observedWindowStart = windowStart
                             val ordered = buffer.order(ByteOrder.nativeOrder())
                             if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) {
                                 val floats = ordered.asFloatBuffer()
@@ -472,14 +631,15 @@ internal object AudioMixer {
             }
 
             val cropped = ShortArray(raw.size) { raw[it] }
-            val croppedFrames = if (channels > 0) cropped.size / channels else 0
-            val stretched = if (speed != 1f) stretch(cropped, rate, channels, speed) else cropped
-            val stretchedFrames = if (channels > 0) stretched.size / channels else 0
-            val out = toOutputFormat(stretched, rate, channels)
-            return Decoded(
-                out, decodedFrames, croppedFrames, stretchedFrames, out.size / CHANNELS,
-                rate, channels,
-                if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) "float" else "pcm16",
+            val declaredDelay =
+                if (inputFormat.containsKey("encoder-delay")) inputFormat.getInteger("encoder-delay").toLong()
+                else 0L
+            return Attempt(
+                cropped, decodedFrames, if (channels > 0) cropped.size / channels else 0,
+                rate, channels, encoding, firstCovered,
+                if (firstCovered == Long.MAX_VALUE) Math.floorDiv(fromUs * rate, 1_000_000L)
+                else observedWindowStart,
+                if (declaredDelay > 0) declaredDelay else 2048L,
             )
         } finally {
             runCatching { codec?.stop() }

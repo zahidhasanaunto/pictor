@@ -264,6 +264,8 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   exportGateDecodeProbe(uri: string, fromUs: number, toUs: number, speed: number): string
+  /** Decode a window under a simulated decoder warm-up requirement. @experimental */
+  exportGatePrerollProbe(uri: string, fromUs: number, toUs: number, warmupUs: number): string
   /**
    * **V3.5 gate only.** Run the time-stretch alone on synthetic PCM.
    *
