@@ -23,7 +23,10 @@ import Animated, {
   type SharedValue,
 } from 'react-native-reanimated'
 import {
+  SELECTED_Z,
   formatMicrosWorklet,
+  paintOrder,
+  trimHandleShift,
   trimShift,
   trimWidthDelta,
   type TrimVisualValue,
@@ -270,7 +273,20 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         playheadValue={props.playheadValue}
         pxPerSecond={view.pxPerSecond}
       >
-      {placements.map((placement, index) => {
+      {/*
+        Ordered so the selection is last, then raised.
+
+        Two mechanisms for one requirement, deliberately: `zIndex` alone is not
+        dependable across platforms for a child that must escape a sibling's
+        stacking context, and order alone would be undone by any future
+        `zIndex` on a neighbour. Publication is unaffected because only the
+        selected clip has handles at all, so reordering the siblings cannot
+        reorder the rects that get published.
+      */}
+      {paintOrder(
+        placements.map((placement, index) => ({ placement, index })),
+        ({ placement }) => selection.includes(placement.clip.id),
+      ).map(({ placement, index }) => {
         const rect = centeredClipRect(placement, view)
         const selected = selection.includes(placement.clip.id)
 
@@ -441,11 +457,6 @@ function PlacedClip(props: {
     }
   })
 
-  const shiftStyle = useAnimatedStyle(() => {
-    if (!trim) return { transform: [{ translateX: 0 }] }
-    return { transform: [{ translateX: trimShift(trim.value, index) }] }
-  })
-
   const badgeProps = useAnimatedProps(() => {
     if (!trim || !trim.value.active || trim.value.clipId !== clipId) return {}
     // The live length, updated on the UI runtime. A `Text` cannot take a shared
@@ -454,11 +465,24 @@ function PlacedClip(props: {
   })
 
   return (
-    <View pointerEvents="box-none">
+    /*
+      Raised as one sibling, not handle by handle.
+
+      A trim handle reaches past its own clip's edges by design, and on Android a
+      child cannot escape a lower sibling's stacking context with its own
+      `zIndex` — the handle painted underneath the next clip however high it was
+      lifted. So the whole selected clip goes up together, body, surround, badge
+      and both handles, and `paintOrder` puts it last among its siblings as well.
+    */
+    <View pointerEvents="box-none" style={props.selected ? { zIndex: SELECTED_Z } : undefined}>
       {props.renderClip ? (
         props.renderClip({ placement, selected: props.selected, rect })
       ) : (
         <Animated.View
+          // Painted, never touched: the arena hit-tests from published rects on
+          // the UI thread, so a body that swallowed touches would only stop a
+          // neighbouring clip being selected.
+          pointerEvents="none"
           style={[
             styles.clip,
             {
@@ -507,7 +531,6 @@ function PlacedClip(props: {
           index={index}
           trim={trim}
           render={props.renderHandle}
-          shiftStyle={shiftStyle}
         />
       ))}
     </View>
@@ -531,15 +554,11 @@ function AnimatedHandle(props: {
   index: number
   trim?: TrimVisualValue
   render?: (args: { edge: 'start' | 'end'; x: number; width: number; height: number }) => ReactNode
-  shiftStyle: ReturnType<typeof useAnimatedStyle>
 }) {
   const { trim, clipId, edge, index } = props
   const style = useAnimatedStyle(() => {
     if (!trim) return { transform: [{ translateX: 0 }] }
-    const own = trim.value.active && trim.value.clipId === clipId
-    if (own && edge === 'end') return { transform: [{ translateX: trim.value.deltaPx }] }
-    if (own) return { transform: [{ translateX: 0 }] }
-    return { transform: [{ translateX: trimShift(trim.value, index) }] }
+    return { transform: [{ translateX: trimHandleShift(trim.value, clipId, index, edge) }] }
   })
   if (props.render) {
     return (
@@ -550,6 +569,7 @@ function AnimatedHandle(props: {
   }
   return (
     <Animated.View
+      pointerEvents="none"
       style={[
         styles.handle,
         {

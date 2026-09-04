@@ -52,18 +52,85 @@ export function trimWidthDelta(trim: TrimVisual, clipId: string): number {
 }
 
 /**
- * How far a clip slides because an earlier clip changed length.
+ * How far a clip's body slides under a draft.
  *
- * Only clips *after* the dragged one move, and they move by the same amount its
- * width changed — which is what keeps the timeline packed while the model is
- * still untouched.
+ * Two different reasons, which is why one function answers for both.
+ *
+ * **The dragged clip itself** slides only on a start-edge drag, by the delta, so
+ * its left edge stays under the finger. Paired with the negative width delta
+ * above, its right edge lands exactly where it was — the opposite edge is
+ * visually fixed, which is what makes the drag legible. Shrinking the body from
+ * its right instead would leave the handle the finger is holding behind, which
+ * is the defect this replaces.
+ *
+ * **Later clips** slide only on an end-edge drag, to keep the timeline packed
+ * behind a right edge that is moving. On a start-edge drag the dragged clip's
+ * right edge does not move, so nothing after it may move either; shifting them
+ * would open or close a gap that the committed layout will not have.
+ *
+ * Earlier clips never move under either.
  *
  * @experimental
  */
 export function trimShift(trim: TrimVisual, index: number): number {
   'worklet'
-  if (!trim.active || index <= trim.index) return 0
-  return trim.edge === 'end' ? trim.deltaPx : -trim.deltaPx
+  if (!trim.active) return 0
+  if (index === trim.index) return trim.edge === 'start' ? trim.deltaPx : 0
+  if (index < trim.index) return 0
+  return trim.edge === 'end' ? trim.deltaPx : 0
+}
+
+/**
+ * How far one trim handle moves under a draft.
+ *
+ * The handle being dragged follows the finger; the other stays put, because it
+ * marks an edge that is not moving. A handle belonging to some other clip does
+ * not exist — handles are drawn only for the selection — but the index is taken
+ * anyway so this cannot silently answer for the wrong clip.
+ *
+ * @experimental
+ */
+export function trimHandleShift(
+  trim: TrimVisual,
+  clipId: string,
+  index: number,
+  edge: 'start' | 'end',
+): number {
+  'worklet'
+  if (!trim.active || trim.clipId !== clipId) return trimShift(trim, index)
+  return trim.edge === edge ? trim.deltaPx : 0
+}
+
+/**
+ * Stacking levels, as data rather than as render order alone.
+ *
+ * A selected clip and its chrome must paint over every unselected clip, and the
+ * handles reach past their own clip's edges by design — so on Android a handle
+ * cannot be lifted out of a lower sibling's stacking context by its own
+ * `zIndex`. The whole selected clip is raised as one sibling instead, and the
+ * playhead sits above that so it is never buried by the thing it measures.
+ *
+ * @experimental
+ */
+export const SELECTED_Z = 2
+
+/** @experimental */
+export const PLAYHEAD_Z = 3
+
+/**
+ * Render order that puts the selection last.
+ *
+ * Order, not just `zIndex`: a later sibling paints above an earlier one on every
+ * platform, and the raised level then only has to win against the siblings it
+ * already follows. Unselected clips keep their timeline order underneath.
+ *
+ * @experimental
+ */
+export function paintOrder<T>(items: readonly T[], isSelected: (item: T) => boolean): T[] {
+  const back: T[] = []
+  const front: T[] = []
+  for (const item of items) (isSelected(item) ? front : back).push(item)
+  return [...back, ...front]
 }
 
 /**

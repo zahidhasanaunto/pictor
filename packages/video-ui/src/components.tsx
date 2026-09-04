@@ -10,6 +10,7 @@ import {
   type VideoClip,
 } from '@pictor/video-core'
 import React, { type ReactNode } from 'react'
+import { PLAYHEAD_Z } from './trimVisual'
 import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
 import { useThumbnails } from './useThumbnails'
 
@@ -347,6 +348,8 @@ const styles = StyleSheet.create({
     overflow: 'hidden',
   },
   handle: { position: 'absolute', top: 0, bottom: 0, opacity: 0.9 },
-  playhead: { position: 'absolute', top: 0, width: 2 },
+  // Above the raised selection: the line measures the clips, so it must never
+  // be buried by the one that happens to be selected.
+  playhead: { position: 'absolute', top: 0, width: 2, zIndex: PLAYHEAD_Z },
   track: { position: 'relative' },
 })
