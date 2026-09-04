@@ -340,7 +340,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         shardsJson: String,
         programJson: String,
         overlaysJson: String,
-        audioJson: String,
+        mixProgramJson: String,
+        mixUrisJson: String,
         timeoutSeconds: Double,
     ): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
@@ -363,26 +364,26 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         } catch (e: Exception) {
             return org.json.JSONObject().put("ok", false).put("error", "shards: " + e.message).toString()
         }
-        val audio = try {
-            val array = org.json.JSONArray(audioJson)
-            (0 until array.length()).map {
-                val o = array.getJSONObject(it)
-                ExportGate.AudioSpan(
-                    o.optString("uri", ""), o.optLong("startMs", 0), o.optLong("endMs", 0),
-                    o.optDouble("speed", 1.0).toFloat(), o.optString("speedMode", "preserve"),
-                    o.optBoolean("silent", false), o.optLong("durationUs", 0),
-                )
-            }
-        } catch (e: Exception) {
-            return org.json.JSONObject().put("ok", false).put("error", "audio: " + e.message).toString()
-        }
         val outcome = runCatching {
-            running.runProject(shards, programJson, overlaysJson, audio, timeoutSeconds.toLong())
+            running.runProject(
+                shards, programJson, overlaysJson, mixProgramJson, mixUrisJson, timeoutSeconds.toLong(),
+            )
         }.getOrElse {
             return org.json.JSONObject().put("ok", false)
                 .put("error", "gate threw: " + it.message).toString()
         }
         return report(outcome, running)
+    }
+
+    override fun exportGateMixAudio(programJson: String, urisJson: String): String {
+        val file = java.io.File.createTempFile(
+            "pictor-gate-mix-", ".m4a", reactApplicationContext.cacheDir,
+        )
+        val result = AudioMixer.mix(reactApplicationContext, programJson, urisJson, file)
+        if (!org.json.JSONObject(result).optBoolean("ok", false)) {
+            runCatching { file.delete() }
+        }
+        return result
     }
 
     override fun exportGateStageResource(base64: String, width: Double, height: Double): String {

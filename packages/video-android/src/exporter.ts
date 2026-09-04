@@ -1,9 +1,11 @@
 import {
+  compileAudioMixProgram,
   compileVideoSceneProgram,
   isPlayableWindow,
   layout,
   planClipShards,
   projectDuration,
+  validateAudioMixProgram,
   validateProject,
   VIDEO_SCENE_PROGRAM_VERSION,
   type MediaSource,
@@ -151,16 +153,6 @@ function describeUnsupported(project: VideoProject, spec: VideoExportSpec): stri
       reasons.push(`clip '${clip.id}' is a photo, which this exporter does not encode yet`)
       continue
     }
-  }
-  /*
-    Timeline audio is a different slice.
-
-    Per-clip audio and muting are handled; background music, voice-over and
-    mixing are not, and a project carrying them would export missing exactly the
-    thing the user added last.
-  */
-  if (project.audio.length > 0) {
-    reasons.push(`the project has ${project.audio.length} audio item(s), which needs the audio milestone`)
   }
 
   if (spec.format !== undefined && spec.format !== 'mp4') {
@@ -311,27 +303,28 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       })
 
       /*
-        The audio timeline, one span per clip, in compiled order.
+        The whole timeline's audio, compiled once and resolved once.
 
-        A muted clip and a source with no audio track both become a **gap of
-        exactly the clip's compiled duration**, so every later clip keeps the
-        position the compiler gave it. A silent media item would drift by its
-        encoder's priming; a gap cannot.
+        `compileAudioMixProgram` settles placements, trims, gains and fades; the
+        backend mixes and encodes exactly what it says. Sources are resolved by
+        span id through the same host resolver the video pipeline uses, and a
+        silent span needs none.
       */
-      const audioSpans = plan.map((shard, index) => {
-        const clip = playable[index]!
-        const durationUs = Math.round((shard.plan.frameCount * 1_000_000) / fps)
-        const silent = clip.muted === true || clip.metadata.hasAudio === false
-        return {
-          uri: uris[index]!,
-          startMs: Math.round(clip.sourceIn / 1000),
-          endMs: Math.round(clip.sourceOut / 1000),
-          speed: clip.speed,
-          speedMode: 'preserve',
-          silent,
-          durationUs,
+      const mixProgram = compileAudioMixProgram(project)
+      const mixProblems = validateAudioMixProgram(mixProgram)
+      if (mixProblems.length > 0) throw new VideoExportRejected(mixProblems)
+      const mixUris: Record<string, string> = {}
+      const unresolvedAudio: string[] = []
+      for (const span of mixProgram.spans) {
+        if (span.silent || span.source === null) continue
+        const uri = options.resolveSource(span.source, playable[0]!)
+        if (typeof uri !== 'string' || uri.length === 0) {
+          unresolvedAudio.push(`audio span '${span.id}' could not be resolved to a readable source`)
+          continue
         }
-      })
+        mixUris[span.id] = uri
+      }
+      if (unresolvedAudio.length > 0) throw new VideoExportRejected(unresolvedAudio)
 
       const staged = resources.map((resource) => resource.file)
       let outcome: { ok: boolean; uri: string; error: string }
@@ -346,7 +339,8 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
               segments: program.segments,
             }),
             JSON.stringify(resources),
-            JSON.stringify(audioSpans),
+            JSON.stringify(mixProgram),
+            JSON.stringify(mixUris),
             /* timeoutSeconds= */ 600,
           ),
         ) as { ok: boolean; uri: string; error: string }

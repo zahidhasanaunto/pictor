@@ -241,9 +241,19 @@ export interface Spec extends TurboModule {
     shardsJson: string,
     programJson: string,
     overlaysJson: string,
-    audioJson: string,
+    mixProgramJson: string,
+    mixUrisJson: string,
     timeoutSeconds: number,
   ): string
+  /**
+   * **V3.5 gate only.** Mix a compiled `AudioMixProgram` and encode it once.
+   *
+   * `urisJson` maps span id to a host-resolved URI. Native reads only the plan:
+   * no audio kinds, no duration policy, no project.
+   *
+   * @experimental
+   */
+  exportGateMixAudio(programJson: string, urisJson: string): string
   exportGateStageResource(base64: string, width: number, height: number): string
   media3Play(): void
   media3Pause(): void

@@ -54,6 +54,15 @@ const GATE_FIXTURE_FILES = [
   */
   'avtone.mp4',
   'avmute.mp4',
+  /*
+    Deliberately unlike each other, so format normalisation is exercised rather
+    than assumed: `tone1k` is 48 kHz stereo at 1 kHz, `loud` is 44.1 kHz mono at
+    660 Hz and near full scale. Distinct frequencies make each contribution to a
+    mix separately measurable, and `loud` is loud enough that two of them must
+    saturate.
+  */
+  'tone1k.mp4',
+  'loud.mp4',
 ]
 
 /** Everything the plugin copies and the APK must carry. */

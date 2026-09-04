@@ -11,7 +11,7 @@ import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/
  * shards, a program and descriptors: never a project.
  */
 
-const calls: { shards: string; program: string; overlays: string; audio: string }[] = []
+const calls: { shards: string; program: string; overlays: string; audio: string; mixUris: string }[] = []
 let nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
 let released = 0
 
@@ -21,10 +21,11 @@ vi.mock('../src/NativePictorVideo', () => ({
       shards: string,
       program: string,
       overlays: string,
-      audio: string,
+      mixProgram: string,
+      mixUris: string,
       _t: number,
     ) => {
-      calls.push({ shards, program, overlays, audio })
+      calls.push({ shards, program, overlays, audio: mixProgram, mixUris })
       return JSON.stringify(nativeResult)
     },
     exportGateReleaseTemporary: () => {
@@ -76,16 +77,16 @@ describe('what it refuses, by name', () => {
     await expect(
       exporter().export(projectOf([clip('a', { muted: true })]), {}),
     ).resolves.toEqual({ uri: '/tmp/out.mp4' })
-    const audio = JSON.parse(calls[0]!.audio) as { silent: boolean; durationUs: number }[]
-    // A gap of the clip's compiled length, so later clips keep their positions.
-    expect(audio[0]!.silent).toBe(true)
-    expect(audio[0]!.durationUs).toBeGreaterThan(0)
+    const plan = JSON.parse(calls[0]!.audio) as { spans: { silent: boolean; endUs: number; startUs: number }[] }
+    // A span of the clip's compiled length, so later clips keep their positions.
+    expect(plan.spans[0]!.silent).toBe(true)
+    expect(plan.spans[0]!.endUs).toBeGreaterThan(plan.spans[0]!.startUs)
   })
 
   it('keeps an unmuted clip audible in the audio timeline', async () => {
     await exporter().export(projectOf([clip('a')]), {})
-    const audio = JSON.parse(calls[0]!.audio) as { silent: boolean; speed: number }[]
-    expect(audio[0]!.silent).toBe(false)
+    const plan = JSON.parse(calls[0]!.audio) as { spans: { silent: boolean }[] }
+    expect(plan.spans[0]!.silent).toBe(false)
   })
 
   it('keeps the source audio out of the video shards', async () => {
@@ -102,13 +103,21 @@ describe('what it refuses, by name', () => {
     }
   })
 
-  it('gives the audio timeline one span per clip, in order', async () => {
+  it('gives the mix plan one span per clip, in order', async () => {
     await exporter().export(projectOf([clip('a'), clip('b'), clip('c')]), {})
-    const audio = JSON.parse(calls[0]!.audio) as unknown[]
-    expect(audio).toHaveLength(3)
+    const plan = JSON.parse(calls[0]!.audio) as { spans: { id: string }[]; rule: string }
+    expect(plan.spans.map((s) => s.id)).toEqual(['a', 'b', 'c'])
+    // The mixing rule travels with the plan rather than being a backend default.
+    expect(plan.rule).toBe('sum-then-saturate')
   })
 
-  it('refuses project audio', async () => {
+  it('resolves an audio span through the same host resolver', async () => {
+    await exporter().export(projectOf([clip('a')]), {})
+    const uris = JSON.parse(calls[0]!.mixUris) as Record<string, string>
+    expect(uris['a']).toBe('file:///a.mp4')
+  })
+
+  it('mixes project audio rather than refusing it', async () => {
     const project = projectOf([clip('a')])
     const withAudio = {
       ...project,
@@ -126,7 +135,13 @@ describe('what it refuses, by name', () => {
         },
       ],
     }
-    await expect(exporter().export(withAudio as unknown as VideoProject, {})).rejects.toThrow(/audio item/)
+    await expect(
+      exporter().export(withAudio as unknown as VideoProject, {}),
+    ).resolves.toEqual({ uri: '/tmp/out.mp4' })
+    const plan = JSON.parse(calls[0]!.audio) as { spans: { id: string }[] }
+    // The clip and the music item are in one plan, because a backend given two
+    // would have to decide how they relate.
+    expect(plan.spans.map((s) => s.id)).toEqual(['a', 'm'])
   })
 
   it('refuses spec fields it cannot honour, one message each', async () => {

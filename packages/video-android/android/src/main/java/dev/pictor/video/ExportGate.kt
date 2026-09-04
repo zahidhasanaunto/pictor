@@ -521,7 +521,8 @@ internal class ExportGate(private val context: Context) {
         shards: List<Shard>,
         programJson: String,
         overlaysJson: String,
-        audio: List<AudioSpan>,
+        mixProgramJson: String,
+        mixUrisJson: String,
         timeoutSeconds: Long = 600,
     ): Outcome {
         var videoUri: String? = null
@@ -530,8 +531,33 @@ internal class ExportGate(private val context: Context) {
             val video = runShards(shards, programJson, timeoutSeconds, overlaysJson)
             if (!video.ok) return video
             videoUri = video.uri
-            val sound = runAudioTimeline(audio, timeoutSeconds)
-            if (!sound.ok) return sound.copy(error = "audio timeline: " + sound.error)
+            /*
+              One mix, one encode.
+
+              The timeline's audio is decoded, normalised, placed, summed and
+              saturated in `AudioMixer`, then encoded to AAC exactly once — so
+              the mux has nothing left to re-encode. Driven only by the compiled
+              plan: no audio kinds, no duration policy, no project.
+            */
+            val mixFile = File.createTempFile(TEMP_PREFIX + "mix-", ".m4a", context.cacheDir)
+            synchronized(created) { created.add(mixFile) }
+            val mixResult = JSONObject(
+                AudioMixer.mix(context, mixProgramJson, mixUrisJson, mixFile),
+            )
+            if (!mixResult.optBoolean("ok", false)) {
+                runCatching { mixFile.delete() }
+                synchronized(created) { created.remove(mixFile) }
+                return failed("audio mix: " + mixResult.optString("error"), 0, Thread.currentThread().name)
+            }
+            val sound = Outcome(
+                ok = true, uri = mixFile.absolutePath, error = "", elapsedMs = 0,
+                fileBytes = mixFile.length(), durationMs = 0, width = 0, height = 0,
+                videoFrameCount = 0, hasAudio = true, videoMimeType = "", audioMimeType = "audio/mp4a-latm",
+                colorInfo = "", glErrors = "", effectFrames = 0, effectTimestampsUs = "",
+                boundary = "", lifecycle = "", programTrace = "", muxTrace = "",
+                overlayUploads = 0, overlayDraws = 0, overlayTexturesFreed = 0,
+                nativeHeapBytes = 0, javaHeapBytes = 0, callerThread = Thread.currentThread().name,
+            )
             audioUri = sound.uri
 
             val output = File.createTempFile(TEMP_PREFIX + "final-", ".mp4", context.cacheDir)

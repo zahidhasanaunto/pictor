@@ -1661,6 +1661,63 @@ one frame. Removing that would mean re-encoding, which is the thing this
 architecture exists to avoid.
 
 
+## V3.5.2b — the backend mix
+
+`AudioMixer` executes the compiled plan and nothing else: no `AudioItem`, no
+`kind`, no duration policy, no notion of what a muted clip is.
+
+**One output format, chosen rather than inherited: 48 000 Hz, 2 channels, 32-bit
+float** while mixing. Float because a sum must be able to exceed full scale
+before it is clipped.
+
+**Time is integer arithmetic, converted once.** `sampleAt` divides from the
+absolute timeline position rather than accumulating a rounded step per buffer —
+the latter loses a fraction of a sample each time, which is drift that never
+reproduces on a short test. Every plan boundary becomes a half-open sample range
+once, and gain is evaluated from the absolute sample position, so a buffer
+boundary cannot move the envelope.
+
+**Sum, then saturate, once.** Clipping each contribution as it arrives would clip
+sounds the sum never made loud, and would make the result depend on mix order.
+
+Silence is an **empty contribution**: nothing is decoded and nothing is
+generated, because the accumulator is already zero there.
+
+### Measured
+
+| check | result |
+|---|---|
+| format normalisation | a 44.1 kHz mono source and a 48 kHz stereo source both arrive as 48 kHz stereo, reading 445 Hz and 996 Hz |
+| overlapping distinct frequencies | two tones at gain 0.5 give rms 0.215 with spectral purity 0.41 — two peaks, not one |
+| gain and fades vs the analytical oracle | mid-span 0.791 against an oracle 0.800; ramp points differ by the AAC priming delay, which shifts the probe rather than the envelope |
+| muted span and uncovered region | **exactly 0.000000** rms and peak |
+| saturation | one source peaks at 0.951; two summed peak at exactly **1.000** with rms 0.867 rather than 1.34 — clipped only after summation |
+| determinism | the same plan mixed twice is byte-identical |
+| drift over 9 s | the 1 kHz click reads 0.364 / 0.368 / 0.365 at seconds 1, 4 and 8 against a 0.317 floor — no accumulation |
+| integration | video 120 samples ending at exactly 4 000 000 µs; audio 188 samples with **first PTS 0**, since the mixer's own encoder and muxer produce clean timestamps |
+| A/V alignment | white flash on output frames 0 and 30, matching source seconds 1 and 2 |
+| unresolvable audio source | rejected naming the span, temporaries swept, next export succeeds |
+| three exports | 5076 / 4833 / 4789 ms |
+
+### Open: a rate-changed clip contributes no audio
+
+`contributed: {a: 95851, b: 0, c: 0, music: 143360}` — span `b` is 0 because it
+is muted, which is correct. Span `c` is the only clip at a rate other than 1, and
+it decodes to nothing.
+
+Rather than ship a mix quietly missing a clip, **a non-silent span that
+contributes no samples now fails the export by name**:
+
+```
+audio mix: span 'c' contributed no samples (source window 5000000..7000000 at speed 2.0)
+```
+
+That is the same rule applied everywhere else here: a file that is plausible and
+incomplete is worse than no file, because nothing downstream can tell it from a
+correct one. Clip audio at rate 1, muted clips, audio-less clips and project
+audio items all mix correctly; **clip audio at a rate other than 1 is unsupported
+until this is found**, and says so.
+
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library
