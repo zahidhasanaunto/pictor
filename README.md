@@ -34,7 +34,7 @@ exists, how it is built, and what was actually verified.
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
 | M4 | Reels-style editor UI v1 | In progress. Playback, surface lifecycle, gesture arena and reorder are device-verified with real media; the three-run endurance measurement shows a bounded memory plateau with non-frame-rate React rendering |
-| M4.1 | Core editor stabilization | **Open on human gates only.** Everything automatable passes; pinch direction, audio pitch quality, subjective smoothness and the trim finger test need a person at the device |
+| M4.1 | Core editor stabilization | ✅ Complete. Everything automatable passed, and the human gates were confirmed at the device: both trim handles, left-edge frames tracking the trim, timeline pinch, overall feel, and 0.5×/2× audio quality |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
 | V3 | Video export | In progress. **V3.1 through V3.2d complete**, V3.3 gate started and not passed: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor/video-text`. Transformer dependencies deliberately not added until V3.3 |
@@ -2076,7 +2076,7 @@ and `try + idle == disp` held perfectly while nothing worked. A tally cannot
 detect two parties that disagree — only identity can, which is why the diagnostics
 carry object addresses and publication sequences rather than only coordinates.
 
-### M4.1 Core editor stabilization — in progress
+### M4.1 Core editor stabilization — complete
 
 The first real-finger gate failed, and the failure is recorded here because the
 first diagnosis of it was wrong.
@@ -2332,12 +2332,28 @@ publishing are absent entirely — out of scope, not deferred UI.
 | Tree clean | `pnpm verify` green; `git diff --check` clean |
 
 The scrub p99 of 11 ms against a pre-ruler baseline of 8 ms is the **ruler cost**,
-still inside the ±4 ms recorded when the windowing fix landed. The pinch
-adaptation remains **unit-tested only** — it has never been confirmed on a
-device, and the M4.1 human gates (pinch direction, audio pitch, subjective
-smoothness) stay open.
+still inside the ±4 ms recorded when the windowing fix landed.
 
-**Trim: mechanically passed, human confirmation pending.** A drag no longer
+**The human gates are closed.** Confirmed at the device by the user, after the
+trim work below:
+
+- both trim handles work
+- left-edge frames visibly track the trim
+- trim feels smooth enough
+- timeline pinch works
+- overall editor feel is smooth enough
+- 0.5× and 2× audio retain acceptable pitch and quality
+
+Two things are **not** claimed, because they were not reported: seam pops were
+not judged, and whole-file A/V synchronisation was not watched end to end. The
+objective results for both stand as recorded in the V3.5 sections — a de-click
+ramp measured to bound the seam step, and a marker burst aligned to 0 ms against
+a −5 ms source control — but neither has a listener's verdict behind it.
+
+M4.3, the timeline's missing accessibility nodes, is unaffected by this and
+stays open as its own milestone.
+
+**Trim: passed, mechanically and by hand.** A drag no longer
 edits the project on every movement — 103 store commands and 672 React renders
 for one 1.2 s drag became **one command**, with the clip body, handles and live
 length painting from a draft on the UI runtime. Measured on the device: endpoint
@@ -2347,11 +2363,10 @@ inside one gesture, the minimum clamp holding at 1 ms with **zero** dispatches
 when a drag pushes past it, one Undo restoring `0:34.958` exactly, and an
 isolated drag at **p99 13 ms with no janky frames and no missed vsync**.
 
-Two things are deliberately not claimed. **Tactile smoothness has not been
-tested** — synthetic input cannot establish how a drag feels under a finger, and
-that gate is now part of the M4.1 human set. **Device Redo is unverified**; unit
-coverage reduces the risk, and it is deferred to a throwaway session rather than
-disturbing the restored project.
+**Tactile smoothness is now confirmed**, along with the left edge showing which
+frames a drag is removing — the defect that made the first finger test
+inconclusive. Device Redo was subsequently exercised in the isolated session
+(`0:15.253` ↔ `0:14.596`, reproduced exactly).
 
 The populated gates ran read-only against the real six-clip project, because the
 fixture button is compiled out of non-diagnostic builds. Nothing was mutated:
