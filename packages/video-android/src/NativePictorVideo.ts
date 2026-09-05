@@ -237,6 +237,22 @@ export interface Spec extends TurboModule {
    *
    * @experimental
    */
+  /**
+   * Run an export off the bridge so it can be cancelled while it runs.
+   *
+   * Resolves with the same JSON outcome the blocking call returns. @experimental
+   */
+  exportRunProjectAsync(
+    jobId: string,
+    shardsJson: string,
+    programJson: string,
+    overlaysJson: string,
+    mixProgramJson: string,
+    mixUrisJson: string,
+    timeoutSeconds: number,
+  ): Promise<string>
+  /** Stop `jobId` if it is the one running. Idempotent. @experimental */
+  exportCancelJob(jobId: string): string
   exportGateRunProject(
     shardsJson: string,
     programJson: string,

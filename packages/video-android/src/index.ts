@@ -116,3 +116,12 @@ export {
   type RecoverySample,
   type StallKind,
 } from './surfaceRecovery'
+
+export {
+  EXPORT_STAGES,
+  createExportJobs,
+  type ExportJob,
+  type ExportJobs,
+  type ExportJobsOptions,
+  type ExportStage,
+} from './exportJob'

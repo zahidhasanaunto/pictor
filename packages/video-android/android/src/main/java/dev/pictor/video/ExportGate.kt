@@ -129,6 +129,62 @@ internal class ExportGate(private val context: Context) {
       matters is that every export that **started** also released, and refusals
       are tracked separately so they cannot flatter that number.
     */
+    /*
+      Cancellation, reaching the Transformer rather than only the promise.
+
+      A Transformer nobody is listening to still encodes, still writes and still
+      holds its codecs, so rejecting in JavaScript would leave a cancelled UI
+      over a running export. The handle is kept while one is in flight and
+      cleared the moment it finishes, and `cancelled` is checked between stages
+      so a cancel that arrives between two Transformer runs is not ignored until
+      the next one ends.
+    */
+    @Volatile private var currentJob: String? = null
+    @Volatile private var cancelled = false
+    @Volatile private var activeTransformer: Transformer? = null
+
+    /** Whether the job in flight has been asked to stop. */
+    fun isCancelled(): Boolean = cancelled
+
+    /** Take the job. Returns false if another is already running. */
+    fun beginJob(jobId: String): Boolean {
+        synchronized(this) {
+            if (currentJob != null) return false
+            currentJob = jobId
+            cancelled = false
+            return true
+        }
+    }
+
+    /** Give the job back, whatever happened to it. */
+    fun endJob() {
+        synchronized(this) {
+            currentJob = null
+            cancelled = false
+            activeTransformer = null
+        }
+    }
+
+    /**
+     * Stop `jobId`, if it is the one running.
+     *
+     * The id is checked so a cancel that arrives late cannot stop a different
+     * export that started in the meantime.
+     */
+    fun cancelJob(jobId: String): Boolean {
+        synchronized(this) {
+            if (currentJob != jobId) return false
+            cancelled = true
+        }
+        val running = activeTransformer
+        if (running != null) {
+            // Transformer is main-thread only; cancelling from the export's own
+            // worker would be the same crash this gate wraps elsewhere.
+            main.post { runCatching { running.cancel() } }
+        }
+        return true
+    }
+
     private val refusals = AtomicLong(0)
     private val started = AtomicLong(0)
     private val releases = AtomicLong(0)
@@ -558,9 +614,20 @@ internal class ExportGate(private val context: Context) {
     ): Outcome {
         var videoUri: String? = null
         var audioUri: String? = null
+        /*
+          Checked between stages, not only inside one.
+
+          Each stage is a Transformer run or a decode loop of its own, and a
+          cancel arriving in the gap between two of them would otherwise wait
+          for the whole of the next one before anything noticed.
+        */
+        fun stopped(stage: String): Outcome? =
+            if (cancelled) failed("cancelled during $stage", 0, Thread.currentThread().name) else null
         try {
+            stopped("resolving")?.let { return it }
             val video = runShards(shards, programJson, timeoutSeconds, overlaysJson)
             if (!video.ok) return video
+            stopped("shards")?.let { return it }
             videoUri = video.uri
             /*
               One mix, one encode.
@@ -570,6 +637,7 @@ internal class ExportGate(private val context: Context) {
               the mux has nothing left to re-encode. Driven only by the compiled
               plan: no audio kinds, no duration policy, no project.
             */
+            stopped("audio")?.let { return it }
             val mixFile = File.createTempFile(TEMP_PREFIX + "mix-", ".m4a", context.cacheDir)
             synchronized(created) { created.add(mixFile) }
             val mixResult = JSONObject(
@@ -600,6 +668,7 @@ internal class ExportGate(private val context: Context) {
               Both payloads are checked against what produced them, before the
               intermediates go. After that there is nothing left to compare to.
             */
+            stopped("concatenating")?.let { return it }
             val videoBefore = JSONObject(GateFrames.sampleHashes(context, video.uri))
             val audioBefore = JSONObject(GateFrames.sampleHashes(context, sound.uri))
             val muxed = JSONObject(
@@ -731,13 +800,16 @@ internal class ExportGate(private val context: Context) {
             val transformer = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(c: Composition, r: ExportResult) {
+                        activeTransformer = null
                         result = r; latch.countDown()
                     }
                     override fun onError(c: Composition, r: ExportResult, e: ExportException) {
+                        activeTransformer = null
                         result = r; failure = e; latch.countDown()
                     }
                 })
                 .build()
+            activeTransformer = transformer
             transformer.start(composition, output.absolutePath)
             } catch (e: Throwable) {
                 /*

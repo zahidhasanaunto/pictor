@@ -1,3 +1,4 @@
+import { createExportJobs } from './exportJob'
 import {
   compileAudioMixProgram,
   compileVideoSceneProgram,
@@ -177,8 +178,22 @@ function describeUnsupported(project: VideoProject, spec: VideoExportSpec): stri
  * @experimental
  */
 export function createMedia3VideoExporter(options: Media3ExporterOptions): VideoExporter {
+  /*
+    One job at a time, cancellable at every stage.
+
+    The registry owns identity, exclusivity and settling exactly once; the body
+    below only has to call `job.checkpoint` where stopping is safe. See
+    `exportJob.ts` for why cancellation cannot simply reject the promise.
+  */
+  const jobs = createExportJobs({
+    cancelNative: (jobId) => {
+      nativeModule().exportCancelJob(jobId)
+    },
+  })
+
   return {
     async export(project: VideoProject, spec: VideoExportSpec) {
+      return jobs.run(async (job) => {
       const issues = validateProject(project)
       if (issues.length > 0) {
         throw new VideoExportRejected(issues.map((issue) => issue.message))
@@ -325,12 +340,15 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
         mixUris[span.id] = uri
       }
       if (unresolvedAudio.length > 0) throw new VideoExportRejected(unresolvedAudio)
+      job.checkpoint('resolving')
 
+      job.checkpoint('overlays')
       const staged = resources.map((resource) => resource.file)
       let outcome: { ok: boolean; uri: string; error: string }
       try {
         outcome = JSON.parse(
-          nativeModule().exportGateRunProject(
+          await nativeModule().exportRunProjectAsync(
+            job.id,
             JSON.stringify(shards),
             JSON.stringify({
               version: VIDEO_SCENE_PROGRAM_VERSION,
@@ -361,29 +379,21 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
         nativeModule().exportGateReleaseTemporary()
         throw new VideoExportRejected([outcome.error || 'the export failed'])
       }
+      job.checkpoint('publishing')
       return { uri: outcome.uri }
+      })
     },
 
     /**
-     * **Not implemented. Throws.**
+     * Ask the running export to stop.
      *
-     * `VideoExporter` declares `cancel`, and this factory cannot honour it yet:
-     * an export in flight owns a Transformer, encoders, GL resources and
-     * intermediate files, and stopping it safely is the V3.6 slice.
-     *
-     * It throws rather than returning quietly, because a silent no-op is the
-     * worse failure — a host would show a cancelled state over a still-running
-     * export and produce a file nobody is waiting for.
-     *
-     * **Do not wire this factory as a production `VideoExporter` until V3.6.**
-     * Anything offering a user-visible cancel must not be backed by an exporter
-     * that ignores it.
+     * Idempotent, and a no-op when nothing is running. Reaches the native job
+     * before the promise settles: a Transformer nobody is listening to still
+     * encodes, still writes and still holds its codecs, so rejecting in
+     * JavaScript alone would show a cancelled state over a running export.
      */
-    cancel(): never {
-      throw new Error(
-        'createMedia3VideoExporter: cancellation is not implemented until V3.6; ' +
-          'do not wire this exporter behind a user-visible cancel',
-      )
+    cancel(): void {
+      jobs.cancel()
     },
   }
 }

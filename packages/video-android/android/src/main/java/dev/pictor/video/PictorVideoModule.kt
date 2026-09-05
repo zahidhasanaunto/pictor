@@ -124,6 +124,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     private var gate: ExportGate? = null
 
+    /** One worker: the native module runs one export per process. */
+    private val exportExecutor = java.util.concurrent.Executors.newSingleThreadExecutor()
+
     @androidx.media3.common.util.UnstableApi
     override fun exportGateRun(uri: String, withSkia: Boolean, timeoutSeconds: Double): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
@@ -334,6 +337,56 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun exportGateFramePng(uri: String, timeUs: Double): String =
         GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
+
+    /**
+     * Run an export off the bridge, so it can be cancelled while it runs.
+     *
+     * A blocking export holds the JS thread for the whole encode, which makes
+     * cancellation impossible by construction — the message asking it to stop
+     * cannot be delivered until the thing it would stop has finished. So the
+     * work moves to a worker and the result arrives on a promise.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportRunProjectAsync(
+        jobId: String,
+        shardsJson: String,
+        programJson: String,
+        overlaysJson: String,
+        mixProgramJson: String,
+        mixUrisJson: String,
+        timeoutSeconds: Double,
+        promise: com.facebook.react.bridge.Promise,
+    ) {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        if (!running.beginJob(jobId)) {
+            promise.resolve(
+                org.json.JSONObject().put("ok", false)
+                    .put("error", "an export is already running").toString(),
+            )
+            return
+        }
+        exportExecutor.execute {
+            val outcome = try {
+                exportGateRunProject(
+                    shardsJson, programJson, overlaysJson, mixProgramJson, mixUrisJson, timeoutSeconds,
+                )
+            } catch (e: Throwable) {
+                org.json.JSONObject().put("ok", false)
+                    .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+            } finally {
+                running.endJob()
+            }
+            promise.resolve(outcome)
+        }
+    }
+
+    /** Stop `jobId` if it is the one running. Idempotent. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportCancelJob(jobId: String): String {
+        val running = gate
+        val stopped = running?.cancelJob(jobId) ?: false
+        return org.json.JSONObject().put("ok", true).put("stopped", stopped).toString()
+    }
 
     @androidx.media3.common.util.UnstableApi
     override fun exportGateRunProject(

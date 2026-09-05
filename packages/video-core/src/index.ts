@@ -251,6 +251,7 @@ export {
   type PlaybackClock,
   type PlaybackState,
   type VideoDecoder,
+  VideoExportCancelled,
   type VideoExporter,
   type VideoExportProgress,
   type VideoExportSpec,

@@ -17,7 +17,11 @@ let released = 0
 
 vi.mock('../src/NativePictorVideo', () => ({
   default: {
-    exportGateRunProject: (
+    // Asynchronous now, so a running export can be cancelled: a blocking call
+    // holds the JS thread for the whole encode, which makes the message asking
+    // it to stop undeliverable until the thing it would stop has finished.
+    exportRunProjectAsync: async (
+      _jobId: string,
       shards: string,
       program: string,
       overlays: string,
@@ -28,6 +32,7 @@ vi.mock('../src/NativePictorVideo', () => ({
       calls.push({ shards, program, overlays, audio: mixProgram, mixUris })
       return JSON.stringify(nativeResult)
     },
+    exportCancelJob: () => JSON.stringify({ ok: true, stopped: true }),
     exportGateReleaseTemporary: () => {
       released += 1
       return 0
@@ -272,7 +277,21 @@ describe('failure leaves nothing behind', () => {
     expect(seen).toHaveLength(2)
   })
 
-  it('refuses to pretend cancellation works', () => {
-    expect(() => exporter().cancel()).toThrow(/not implemented until V3.6/)
+  it('cancels as a no-op when nothing is running, however often', () => {
+    const e = exporter()
+    // It used to throw here, because a silent no-op behind a cancel button is
+    // worse than a refusal. Now there is a real job to cancel, and cancelling
+    // nothing is simply nothing.
+    expect(() => {
+      e.cancel()
+      e.cancel()
+    }).not.toThrow()
+  })
+
+  it('refuses a second export while one is running', async () => {
+    const e = exporter()
+    const first = e.export(projectOf([clip('a')]), {})
+    await expect(e.export(projectOf([clip('a')]), {})).rejects.toThrow(/already running/i)
+    await first
   })
 })

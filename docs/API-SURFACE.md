@@ -422,7 +422,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-189 exported names.
+190 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -593,6 +593,7 @@ only when someone deliberately marks it.
 | `VideoDeserializeError` | class | yes | pre-1.0 |
 | `VideoDispatch` | type | yes | pre-1.0 |
 | `VideoEditorState` | interface | yes | experimental |
+| `VideoExportCancelled` | class | yes | pre-1.0 |
 | `VideoExporter` | interface | yes | pre-1.0 |
 | `VideoExportProgress` | interface | yes | pre-1.0 |
 | `VideoExportSpec` | interface | yes | pre-1.0 |
@@ -618,7 +619,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-67 exported names.
+73 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -629,6 +630,7 @@ only when someone deliberately marks it.
 | `classifyStall` | function | yes | experimental |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `createAndroidThumbnailProvider` | function | yes | experimental |
+| `createExportJobs` | function | yes | experimental |
 | `createMedia3VideoExporter` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
 | `createPlaybackLifecycle` | function | yes | experimental |
@@ -641,6 +643,11 @@ only when someone deliberately marks it.
 | `distribution` | function | — | pre-1.0 |
 | `Distribution` | interface | — | pre-1.0 |
 | `expectedPtsAt` | function | yes | pre-1.0 |
+| `EXPORT_STAGES` | const | yes | experimental |
+| `ExportJob` | interface | yes | experimental |
+| `ExportJobs` | interface | yes | experimental |
+| `ExportJobsOptions` | interface | yes | experimental |
+| `ExportStage` | type | yes | experimental |
 | `idlePlaylistSession` | function | yes | experimental |
 | `isCurrentGeneration` | function | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
@@ -967,4 +974,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 888 | 873 | 0 | 467 | 420 | 1 |
+| 895 | 880 | 0 | 468 | 426 | 1 |

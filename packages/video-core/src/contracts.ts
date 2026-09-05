@@ -107,6 +107,27 @@ export interface VideoExportProgress {
 }
 
 /**
+ * An export the caller asked to stop.
+ *
+ * A distinct type rather than a message, because a host has to tell "the user
+ * pressed cancel" from "the encode failed" and must not do it by matching a
+ * string — a wording change would silently turn a cancellation into an error
+ * dialog. Carries the job it belonged to and the stage it stopped at, so a log
+ * can say where the work ended without the host parsing anything.
+ */
+export class VideoExportCancelled extends Error {
+  readonly jobId: string
+  /** The lifecycle point the export was at when it stopped. */
+  readonly stage: string
+  constructor(jobId: string, stage: string) {
+    super(`export cancelled during ${stage}`)
+    this.name = 'VideoExportCancelled'
+    this.jobId = jobId
+    this.stage = stage
+  }
+}
+
+/**
  * Encodes a project to a file.
  *
  * Takes the whole project rather than a stream of frames, so an adapter is free
@@ -120,7 +141,13 @@ export interface VideoExporter {
     spec: VideoExportSpec,
     onProgress?: (progress: VideoExportProgress) => void,
   ): Promise<{ uri: string }>
-  /** Ask a running export to stop. */
+  /**
+   * Ask a running export to stop.
+   *
+   * Idempotent, and a no-op when nothing is running. The export promise
+   * rejects with {@link VideoExportCancelled} exactly once; no progress
+   * arrives afterwards.
+   */
   cancel(): void
 }
 
