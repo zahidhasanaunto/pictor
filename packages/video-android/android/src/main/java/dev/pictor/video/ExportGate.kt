@@ -205,20 +205,86 @@ internal class ExportGate(private val context: Context) {
         return true
     }
 
+    /*
+      Three domains, never added together.
+
+      Reporting "started 29, completed 29, cancelled 10" as one balance was
+      incoherent: `started` counted Transformer runs, several per export, while
+      `cancelled` counted export jobs. The numbers were fine and the arithmetic
+      was nonsense, which is the worse kind of wrong — it reads like a
+      reconciliation.
+
+      Within the run domain a terminal outcome is exactly one of succeeded,
+      cancelled or failed, and **release is not one of them**: a run that failed
+      still releases, so releasing is lifecycle accounting kept on its own axis.
+    */
     private val refusals = AtomicLong(0)
-    private val started = AtomicLong(0)
-    private val releases = AtomicLong(0)
-    private val completed = AtomicLong(0)
-    private val failures = AtomicLong(0)
-    /** Cancelled runs, so completed + cancelled + failed can be checked against started. */
-    private val cancellations = AtomicLong(0)
+    private val runsStarted = AtomicLong(0)
+    private val runsSucceeded = AtomicLong(0)
+    private val runsCancelled = AtomicLong(0)
+    private val runsFailed = AtomicLong(0)
+    private val runsReleased = AtomicLong(0)
+    private val tempFilesCreated = AtomicLong(0)
+    private val tempFilesReleased = AtomicLong(0)
+    /** Every run's parent job, so a run is always attributable to an export. */
+    private val runJobs = java.util.Collections.synchronizedList(mutableListOf<String>())
+
+    /** Start a run, recorded against the job that owns it. */
+    private fun beginRun() {
+        runsStarted.incrementAndGet()
+        runJobs.add(currentJob ?: "")
+    }
+
+    /**
+     * End a run with exactly one terminal outcome, then release it.
+     *
+     * `wasCancelled` is checked before `ok` because a cancelled run is not a
+     * failure: reporting it as one would make every cancellation look like a
+     * defect in the export.
+     */
+    private fun finishRun(ok: Boolean, wasCancelled: Boolean) {
+        when {
+            wasCancelled -> runsCancelled.incrementAndGet()
+            ok -> runsSucceeded.incrementAndGet()
+            else -> runsFailed.incrementAndGet()
+        }
+        runsReleased.incrementAndGet()
+    }
+
+    fun accountingJson(): String {
+        val started = runsStarted.get()
+        val succeeded = runsSucceeded.get()
+        val cancelled = runsCancelled.get()
+        val failed = runsFailed.get()
+        val released = runsReleased.get()
+        val runs = JSONObject()
+            .put("started", started)
+            .put("succeeded", succeeded)
+            .put("cancelled", cancelled)
+            .put("failed", failed)
+            .put("active", started - succeeded - cancelled - failed)
+            .put("released", released)
+            .put("currentlyAllocated", started - released)
+            .put("attributed", runJobs.size)
+            .put("unattributed", runJobs.count { it.isEmpty() })
+        val temp = JSONObject()
+            .put("created", tempFilesCreated.get())
+            .put("released", tempFilesReleased.get())
+            .put("live", tempFilesCreated.get() - tempFilesReleased.get())
+        return JSONObject()
+            .put("runs", runs)
+            .put("resources", JSONObject().put("tempFiles", temp))
+            .put("refusals", refusals.get())
+            .toString()
+    }
+
 
     fun refusalCount(): Long = refusals.get()
-    fun startedCount(): Long = started.get()
-    fun releaseCount(): Long = releases.get()
-    fun completedCount(): Long = completed.get()
-    fun failureCount(): Long = failures.get()
-    fun cancellationCount(): Long = cancellations.get()
+    fun startedCount(): Long = runsStarted.get()
+    fun releaseCount(): Long = runsReleased.get()
+    fun completedCount(): Long = runsSucceeded.get()
+    fun failureCount(): Long = runsFailed.get()
+    fun cancellationCount(): Long = runsCancelled.get()
 
     /**
      * Encode `uri` once.
@@ -475,12 +541,15 @@ internal class ExportGate(private val context: Context) {
         try {
             for (shard in shards) {
                 if (cancelled) {
-                    cancellations.incrementAndGet()
                     return failed("cancelled during betweenShards", 0, Thread.currentThread().name)
                 }
                 val cadenceEffect = shard.emitsPerInput?.let { per ->
                     shard.outputPtsUs?.let { pts ->
-                        CadenceEffect(per, pts, failAfterEmits = shard.cadenceFailAfterEmits)
+                        CadenceEffect(
+                            per,
+                            pts,
+                            failAfterEmits = shard.cadenceFailAfterEmits,
+                        )
                     }
                 }
                 val outcome = runSequence(
@@ -581,7 +650,7 @@ internal class ExportGate(private val context: Context) {
      */
     fun runStill(pngBytes: ByteArray, frames: Int, timeoutSeconds: Long = 120): Outcome {
         val png = File.createTempFile(TEMP_PREFIX + "still-", ".png", context.cacheDir)
-        synchronized(created) { created.add(png) }
+        synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(png) }
         png.outputStream().use { it.write(pngBytes) }
         val durationUs = (frames.toLong() * 1_000_000L) / 30L
         return runSequence(
@@ -649,8 +718,9 @@ internal class ExportGate(private val context: Context) {
           for the whole of the next one before anything noticed.
         */
         fun stopped(stage: String): Outcome? {
+            // No run counter here: this is the *job* stopping between runs, and
+            // there is no Transformer run to give a terminal outcome to.
             return if (cancelled) {
-                cancellations.incrementAndGet()
                 failed("cancelled during $stage", 0, Thread.currentThread().name)
             } else {
                 null
@@ -672,7 +742,7 @@ internal class ExportGate(private val context: Context) {
             */
             stopped("audio")?.let { return it }
             val mixFile = File.createTempFile(TEMP_PREFIX + "mix-", ".m4a", context.cacheDir)
-            synchronized(created) { created.add(mixFile) }
+            synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(mixFile) }
             val mixResult = JSONObject(
                 AudioMixer.mix(context, mixProgramJson, mixUrisJson, mixFile),
             )
@@ -693,7 +763,7 @@ internal class ExportGate(private val context: Context) {
             audioUri = sound.uri
 
             val output = File.createTempFile(TEMP_PREFIX + "final-", ".mp4", context.cacheDir)
-            synchronized(created) { created.add(output) }
+            synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(output) }
             // The compiled end, so the AAC tail cannot make the file longer
             // than the timeline it was built from.
             val compiledEndUs = shards.sumOf { it.spanUs }
@@ -770,16 +840,19 @@ internal class ExportGate(private val context: Context) {
      * gave it.
      */
     fun runAudioTimeline(items: List<AudioSpan>, timeoutSeconds: Long = 240): Outcome {
-        started.incrementAndGet()
+        beginRun()
         val callerThread = Thread.currentThread().name
         val output = File.createTempFile(TEMP_PREFIX + "audio-", ".mp4", context.cacheDir)
-        synchronized(created) { created.add(output) }
+        synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(output) }
 
         val startedNs = System.nanoTime()
         val latch = CountDownLatch(1)
         var result: ExportResult? = null
         var failure: ExportException? = null
         var buildFailure: Throwable? = null
+        // A run stopped before its Transformer started is not a success, and
+        // not a failure either: `finishRun` reads this and the cancel flag.
+        var cancelledEarly = false
 
         main.post {
             try {
@@ -853,7 +926,9 @@ internal class ExportGate(private val context: Context) {
               which is the whole of the first shard.
             */
             if (cancelled) {
-                cancellations.incrementAndGet()
+                // Not counted here. `finishRun` is the only place a run reaches
+                // a terminal outcome, so it cannot be counted twice.
+                cancelledEarly = true
                 latch.countDown()
                 return@post
             }
@@ -874,13 +949,13 @@ internal class ExportGate(private val context: Context) {
 
         val finished = latch.await(timeoutSeconds, TimeUnit.SECONDS)
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
-        val ok = finished && failure == null && buildFailure == null
+        val ok = finished && failure == null && buildFailure == null && !cancelledEarly
         if (!ok) {
             runCatching { output.delete() }
-            failures.incrementAndGet()
+            synchronized(created) { created.remove(output) }
+            tempFilesReleased.incrementAndGet()
         }
-        releases.incrementAndGet()
-        if (ok) completed.incrementAndGet()
+        finishRun(ok, cancelled)
         return Outcome(
             ok = ok,
             uri = if (ok) output.absolutePath else "",
@@ -971,10 +1046,10 @@ internal class ExportGate(private val context: Context) {
         overlays: OverlayResources? = null,
         overlayFailAfterDraws: Int = -1,
     ): Outcome {
-        started.incrementAndGet()
+        beginRun()
         val callerThread = Thread.currentThread().name
         val output = File.createTempFile(TEMP_PREFIX, ".mp4", context.cacheDir)
-        synchronized(created) { created.add(output) }
+        synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(output) }
 
         val startedNs = System.nanoTime()
         val latch = CountDownLatch(1)
@@ -1226,8 +1301,7 @@ internal class ExportGate(private val context: Context) {
             runCatching { output.delete() }
             synchronized(created) { created.remove(output) }
             probe?.release()
-            releases.incrementAndGet()
-            failures.incrementAndGet()
+            finishRun(ok = false, wasCancelled = cancelled)
             return Outcome(
                 ok = false,
                 uri = "",
@@ -1306,8 +1380,7 @@ internal class ExportGate(private val context: Context) {
         )
         // The effect's own resources go exactly once, whether or not it ran.
         probe?.release()
-        releases.incrementAndGet()
-        completed.incrementAndGet()
+        finishRun(ok = outcome.ok, wasCancelled = cancelled)
         return outcome
     }
 
@@ -1315,6 +1388,10 @@ internal class ExportGate(private val context: Context) {
     fun releaseTemporary(): Int {
         var gone: Int
         synchronized(created) {
+            // Everything registered is accounted for, whether or not the delete
+            // found a file: a run that already removed its own output must not
+            // leave the created/released ledger permanently short.
+            tempFilesReleased.addAndGet(created.size.toLong())
             gone = created.count { runCatching { it.delete() }.getOrDefault(false) }
             created.clear()
         }

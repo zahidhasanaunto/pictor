@@ -76,10 +76,37 @@ export interface ExportJobsOptions {
   now?: () => number
 }
 
+/**
+ * The job domain's ledger.
+ *
+ * Kept apart from the native run counters on purpose. One export job drives
+ * several Transformer runs, so adding a job total to a run total produces a
+ * number that reconciles with nothing — and reads like a reconciliation, which
+ * is worse than reporting neither.
+ *
+ * @experimental
+ */
+export interface ExportJobCounts {
+  /** Jobs that began. Refused starts are not accepted jobs. */
+  accepted: number
+  succeeded: number
+  cancelled: number
+  failed: number
+  /** Exactly 0 or 1: one job at a time. */
+  active: number
+}
+
 /** @experimental */
 export interface ExportJobs {
   /** The running job's id, or `null`. */
   readonly active: string | null
+  /**
+   * `accepted === succeeded + cancelled + failed + active`, always.
+   *
+   * Terminal outcomes are mutually exclusive: a cancelled job is not also a
+   * failed one, however it unwound.
+   */
+  readonly counts: ExportJobCounts
   /** Run `body` as the one active job. */
   run<T>(body: (job: ExportJob) => Promise<T>): Promise<T>
   /** Ask the running job to stop. Idempotent; a no-op when none is running. */
@@ -95,6 +122,10 @@ export function createExportJobs(options: ExportJobsOptions): ExportJobs {
   let cancelledAt: ExportStage | null = null
   let cancelRequested = false
   let settled = false
+  let accepted = 0
+  let succeeded = 0
+  let cancelled = 0
+  let failed = 0
 
   const clear = () => {
     active = null
@@ -106,6 +137,16 @@ export function createExportJobs(options: ExportJobsOptions): ExportJobs {
   return {
     get active() {
       return active
+    },
+
+    get counts() {
+      return {
+        accepted,
+        succeeded,
+        cancelled,
+        failed,
+        active: active === null ? 0 : 1,
+      }
     },
 
     async run<T>(body: (job: ExportJob) => Promise<T>): Promise<T> {
@@ -124,6 +165,7 @@ export function createExportJobs(options: ExportJobsOptions): ExportJobs {
       }
 
       counter += 1
+      accepted += 1
       const id = `export_${now().toString(36)}_${counter.toString(36)}`
       active = id
       cancelRequested = false
@@ -156,11 +198,14 @@ export function createExportJobs(options: ExportJobsOptions): ExportJobs {
           throw new VideoExportCancelled(id, cancelledAt ?? 'finalising')
         }
         clear()
+        succeeded += 1
         return result
       } catch (error) {
         const wasCancelled = cancelRequested
         const stage = cancelledAt ?? 'finalising'
         clear()
+        if (wasCancelled) cancelled += 1
+        else failed += 1
         if (wasCancelled) {
           /*
             The cancellation is the outcome, whatever the body threw.

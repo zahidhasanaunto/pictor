@@ -250,3 +250,64 @@ describe('callbacks after settlement', () => {
     expect(seen).toEqual([0.25])
   })
 })
+
+describe('the job ledger reconciles', () => {
+  const check = (registry: ReturnType<typeof createExportJobs>) => {
+    const c = registry.counts
+    // The one invariant. Terminal outcomes are mutually exclusive, and `active`
+    // is the job that has not reached one yet.
+    expect(c.accepted).toBe(c.succeeded + c.cancelled + c.failed + c.active)
+    return c
+  }
+
+  it('holds across success, failure and cancellation', async () => {
+    const { registry } = jobs()
+    check(registry)
+
+    await start(registry, async () => 'file:///a.mp4')
+    expect(check(registry)).toMatchObject({ accepted: 1, succeeded: 1, cancelled: 0, failed: 0, active: 0 })
+
+    await start(registry, async () => Promise.reject(new Error('boom'))).catch(() => {})
+    expect(check(registry)).toMatchObject({ accepted: 2, succeeded: 1, failed: 1 })
+
+    const running = start(registry, async (job) => {
+      await Promise.resolve()
+      job.checkpoint('shards')
+      return 'x'
+    })
+    registry.cancel()
+    await running.catch(() => {})
+    expect(check(registry)).toMatchObject({ accepted: 3, succeeded: 1, cancelled: 1, failed: 1, active: 0 })
+  })
+
+  it('counts a refused start as no job at all', async () => {
+    const { registry } = jobs()
+    let release: (() => void) | null = null
+    const first = start(registry, async (job) => {
+      await new Promise<void>((r) => { release = r })
+      job.checkpoint('finalising')
+      return 'a'
+    })
+    await start(registry, async () => 'b').catch(() => {})
+    // A refusal allocated nothing and ran nothing; counting it would make the
+    // ledger describe work that never existed.
+    expect(registry.counts.accepted).toBe(1)
+    expect(registry.counts.active).toBe(1)
+    check(registry)
+    release!()
+    await first
+    expect(check(registry)).toMatchObject({ accepted: 1, succeeded: 1, active: 0 })
+  })
+
+  it('never counts a cancellation as a failure, however it unwound', async () => {
+    const { registry } = jobs()
+    const running = start(registry, async (job) => {
+      await Promise.resolve()
+      job.checkpoint('audio')
+      throw new Error('teardown noise')
+    })
+    registry.cancel()
+    await running.catch(() => {})
+    expect(check(registry)).toMatchObject({ cancelled: 1, failed: 0 })
+  })
+})

@@ -380,19 +380,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
-    /** Gate-only: started/completed/failed/released accounting. */
+    /** Gate-only: run and resource accounting, by domain. */
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateAccounting(): String {
-        val g = gate
-        return org.json.JSONObject()
-            .put("started", g?.startedCount() ?: 0)
-            .put("released", g?.releaseCount() ?: 0)
-            .put("completed", g?.completedCount() ?: 0)
-            .put("failed", g?.failureCount() ?: 0)
-            .put("cancelled", g?.cancellationCount() ?: 0)
-            .put("refusals", g?.refusalCount() ?: 0)
-            .toString()
-    }
+    override fun exportGateAccounting(): String =
+        gate?.accountingJson() ?: org.json.JSONObject().put("runs", org.json.JSONObject()).toString()
 
     /** Stop `jobId` if it is the one running. Idempotent. */
     @androidx.media3.common.util.UnstableApi
@@ -423,7 +414,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optLong("encoderRepeatUs", 0),
                     o.optJSONArray("emitsPerInput")?.let { a -> IntArray(a.length()) { i -> a.getInt(i) } },
                     o.optJSONArray("outputPtsUs")?.let { a -> LongArray(a.length()) { i -> a.getLong(i) } },
-                    o.optInt("cadenceFailAfterEmits", -1), o.optLong("spanUs", 0),
+                    o.optInt("cadenceFailAfterEmits", -1),
+                    o.optLong("spanUs", 0),
                     o.optBoolean("removeAudio", false), o.optString("speedMode", "preserve"),
                     o.optInt("overlayFailAfterDraws", -1), o.optBoolean("failConcat", false),
                 )
