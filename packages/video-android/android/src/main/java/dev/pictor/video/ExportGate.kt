@@ -142,6 +142,16 @@ internal class ExportGate(private val context: Context) {
     @Volatile private var currentJob: String? = null
     @Volatile private var cancelled = false
     @Volatile private var activeTransformer: Transformer? = null
+    /*
+      The run's latch, so a cancellation can end the wait.
+
+      `Transformer.cancel()` does not call the listener — traced: cancel entered
+      and exited on the main thread in 47 ms, and no `onCompleted` or `onError`
+      ever followed. The run's latch was therefore never counted down and the
+      export sat on `latch.await` until its timeout, which is where the seconds
+      came from once the cancel finally reached the Transformer at all.
+    */
+    @Volatile private var activeLatch: CountDownLatch? = null
 
     /** Whether the job in flight has been asked to stop. */
     fun isCancelled(): Boolean = cancelled
@@ -200,7 +210,12 @@ internal class ExportGate(private val context: Context) {
         if (running != null) {
             // Transformer is main-thread only; cancelling from the export's own
             // worker would be the same crash this gate wraps elsewhere.
-            main.post { runCatching { running.cancel() } }
+            main.post {
+                runCatching { running.cancel() }
+                // `cancel()` is silent, so the waiter is released here. Without
+                // this the run waits out its whole timeout after being stopped.
+                activeLatch?.countDown()
+            }
         }
         return true
     }
@@ -907,10 +922,12 @@ internal class ExportGate(private val context: Context) {
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(c: Composition, r: ExportResult) {
                         activeTransformer = null
+                        activeLatch = null
                         result = r; latch.countDown()
                     }
                     override fun onError(c: Composition, r: ExportResult, e: ExportException) {
                         activeTransformer = null
+                        activeLatch = null
                         result = r; failure = e; latch.countDown()
                     }
                 })
@@ -933,6 +950,7 @@ internal class ExportGate(private val context: Context) {
                 return@post
             }
             activeTransformer = transformer
+            activeLatch = latch
             transformer.start(composition, output.absolutePath)
             } catch (e: Throwable) {
                 /*
@@ -1055,6 +1073,9 @@ internal class ExportGate(private val context: Context) {
         val latch = CountDownLatch(1)
         var result: ExportResult? = null
         var failure: ExportException? = null
+        // A shard stopped before its Transformer started is neither a success
+        // nor a failure; `finishRun` reads this alongside the cancel flag.
+        var cancelledEarly = false
         val probe =
             if (withSkia) {
                 SkiaPassThroughEffect(
@@ -1270,6 +1291,8 @@ internal class ExportGate(private val context: Context) {
                 }
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        activeTransformer = null
+                        activeLatch = null
                         result = exportResult
                         latch.countDown()
                     }
@@ -1279,11 +1302,32 @@ internal class ExportGate(private val context: Context) {
                         exportResult: ExportResult,
                         exportException: ExportException,
                     ) {
+                        activeTransformer = null
+                        activeLatch = null
                         failure = exportException
                         latch.countDown()
                     }
                 })
                 .build()
+            /*
+              Published so a cancel can reach *this* Transformer.
+
+              This is the one that encodes the video shards, and it was the only
+              construction site that never registered itself. `cancelJob` found
+              nothing to cancel and returned in 30 microseconds while the shard
+              carried on emitting — traced at 0.1x, where the cadence loop went
+              from 30 to 220 copies after the cancel had already "returned".
+              Every cancellation then waited for the shard to finish on its own
+              and was caught by the next stage check, which is where the seconds
+              came from.
+            */
+            if (cancelled) {
+                cancelledEarly = true
+                latch.countDown()
+                return@post
+            }
+            activeTransformer = transformer
+            activeLatch = latch
             runCatching { transformer.start(composition, output.absolutePath) }
                 .onFailure {
                     failure = ExportException.createForUnexpected(RuntimeException(it))
@@ -1293,7 +1337,7 @@ internal class ExportGate(private val context: Context) {
 
         val finished = latch.await(timeoutSeconds, TimeUnit.SECONDS)
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
-        val ok = finished && failure == null && result != null
+        val ok = finished && failure == null && result != null && !cancelledEarly
 
         if (!ok) {
             // A failed gate leaves no partial file. Transformer writes as it
