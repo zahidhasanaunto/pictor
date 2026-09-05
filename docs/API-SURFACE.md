@@ -618,7 +618,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-58 exported names.
+67 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -626,10 +626,12 @@ only when someone deliberately marks it.
 | `AndroidThumbnailOptions` | interface | yes | experimental |
 | `AndroidVideoPlayer` | const | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
+| `classifyStall` | function | yes | experimental |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `createAndroidThumbnailProvider` | function | yes | experimental |
 | `createMedia3VideoExporter` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
+| `createPlaybackLifecycle` | function | yes | experimental |
 | `createSurfaceOwner` | function | yes | experimental |
 | `createSyncTrace` | function | — | pre-1.0 |
 | `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
@@ -655,13 +657,20 @@ only when someone deliberately marks it.
 | `OverlayResourceDescriptor` | interface | yes | experimental |
 | `Phase` | type | yes | pre-1.0 |
 | `PhaseState` | interface | — | pre-1.0 |
+| `PlaybackLifecycle` | interface | yes | experimental |
+| `PlaybackLifecycleEffects` | interface | yes | experimental |
+| `PlaybackStopReason` | type | yes | experimental |
 | `PlaylistIntent` | interface | yes | experimental |
 | `PlaylistSession` | interface | yes | experimental |
 | `recordTick` | unknown | unknown | unknown |
+| `RECOVERY_GRACE_MS` | const | yes | experimental |
 | `recoveryFrames` | function | yes | pre-1.0 |
+| `RecoverySample` | interface | yes | experimental |
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
+| `shouldRecover` | function | yes | experimental |
+| `StallKind` | type | yes | experimental |
 | `SurfaceCreateResult` | interface | yes | experimental |
 | `surfaceOwner` | function | yes | experimental |
 | `SurfaceOwner` | interface | yes | experimental |
@@ -958,4 +967,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 879 | 864 | 0 | 467 | 411 | 1 |
+| 888 | 873 | 0 | 467 | 420 | 1 |

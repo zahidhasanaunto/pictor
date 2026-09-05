@@ -11,7 +11,15 @@ import {
   type VideoProject,
 } from '@pictor/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { AppState } from 'react-native'
 import { Media3, type Media3State } from './media3'
+import { createPlaybackLifecycle, type PlaybackLifecycle } from './playbackLifecycle'
+import {
+  classifyStall,
+  shouldRecover,
+  type RecoverySample,
+  type StallKind,
+} from './surfaceRecovery'
 import {
   NO_SURFACE,
   afterPrepare,
@@ -85,6 +93,20 @@ export interface Media3Playback {
    * shorter timeline than it draws, which reads as a synchronisation bug.
    */
   unsupported: readonly UnsupportedSource[]
+  /**
+   * Which half of the pipeline stalled after a surface restoration, or `null`.
+   *
+   * Non-null means a black picture was detected and the handshake re-run — a
+   * host should surface it rather than show a silent audio-only result.
+   */
+  stall: StallKind | null
+  /**
+   * This screen's ownership of the shared player, for diagnostics and gates.
+   *
+   * Exposed so a host can log which path stopped playback and assert that a
+   * screen released exactly once.
+   */
+  lifecycle: PlaybackLifecycle
   /**
    * How far the timeline and the player disagree, in microseconds. Zero when
    * everything is playable, and asserted by the device gates.
@@ -217,11 +239,95 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     return () => clearInterval(id)
   }, [enabled, retry, surfaceGeneration, signature])
 
+  /*
+    This screen's ownership of the process-wide player.
+
+    Media3's player outlives any screen, so leaving the editor while playing
+    left the audio running and backgrounding the app did the same — the picture
+    stopped because its surface was retired, and nothing had told the player.
+    One lifecycle per hook instance: a screen mounted later starts from nothing
+    rather than inheriting what the last one was doing.
+  */
+  const stallRef = useRef<StallKind | null>(null)
+  const surfaceGenerationRef = useRef(surfaceGeneration ?? 0)
+  surfaceGenerationRef.current = surfaceGeneration ?? 0
+  const lifecycleRef = useRef<PlaybackLifecycle | null>(null)
+  if (lifecycleRef.current === null) {
+    lifecycleRef.current = createPlaybackLifecycle({
+      pause: () => Media3.pause(),
+      release: () => Media3.release(),
+    })
+  }
+  const lifecycle = lifecycleRef.current
+  /*
+    The epoch, made visible to React.
+
+    The polls capture an epoch when they start and compare on every tick, so
+    resuming has to restart them under the new one — otherwise a screen that
+    came back from the background would poll forever under an epoch that no
+    longer matches and never report a position again.
+  */
+  const [lifecycleEpoch, setLifecycleEpoch] = useState(lifecycle.epoch)
+
+  /*
+    Backgrounding pauses; returning re-arms.
+
+    Suspend rather than teardown: the picker comes up over the editor as a
+    background transition, and rebuilding a player the screen never lost would
+    be a stall nobody asked for. The document is not touched either way —
+    playback stopping says nothing about where the playhead should be.
+  */
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (next) => {
+      if (next === 'active') {
+        lifecycle.resume()
+        setLifecycleEpoch(lifecycle.epoch)
+        return
+      }
+      lifecycle.suspend('background')
+      setLifecycleEpoch(lifecycle.epoch)
+      setPlaying(false)
+    })
+    return () => subscription.remove()
+  }, [lifecycle])
+
+  /*
+    The screen going is the end of its playback, exactly once.
+
+    Last of the effects declared here, so it is the first to be cleaned up: a
+    teardown that ran after the polls were cleared would release a player the
+    polls were still reading.
+  */
+  useEffect(() => {
+    return () => {
+      lifecycle.teardown('unmount')
+    }
+  }, [lifecycle])
+
+  /*
+    The watchdog for a surface that came back half-attached.
+
+    The failure it exists for reports nothing: after a background or a picker
+    the clock advances, audio plays, no error is raised and the picture is
+    black. A sample is kept from the last time the pipeline looked healthy, and
+    when the clock has moved for long enough without a frame being latched the
+    handshake is run again. `classifyStall` names which half is broken, because
+    re-preparing fixes a stale generation and does nothing for a consumer that
+    has stopped pulling.
+  */
+  const healthy = useRef<RecoverySample | null>(null)
+  const [stall, setStall] = useState<StallKind | null>(null)
+
   const lastMeaning = useRef('')
 
   useEffect(() => {
     if (!enabled) return
+    // Captured now, checked on every tick: an interval is not cleared the
+    // instant the screen goes, and a poll that lands afterwards must not write
+    // a position into a screen that is no longer there.
+    const epoch = lifecycle.epoch
     const id = setInterval(() => {
+      if (!lifecycle.accepts(epoch)) return
       const snapshot = Media3.state()
       // Position is not part of this. Replacing the state object on every tick
       // re-renders the whole editor ten times a second to move a line, which is
@@ -248,6 +354,36 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
         setState(snapshot)
         setPlaying(snapshot.playing)
       }
+      const sample: RecoverySample = {
+        atMs: Date.now(),
+        positionUs: snapshot.windowPositionUs,
+        framesOffered: snapshot.framesOffered,
+        framesAvailable: snapshot.framesAvailable,
+        // Latched is not reported directly: what arrived, less what is still
+        // waiting, is the count the consumer has actually taken.
+        framesLatched: snapshot.framesAvailable - snapshot.pendingDepth,
+        framesRejected: snapshot.framesRejected,
+        pendingGeneration: snapshot.pendingGeneration,
+        consumerGeneration: surfaceGenerationRef.current,
+      }
+      const since = healthy.current
+      if (since === null) {
+        healthy.current = sample
+      } else if (classifyStall(since, sample) === null) {
+        // Healthy, or simply not running: either way this is the new baseline.
+        healthy.current = sample
+        if (stallRef.current !== null) setStall(null)
+      } else if (shouldRecover(since, sample)) {
+        const kind = classifyStall(since, sample)
+        healthy.current = sample
+        stallRef.current = kind
+        setStall(kind)
+        // Re-run the surface/playlist handshake. Never silently: a plausible
+        // audio-only result is the thing this refuses to leave alone.
+        session.current = { ...session.current, pending: true }
+        setRetry((n) => n + 1)
+      }
+
       if (!snapshot.playing) return
       const projectUs = windowToProjectTime(
         itemsRef.current,
@@ -260,7 +396,7 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     // `onPositionUs` is read through the closure on each tick; depending on it
     // would restart the interval whenever the host re-created the callback.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, pollMs])
+  }, [enabled, pollMs, lifecycle, lifecycleEpoch])
 
   const lastSeekRef = useRef<Media3Playback['lastSeek']>(null)
 
@@ -324,10 +460,13 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
       if (target) Media3.seekToWindow(target.windowIndex, target.positionUs)
     }
     if (!intent.play) return intent
+    // Refused once the screen has given the player back: a late press from a
+    // control that has not unmounted yet must not start a released player.
+    if (lifecycle.released) return intent
     Media3.play()
     setPlaying(true)
     return intent
-  }, [])
+  }, [lifecycle])
 
   return {
     playing,
@@ -347,5 +486,7 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
     items,
     unsupported: playlist.unsupported,
     divergenceUs,
+    lifecycle,
+    stall,
   }
 }

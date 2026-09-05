@@ -16,9 +16,11 @@ import { ReelsEditor } from './ReelsEditor'
  * for this subtree only — and nothing here reads or writes the persisted
  * session, so leaving this screen leaves the real document exactly as it was.
  *
- * Development-only. It is reachable from the example's menu and has no place in
- * a host application; it exists so the state gallery can be complete without the
- * gallery being dangerous to produce.
+ * **A diagnostics screen, not the production editor.** Development-only,
+ * reachable from the example's menu, and with no place in a host application.
+ * It exists so the state gallery can be complete without the gallery being
+ * dangerous to produce — and so device gates have somewhere to run that cannot
+ * reach the saved session. Nothing added here is written to it.
  */
 export function ShellStatesEmpty() {
   return (
@@ -28,7 +30,7 @@ export function ShellStatesEmpty() {
       </VideoProvider>
       <View style={styles.banner} pointerEvents="none">
         <Text style={styles.bannerText}>
-          Throwaway session — the saved project is untouched
+          Diagnostics screen — throwaway session, nothing is saved
         </Text>
       </View>
     </View>

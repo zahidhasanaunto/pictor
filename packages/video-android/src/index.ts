@@ -102,3 +102,17 @@ export {
   type OverlayPreparationResult,
   type OverlayResourceDescriptor,
 } from './exporter'
+
+export {
+  createPlaybackLifecycle,
+  type PlaybackLifecycle,
+  type PlaybackLifecycleEffects,
+  type PlaybackStopReason,
+} from './playbackLifecycle'
+export {
+  RECOVERY_GRACE_MS,
+  classifyStall,
+  shouldRecover,
+  type RecoverySample,
+  type StallKind,
+} from './surfaceRecovery'
