@@ -762,7 +762,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-181 exported names.
+187 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -797,6 +797,12 @@ only when someone deliberately marks it.
 | `editorTokens` | function | yes | experimental |
 | `EditorTokens` | interface | yes | experimental |
 | `EMPHASIS` | const | yes | experimental |
+| `FilmstripOrigin` | interface | yes | experimental |
+| `filmstripRange` | function | yes | experimental |
+| `filmstripSourceAt` | function | yes | experimental |
+| `filmstripTranslate` | function | yes | experimental |
+| `filmstripWidth` | function | yes | experimental |
+| `filmstripX` | function | yes | experimental |
 | `fitInStage` | function | yes | experimental |
 | `formatMicrosWorklet` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
@@ -952,4 +958,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 873 | 858 | 0 | 467 | 405 | 1 |
+| 879 | 864 | 0 | 467 | 411 | 1 |

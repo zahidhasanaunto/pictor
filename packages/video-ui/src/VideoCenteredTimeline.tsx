@@ -22,6 +22,8 @@ import Animated, {
   useAnimatedStyle,
   type SharedValue,
 } from 'react-native-reanimated'
+import { filmstripTranslate, filmstripWidth } from './trimFilmstrip'
+import type { TrimStrip } from './useTimelineGestures'
 import {
   SELECTED_Z,
   formatMicrosWorklet,
@@ -200,6 +202,14 @@ export interface VideoCenteredTimelineProps {
    * drag moves at display cadence without a store command or a React render.
    */
   trim?: TrimVisualValue
+  /**
+   * The filmstrip a running trim presents from, straight from the hook.
+   *
+   * Present only while a drag is in flight, so the wider strip is mounted for
+   * exactly as long as it is being slid and the committed strip takes over on
+   * release.
+   */
+  trimStrip?: TrimStrip | null
   /** Replace the trim handles. Receives each one's rect, already offset. */
   renderHandle?: (state: {
     edge: 'start' | 'end'
@@ -329,6 +339,7 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
             theme={theme}
             handles={drawn}
             trim={props.trim}
+            strip={props.trimStrip}
             renderClip={props.renderClip}
             renderHandle={props.renderHandle}
             provider={props.provider}
@@ -435,6 +446,7 @@ function PlacedClip(props: {
   theme: TimelineTheme
   handles: readonly { edge: 'start' | 'end'; contentX: number; width: number }[]
   trim?: TrimVisualValue
+  strip?: TrimStrip | null
   renderClip?: (args: { placement: ClipPlacement; selected: boolean; rect: Span }) => ReactNode
   renderHandle?: (args: {
     edge: 'start' | 'end'
@@ -446,6 +458,16 @@ function PlacedClip(props: {
 }) {
   const { rect, trim, placement, index, height, theme } = props
   const clipId = placement.clip.id
+  const strip = props.strip && props.strip.clipId === clipId ? props.strip : null
+
+  const stripStyle = useAnimatedStyle(() => {
+    if (!strip || !trim) return { transform: [{ translateX: 0 }] }
+    const t = trim.value
+    // The frame at the draft in-point goes to the viewport's left edge. That is
+    // the entire presentation: one translation, from one mapping.
+    const at = t.active && t.clipId === clipId ? t.sourceInUs : placement.clip.sourceIn
+    return { transform: [{ translateX: filmstripTranslate(strip.origin, at) }] }
+  })
 
   const bodyStyle = useAnimatedStyle(() => {
     if (!trim) return { width: rect.width, transform: [{ translateX: 0 }] }
@@ -494,15 +516,39 @@ function PlacedClip(props: {
             bodyStyle,
           ]}
         >
-          <VideoThumbnailStrip
-            clip={placement.clip}
-            // Inside the border on both sides, at whatever width the border is.
-            // Deriving it keeps the strip and the outline from disagreeing when
-            // one of them changes.
-            widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
-            heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
-            provider={props.provider}
-          />
+          {strip ? (
+            /*
+              A wider strip, slid under the body rather than moving with it.
+
+              During a trim the body *is* the viewport — its left edge is the
+              draft in-point and it already clips its overflow — so the frames
+              hold still in source time and the window travels across them. The
+              committed strip below is what renders the rest of the time; only
+              one of the two is ever mounted, so no frame is decoded twice.
+            */
+            <Animated.View style={[styles.stripLayer, stripStyle]}>
+              <VideoThumbnailStrip
+                clip={{
+                  ...placement.clip,
+                  sourceIn: strip.origin.startUs,
+                  sourceOut: strip.origin.endUs,
+                }}
+                widthPx={Math.max(1, Math.round(filmstripWidth(strip.origin)))}
+                heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
+                provider={props.provider}
+              />
+            </Animated.View>
+          ) : (
+            <VideoThumbnailStrip
+              clip={placement.clip}
+              // Inside the border on both sides, at whatever width the border
+              // is. Deriving it keeps the strip and the outline from disagreeing
+              // when one of them changes.
+              widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
+              heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
+              provider={props.provider}
+            />
+          )}
           {props.selected ? (
             <AnimatedTextInput
               editable={false}
@@ -659,6 +705,7 @@ const styles = StyleSheet.create({
    * because the guard only covered four files.
    */
   badge: { position: 'absolute', left: 4, top: 3, ...TYPE.badge },
+  stripLayer: { position: 'absolute', left: 0, top: 0 },
   handle: {
     position: 'absolute',
     top: 0,

@@ -844,6 +844,7 @@ function Editor() {
           >
             <VideoCenteredTimeline
               trim={gestures.trim}
+              trimStrip={gestures.trimStrip}
               rect={rect}
               pxPerSecond={pxPerSecond}
               playheadUs={playheadUs}

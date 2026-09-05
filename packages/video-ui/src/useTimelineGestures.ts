@@ -10,7 +10,7 @@ import {
   type Micros,
   type VideoClip,
 } from '@pictor/video-core'
-import { useCallback, useEffect, useMemo, useRef } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Gesture, type ComposedGesture } from 'react-native-gesture-handler'
 import {
   measure,
@@ -24,6 +24,7 @@ import type { View } from 'react-native'
 import type { AnimatedPlayhead } from './useAnimatedPlayhead'
 import { trimHandleContentX, type DrawnHandle } from './VideoCenteredTimeline'
 import { createTrimSession, trimBounds } from './trimSession'
+import { filmstripRange, type FilmstripOrigin } from './trimFilmstrip'
 import { IDLE_TRIM, type TrimVisual } from './trimVisual'
 
 /**
@@ -598,8 +599,21 @@ export interface TimelineGestures {
    * `runOnJS` on the movement path at all.
    */
   trim: SharedValue<TrimVisual>
+  /**
+   * The filmstrip a running trim is presenting from, or `null`.
+   *
+   * Changes twice per gesture — on entry and on exit — and never in between.
+   */
+  trimStrip: TrimStrip | null
   /** Classification inputs from the last touch-down. Development only. */
   probe: GestureProbe
+}
+
+/** What a running trim is showing frames from. @experimental */
+export interface TrimStrip {
+  clipId: string
+  edge: 'start' | 'end'
+  origin: FilmstripOrigin
 }
 
 /** @experimental */
@@ -630,6 +644,8 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const trimBoundsPx = useSharedValue({ min: 0, max: 0 })
   const trimBaseUs = useSharedValue(0)
   const trimSpeed = useSharedValue(1)
+  const trimAnchorInUs = useSharedValue(0)
+  const [trimStrip, setTrimStrip] = useState<TrimStrip | null>(null)
   const lastTrimSeekMs = useSharedValue(0)
   const trimSession = useMemo(() => createTrimSession(store), [store])
   const pinchBase = useSharedValue(pxPerSecond)
@@ -833,8 +849,26 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       trimBoundsPx.value = { min: toPx(bounds.lo), max: toPx(bounds.hi) }
       trimBaseUs.value = clipDuration(clip)
       trimSpeed.value = speed
+      trimAnchorInUs.value = clip.sourceIn
+      /*
+        The filmstrip is built once, here, and never again during the drag.
+
+        It spans wider than the clip so either edge can move without running out
+        of frames, and React renders it exactly twice per gesture — once on
+        entry, once when the committed strip replaces it on release.
+      */
+      setTrimStrip({
+        clipId,
+        edge,
+        origin: {
+          ...filmstripRange(clip, edge, widthPx, pxPerSecond),
+          speed,
+          pxPerSecond,
+        },
+      })
       trimVisual.value = {
         active: true,
+        sourceInUs: clip.sourceIn,
         clipId,
         index: store.getState().project.clips.findIndex((c) => c.id === clipId),
         edge,
@@ -842,7 +876,17 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
         durationUs: clipDuration(clip),
       }
     },
-    [store, pxPerSecond, trimSession, trimBoundsPx, trimBaseUs, trimSpeed, trimVisual],
+    [
+      store,
+      pxPerSecond,
+      widthPx,
+      trimSession,
+      trimBoundsPx,
+      trimBaseUs,
+      trimSpeed,
+      trimAnchorInUs,
+      trimVisual,
+    ],
   )
 
   /**
@@ -882,6 +926,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       if (cancelled) trimSession.cancel()
       else trimSession.commit()
       trimVisual.value = IDLE_TRIM
+      setTrimStrip(null)
       trimOrigin.current = null
       if (cancelled) return
       // Measured: on release the edited edge is scrolled to the playhead. Under
@@ -1102,10 +1147,14 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
           const current = trimVisual.value
           if (!current.active) return
           const speed = trimSpeed.value > 0 ? trimSpeed.value : 1
-          void speed
           trimVisual.value = {
             ...current,
             deltaPx,
+            // Source time, from the same clamped delta the geometry uses.
+            sourceInUs:
+              current.edge === 'start'
+                ? trimAnchorInUs.value + (deltaPx / scale.value) * 1_000_000 * speed
+                : trimAnchorInUs.value,
             durationUs: Math.max(
               0,
               Math.round(
@@ -1208,6 +1257,7 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     trimBoundsPx,
     trimBaseUs,
     trimSpeed,
+    trimAnchorInUs,
     lastTrimSeekMs,
     endScrub,
     seekPlayer,
@@ -1252,5 +1302,5 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
     probeChosen,
   ])
 
-  return { gesture, mode, counters, probe, viewportRef, trim: trimVisual }
+  return { gesture, mode, counters, probe, viewportRef, trim: trimVisual, trimStrip }
 }

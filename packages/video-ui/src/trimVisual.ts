@@ -24,6 +24,16 @@ export interface TrimVisual {
   deltaPx: number
   /** The live length, in microseconds, for the badge. */
   durationUs: number
+  /**
+   * The draft in-point, in **source** time.
+   *
+   * Carried alongside the pixels because the filmstrip is positioned in source
+   * time, not screen time: the frame the viewer should see at the moving edge is
+   * a fact about the source, and deriving it again from `deltaPx` in the
+   * renderer would be the second time-to-pixel expression this file exists to
+   * avoid.
+   */
+  sourceInUs: number
 }
 
 /** @experimental */
@@ -34,6 +44,7 @@ export const IDLE_TRIM: TrimVisual = {
   edge: 'end',
   deltaPx: 0,
   durationUs: 0,
+  sourceInUs: 0,
 }
 
 /**

@@ -269,3 +269,12 @@ export {
   type TrimVisual,
   type TrimVisualValue,
 } from './trimVisual'
+
+export {
+  filmstripRange,
+  filmstripSourceAt,
+  filmstripTranslate,
+  filmstripWidth,
+  filmstripX,
+  type FilmstripOrigin,
+} from './trimFilmstrip'
