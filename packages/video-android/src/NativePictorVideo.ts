@@ -251,6 +251,8 @@ export interface Spec extends TurboModule {
     mixUrisJson: string,
     timeoutSeconds: number,
   ): Promise<string>
+  /** Gate-only: started/completed/failed/released accounting. @experimental */
+  exportGateAccounting(): string
   /** Stop `jobId` if it is the one running. Idempotent. @experimental */
   exportCancelJob(jobId: string): string
   exportGateRunProject(

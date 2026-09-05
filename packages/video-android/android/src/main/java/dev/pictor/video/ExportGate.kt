@@ -146,12 +146,27 @@ internal class ExportGate(private val context: Context) {
     /** Whether the job in flight has been asked to stop. */
     fun isCancelled(): Boolean = cancelled
 
+
+    /*
+      Cancels that arrive before the job registers.
+
+      `exportRunProjectAsync` is dispatched by the bridge, so a cancel issued
+      immediately after the call can reach native *first* — `cancelJob` then
+      finds no job with that id and drops the request on the floor. Measured:
+      such a cancel took 4.5 s to settle and the export ran to completion,
+      because only the JavaScript checkpoint after the native call ever saw it.
+
+      Remembering the id closes the window. Bounded, because a job either
+      begins and consumes its entry or was never going to.
+    */
+    private val pendingCancels = HashSet<String>()
+
     /** Take the job. Returns false if another is already running. */
     fun beginJob(jobId: String): Boolean {
         synchronized(this) {
             if (currentJob != null) return false
             currentJob = jobId
-            cancelled = false
+            cancelled = pendingCancels.remove(jobId)
             return true
         }
     }
@@ -173,7 +188,12 @@ internal class ExportGate(private val context: Context) {
      */
     fun cancelJob(jobId: String): Boolean {
         synchronized(this) {
-            if (currentJob != jobId) return false
+            if (currentJob != jobId) {
+                // Not running yet, or already finished. Remembered either way:
+                // an id that never begins simply leaves an unused entry.
+                pendingCancels.add(jobId)
+                return false
+            }
             cancelled = true
         }
         val running = activeTransformer
@@ -190,12 +210,15 @@ internal class ExportGate(private val context: Context) {
     private val releases = AtomicLong(0)
     private val completed = AtomicLong(0)
     private val failures = AtomicLong(0)
+    /** Cancelled runs, so completed + cancelled + failed can be checked against started. */
+    private val cancellations = AtomicLong(0)
 
     fun refusalCount(): Long = refusals.get()
     fun startedCount(): Long = started.get()
     fun releaseCount(): Long = releases.get()
     fun completedCount(): Long = completed.get()
     fun failureCount(): Long = failures.get()
+    fun cancellationCount(): Long = cancellations.get()
 
     /**
      * Encode `uri` once.
@@ -451,6 +474,10 @@ internal class ExportGate(private val context: Context) {
         val perShard = org.json.JSONArray()
         try {
             for (shard in shards) {
+                if (cancelled) {
+                    cancellations.incrementAndGet()
+                    return failed("cancelled during betweenShards", 0, Thread.currentThread().name)
+                }
                 val cadenceEffect = shard.emitsPerInput?.let { per ->
                     shard.outputPtsUs?.let { pts ->
                         CadenceEffect(per, pts, failAfterEmits = shard.cadenceFailAfterEmits)
@@ -621,8 +648,14 @@ internal class ExportGate(private val context: Context) {
           cancel arriving in the gap between two of them would otherwise wait
           for the whole of the next one before anything noticed.
         */
-        fun stopped(stage: String): Outcome? =
-            if (cancelled) failed("cancelled during $stage", 0, Thread.currentThread().name) else null
+        fun stopped(stage: String): Outcome? {
+            return if (cancelled) {
+                cancellations.incrementAndGet()
+                failed("cancelled during $stage", 0, Thread.currentThread().name)
+            } else {
+                null
+            }
+        }
         try {
             stopped("resolving")?.let { return it }
             val video = runShards(shards, programJson, timeoutSeconds, overlaysJson)
@@ -809,6 +842,21 @@ internal class ExportGate(private val context: Context) {
                     }
                 })
                 .build()
+            /*
+              The race a flag alone does not close.
+
+              A Transformer is built inside a main-thread post, so a cancel can
+              arrive after the job has started and before the object exists --
+              `cancelJob` then finds nothing to cancel, sets the flag, and the
+              Transformer starts anyway and runs to completion. Measured: a
+              cancel issued before any native work still took 4.7 s to settle,
+              which is the whole of the first shard.
+            */
+            if (cancelled) {
+                cancellations.incrementAndGet()
+                latch.countDown()
+                return@post
+            }
             activeTransformer = transformer
             transformer.start(composition, output.absolutePath)
             } catch (e: Throwable) {

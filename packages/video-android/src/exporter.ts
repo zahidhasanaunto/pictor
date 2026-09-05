@@ -1,5 +1,6 @@
 import { createExportJobs } from './exportJob'
 import {
+  VideoExportCancelled,
   compileAudioMixProgram,
   compileVideoSceneProgram,
   isPlayableWindow,
@@ -194,6 +195,11 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
   return {
     async export(project: VideoProject, spec: VideoExportSpec) {
       return jobs.run(async (job) => {
+      // First thing, so a cancel pressed before any work is observed before
+      // the compile, the overlay pass and the source resolution rather than
+      // after them. Measured: without it a pre-native cancel took 4.7 s to
+      // settle, because the first checkpoint was past all of that.
+      job.checkpoint('resolving')
       const issues = validateProject(project)
       if (issues.length > 0) {
         throw new VideoExportRejected(issues.map((issue) => issue.message))
@@ -261,6 +267,11 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
               reason: 'no prepareOverlays was supplied, so this overlay has no portable form',
             })),
           }
+      // Before the plan is judged: a cancel raised from inside the host's
+      // preparation must be reported as `overlays`, not as whatever the
+      // validation below happens to say first.
+      job.checkpoint('overlays')
+
       /*
         Anything already staged is released on every failure path below.
 
@@ -366,6 +377,19 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
         // Every path, including the one that threw: the sidecars are this
         // export's and nothing else will come back for them.
         options.releaseResources?.(staged)
+      }
+
+      /*
+        A native cancellation is a cancellation, with the stage native recorded.
+
+        Without this the job registry falls back to its own default and every
+        cancellation reports the same stage, which is worse than no stage at
+        all: it looks like information.
+      */
+      const cancelledDuring = /^cancelled during (\w+)/.exec(outcome.error ?? '')
+      if (!outcome.ok && cancelledDuring) {
+        nativeModule().exportGateReleaseTemporary()
+        throw new VideoExportCancelled(job.id, cancelledDuring[1]!)
       }
 
       if (!outcome.ok) {

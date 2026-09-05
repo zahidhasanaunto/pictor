@@ -380,6 +380,20 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /** Gate-only: started/completed/failed/released accounting. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateAccounting(): String {
+        val g = gate
+        return org.json.JSONObject()
+            .put("started", g?.startedCount() ?: 0)
+            .put("released", g?.releaseCount() ?: 0)
+            .put("completed", g?.completedCount() ?: 0)
+            .put("failed", g?.failureCount() ?: 0)
+            .put("cancelled", g?.cancellationCount() ?: 0)
+            .put("refusals", g?.refusalCount() ?: 0)
+            .toString()
+    }
+
     /** Stop `jobId` if it is the one running. Idempotent. */
     @androidx.media3.common.util.UnstableApi
     override fun exportCancelJob(jobId: String): String {
