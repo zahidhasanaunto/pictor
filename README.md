@@ -95,6 +95,33 @@ to core across a grid of inputs. Pixel 7 release APK for drag, snapping, delete,
 **Research.** [`story-editor-ux.md`](./docs/research/story-editor-ux.md) and
 [`story-gap-analysis.md`](./docs/research/story-gap-analysis.md).
 
+### Device gates must not run against the real session
+
+A trim gate was run against the user's own project, using the diagnostic
+`Fixtures` button to add throwaway clips and Undo to remove them afterwards.
+Undo ran out first. The cleanup that followed deleted a clip on a guess, and
+although the delete was immediately undone and nothing was lost, the project was
+left in a state nobody could account for.
+
+Two rules came out of it.
+
+**Undo depth is not a backup.** The history is bounded, and a gate that adds
+several clips and then edits them can exhaust it before it has finished. A
+backup is a copy of the serialized session, taken before anything is touched and
+verified by hash.
+
+**Use an isolated project, or snapshot first.** A device gate should run against
+a throwaway session; when it genuinely has to touch the real one, it takes and
+verifies a restorable snapshot first. The read-only dumper that eventually
+diagnosed this — print the persisted session in chunks, rebuild host-side,
+compare SHA-256 across two independent reads — is the shape that should have
+come first rather than last.
+
+And when a repair *is* needed, prove the candidate arithmetically before removing
+anything. In this case the arithmetic showed no single clip could reconcile the
+difference, and the clip ids' embedded timestamps showed none of the clips came
+from the gate at all — so the correct repair was to remove nothing.
+
 ### Duplicated boundary logic — a register
 
 The UI runtime cannot call into `@pictor/core` or `@pictor/video-core`: those
