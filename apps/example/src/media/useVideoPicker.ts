@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { imagePickerUnavailable, launchImageLibrary } from './imagePicker'
 import {
   createVideoPicker,
   describeOutcome,
@@ -28,7 +29,12 @@ export interface UseVideoPickerOptions {
   onPicked: (videos: PickedVideo[]) => void
   /** Called with a message worth showing. Cancelling does not call this. */
   onError?: (message: string) => void
-  /** Injected in tests. */
+  /**
+   * Injected in tests. Defaults to the host's statically bound picker.
+   *
+   * The default is resolved at module initialisation rather than on press: see
+   * `imagePicker.ts` for why a press-time import cannot work on Android.
+   */
   launch?: PickerLaunch
 }
 
@@ -65,7 +71,8 @@ export function useVideoPicker(options: UseVideoPickerOptions): VideoPickerBindi
   const picker = useMemo(
     () =>
       createVideoPicker({
-        launch: options.launch,
+        launch: options.launch ?? launchImageLibrary ?? undefined,
+        unavailableMessage: imagePickerUnavailable ?? undefined,
         // console.log reaches logcat from the release build, which is what
         // makes a picker failure diagnosable on a device with no debugger.
         log: (message) => console.log(`${HOST_LOG_TAG} ${message}`),

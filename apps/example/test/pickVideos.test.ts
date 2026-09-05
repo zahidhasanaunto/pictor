@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vitest'
 import {
   SELECTION_LIMIT,
@@ -263,5 +264,114 @@ describe('logging', () => {
       'file: video/mp4 · 31 chars',
     )
     expect(describeUri('no-scheme')).toBe('?: mime? · 9 chars')
+  })
+})
+
+describe('the picker is bound at initialisation, not at press time', () => {
+  const source = readFileSync(
+    new URL('../src/media/pickVideos.ts', import.meta.url),
+    'utf8',
+  )
+    // Comments describe the defect and name the module; only code counts.
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+  it('never resolves the native module itself', () => {
+    /*
+      The guard for the actual defect. Importing `expo-image-picker` from a
+      press handler creates its Expo module after the Activity has resumed, and
+      Android will not register an `ActivityResultLauncher` then — the first
+      launch throws before any UI appears. A dynamic import here can never work
+      on the device, so it must not come back.
+    */
+    expect(source).not.toMatch(/import\s*\(\s*['"]expo-image-picker['"]\s*\)/)
+    expect(source).not.toContain('expo-image-picker')
+    expect(source).not.toMatch(/\brequire\s*\(/)
+  })
+
+  it('reports unavailable without launching when no function was supplied', async () => {
+    const log: string[] = []
+    const picker = createVideoPicker({ log: (m) => log.push(m), unavailableMessage: 'none here' })
+    const outcome = await picker.pick()
+    expect(outcome).toEqual({ status: 'unavailable', message: 'none here' })
+    expect(log.join(' ')).not.toContain('launching')
+    // And it stays usable: an absent picker is not a latched failure.
+    expect(picker.pending).toBe(false)
+  })
+
+  it('invokes the supplied launcher exactly once per press', async () => {
+    const launch = vi.fn(async () => ({ canceled: true }))
+    const picker = createVideoPicker({ launch })
+    await picker.pick()
+    expect(launch).toHaveBeenCalledTimes(1)
+    await picker.pick()
+    expect(launch).toHaveBeenCalledTimes(2)
+  })
+
+  it('opens again after a cancel and after a failure', async () => {
+    const launch = vi
+      .fn<PickerLaunch>()
+      .mockResolvedValueOnce({ canceled: true })
+      .mockRejectedValueOnce(new Error('boom'))
+      .mockResolvedValueOnce({
+        canceled: false,
+        assets: [{ uri: 'file:///a.mp4', width: 1, height: 2, duration: 1000 }],
+      })
+    const picker = createVideoPicker({ launch })
+
+    expect((await picker.pick()).status).toBe('cancelled')
+    expect(picker.pending).toBe(false)
+    expect((await picker.pick()).status).toBe('failed')
+    // The one that matters: a failure must not latch `pending` and wedge the
+    // button shut for the rest of the session.
+    expect(picker.pending).toBe(false)
+
+    const third = await picker.pick()
+    expect(third.status).toBe('picked')
+    expect(launch).toHaveBeenCalledTimes(3)
+  })
+
+  it('adds nothing when the launch fails', async () => {
+    const launch = vi.fn<PickerLaunch>().mockRejectedValue(new Error('boom'))
+    const outcome = await createVideoPicker({ launch }).pick()
+    expect(outcome.status).toBe('failed')
+    expect('videos' in outcome).toBe(false)
+  })
+
+  it('adds the selected clips once on success', async () => {
+    const launch = vi.fn<PickerLaunch>().mockResolvedValue({
+      canceled: false,
+      assets: [
+        { uri: 'file:///a.mp4', width: 1080, height: 1920, duration: 2500 },
+        { uri: 'file:///b.mp4', width: 720, height: 1280, duration: 400 },
+      ],
+    })
+    const outcome = await createVideoPicker({ launch }).pick()
+    expect(outcome.status).toBe('picked')
+    if (outcome.status !== 'picked') return
+    expect(outcome.videos).toHaveLength(2)
+    // Milliseconds in, microseconds out — the picker's unit is not the model's.
+    expect(outcome.videos[0]!.metadata.duration).toBe(2_500_000)
+    expect(outcome.videos[1]!.metadata.duration).toBe(400_000)
+  })
+})
+
+describe('the host binding', () => {
+  const source = readFileSync(
+    new URL('../src/media/imagePicker.ts', import.meta.url),
+    'utf8',
+  )
+
+  it('imports the native module statically, at the top level', () => {
+    // A static import is evaluated while the bundle loads, during Activity
+    // startup — inside the window where Android allows a launcher to register.
+    expect(source).toMatch(/^import \* as ImagePicker from 'expo-image-picker'/m)
+    expect(source).not.toMatch(/import\s*\(\s*['"]expo-image-picker['"]\s*\)/)
+  })
+
+  it('is what the hook hands to the controller', () => {
+    const hook = readFileSync(new URL('../src/media/useVideoPicker.ts', import.meta.url), 'utf8')
+    expect(hook).toContain("from './imagePicker'")
+    expect(hook).toContain('options.launch ?? launchImageLibrary')
   })
 })

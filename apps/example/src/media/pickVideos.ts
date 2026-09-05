@@ -115,8 +115,16 @@ export interface VideoPicker {
 }
 
 export interface VideoPickerOptions {
-  /** The platform call. Defaults to `expo-image-picker`, imported lazily. */
+  /**
+   * The platform call, bound by the host at initialisation.
+   *
+   * Absent means there is no usable picker: the outcome is `unavailable` and
+   * nothing is launched. Never resolved from inside this module — see the note
+   * in `pick`.
+   */
   launch?: PickerLaunch
+  /** Shown when `launch` is absent. */
+  unavailableMessage?: string
   /** Tagged host logging. Receives no URIs, only shapes. */
   log?: (message: string) => void
 }
@@ -146,39 +154,22 @@ export function createVideoPicker(options: VideoPickerOptions = {}): VideoPicker
         return { status: 'busy' }
       }
 
-      let launch = options.launch
+      /*
+        Supplied, never imported.
+
+        This used to `import('expo-image-picker')` here, and on a Pixel 7 the
+        first launch failed every time with "Attempting to launch an
+        unregistered ActivityResultLauncher": Expo registers the launcher when
+        its module is created, Android only allows that before the Activity is
+        RESUMED, and a press handler is far too late. See `imagePicker.ts`. The
+        controller now takes the function it needs, which also keeps the native
+        dependency in host code and lets a test supply its own.
+      */
+      const launch = options.launch
       if (!launch) {
-        try {
-          // Imported here, not at module scope. `expo-image-picker` resolves its
-          // native module the moment it is imported, so a missing module would
-          // otherwise take down the whole screen at import time with a stack
-          // that names React, not the picker.
-          type Module = {
-            launchImageLibraryAsync?: unknown
-            default?: { launchImageLibraryAsync?: unknown }
-          }
-          const module: Module = await import('expo-image-picker')
-          // Both shapes checked: Metro's interop for a CommonJS-compiled ESM
-          // module sometimes puts the exports under `default`, and the
-          // difference between the two is a working button and an error
-          // message — not something to leave to luck.
-          const found =
-            typeof module.launchImageLibraryAsync === 'function'
-              ? module.launchImageLibraryAsync
-              : typeof module.default?.launchImageLibraryAsync === 'function'
-                ? module.default.launchImageLibraryAsync
-                : null
-          if (!found) {
-            const message = 'expo-image-picker has no launchImageLibraryAsync'
-            log(`pick unavailable: ${message}`)
-            return { status: 'unavailable', message }
-          }
-          launch = found as PickerLaunch
-        } catch (error) {
-          const message = describeError(error)
-          log(`pick unavailable: ${message}`)
-          return { status: 'unavailable', message }
-        }
+        const message = options.unavailableMessage ?? 'no image picker available'
+        log(`pick unavailable: ${message}`)
+        return { status: 'unavailable', message }
       }
 
       pending = true
