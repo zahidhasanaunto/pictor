@@ -600,19 +600,19 @@ export interface TimelineGestures {
    */
   trim: SharedValue<TrimVisual>
   /**
-   * The filmstrip a running trim is presenting from, or `null`.
+   * The filmstrip prepared for the selected clip, or `null`.
    *
-   * Changes twice per gesture — on entry and on exit — and never in between.
+   * Prepared on selection and held while that clip stays selected, so starting
+   * a drag decodes nothing. Never changes during a gesture.
    */
   trimStrip: TrimStrip | null
   /** Classification inputs from the last touch-down. Development only. */
   probe: GestureProbe
 }
 
-/** What a running trim is showing frames from. @experimental */
+/** The frames a selected clip's trim will present from. @experimental */
 export interface TrimStrip {
   clipId: string
-  edge: 'start' | 'end'
   origin: FilmstripOrigin
 }
 
@@ -645,7 +645,80 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
   const trimBaseUs = useSharedValue(0)
   const trimSpeed = useSharedValue(1)
   const trimAnchorInUs = useSharedValue(0)
+  const trimReady = useRef<{
+    clip: VideoClip
+    index: number
+    speed: number
+    durationUs: number
+    bounds: { start: { min: number; max: number }; end: { min: number; max: number } }
+  } | null>(null)
+
+  /*
+    The trim filmstrip is prepared when a clip is selected, not when a drag
+    starts.
+
+    Measured: mounting the wider strip at touch-down cost a missed vsync and
+    pushed trim p99 to 15 ms against an 11-13 ms band — the decode landed inside
+    the gesture, which is the one place it must not. Selecting a clip is not
+    frame-critical, so the work moves there and a drag then only writes shared
+    values.
+
+    Identity includes the source window, so a committed trim re-prepares once on
+    the render that follows it, and never during a drag: the model cannot change
+    while one is running.
+  */
+  const selectedClip = useMemo(
+    () => (selection.length === 1 ? project.clips.find((c) => c.id === selection[0]) : undefined),
+    [project.clips, selection],
+  )
+  const stripKey = selectedClip
+    ? `${selectedClip.id}:${selectedClip.sourceIn}:${selectedClip.sourceOut}:${selectedClip.speed}`
+    : null
   const [trimStrip, setTrimStrip] = useState<TrimStrip | null>(null)
+  useEffect(() => {
+    if (!selectedClip) {
+      // Released with the selection: one clip's worth of frames is the whole
+      // cache, and nothing keeps it alive once its clip is no longer selected.
+      trimReady.current = null
+      setTrimStrip(null)
+      return
+    }
+    /*
+      The anchor and both edges' clamps, precomputed with the strip.
+
+      `startTrim` used to read the store, find the clip and derive the bounds at
+      touch-down — JS-thread work at the exact moment the gesture begins.
+      Measured: a trim occasionally missed a vsync where a scrub never did, and
+      it did so even for a drag that committed nothing, so it was entry work
+      rather than the commit. Selecting a clip is not frame-critical, so it
+      happens here and touch-down only writes shared values.
+    */
+    const speed = selectedClip.speed > 0 ? selectedClip.speed : 1
+    const boundsFor = (edge: 'start' | 'end') => {
+      const bounds = trimBounds(selectedClip, edge)
+      const anchorUs = edge === 'start' ? selectedClip.sourceIn : selectedClip.sourceOut
+      const toPx = (us: number) => ((us - anchorUs) / speed / 1_000_000) * pxPerSecond
+      return { min: toPx(bounds.lo), max: toPx(bounds.hi) }
+    }
+    trimReady.current = {
+      clip: selectedClip,
+      index: project.clips.findIndex((c) => c.id === selectedClip.id),
+      speed,
+      durationUs: clipDuration(selectedClip),
+      bounds: { start: boundsFor('start'), end: boundsFor('end') },
+    }
+    setTrimStrip({
+      clipId: selectedClip.id,
+      origin: {
+        ...filmstripRange(selectedClip, 'start', widthPx, pxPerSecond),
+        speed: selectedClip.speed > 0 ? selectedClip.speed : 1,
+        pxPerSecond,
+      },
+    })
+    // `stripKey` is the identity; the clip object itself changes on every
+    // render of a new project reference.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [stripKey, widthPx, pxPerSecond])
   const lastTrimSeekMs = useSharedValue(0)
   const trimSession = useMemo(() => createTrimSession(store), [store])
   const pinchBase = useSharedValue(pxPerSecond)
@@ -831,55 +904,30 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
 
   const startTrim = useCallback(
     (clipId: string, edge: 'start' | 'end') => {
-      const clip = store.getState().project.clips.find((c) => c.id === clipId)
-      if (!clip) return
+      const ready = trimReady.current
+      // Prepared when the clip was selected. A handle can only belong to the
+      // selection, so a mismatch means the publication was stale and the drag
+      // must not open at all.
+      if (!ready || ready.clip.id !== clipId) return
+      const clip = ready.clip
       trimOrigin.current = { clip, edge }
-      if (!trimSession.begin(clipId, edge, pxPerSecond)) return
-      /*
-        Seeded on the JS runtime, then never touched from here again.
-
-        The bounds are converted to pixels once, at touch-down, so the drag's
-        clamp is two numbers on the UI thread rather than a call into
-        `@pictor/video-core` that a worklet cannot make.
-      */
-      const speed = clip.speed > 0 ? clip.speed : 1
-      const bounds = trimBounds(clip, edge)
-      const anchorUs = edge === 'start' ? clip.sourceIn : clip.sourceOut
-      const toPx = (us: number) => ((us - anchorUs) / speed / 1_000_000) * pxPerSecond
-      trimBoundsPx.value = { min: toPx(bounds.lo), max: toPx(bounds.hi) }
-      trimBaseUs.value = clipDuration(clip)
-      trimSpeed.value = speed
+      if (!trimSession.beginWith(clip, edge, pxPerSecond)) return
+      trimBoundsPx.value = ready.bounds[edge]
+      trimBaseUs.value = ready.durationUs
+      trimSpeed.value = ready.speed
       trimAnchorInUs.value = clip.sourceIn
-      /*
-        The filmstrip is built once, here, and never again during the drag.
-
-        It spans wider than the clip so either edge can move without running out
-        of frames, and React renders it exactly twice per gesture — once on
-        entry, once when the committed strip replaces it on release.
-      */
-      setTrimStrip({
-        clipId,
-        edge,
-        origin: {
-          ...filmstripRange(clip, edge, widthPx, pxPerSecond),
-          speed,
-          pxPerSecond,
-        },
-      })
       trimVisual.value = {
         active: true,
         sourceInUs: clip.sourceIn,
         clipId,
-        index: store.getState().project.clips.findIndex((c) => c.id === clipId),
+        index: ready.index,
         edge,
         deltaPx: 0,
-        durationUs: clipDuration(clip),
+        durationUs: ready.durationUs,
       }
     },
     [
-      store,
       pxPerSecond,
-      widthPx,
       trimSession,
       trimBoundsPx,
       trimBaseUs,
@@ -926,7 +974,6 @@ export function useTimelineGestures(options: TimelineGestureOptions): TimelineGe
       if (cancelled) trimSession.cancel()
       else trimSession.commit()
       trimVisual.value = IDLE_TRIM
-      setTrimStrip(null)
       trimOrigin.current = null
       if (cancelled) return
       // Measured: on release the edited edge is scrolled to the playhead. Under

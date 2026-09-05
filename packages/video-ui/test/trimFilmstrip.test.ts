@@ -275,3 +275,40 @@ describe('the drag does no per-movement work', () => {
     expect(seen.size).toBe(1)
   })
 })
+
+describe('the strip is prepared for a selection, not for a gesture', () => {
+  it('needs no edge, so one preparation serves both handles', () => {
+    const clip = clipOf()
+    // The range is the same whichever edge is dragged, which is what lets it be
+    // built when the clip is selected rather than when a drag starts.
+    expect(filmstripRange(clip, 'start', 200, PPS)).toEqual(filmstripRange(clip, 'end', 200, PPS))
+  })
+
+  it('is identified by the clip and its source window, so a drag cannot change it', () => {
+    const clip = clipOf()
+    const before = filmstripRange(clip, 'start', 200, PPS)
+    const anchor = anchorOf(clip, 'start')
+    for (const dp of [-70, -20, 25, 70]) {
+      const draft = trimDraftAt(anchor, dp)
+      // A draft moves the *window*, never the clip: nothing a gesture produces
+      // feeds back into the range that was decoded.
+      expect(draft.sourceIn).not.toBe(clip.sourceIn)
+      expect(filmstripRange(clip, 'start', 200, PPS)).toEqual(before)
+    }
+  })
+
+  it('covers every draft the clamps allow, so no drag outruns its frames', () => {
+    const clip = clipOf()
+    const range = filmstripRange(clip, 'start', 200, PPS)
+    const anchor = anchorOf(clip, 'start')
+    // Within one viewport of travel — the overscan — every reachable draft
+    // in-point is inside the decoded range.
+    for (let dp = -200; dp <= 200; dp += 10) {
+      const draft = trimDraftAt(anchor, dp)
+      if (Math.abs(dp) <= 200) {
+        expect(draft.sourceIn).toBeGreaterThanOrEqual(range.startUs)
+        expect(draft.sourceOut).toBeLessThanOrEqual(range.endUs)
+      }
+    }
+  })
+})

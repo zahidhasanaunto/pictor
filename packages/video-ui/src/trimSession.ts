@@ -129,6 +129,13 @@ export interface TrimSession {
    * published handle cannot open a drag that nothing closes.
    */
   begin(clipId: string, edge: 'start' | 'end', pxPerSecond: number): boolean
+  /**
+   * Begin from a clip already in hand.
+   *
+   * The same anchor, without the store lookup — the caller prepared it when the
+   * clip was selected, and touch-down is not where that work belongs.
+   */
+  beginWith(clip: VideoClip, edge: 'start' | 'end', pxPerSecond: number): boolean
   /** Recompute the draft. Safe every frame: it touches no store and no React. */
   move(translationDp: number): TrimDraft | null
   /** Release: one command, one history entry, or nothing if the edge never moved. */
@@ -158,6 +165,10 @@ export function createTrimSession(store: VideoStore): TrimSession {
     begin(clipId, edge, pxPerSecond) {
       const clip = store.getState().project.clips.find((c) => c.id === clipId)
       if (!clip) return false
+      return this.beginWith(clip, edge, pxPerSecond)
+    },
+
+    beginWith(clip, edge, pxPerSecond) {
       anchor = { clip, edge, pxPerSecond }
       draft = trimDraftAt(anchor, 0)
       return true
