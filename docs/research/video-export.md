@@ -2617,3 +2617,57 @@ place — which is why `inspected` was 1 and not 2. So the owner and filename
 conditions were not exercised by a foreign pending row on device; they are
 asserted in source instead, and the reachable case (a foreign *published* row
 with our folder and our name) was proven untouched.
+
+## V3.8 — Share
+
+`ACTION_SEND` with a chooser, `video/mp4`, and the durable `content:` uri. Offered
+only after a save has succeeded, because before one there is nothing shareable:
+the export's temporary is app-private, a receiver could not open it, and handing
+one out is the mistake `FileUriExposedException` exists to catch. The boundary
+refuses any non-`content:` uri rather than attempting it.
+
+The uri travels as `ClipData` as well as an extra. The grant follows the clip
+data, and a chooser that rebuilds the intent for the selected target can drop an
+extra-only uri — producing a receiver handed something it cannot open.
+
+### Measured, Pixel 7, isolated session
+
+The intent, as built:
+
+```json
+{ "action": "android.intent.action.SEND",
+  "type": "video/mp4",
+  "uri": "content://media/external_primary/video/media/1000114090",
+  "hasClipData": true,
+  "clipUri": "content://media/external_primary/video/media/1000114090",
+  "grantsRead": true, "grantsWrite": false, "targets": 14 }
+```
+
+The grant that actually landed, from the platform's own permission ledger rather
+than a claim of ours:
+
+```
+UriPermission{content://media/external_primary/video/media/1000114090 [user 0]}
+  sourcePkg=…providers.media.module  targetPkg=com.android.intentresolver
+  mode=0x1  owned=0x1  global=0x0
+```
+
+`mode=0x1` is `FLAG_GRANT_READ_URI_PERMISSION` alone; write would be `0x2`. The
+receiver can read the video and cannot write to it — checked through the ledger
+instead of by building a second app, which would have proved the same thing
+about a receiver nobody ships.
+
+| gate | result |
+| --- | --- |
+| cancel the chooser with Back | returns to the saved screen, name and Share intact |
+| share three times | the **same** uri each time; row count unchanged at 7 |
+| MediaStore rows | no insert, no copy, no rename, nothing released |
+| backgrounding for the chooser | no export cancelled, project unchanged |
+| cold start afterwards | the item still reports 3 581 885 bytes, 16 000 ms, `video/mp4`, `is_pending=0` |
+
+Backgrounding is safe here by construction rather than by luck: the `AppState`
+cancel is registered only while an export is running, and by the time Share
+exists the export has completed.
+
+Direct Instagram targeting, captions, deep links, preview playback, background
+export and M4.3 remain out of scope.
