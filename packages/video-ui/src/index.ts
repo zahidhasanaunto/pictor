@@ -290,3 +290,23 @@ export {
   type ExportSessionOptions,
   type ExportSessionState,
 } from './exportSession'
+
+export {
+  ANNOUNCE_GAP_MS,
+  MIN_TOUCH_TARGET_DP,
+  TRIM_STEP_US,
+  announceTrim,
+  createAnnouncer,
+  describeClips,
+  describeTrimHandle,
+  focusAfterDelete,
+  progressMilestone,
+  reorderTarget,
+  trimStep,
+  zoomStep,
+  type Announcer,
+  type ClipSemantics,
+  type ClipSemanticsOptions,
+  type HandleSemantics,
+  type TimelineActionName,
+} from './timelineSemantics'

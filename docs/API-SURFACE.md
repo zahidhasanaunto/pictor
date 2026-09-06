@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-197 exported names.
+214 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -817,6 +817,9 @@ only when someone deliberately marks it.
 | `anchorAt` | function | yes | experimental |
 | `AnimatedPlayhead` | interface | yes | experimental |
 | `AnimatedPlayheadOptions` | interface | yes | experimental |
+| `ANNOUNCE_GAP_MS` | const | yes | experimental |
+| `Announcer` | interface | yes | experimental |
+| `announceTrim` | function | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
 | `ArenaState` | interface | yes | experimental |
 | `canonicalRowX` | function | yes | experimental |
@@ -824,6 +827,9 @@ only when someone deliberately marks it.
 | `cardUnderRowX` | function | yes | experimental |
 | `centeredContentX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `ClipSemantics` | interface | yes | experimental |
+| `ClipSemanticsOptions` | interface | yes | experimental |
+| `createAnnouncer` | function | yes | experimental |
 | `createExportSession` | function | yes | experimental |
 | `createReorderDrag` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
@@ -831,6 +837,8 @@ only when someone deliberately marks it.
 | `createTrimSession` | function | yes | experimental |
 | `decideGesture` | function | yes | experimental |
 | `DEFAULT_SPACING` | const | yes | experimental |
+| `describeClips` | function | yes | experimental |
+| `describeTrimHandle` | function | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
 | `draggedCardCentre` | function | yes | experimental |
 | `DrawnHandle` | interface | yes | experimental |
@@ -856,6 +864,7 @@ only when someone deliberately marks it.
 | `filmstripWidth` | function | yes | experimental |
 | `filmstripX` | function | yes | experimental |
 | `fitInStage` | function | yes | experimental |
+| `focusAfterDelete` | function | yes | experimental |
 | `formatMicrosWorklet` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
 | `fractionAtSpeed` | function | yes | experimental |
@@ -867,6 +876,7 @@ only when someone deliberately marks it.
 | `HandleAnchor` | interface | yes | experimental |
 | `handleAtViewportX` | function | yes | experimental |
 | `handleRectFor` | function | yes | experimental |
+| `HandleSemantics` | interface | yes | experimental |
 | `IconAudio` | function | yes | experimental |
 | `IconCheck` | function | yes | experimental |
 | `IconChevronRight` | function | yes | experimental |
@@ -893,10 +903,12 @@ only when someone deliberately marks it.
 | `MAX_SPEED` | const | yes | experimental |
 | `MIN_LABEL_SPACING` | const | yes | experimental |
 | `MIN_SPEED` | const | yes | experimental |
+| `MIN_TOUCH_TARGET_DP` | const | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
 | `PlayheadAnchor` | interface | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
 | `PREVIEW_ASPECT` | const | yes | experimental |
+| `progressMilestone` | function | yes | experimental |
 | `recognise` | function | yes | experimental |
 | `Rect` | interface | yes | experimental |
 | `rectStyle` | function | yes | experimental |
@@ -910,6 +922,7 @@ only when someone deliberately marks it.
 | `ReorderDragAnchor` | interface | yes | experimental |
 | `ReorderRowMetrics` | interface | yes | experimental |
 | `ReorderSession` | interface | yes | experimental |
+| `reorderTarget` | function | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
 | `RULER` | const | yes | experimental |
@@ -931,6 +944,7 @@ only when someone deliberately marks it.
 | `tickIntervalUs` | function | yes | experimental |
 | `tickLabel` | function | yes | experimental |
 | `timeAtX` | function | yes | experimental |
+| `TimelineActionName` | type | yes | experimental |
 | `TimelineGestureMode` | type | yes | experimental |
 | `TimelineGestureOptions` | interface | yes | experimental |
 | `TimelineGestures` | interface | yes | experimental |
@@ -943,6 +957,7 @@ only when someone deliberately marks it.
 | `TransportLayout` | interface | yes | experimental |
 | `TransportMetrics` | interface | yes | experimental |
 | `TRIM_HANDLE_WIDTH` | const | yes | experimental |
+| `TRIM_STEP_US` | const | yes | experimental |
 | `TrimAnchor` | interface | yes | experimental |
 | `trimAtX` | function | yes | experimental |
 | `trimBounds` | function | yes | experimental |
@@ -953,6 +968,7 @@ only when someone deliberately marks it.
 | `trimHandleContentX` | function | yes | experimental |
 | `TrimSession` | interface | yes | experimental |
 | `trimShift` | function | yes | experimental |
+| `trimStep` | function | yes | experimental |
 | `TrimVisual` | interface | yes | experimental |
 | `TrimVisualValue` | type | yes | experimental |
 | `trimWidthDelta` | function | yes | experimental |
@@ -1008,9 +1024,10 @@ only when someone deliberately marks it.
 | `VideoUtilityRow` | function | yes | experimental |
 | `VideoUtilityRowProps` | interface | yes | experimental |
 | `windowAnchorUs` | function | yes | experimental |
+| `zoomStep` | function | yes | experimental |
 
 ## Totals
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 934 | 919 | 0 | 469 | 464 | 1 |
+| 951 | 936 | 0 | 469 | 481 | 1 |
