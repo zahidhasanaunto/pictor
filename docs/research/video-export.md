@@ -1520,9 +1520,8 @@ established cross-path floor of ~7.95.
 **A full export succeeded after every one of them** — source, overlay, shard and
 concatenation alike.
 
-`cancel()` throws by design, and says so:
-`createMedia3VideoExporter: cancellation is not implemented until V3.6; do not
-wire this exporter behind a user-visible cancel`.
+`cancel()` threw by design at the time, and said so. V3.6 slice 1 replaced that
+with a real one — see below.
 
 
 ## V3.5.1 — per-clip mute and pitch-preserved clip audio
@@ -1796,3 +1795,97 @@ until this is found**, and says so.
 
 The accessibility defect found in the M4.2 audit is **M4.3**, a separate
 milestone. Export must not absorb an unrelated UI defect.
+
+
+## V3.6 slice 1 — the asynchronous job, and what its gates found
+
+Cancellation was impossible by construction before this: the export held the
+bridge for the whole encode, so the message asking it to stop could not be
+delivered until the thing it would stop had finished. The work moved to a
+worker, the job got an identity, and `VideoExportCancelled` became a typed error
+carrying the job and the stage.
+
+The gates then found four defects, none of which was the design they were aimed
+at. Recorded here because the wrong diagnoses are as informative as the right
+one: three of the four were attributed by reasoning and two of those were wrong.
+
+**A cancel arriving before the job registered was dropped.** The async call is
+dispatched by the bridge, so a cancel issued immediately after it can reach
+native first; `cancelJob` found no job with that id and discarded the request.
+Measured at 4.5 s to settle with the output fully encoded. The id is now
+remembered and consumed when the job begins.
+
+**A cancel between job start and Transformer construction was lost**, since the
+Transformer is built inside a main-thread post. The flag is checked before
+`start`.
+
+**A cancel never reached the Transformer that encodes video at all.** Two
+construction sites; only one registered itself. `cancelJob` returned in 30
+microseconds while the shard carried on — traced at 0.1×, where the cadence loop
+went from 30 copies to 220 *after* the cancel had "returned". Every cancellation
+was really waiting for the shard to end on its own.
+
+**`Transformer.cancel()` is silent.** Once the cancel did arrive, the trace
+showed it entering and exiting on the main thread in 47 ms with no `onCompleted`
+or `onError` ever following, so the run's latch was never released and the
+export sat on `await` until its timeout. The cancel now releases the latch it
+silenced.
+
+The first two were found by the gate reporting the wrong *stage* — every
+cancellation said `finalising`, which is worse than saying nothing because it
+looks like information. The last two were found only by timestamping both
+threads.
+
+### Measured, isolated session, controlled fixtures
+
+| case | settles |
+| --- | --- |
+| cancel before native work | 7 ms |
+| cancel at overlays / resolving / shards / betweenShards / audio / concatenating | 2–15 ms |
+| cancel during live 0.1× repetition | 141 ms |
+| cancel under event-driven backpressure | 8 ms |
+| injected held-input failure | **729 ms**, 54 ms from throw to latch release |
+
+Backpressure was created by withholding output-frame release so the pool drains
+and `pump` takes its ordinary stall path — the GL thread is never parked, and
+the event-driven design is unchanged. The held-input failure fires at 37 emits
+with `owed=3, held=true`, stays `VideoExportRejected` with its original reason
+rather than becoming a cancellation, and settles only after the effect has
+released.
+
+### Accounting, in three domains that never mix
+
+Reporting "started 29, completed 29, cancelled 10" as one balance was
+incoherent: `started` counted Transformer runs, several per export, while
+`cancelled` counted jobs. Numbers that cannot be addends of one another,
+presented as a reconciliation, are worse than none.
+
+```
+jobs       accepted = succeeded + cancelled + failed + active
+runs       started  = succeeded + cancelled + failed + active
+           started  = released + currentlyAllocated
+resources  created  = released + live, per type
+```
+
+Terminal outcomes are mutually exclusive and **release is not one of them** — a
+failed run still releases. Every run carries its parent job, so the gate reports
+`unattributed: 0` rather than assuming it. Making this reconcile immediately
+exposed a double count, seen on the device as `active: -1`.
+
+Cleanup and recovery held throughout: the cache directory ended empty, native
+heap plateaued at 66 MB, three cancel-then-export cycles all recovered, and the
+next full export succeeded in the same process every time.
+
+### Two things recorded rather than fixed
+
+**The 10.5 s wedge is stall *detection*, not failure *reporting*.** Withholding
+output frames indefinitely with no fault injected leaves the pipeline stalled,
+and the 10.5 s is Media3's own muxer timeout discovering it. Nothing in the
+process knows a failure exists before that moment, so no terminal signal of ours
+can shorten it. The known failure above reports in 729 ms.
+
+**`release()` runs with `held=true`.** The effect is released while still
+holding an input, tripping its own `problem("released while holding an input")`
+diagnostic. Media3 owns the input across release, so this is not a leak — but it
+rests on that ownership assumption, and if it ever changes this becomes a real
+question rather than a note.
