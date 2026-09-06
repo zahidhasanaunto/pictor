@@ -2671,3 +2671,76 @@ exists the export has completed.
 
 Direct Instagram targeting, captions, deep links, preview playback, background
 export and M4.3 remain out of scope.
+
+## M4.3 — the accessible list, scale and structure
+
+### Scale, in Node
+
+34 tests across 2, 20 and 100 clips. Traversal order is timeline order at every
+size and after a reorder; every row numbers against the real total; a long source
+label and a 3599.9-second duration pass through unshortened. Each operation is
+one command and one undo, walked to its limits — an end edge steps to the 100 ms
+minimum in four commands and returns `null` there; a start edge steps to zero and
+back; the end edge stops at the media rather than past it. Deleting the first,
+middle and last of twenty always plans focus onto a clip that still exists after
+the command. Reordering walks a clip to either end, refuses beyond, leaves the
+others' relative order intact, and keeps focus on identity rather than index.
+
+Three properties are read from the source, because they are about what the file
+does *not* contain: no trim or reorder arithmetic, exactly one `props.onAction`
+call site, and no `hitSlop` — the floor is on the control itself, since a slop is
+invisible to the accessibility tree and would make a node report a smaller target
+than a finger has.
+
+### The tree, on device
+
+Diagnostics off, so `uiautomator` can settle. Two clips, list open:
+
+```
+17 Close clip list          Button   109x44 dp
+18 Clips, in timeline order ScrollView
+19 Clip 1 of 2, 10 seconds  Button   366x44
+20 Move earlier             Button   104x44
+21 Move later               Button    92x44
+22 Trim                     Button    54x44
+23 Delete clip              Button    92x44
+24 Clip 2 of 2, 6 seconds   Button   366x44
+25..28  (the same four controls)
+```
+
+Rows in timeline order, one per clip, every interactive target at or above 44 dp,
+labels carrying position, count and duration. No duplicate stops: the filmstrip
+images, inner groups and the painted handles all report `focusable=false`.
+
+### Measured failure: the modal does not trap focus
+
+**The editor behind the list stays traversable.** All sixteen of its controls —
+Close, Next, Play, Undo, Redo, Add media, both utility rows, the whole rail —
+remain focusable while the list is open, so a screen reader walks straight out of
+the back of the modal.
+
+`importantForAccessibility="no-hide-descendants"` is not being honoured. Tried
+three ways, each rebuilt and re-dumped:
+
+1. forwarded through `VideoEditorShell` to its root `View` — no effect;
+2. on a plain wrapper `View` around the shell, with `accessibilityElementsHidden`
+   as well — no effect;
+3. **set unconditionally** on that wrapper, as a control, so that "the condition
+   never became true" is ruled out — still no effect.
+
+The third is what makes this a platform finding rather than a wiring mistake: a
+`View` whose prop says hide-all-descendants has every descendant in the tree.
+Reported rather than worked around, because the alternatives are not free —
+unmounting the editor while the list is open would release the playback surface
+and rebuild it on every close, and that is an interaction change rather than a
+fix.
+
+### Not yet run
+
+The TalkBack workflow. Nothing in this section was produced with a screen reader
+running: what is verified here is **node and action existence**, not focus
+traversal, action execution through TalkBack, or announcement events. Device
+settings were recorded before any of it and are byte-identical afterwards —
+TalkBack was off before and was never enabled.
+
+Font scale, orientation and the 100-row opening latency are also unmeasured.
