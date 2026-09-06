@@ -419,8 +419,33 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun exportGatePublishFault(mode: String): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         running.publishFault = mode
+        // The publication-shape controls, which are not stages of the copy.
+        GateDestination.legacyPlaceholderPublish = mode == "legacyClaim" || mode == "killBetween"
+        GateDestination.pretendNoAtomicNoReplace = mode == "noAtomic"
+        GateDestination.killDuringCopy = mode == "killDuringCopy"
+        GateDestination.betweenClaimAndRename = if (mode == "killBetween") {
+            {
+                // A real process death, not a simulation of one: what is being
+                // measured is the state the filesystem is left in, and only the
+                // kernel can leave it.
+                android.os.Process.killProcess(android.os.Process.myPid())
+            }
+        } else {
+            null
+        }
         return org.json.JSONObject().put("ok", true).put("mode", mode).toString()
     }
+
+    /**
+     * Gate-only: does this filesystem have an atomic create-if-absent rename?
+     *
+     * Answered by doing it, in the directory the export would publish into. A
+     * capability read from an API level or a mount table is a guess about the
+     * filesystem the file is actually going to.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateProbeNoReplace(directory: String): String =
+        GateDestination.probeNoReplace(java.io.File(directory)).toString()
 
     /** Gate-only: size and CRC32 of a file, to prove it did or did not change. */
     @androidx.media3.common.util.UnstableApi

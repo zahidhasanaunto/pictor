@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 
 add_library(pictor_video SHARED
   src/main/cpp/pictor_videosurface.cpp
+  src/main/cpp/pictor_publish.cpp
 )
 
 # JSI comes from React Native's prefab. Linking it is what lets this library

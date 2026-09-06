@@ -25,17 +25,22 @@ import java.io.FileOutputStream
  * ## Why the existence check is not the guard
  *
  * `if (!target.exists()) write(target)` is two operations with a gap in it, and
- * something else can create the target inside that gap. The refusal is
- * `link(2)`, which fails with `EEXIST` in the kernel: there is no gap. The
- * preflight check remains, but only so a doomed export can be refused before it
- * encodes for eight seconds — it is a courtesy, not the guarantee.
+ * something else can create the target inside that gap. The preflight check
+ * remains, but only so a doomed export can be refused before it encodes for
+ * eight seconds — it is a courtesy, not the guarantee.
  *
- * Except that `link(2)` does not work everywhere. Measured on a Pixel 7:
- * `/storage/emulated/0/Android/data/...` is a FUSE mount with no hard links, and
- * every external destination raised `EPERM`. So there is a second path —
- * `O_CREAT | O_EXCL` to claim the name, then the rename — which is still one
- * kernel operation for the race, and costs a two-syscall window in which the
- * target exists and is empty. See `reserveThenRename`.
+ * The guarantee is `renameat2(RENAME_NOREPLACE)`: one syscall that either
+ * publishes the complete staging file or reports `EEXIST`. Race-safe and
+ * crash-safe, because there is no state between those outcomes for a process
+ * death to land in. `link(2)` is tried second, for filesystems that predate it.
+ *
+ * `O_CREAT | O_EXCL` followed by a rename is **not** a fallback, though it is
+ * race-safe and was one for a while. It is two operations, and a process that
+ * dies between them leaves a zero-byte file that nothing can distinguish from a
+ * destination somebody meant to create — so it blocks every later
+ * `overwrite: false` export to that path until a human deletes it. Offering it
+ * silently would mean the contract said atomic while the behaviour was not.
+ * When no atomic create-if-absent exists, the export is refused and says so.
  *
  * ## Why replacement is a single rename
  *
@@ -50,6 +55,38 @@ import java.io.FileOutputStream
  * directory puts it in a log, a crash report and whatever the host displays.
  */
 internal object GateDestination {
+
+    init {
+        // The same library the presentation surface lives in. Loading it here
+        // as well is idempotent, and means publication does not depend on the
+        // module having been constructed first.
+        runCatching { System.loadLibrary("pictor_video") }
+    }
+
+    /**
+     * `renameat2(RENAME_NOREPLACE)`: publish, or `EEXIST`. Nothing in between.
+     *
+     * Returns 0 or an errno. `ENOSYS` is a kernel with no such call; `EINVAL` is
+     * a kernel that has it and a filesystem that will not take the flag.
+     */
+    private external fun nativeRenameNoReplace(from: String, to: String): Int
+
+    /** Gate-only: pretend the syscall is missing, to exercise the refusal. */
+    @Volatile var pretendNoAtomicNoReplace: Boolean = false
+
+    /**
+     * Gate-only: use the pre-`renameat2` claim-then-rename sequence.
+     *
+     * Kept solely so the window it has can still be demonstrated. It is not a
+     * fallback — see `publish`.
+     */
+    @Volatile var legacyPlaceholderPublish: Boolean = false
+
+    /** Gate-only: run between the claim and the rename, to simulate a crash. */
+    @Volatile var betweenClaimAndRename: (() -> Unit)? = null
+
+    /** Gate-only: die inside the copy, which is the only window left. */
+    @Volatile var killDuringCopy: Boolean = false
 
     /** The last segment. Directories are the private part. */
     fun describe(path: String): String {
@@ -126,9 +163,68 @@ internal object GateDestination {
         return result
     }
 
+    /**
+     * Gate-only: try the primitive here, and report what happened.
+     *
+     * Answered by performing it in the directory an export would publish into,
+     * rather than inferred from an API level. Whether the kernel has the call
+     * and whether *this mount* accepts the flag are different questions, and
+     * only the second one decides anything.
+     */
+    fun probeNoReplace(directory: File): JSONObject {
+        val a = File(directory, ".pictor-probe-a.tmp")
+        val b = File(directory, ".pictor-probe-b.tmp")
+        val result = JSONObject()
+        try {
+            runCatching { a.writeText("probe") }
+            runCatching { b.delete() }
+            val fresh = runCatching { nativeRenameNoReplace(a.absolutePath, b.absolutePath) }
+                .getOrDefault(OsConstants.ENOSYS)
+            result.put("renameat2Fresh", fresh).put("freshName", errnoName(fresh))
+            // And again, onto a name that now exists: EEXIST is the whole point.
+            runCatching { a.writeText("probe") }
+            val onto = runCatching { nativeRenameNoReplace(a.absolutePath, b.absolutePath) }
+                .getOrDefault(OsConstants.ENOSYS)
+            result.put("renameat2Existing", onto).put("existingName", errnoName(onto))
+            result.put("supported", fresh == 0 && onto == OsConstants.EEXIST)
+            val linked = try {
+                runCatching { b.delete() }
+                Os.link(a.absolutePath, b.absolutePath)
+                0
+            } catch (e: ErrnoException) {
+                e.errno
+            }
+            result.put("link", linked).put("linkName", errnoName(linked))
+        } finally {
+            runCatching { a.delete() }
+            runCatching { b.delete() }
+        }
+        return result
+    }
+
     /** A staging name in the destination's directory, so publication is a rename. */
     fun stagingFor(target: Target, unique: Long): File =
         File(File(target.path).parentFile, ".pictor-staging-$unique.tmp")
+
+    /**
+     * Remove staging files a previous run did not.
+     *
+     * They live in the destination's directory, not the cache, so the temporary
+     * sweep never sees them — and a process killed mid-publication leaves one
+     * the size of the whole export. Measured after a deliberate kill: a 159 597
+     * byte orphan that nothing was ever going to collect.
+     *
+     * Safe to do unconditionally because the module runs one export per process
+     * and the directory is the app's own: any staging file present is from a run
+     * that is no longer happening.
+     */
+    fun sweepStaging(target: Target): Int {
+        val parent = File(target.path).parentFile ?: return 0
+        val stale = parent.listFiles { f ->
+            f.name.startsWith(".pictor-staging-") && f.name.endsWith(".tmp")
+        } ?: return 0
+        return stale.count { runCatching { it.delete() }.getOrDefault(false) }
+    }
 
     /**
      * Copy, flush, close.
@@ -159,6 +255,11 @@ internal object GateDestination {
                         val read = input.read(buffer)
                         if (read <= 0) break
                         output.write(buffer, 0, read)
+                        if (killDuringCopy) {
+                            // The only window the settled design has: a crash
+                            // here leaves a staging file and no target at all.
+                            android.os.Process.killProcess(android.os.Process.myPid())
+                        }
                         if (hold) {
                             // A deterministic hold, not a sleep and a hope: the
                             // copy of a two-second clip is milliseconds, and no
@@ -202,17 +303,44 @@ internal object GateDestination {
                 null
             } catch (e: ErrnoException) {
                 runCatching { staging.delete() }
-                "publishing '$name' failed: " + errnoName(e)
+                "publishing '$name' failed: " + errnoName(e.errno)
             }
         }
         /*
-          `link(2)`, because the check and the write must be one operation.
+          One syscall, because publication has to survive a power cut.
 
-          `exists()` then `rename()` is two, and something else can create the
-          target in the gap. `link` fails with EEXIST in the kernel, so the race
-          has no window to happen in — and on success the target appears
-          complete, never empty.
+          `renameat2(RENAME_NOREPLACE)` either publishes the complete staging
+          file or reports EEXIST. There is no state between those two outcomes,
+          so a process that dies mid-publication leaves either the old world or
+          the new one — never a claimed-but-empty name that blocks every later
+          export to the same path.
+
+          `link(2)` has the same property and is tried second, because it works
+          on filesystems old enough to predate `renameat2`. It does not work on
+          Android's emulated volume: /storage/emulated/0/Android/data/... is a
+          FUSE mount with no hard links, and the call raises EACCES on a
+          directory the app writes to freely.
+
+          If neither is available the export is **refused**. The alternative —
+          claim the name with O_CREAT|O_EXCL and then rename — is race-safe and
+          not crash-safe, and offering it silently would mean the contract said
+          atomic while the behaviour was not. See `legacyPlaceholderPublish`.
         */
+        if (legacyPlaceholderPublish) return claimThenRename(staging, target, name)
+
+        val renamed = if (pretendNoAtomicNoReplace) OsConstants.ENOSYS
+        else runCatching { nativeRenameNoReplace(staging.absolutePath, target.path) }
+            .getOrDefault(OsConstants.ENOSYS)
+        if (renamed == 0) return null
+        if (renamed == OsConstants.EEXIST) {
+            runCatching { staging.delete() }
+            return "'$name' already exists; pass overwrite to replace it"
+        }
+        if (!noReplaceUnsupported(renamed)) {
+            runCatching { staging.delete() }
+            return "publishing '$name' failed: " + errnoName(renamed)
+        }
+
         try {
             Os.link(staging.absolutePath, target.path)
             runCatching { staging.delete() }
@@ -222,34 +350,40 @@ internal object GateDestination {
                 runCatching { staging.delete() }
                 return "'$name' already exists; pass overwrite to replace it"
             }
-            if (!linkUnsupported(e)) {
+            if (!noReplaceUnsupported(e.errno)) {
                 runCatching { staging.delete() }
-                return "publishing '$name' failed: " + errnoName(e)
+                return "publishing '$name' failed: " + errnoName(e.errno)
             }
-            // Falls through: this filesystem has no hard links. Measured on a
-            // Pixel 7 — `link` into /storage/emulated/0/Android/data raises
-            // EPERM, because the emulated volume is a FUSE mount that does not
-            // implement them. Every external destination would have been
-            // unpublishable without an overwrite.
         }
-        return reserveThenRename(staging, target, name)
+
+        /*
+          Refused, rather than published by a sequence that is not atomic.
+
+          Every remaining way to create a file without replacing one is two
+          operations, and a crash between them leaves an empty destination that
+          nothing can distinguish from a real one. A caller who wants that trade
+          can pass `overwrite: true`, which is a single atomic rename and always
+          available.
+        */
+        runCatching { staging.delete() }
+        return "'$name' cannot be written without overwrite: this filesystem " +
+            "has no atomic create-if-absent, so a crash could leave an empty file; " +
+            "pass overwrite to replace it instead"
     }
 
     /**
-     * The no-hard-links path: claim the name, then fill it.
+     * The pre-`renameat2` sequence, kept only so its window stays demonstrable.
      *
-     * `O_CREAT | O_EXCL` is still one operation — the kernel either creates the
-     * file or reports that someone else already has — so the race is closed the
-     * same way. What it costs is a window: between the reservation and the
-     * rename the target exists and is empty.
+     * `O_CREAT | O_EXCL` claims the name in one kernel operation, so the race is
+     * closed — but the publication is two operations, and a process that dies
+     * between them leaves a zero-byte file at the destination. That file looks
+     * exactly like one somebody meant to create, so it blocks every later
+     * `overwrite: false` export to the same path until a human removes it.
      *
-     * That window is two syscalls wide, not the length of an export, which is
-     * why the reservation happens here at publication rather than at
-     * validation. And it only ever exposes a zero-byte file that this export is
-     * about to fill: there is no previous version to damage, because the whole
-     * branch is the one where the target did not exist.
+     * Never reached in production. It exists because "this was measured to be
+     * unsafe" is worth more than "this was removed".
      */
-    private fun reserveThenRename(staging: File, target: Target, name: String): String? {
+    private fun claimThenRename(staging: File, target: Target, name: String): String? {
         val flags = OsConstants.O_WRONLY or OsConstants.O_CREAT or OsConstants.O_EXCL
         try {
             val fd = Os.open(target.path, flags, 384 /* 0600 */)
@@ -259,49 +393,53 @@ internal object GateDestination {
             return if (e.errno == OsConstants.EEXIST) {
                 "'$name' already exists; pass overwrite to replace it"
             } else {
-                "publishing '$name' failed: " + errnoName(e)
+                "publishing '$name' failed: " + errnoName(e.errno)
             }
         }
+        betweenClaimAndRename?.invoke()
         return try {
-            // Replaces our own placeholder, and nothing else: the reservation
-            // is what makes this rename safe despite being a replacing one.
             Os.rename(staging.absolutePath, target.path)
             null
         } catch (e: ErrnoException) {
             runCatching { File(target.path).delete() }
             runCatching { staging.delete() }
-            "publishing '$name' failed: " + errnoName(e)
+            "publishing '$name' failed: " + errnoName(e.errno)
         }
     }
 
     /**
-     * Errnos on which to try the other path rather than give up.
+     * Errnos that mean "not this operation, here" rather than "not you".
      *
      * `EACCES` is in here, which looks wrong for a permission error and is not.
      * Measured on a Pixel 7: `link` into the app's own external files directory
      * — a directory it can and does write to — raises `EACCES`, because the FUSE
-     * volume refuses the *operation*, not the caller. Treating it as denial made
-     * every external destination unpublishable without an overwrite.
+     * volume refuses the *operation*, not the caller.
      *
-     * Nothing is masked by being permissive here. The fallback's first act is
-     * `open(O_CREAT | O_EXCL)` on the same path, so a directory that genuinely
-     * cannot be written to fails there, with its own errno and its own message.
+     * Being permissive costs nothing, because the next thing tried is another
+     * way of creating the same file in the same directory. What a genuinely
+     * unwritable directory produces is the preflight refusal, which runs before
+     * anything is encoded.
      */
-    private fun linkUnsupported(e: ErrnoException): Boolean =
-        e.errno == OsConstants.EPERM ||
-            e.errno == OsConstants.EACCES ||
-            e.errno == OsConstants.EOPNOTSUPP ||
-            e.errno == OsConstants.EMLINK ||
-            e.errno == OsConstants.EXDEV
+    private fun noReplaceUnsupported(errno: Int): Boolean =
+        errno == OsConstants.ENOSYS ||
+            errno == OsConstants.EINVAL ||
+            errno == OsConstants.EPERM ||
+            errno == OsConstants.EACCES ||
+            errno == OsConstants.EOPNOTSUPP ||
+            errno == OsConstants.EMLINK ||
+            errno == OsConstants.EXDEV
 
     /** The constant's name, never the path it was raised for. */
-    private fun errnoName(e: ErrnoException): String = when (e.errno) {
+    private fun errnoName(errno: Int): String = when (errno) {
         OsConstants.ENOSPC -> "no space left on the device"
         OsConstants.EACCES -> "permission denied (EACCES)"
         OsConstants.EPERM -> "the operation is not permitted here (EPERM)"
         OsConstants.EXDEV -> "the staging file and the destination are on different filesystems"
         OsConstants.EROFS -> "the filesystem is read-only"
         OsConstants.ENOENT -> "the directory no longer exists"
-        else -> "errno " + e.errno
+        OsConstants.ENOSYS -> "the kernel has no renameat2"
+        OsConstants.EEXIST -> "the destination already exists"
+        0 -> "ok"
+        else -> "errno " + errno
     }
 }

@@ -2121,3 +2121,64 @@ had already succeeded; the job reports the cancellation, the runs report what
 they did.
 
 MediaStore, the gallery and sharing remain out of scope.
+
+### Crash-atomic no-replace: `renameat2`
+
+The `O_CREAT | O_EXCL` claim followed by a rename was race-safe and **not
+crash-safe**, and the difference is not theoretical. Killing the process between
+the two calls, on the device:
+
+```
+-rw------- 1 u0_a654 ext_data_rw      0  atom-target.mp4
+-rw-rw---- 1 u0_a654 ext_data_rw 159597  .pictor-staging-1664010944084220.tmp
+```
+
+A zero-byte destination nothing can distinguish from one somebody meant to
+create, and a 159 597-byte orphan in a directory the temporary sweep never
+looks at. The next `overwrite: false` export to that path was refused with
+`already exists`; recovering needed an `overwrite: true` the caller had not
+asked for.
+
+`renameat2(AT_FDCWD, staging, AT_FDCWD, target, RENAME_NOREPLACE)` is the
+primitive without that shape: one syscall that either publishes the complete
+file or returns `EEXIST`. Reached through `syscall(2)` from adapter-private JNI,
+because bionic only exposes the wrapper from API 30 and whether the *kernel* has
+it is a different question from whether the *headers* do. Probed by performing
+it in the destination's own directory rather than inferred from an API level.
+
+**It works on the external FUSE volume.** Probed on the Pixel 7 in
+`/storage/emulated/0/Android/data/dev.pictor.example/files`:
+
+```
+renameat2 onto a free name      → 0
+renameat2 onto an existing name → EEXIST
+link                            → EACCES
+```
+
+So publication is now: `renameat2` first, `link(2)` second for filesystems that
+predate it, and **an explicit refusal** if neither exists —
+
+> `'reel.mp4' cannot be written without overwrite: this filesystem has no atomic
+> create-if-absent, so a crash could leave an empty file; pass overwrite to
+> replace it instead`
+
+The claim-then-rename sequence is not a fallback. It is reachable only from a
+gate flag, kept so the window stays demonstrable rather than merely deleted.
+`overwrite: true` is unaffected: a single `rename(2)` is atomic everywhere, and
+it still succeeds on a filesystem with no no-replace primitive at all.
+
+| gate | result |
+| --- | --- |
+| probe on the destination filesystem | `renameat2` supported, `link` EACCES |
+| no-replace onto a free name | published, readable, 2 tracks, 159 597 bytes, one 1 |
+| no-replace onto an existing name | refused; target byte-identical |
+| primitive suppressed, `overwrite: false` | refused naming the filesystem; nothing left behind |
+| primitive suppressed, `overwrite: true` | published, readable — one rename needs no primitive |
+| **killed between claim and rename** (old sequence) | 0-byte target + orphan; next export **blocked** |
+| ↳ recovery | only by `overwrite: true`, which the caller never asked for |
+| **killed inside the copy** (settled design) | **no target**; one orphan |
+| ↳ recovery | next `overwrite: false` **succeeds**, orphan swept, one 1 |
+
+Staging orphans are now swept from the destination's directory at the start of
+each publication. They are not in the cache, so nothing was ever going to
+collect them — a crash left the size of a whole export behind permanently.

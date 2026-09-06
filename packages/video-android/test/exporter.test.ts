@@ -535,6 +535,11 @@ describe('destinations', () => {
     ["publishing 'reel.mp4' failed: no space left on the device", /no space/],
     ["staging 'reel.mp4' failed: IOException", /staging/],
     ['the staged file could not be read back: no video track', /staged file/],
+    [
+      "'reel.mp4' cannot be written without overwrite: this filesystem has no atomic " +
+        'create-if-absent, so a crash could leave an empty file; pass overwrite to replace it instead',
+      /no atomic create-if-absent/,
+    ],
   ])('surfaces the native refusal %s without falling back', async (error, matcher) => {
     nativeResult = { ok: false, uri: '', error }
     const { seen, result } = await run({

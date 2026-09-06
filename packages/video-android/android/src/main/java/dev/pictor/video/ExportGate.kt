@@ -1038,6 +1038,9 @@ internal class ExportGate(private val context: Context) {
               indexes a file that will change under it, and a failure at 90%
               leaves something that looks like a video and is not one.
             */
+            // Anything a previous run left in the destination's directory. It
+            // is not in the cache, so the temporary sweep never sees it.
+            val sweptStaging = GateDestination.sweepStaging(target)
             val staging = GateDestination.stagingFor(target, System.nanoTime())
             synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(staging) }
             val stageError = GateDestination.stage(
@@ -1109,6 +1112,7 @@ internal class ExportGate(private val context: Context) {
                 hasAudio = true,
                 programTrace = video.programTrace,
                 muxTrace = trace.toString(),
+                boundary = if (sweptStaging > 0) "sweptStaging=" + sweptStaging else video.boundary,
             )
         } finally {
             /*

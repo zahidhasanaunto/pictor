@@ -261,6 +261,8 @@ export interface Spec extends TurboModule {
   exportGateStallAfterFrames(frames: number): string
   /** Gate-only: fail publication at a chosen point. @experimental */
   exportGatePublishFault(mode: string): string
+  /** Gate-only: does this directory's filesystem have an atomic no-replace? @experimental */
+  exportGateProbeNoReplace(directory: string): string
   /** Gate-only: size and CRC32, to prove a file did or did not change. @experimental */
   exportGateFileDigest(path: string): string
   /** Gate-only: remove a file, so a case can start from a known state. @experimental */
