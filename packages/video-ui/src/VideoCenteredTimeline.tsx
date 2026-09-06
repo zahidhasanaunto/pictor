@@ -411,7 +411,16 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
             const node = semantics[index]
             if (node === undefined) return null
             const rect = centeredClipRect(placement, view)
-            if (!animated && (rect.x > view.widthPx || rect.x + rect.width < 0)) return null
+            /*
+              Not culled off-screen, unlike the paint.
+
+              Found on device: a two-clip project exposed one node, because the
+              second was scrolled out of the viewport. Culling is right for
+              drawing — a long project should not mount a hundred filmstrips —
+              and wrong for semantics, because a screen-reader user has no
+              scroll gesture to bring a clip into view first. The node they
+              cannot reach is the clip they cannot edit.
+            */
             return (
               <ClipAccessibilityNode
                 key={'a11y-' + placement.clip.id}
