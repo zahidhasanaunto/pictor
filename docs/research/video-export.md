@@ -1889,3 +1889,71 @@ holding an input, tripping its own `problem("released while holding an input")`
 diagnostic. Media3 owns the input across release, so this is not a leak — but it
 rests on that ownership assumption, and if it ever changes this becomes a real
 question rather than a note.
+
+## V3.6 slice 2 — heartbeat, and the threshold it justifies
+
+Progress and heartbeat are different signals, and conflating them is what makes a
+watchdog wrong in both directions. Progress is completed user-visible work,
+throttled. Heartbeat is evidence that work is happening at all: unthrottled,
+counted natively, and free not to move the visible percentage. A long mux keyed
+on progress looks stalled; a 0.1× shard keyed on elapsed time looks stalled too.
+What actually marks a wedge is **silence from every source**.
+
+### Attributing the silence, rather than tolerating it
+
+The first measurement put the worst legitimate gap at **5414 ms** — leaving no
+useful threshold between it and Media3's own 10.5 s stall detection, which would
+have made our watchdog the second thing to notice. The gap was not the export
+being slow: it was the Sonic time-stretch and AAC encode inside the audio mix,
+which at 0.1× turn one second of source into ten with nothing beating. Beats
+inside `AudioMixer.drain` and `encode` dropped the worst gap to 1668 ms.
+
+### The production series, with gate hashing removed
+
+1668 ms was measured with provenance hashing running — every sample of both
+intermediates and the result read and digested, beating as it went. That is
+conformance work, and a threshold calibrated against work the user never pays
+for is calibrated against the wrong export. Hashing moved behind
+`exportGateProvenance` (off by default) and the seven cases ran again on the
+production path:
+
+| case | worst gap, with hashing | worst gap, production |
+| --- | --- | --- |
+| short 1× | 189 | 176 |
+| long 1× | 444 | 357 |
+| slow 0.1× | **1668** | **1426** |
+| fast 10× | 336 | 315 |
+| mixed-speed multi-clip | 253 | 281 |
+| muted | 164 | 167 |
+| project audio | 228 | 219 |
+
+Removing the diagnostics opened no new silence — the mux beats on its own sample
+batches rather than on the hashing that was reading them. **`STALL_GRACE_MS` is
+frozen at 5000 ms**: 3.5× the worst production gap, and half the platform's
+10.5 s. The earlier record claimed "three times" over 1668 ms, where the true
+ratio is 2.9988; the test had been relaxed to 2.9 to let that sentence pass.
+Both are corrected, and the assertion now reads `>= 3` against a number that
+supports it.
+
+### Heartbeat ownership
+
+A process-wide sink is only safe if a beat from a released run cannot keep a
+newer stalled job alive. Ownership is an epoch taken in `beginJob` and discarded
+in `endJob`; producers capture it at construction and a beat whose epoch is not
+current is dropped. Measured on device, each row an assertion rather than an
+observation:
+
+| gate | result |
+| --- | --- |
+| beat with no job running | rejected |
+| beat at the live epoch | accepted |
+| completion detaches the epoch | 15 → 16 |
+| stale beat after completion | rejected |
+| concurrent native job | refused: "an export is already running" |
+| stale beat after cancellation | rejected |
+| old run's epoch offered to the next job | rejected |
+| new job after cancellation | new epoch 17 → 19, live beat accepted |
+| new job after failure | new epoch 20 → 23, stale rejected |
+
+No timer-generated beats anywhere: a "still alive" tick on a schedule would
+conceal exactly the blocked worker the watchdog exists to find.

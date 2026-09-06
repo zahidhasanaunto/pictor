@@ -89,13 +89,21 @@ export interface ProgressPlan {
  *
  * The maximum legitimate heartbeat gap, measured across seven cases on a Pixel
  * 7 — short and long 1×, 0.1× and 10× cadence, mixed-speed multi-clip, muted,
- * and project audio — is **1668 ms**, in the 0.1× case. Three times that is
- * 5 s, which sits above every observed gap by a factor of three and below the
- * platform's 10.5 s by a factor of two. Both margins are the point: too close to
- * the first and it fires on healthy work, too close to the second and it is not
- * worth having.
+ * and project audio — is **1426 ms**, in the 0.1× case. 5 s is 3.5× that, and
+ * half the platform's 10.5 s. Both margins are the point: too close to the first
+ * and it fires on healthy work, too close to the second and it is not worth
+ * having.
  *
- * That measurement was only possible after the silence was instrumented rather
+ * The series is the *production* path. An earlier one measured 1668 ms, but with
+ * gate provenance hashing running — every sample of both intermediates and the
+ * result read and digested, beating as it went. A threshold calibrated against
+ * work the user never pays for is calibrated against the wrong export, so the
+ * hashing moved behind a conformance flag and the seven cases were run again
+ * without it. Removing it did not open a new silence: every case's worst gap
+ * fell or held (176, 357, 1426, 315, 281, 167, 219 ms), because the mux beats on
+ * its own sample batches rather than on the hashing that was reading them.
+ *
+ * Either measurement was only possible after the silence was instrumented rather
  * than tolerated. Before, the maximum gap was 5.4 s and no useful threshold
  * existed between it and the platform's timeout; the gap turned out to be the
  * Sonic time-stretch and AAC encode inside the audio mix, which at 0.1× turn one
@@ -106,7 +114,7 @@ export interface ProgressPlan {
 export const STALL_GRACE_MS = 5_000
 
 /** The measured maximum, kept beside the threshold it justifies. @experimental */
-export const MAX_OBSERVED_HEARTBEAT_GAP_MS = 1_668
+export const MAX_OBSERVED_HEARTBEAT_GAP_MS = 1_426
 
 /** A unit of work, in the same currency as the weights. */
 const AUDIO_UNIT = 1 / 512

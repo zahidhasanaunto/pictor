@@ -380,6 +380,26 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /** Gate-only: the current heartbeat epoch. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateBeatEpoch(): String =
+        org.json.JSONObject().put("epoch", gate?.currentBeatEpoch() ?: -1L).toString()
+
+    /** Gate-only: offer a beat for `epoch`; reports whether it was accepted. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateTestBeat(source: String, epoch: Double): String =
+        org.json.JSONObject()
+            .put("accepted", gate?.testBeat(source, epoch.toLong()) ?: false)
+            .toString()
+
+    /** Gate-only: enable sample hashing so conformance can be checked. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateProvenance(enabled: Boolean): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        running.provenance = enabled
+        return org.json.JSONObject().put("ok", true).put("provenance", enabled).toString()
+    }
+
     /**
      * Heartbeat counts and the maximum gap per source.
      *

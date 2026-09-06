@@ -153,6 +153,15 @@ internal class ExportGate(private val context: Context) {
     */
     @Volatile private var activeLatch: CountDownLatch? = null
 
+    /**
+     * Whether to hash every sample to prove the mux copied rather than encoded.
+     *
+     * Conformance work. Off in production, because an export should not pay to
+     * verify itself, and a watchdog calibrated with it present would be
+     * calibrated against work the user never runs.
+     */
+    @Volatile var provenance: Boolean = false
+
     /** Whether the job in flight has been asked to stop. */
     fun isCancelled(): Boolean = cancelled
 
@@ -272,6 +281,22 @@ internal class ExportGate(private val context: Context) {
     fun resetHeartbeats() {
         beats.clear()
         lastBeatNs = 0
+    }
+
+    /** Gate-only: the epoch a producer would capture right now. */
+    fun currentBeatEpoch(): Long = ExportHeartbeat.currentEpoch()
+
+    /**
+     * Gate-only: offer a beat on behalf of `atEpoch` and report whether it counted.
+     *
+     * The only way to prove from outside that a late beat from a released run is
+     * discarded rather than credited to whatever job happens to be current.
+     */
+    fun testBeat(source: String, atEpoch: Long): Boolean {
+        val before = beats[source]?.get(0) ?: 0
+        ExportHeartbeat.beat(source, atEpoch)
+        val after = beats[source]?.get(0) ?: 0
+        return after > before
     }
 
     fun heartbeatJson(): String {
@@ -844,15 +869,22 @@ internal class ExportGate(private val context: Context) {
             // than the timeline it was built from.
             val compiledEndUs = shards.sumOf { it.spanUs }
             /*
-              Both payloads are checked against what produced them, before the
-              intermediates go. After that there is nothing left to compare to.
+              Provenance hashing is conformance work, not export work.
+
+              It reads every sample of both intermediates and of the result to
+              prove the mux copied rather than re-encoded — worth doing in a
+              gate, and pure cost in a production export. It is off by default:
+              a watchdog threshold measured with it present would be calibrated
+              against work the user never pays for, and would then be wrong for
+              the export they actually run.
             */
             stopped("concatenating")?.let { return it }
-            ExportHeartbeat.beat("muxBatch", ExportHeartbeat.currentEpoch())
-            val videoBefore = JSONObject(GateFrames.sampleHashes(context, video.uri))
-            ExportHeartbeat.beat("muxBatch", ExportHeartbeat.currentEpoch())
-            val audioBefore = JSONObject(GateFrames.sampleHashes(context, sound.uri))
-            ExportHeartbeat.beat("muxBatch", ExportHeartbeat.currentEpoch())
+            val videoBefore =
+                if (provenance) JSONObject(GateFrames.sampleHashes(context, video.uri))
+                else JSONObject()
+            val audioBefore =
+                if (provenance) JSONObject(GateFrames.sampleHashes(context, sound.uri))
+                else JSONObject()
             val muxed = JSONObject(
                 GateMux.mux(
                     context, video.uri, sound.uri, output, compiledEndUs,
@@ -865,7 +897,9 @@ internal class ExportGate(private val context: Context) {
                 return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
             }
             ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
-            val after = JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
+            val after =
+                if (provenance) JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
+                else JSONObject()
             ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
             val trace = JSONObject()
                 .put("videoBefore", videoBefore.optJSONArray("sampleHashes")?.length() ?: -1)

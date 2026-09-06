@@ -322,6 +322,9 @@ internal object GateFrames {
                 // Provenance hashing reads the whole file, and measured at
                 // 0.1x it was the longest unbeaten stretch of an entire export
                 // — 5.5 s of silence in a pipeline that was working perfectly.
+                // Conformance work beats too, so a gate run does not look
+                // stalled — but production does not run it at all, so the
+                // threshold is not measured against it.
                 beatCounter += 1
                 if (beatCounter % 64 == 0) ExportHeartbeat.beat("muxBatch", beatEpoch)
                 if (read <= 0) break

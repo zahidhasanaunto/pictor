@@ -251,6 +251,12 @@ export interface Spec extends TurboModule {
     mixUrisJson: string,
     timeoutSeconds: number,
   ): Promise<string>
+  /** Gate-only: the current heartbeat epoch. @experimental */
+  exportGateBeatEpoch(): string
+  /** Gate-only: offer a beat for `epoch`; reports acceptance. @experimental */
+  exportGateTestBeat(source: string, epoch: number): string
+  /** Gate-only: enable sample hashing for conformance checks. @experimental */
+  exportGateProvenance(enabled: boolean): string
   /** Heartbeat counts and the maximum gap per source. @experimental */
   exportGateHeartbeats(): string
   /** Gate-only: started/completed/failed/released accounting. @experimental */
