@@ -49,6 +49,23 @@ internal object MediaStoreSave {
 
     /** Where a saved export lands. One folder, so a sweep can be specific. */
     private const val RELATIVE_PATH = "Movies/Pictor"
+
+    /**
+     * The stored form of {@link RELATIVE_PATH}.
+     *
+     * MediaStore normalises a relative path to a trailing slash, so a sweep that
+     * compares against the unslashed constant matches nothing. Compared exactly
+     * rather than by prefix: `Movies/PictorOther/` starts with `Movies/Pictor`.
+     */
+    private const val RELATIVE_PATH_STORED = "Movies/Pictor/"
+
+    /**
+     * The names this writes, and only those.
+     *
+     * A file a user renamed, or one another tool put in the same folder, is not
+     * this app's to delete even while it is pending.
+     */
+    private val OWN_NAME = Regex("""^Pictor-\d{8}-\d{6}(?: \(\d+\))?\.mp4$""")
     private const val MIME = "video/mp4"
 
     /**
@@ -250,17 +267,26 @@ internal object MediaStoreSave {
     /**
      * Remove pending rows a killed process left behind.
      *
-     * Scoped three ways, because this deletes things. Only rows this app owns —
-     * the media store enforces that, since a pending item is invisible to
-     * everyone else — only rows still `IS_PENDING = 1`, and only rows under this
-     * package's own folder. A published item is never a candidate, and neither
-     * is anything outside `Movies/Pictor`.
+     * Four conditions, all required, because this deletes things:
+     *
+     * - `IS_PENDING = 1` — a published item is never a candidate;
+     * - `OWNER_PACKAGE_NAME` is this package — not "probably ours because of
+     *   where it is";
+     * - the relative path is exactly `Movies/Pictor/` — not a prefix, since
+     *   `Movies/PictorOther/` starts with the same characters;
+     * - the display name matches the pattern this code writes.
+     *
+     * The media store's own visibility rules would hide most foreign pending
+     * rows anyway, but relying on that would make the predicate depend on a
+     * platform behaviour rather than state it. A row in this folder, with this
+     * name, that somebody else wrote is still not this app's to remove.
      */
     fun sweepPending(context: Context): String {
         val resolver = context.contentResolver
         val collection = MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         var swept = 0
         var inspected = 0
+        var skipped = 0
         try {
             /*
               Pending rows have to be asked for.
@@ -285,18 +311,27 @@ internal object MediaStoreSave {
                     MediaStore.Video.Media._ID,
                     MediaStore.Video.Media.IS_PENDING,
                     MediaStore.Video.Media.RELATIVE_PATH,
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                    MediaStore.Video.Media.OWNER_PACKAGE_NAME,
                 ),
                 args,
                 null,
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val pendingColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.IS_PENDING)
                 val pathColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.RELATIVE_PATH)
+                val nameColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val ownerColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.OWNER_PACKAGE_NAME)
+                val ours = context.packageName
                 while (cursor.moveToNext()) {
                     inspected += 1
-                    val path = cursor.getString(pathColumn) ?: ""
-                    // Belt and braces: the query already filtered on pending,
-                    // and this refuses anything outside our own folder.
-                    if (!path.startsWith(RELATIVE_PATH)) continue
+                    // Each condition restated against the row, not inferred from
+                    // the selection: a query argument is easy to get wrong, and
+                    // the cost of being wrong here is deleting someone's file.
+                    if (cursor.getInt(pendingColumn) != 1) continue
+                    if (cursor.getString(ownerColumn) != ours) { skipped += 1; continue }
+                    if (cursor.getString(pathColumn) != RELATIVE_PATH_STORED) { skipped += 1; continue }
+                    if (!OWN_NAME.matches(cursor.getString(nameColumn) ?: "")) { skipped += 1; continue }
                     val row = android.content.ContentUris.withAppendedId(collection, cursor.getLong(idColumn))
                     if (runCatching { resolver.delete(row, null, null) }.getOrDefault(0) > 0) swept += 1
                 }
@@ -304,7 +339,13 @@ internal object MediaStoreSave {
         } catch (e: Exception) {
             return JSONObject().put("ok", false).put("error", e.javaClass.simpleName).toString()
         }
-        return JSONObject().put("ok", true).put("swept", swept).put("inspected", inspected).toString()
+        return JSONObject().put("ok", true)
+            .put("swept", swept)
+            .put("inspected", inspected)
+            // Rows seen and deliberately left: the number that proves the
+            // predicate is doing something rather than matching everything.
+            .put("skipped", skipped)
+            .toString()
     }
 
     /** Gate-only support: is this uri still readable? Used after a restart. */

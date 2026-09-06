@@ -116,11 +116,21 @@ export function createMediaStoreSaver(): MediaSaver {
  *
  * @experimental
  */
-export function sweepPendingMediaSaves(): { swept: number; inspected: number } {
-  if (!NativePictorVideoModule) return { swept: 0, inspected: 0 }
+export function sweepPendingMediaSaves(): {
+  swept: number
+  inspected: number
+  /** Pending rows seen and deliberately left alone. */
+  skipped: number
+} {
+  if (!NativePictorVideoModule) return { swept: 0, inspected: 0, skipped: 0 }
   const result = JSON.parse(NativePictorVideoModule.mediaSaveSweepPending()) as {
     swept?: number
     inspected?: number
+    skipped?: number
   }
-  return { swept: result.swept ?? 0, inspected: result.inspected ?? 0 }
+  return {
+    swept: result.swept ?? 0,
+    inspected: result.inspected ?? 0,
+    skipped: result.skipped ?? 0,
+  }
 }

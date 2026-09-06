@@ -107,7 +107,9 @@ describe('cancel', () => {
 
 describe('the startup sweep', () => {
   it('reports what it removed', () => {
-    sweepResult = { ok: true, swept: 2, inspected: 5 }
-    expect(sweepPendingMediaSaves()).toEqual({ swept: 2, inspected: 5 })
+    sweepResult = { ok: true, swept: 2, inspected: 5, skipped: 3 }
+    // `skipped` is what shows the predicate discriminates rather than matching
+    // everything it is shown.
+    expect(sweepPendingMediaSaves()).toEqual({ swept: 2, inspected: 5, skipped: 3 })
   })
 })

@@ -2588,3 +2588,32 @@ The correction is to the evidence, not to the behaviour.
 has now produced two false readings — a cancelled export "completing" in Slice 5,
 and a fresh launch showing a previous session's saved sheet here. The session's
 own transition log is the record; the dump is a convenience.
+
+### The sweep predicate, pinned
+
+The sweep deletes files, so each condition is restated against the row rather
+than left to the query — a query argument is easy to get wrong, and the cost of
+being wrong is removing something of the user's. Four conditions, all required:
+still pending, owned by this package, relative path **exactly** `Movies/Pictor/`
+(not a prefix — `Movies/PictorOther/` starts with the same characters), and a
+display name matching the pattern this code writes. It now also reports
+`skipped`, because a sweep that only counts what it removed cannot be told from
+one that matches everything it is shown.
+
+Measured with a foreign file in **the same folder under the same name
+convention** — `Movies/Pictor/Pictor-20260101-000000.mp4`, owned by
+`com.android.shell`:
+
+| run | result |
+| --- | --- |
+| sweep with only the foreign row present | `swept 0, inspected 0` — it survives |
+| sweep with one of ours pending alongside it | `swept 1, inspected 1` — ours goes, **the foreign row survives** |
+| all seven published rows | untouched by both |
+
+One limit, stated rather than glossed. A foreign **pending** row could not be
+created: `adb shell content insert` into MediaStore is silently refused, and the
+platform hides other apps' pending items from this app's query in the first
+place — which is why `inspected` was 1 and not 2. So the owner and filename
+conditions were not exercised by a foreign pending row on device; they are
+asserted in source instead, and the reachable case (a foreign *published* row
+with our folder and our name) was proven untouched.

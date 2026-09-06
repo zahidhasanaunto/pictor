@@ -208,3 +208,42 @@ describe('every injector is dead without the constant', () => {
     expect(gate.slice(start, start + 160)).toMatch(/if \(!diagnostics\) return false/)
   })
 })
+
+describe('the media sweep deletes on four conditions, not one', () => {
+  const save = read(NATIVE, 'MediaStoreSave.kt')
+  const body = save.slice(save.indexOf('fun sweepPending('))
+
+  /*
+    This deletes files. Each condition is restated against the row rather than
+    left to the query, because a query argument is easy to get wrong and the
+    cost of being wrong is removing something of the user's.
+  */
+  it('requires the row to still be pending', () => {
+    expect(body).toMatch(/getInt\(pendingColumn\) != 1\) continue/)
+  })
+
+  it('requires this package to own it', () => {
+    // Not "probably ours because of where it is".
+    expect(body).toMatch(/getString\(ownerColumn\) != ours/)
+  })
+
+  it('compares the folder exactly, not by prefix', () => {
+    // `Movies/PictorOther/` starts with `Movies/Pictor`.
+    expect(body).toMatch(/getString\(pathColumn\) != RELATIVE_PATH_STORED/)
+    expect(save).toMatch(/RELATIVE_PATH_STORED = "Movies\/Pictor\/"/)
+    expect(body).not.toMatch(/startsWith\(RELATIVE_PATH/)
+  })
+
+  it('requires the name to be one this code writes', () => {
+    expect(body).toMatch(/OWN_NAME\.matches/)
+    const pattern = /OWN_NAME = Regex\("""\^Pictor-/
+    expect(save).toMatch(pattern)
+  })
+
+  it('counts what it left alone, so the predicate is observable', () => {
+    // A sweep that reports only what it removed cannot be told from one that
+    // matches everything it is shown.
+    expect(body).toMatch(/skipped \+= 1/)
+    expect(body).toMatch(/put\("skipped", skipped\)/)
+  })
+})
