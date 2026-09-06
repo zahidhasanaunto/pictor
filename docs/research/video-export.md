@@ -2451,3 +2451,78 @@ Two gates initially read as failures because `uiautomator dump` returned a stale
 hierarchy — Back "did not cancel" and a cancelled export "completed". The
 transition log, emitted from the session itself, showed both had behaved
 correctly. On a screen that changes while being dumped, the dump is not evidence.
+
+## V3.6 slice 5 follow-up — the unexpected-failure branch, and retention
+
+### A host-side stub, not a manufactured native fault
+
+The `failed` branch of the sheet had never rendered on a device. The only
+injector that produces a platform failure is destination-specific and does not
+reach a temporary export, and there is no honest way to make one occur on this
+destination — so the failure was injected where the UI actually consumes it, at
+the `VideoExporter` the host passes in. The compile-time boundary was untouched:
+the build reports `PICTOR_DIAGNOSTICS = false`.
+
+The stub emits real progress below 100, rejects with a typed `VideoExportFailed`
+whose cause is deliberately hostile —
+
+```
+/data/user/0/dev.pictor.example/cache/pictor-gate-x.mp4: MediaCodec.CodecException
+at android.media.MediaCodec.native_dequeueOutputBuffer(Native Method)
+```
+
+— produces no result, and hands the retry straight to the production exporter.
+
+| check | result |
+| --- | --- |
+| phases | `preparing → exporting (37%) → failed` |
+| copy on screen | `Something went wrong while exporting. Try again.` |
+| path, uri, stack, exception text | **none of it reaches the screen** |
+| progress | peaked at 37%; never 100 |
+| result on failure | none held, none released, `live: 0` |
+| native counters during the stub | untouched — the gate was never even constructed |
+| after settlement | screen unchanged six seconds later |
+| Retry, on the production exporter | `exporting → completed`, `result=temporary` |
+| Done | released; cache directory empty |
+| ledgers | runs 3 = 3 succeeded, released 3, `unattributed: 0`, temp reconciles |
+
+### Ten success/dismiss cycles
+
+Enough to tell warm-up from retention, reported per cycle rather than against a
+fixed threshold.
+
+| cycle | native kB | java kB | cache |
+| --- | --- | --- | --- |
+| baseline | 68 016 | — | 0 |
+| 1 | 69 068 | — | 0 |
+| 2 | 69 124 | — | 0 |
+| 3 | 68 432 | — | 0 |
+| 4 | 68 476 | — | 0 |
+| 5 | 68 996 | — | 0 |
+| 6 | 69 068 | — | 0 |
+| 7 | 70 384 | — | 0 |
+| 8 | 69 216 | 32 184 | 0 |
+| 9 | 68 844 | 13 448 | 0 |
+| 10 | 70 316 | 12 548 | 0 |
+
+Native settles into a band around 68–70 MB and **goes down as well as up** —
+cycles 3 and 4 sit below cycle 1, and 9 below 8. That is a plateau with about
+±1 MB of allocator noise, not accumulation; a retention leak over ten identical
+cycles would be monotone. Java is a GC sawtooth that ends *below* where it
+started. The cache directory was empty after every dismiss.
+
+## Where the editor stands
+
+**What it can do now.** Pick clips, trim, reorder, split, duplicate, delete, set
+per-clip speed with pitch preserved, scrub and play with a composed preview, undo
+and redo — and export the timeline to a temporary file with visible progress, a
+working cancel, retry after any outcome, and a result whose ownership is stated
+in its type.
+
+**What is product-incomplete.** Export produces a file the user cannot yet do
+anything with: there is no sharing, no gallery or MediaStore save, no file
+destination in the UI, no preview of the result, and no background export — so
+the flow ends at "Export complete" and a Done button. Audio and text tools are
+disabled placeholders. Crop, rotate and straighten are image-side only. The
+accessibility milestone (M4.3) is open, and the watchdog threshold is Pixel 7
+evidence awaiting a second device.
