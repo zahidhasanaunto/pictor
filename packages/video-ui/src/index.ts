@@ -314,3 +314,13 @@ export {
   type HandleSemantics,
   type TimelineActionName,
 } from './timelineSemantics'
+
+export {
+  clipWindow,
+  isEmptyRange,
+  sameWindow,
+  type ClipExtent,
+  type ClipRange,
+  type ClipWindow,
+  type ClipWindowInput,
+} from './clipWindow'

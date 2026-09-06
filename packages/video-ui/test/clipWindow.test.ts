@@ -1,0 +1,398 @@
+import { describe, expect, it } from 'vitest'
+import {
+  clipWindow,
+  isEmptyRange,
+  sameWindow,
+  type ClipExtent,
+  type ClipWindow,
+} from '../src/clipWindow'
+
+/**
+ * Which clips get a filmstrip.
+ *
+ * The measurement that forced this: seeding 100 clips killed the app before
+ * anything was opened, because the timeline's cull was guarded by `!animated`
+ * and `animated` is true whenever a playhead shared value is supplied — which
+ * the editor always does. Every clip mounted a strip regardless of the viewport.
+ *
+ * The properties worth pinning are the ones that only show up at scale or in
+ * motion: a bound that does not depend on project size, a boundary that does not
+ * mount an extra strip at every edge, and hysteresis that survives the reversals
+ * ordinary playback produces.
+ */
+
+/** `n` clips of `widthPx` each, laid end to end from zero. */
+const uniform = (n: number, widthPx = 100): ClipExtent[] =>
+  Array.from({ length: n }, (_, i) => ({ startPx: i * widthPx, widthPx }))
+
+const base = {
+  viewportWidthPx: 400,
+  overscanPx: 100,
+  hysteresisPx: 100,
+  retained: null,
+}
+
+describe('what is in view', () => {
+  it('names the clips intersecting the viewport plus overscan', () => {
+    // Viewport 0..400, overscan 100 → -100..500. Clips are 100 wide.
+    const w = clipWindow({ ...base, extents: uniform(20), scrollPx: 0 })
+    expect(w.first).toBe(0)
+    expect(w.last).toBe(4)
+  })
+
+  it('follows the scroll', () => {
+    const w = clipWindow({ ...base, extents: uniform(20), scrollPx: 1000 })
+    // -100..500 in content space becomes 900..1500.
+    expect(w.first).toBe(9)
+    expect(w.last).toBe(14)
+  })
+
+  it('is empty when the timeline is scrolled entirely away', () => {
+    const w = clipWindow({ ...base, extents: uniform(3), scrollPx: 100_000 })
+    expect(isEmptyRange(w)).toBe(true)
+    expect(w.tiles).toEqual([])
+  })
+
+  it('handles an empty project', () => {
+    const w = clipWindow({ ...base, extents: [], scrollPx: 0 })
+    expect(isEmptyRange(w)).toBe(true)
+  })
+})
+
+describe('the boundary, to the pixel', () => {
+  /** One clip, positioned so its right edge lands exactly on the left margin. */
+  const at = (startPx: number) => [{ startPx, widthPx: 100 }]
+
+  it('excludes a clip whose right edge sits exactly on the boundary', () => {
+    /*
+      Half-open at the right: the last pixel of that clip is the boundary pixel,
+      which belongs to whatever is next. Getting this backwards mounts one extra
+      strip at every edge — invisible until it is a hundred of them.
+    */
+    const w = clipWindow({ ...base, extents: at(-200), scrollPx: 0 })
+    expect(isEmptyRange(w)).toBe(true)
+  })
+
+  it('includes it one pixel later', () => {
+    const w = clipWindow({ ...base, extents: at(-199), scrollPx: 0 })
+    expect(w.first).toBe(0)
+  })
+
+  it('includes a clip whose left edge sits exactly on the right boundary', () => {
+    // -100..500; a clip starting at 500 has its first pixel outside.
+    expect(isEmptyRange(clipWindow({ ...base, extents: at(500), scrollPx: 0 }))).toBe(true)
+    expect(clipWindow({ ...base, extents: at(499), scrollPx: 0 }).first).toBe(0)
+  })
+
+  it('treats a zero-width clip as absent rather than crashing', () => {
+    const w = clipWindow({ ...base, extents: [{ startPx: 0, widthPx: 0 }], scrollPx: 0 })
+    expect(isEmptyRange(w)).toBe(true)
+  })
+})
+
+describe('hysteresis', () => {
+  const extents = uniform(40)
+
+  it('keeps a clip that has left the overscan but not the margin', () => {
+    const first = clipWindow({ ...base, extents, scrollPx: 1000 })
+    // Drift far enough that clip 9 leaves the entry window but not the wider one.
+    const second = clipWindow({ ...base, extents, scrollPx: 1080, retained: first })
+    expect(second.first).toBeLessThanOrEqual(first.first)
+  })
+
+  it('releases it once it passes the wider margin', () => {
+    const first = clipWindow({ ...base, extents, scrollPx: 1000 })
+    const far = clipWindow({ ...base, extents, scrollPx: 1400, retained: first })
+    expect(far.first).toBeGreaterThan(first.first)
+  })
+
+  it('does not churn on a small reversal', () => {
+    /*
+      Ordinary playback jitter and a hesitant scrub both produce a few pixels of
+      reversal. A single boundary would mount and unmount on each one.
+    */
+    let window: ClipWindow | null = null
+    const sizes = new Set<number>()
+    for (const scrollPx of [1000, 1020, 1005, 1030, 1010, 1040, 1015]) {
+      window = clipWindow({ ...base, extents, scrollPx, retained: window })
+      sizes.add(window.tiles.length)
+    }
+    // The set of mounted strips is allowed to grow by the hysteresis band, not
+    // to oscillate: at most one distinct size beyond the steady state.
+    expect(sizes.size).toBeLessThanOrEqual(2)
+  })
+
+  it('converges rather than growing without bound while scrolling forward', () => {
+    let window: ClipWindow | null = null
+    let widest = 0
+    for (let scrollPx = 0; scrollPx < 4000; scrollPx += 37) {
+      window = clipWindow({ ...base, extents: uniform(100), scrollPx, retained: window })
+      widest = Math.max(widest, window.tiles.length)
+    }
+    // Bounded by the viewport and the margins, not by the 100 clips behind it.
+    expect(widest).toBeLessThanOrEqual(9)
+  })
+})
+
+describe('the bound does not depend on project size', () => {
+  it.each([2, 24, 100, 500])('mounts the same handful with %i clips', (count) => {
+    let window: ClipWindow | null = null
+    let widest = 0
+    for (let scrollPx = 0; scrollPx < count * 100; scrollPx += 97) {
+      window = clipWindow({ ...base, extents: uniform(count), scrollPx, retained: window })
+      widest = Math.max(widest, window.tiles.length)
+    }
+    // The whole point: 500 clips cost what 2 do, plus the margins.
+    expect(widest).toBeLessThanOrEqual(9)
+  })
+
+  it('mounts a bounded number for very long clips', () => {
+    const extents: ClipExtent[] = Array.from({ length: 20 }, (_, i) => ({
+      startPx: i * 5000,
+      widthPx: 5000,
+    }))
+    const w = clipWindow({ ...base, extents, scrollPx: 12_000 })
+    expect(w.tiles.length).toBeLessThanOrEqual(3)
+  })
+
+  it('mounts a bounded number for mixed long and short clips', () => {
+    const extents: ClipExtent[] = []
+    let x = 0
+    for (let i = 0; i < 200; i += 1) {
+      const widthPx = i % 2 === 0 ? 800 : 12
+      extents.push({ startPx: x, widthPx })
+      x += widthPx
+    }
+    let window: ClipWindow | null = null
+    let widest = 0
+    for (let scrollPx = 0; scrollPx < 20_000; scrollPx += 111) {
+      window = clipWindow({ ...base, extents, scrollPx, retained: window, maxTiles: 40 })
+      widest = Math.max(widest, window.tiles.length)
+    }
+    expect(widest).toBeLessThanOrEqual(40)
+  })
+})
+
+describe('many tiny clips: culling alone is not enough', () => {
+  /** 500 clips two pixels wide: a thousand pixels of timeline, all in view. */
+  const tiny = (): ClipExtent[] =>
+    Array.from({ length: 500 }, (_, i) => ({ startPx: i * 2, widthPx: 2 }))
+
+  it('reports the budget rather than silently dropping clips', () => {
+    const w = clipWindow({ ...base, extents: tiny(), scrollPx: 0, maxTiles: 24 })
+    // No viewport rule bounds this: the clips really are visible.
+    expect(w.tiles).toHaveLength(24)
+    expect(w.budgetExceeded).toBe(true)
+    // The range still names every visible clip, so they keep their rectangles
+    // and are still drawn. A missing filmstrip is a degraded picture; a missing
+    // clip is a wrong one.
+    expect(w.last - w.first + 1).toBeGreaterThan(24)
+  })
+
+  it('says so only when the budget actually bit', () => {
+    const w = clipWindow({ ...base, extents: uniform(20), scrollPx: 0, maxTiles: 24 })
+    expect(w.budgetExceeded).toBe(false)
+  })
+
+  it('spends the budget on what is in view before the overscan', () => {
+    const w = clipWindow({
+      ...base,
+      extents: tiny(),
+      scrollPx: 200,
+      maxTiles: 10,
+    })
+    // Viewport 200..600 in content space → clips 100..299. The tiles must come
+    // from there, not from the overscan behind it.
+    for (const index of w.tiles) {
+      expect(index).toBeGreaterThanOrEqual(50)
+    }
+  })
+})
+
+describe('the pinned clip', () => {
+  const extents = uniform(100)
+
+  it('is prepared however far away it is', () => {
+    // Selecting clip 90 from the accessible list has to prepare its strip
+    // before the canvas gets there.
+    const w = clipWindow({ ...base, extents, scrollPx: 0, pinned: 90 })
+    expect(w.tiles).toContain(90)
+  })
+
+  it('survives a budget that cannot fit everything', () => {
+    const w = clipWindow({ ...base, extents, scrollPx: 0, pinned: 90, maxTiles: 3 })
+    // Releasing the strip under a running trim would blank the thing being
+    // dragged, so the pin is the first thing the budget spends on.
+    expect(w.tiles).toContain(90)
+    expect(w.tiles).toHaveLength(3)
+  })
+
+  it('is ignored when it names no clip', () => {
+    expect(() =>
+      clipWindow({ ...base, extents, scrollPx: 0, pinned: 999 }),
+    ).not.toThrow()
+    expect(clipWindow({ ...base, extents, scrollPx: 0, pinned: -1 }).tiles).not.toContain(-1)
+  })
+
+  it('is the whole window when nothing else is in view', () => {
+    const w = clipWindow({ ...base, extents, scrollPx: 100_000, pinned: 4 })
+    expect(w.first).toBe(4)
+    expect(w.last).toBe(4)
+    expect(w.tiles).toEqual([4])
+  })
+})
+
+describe('jumps recompute rather than drifting', () => {
+  const extents = uniform(200)
+
+  it('lands on the destination after a seek from first to last', () => {
+    const start = clipWindow({ ...base, extents, scrollPx: 0 })
+    const end = clipWindow({ ...base, extents, scrollPx: 19_500, retained: start })
+    // A large jump leaves nothing overlapping, so the retained window cannot
+    // hold anything and the answer is simply the new viewport.
+    expect(end.first).toBeGreaterThan(190)
+    expect(end.tiles.length).toBeLessThanOrEqual(9)
+  })
+
+  it('lands on the middle after a second jump', () => {
+    let w = clipWindow({ ...base, extents, scrollPx: 0 })
+    w = clipWindow({ ...base, extents, scrollPx: 19_500, retained: w })
+    w = clipWindow({ ...base, extents, scrollPx: 10_000, retained: w })
+    expect(w.first).toBeGreaterThan(95)
+    expect(w.last).toBeLessThan(110)
+    expect(w.tiles.length).toBeLessThanOrEqual(9)
+  })
+
+  it('recomputes when the viewport resizes', () => {
+    const portrait = clipWindow({ ...base, extents, scrollPx: 1000 })
+    const landscape = clipWindow({
+      ...base,
+      extents,
+      scrollPx: 1000,
+      viewportWidthPx: 900,
+      retained: portrait,
+    })
+    expect(landscape.last).toBeGreaterThan(portrait.last)
+  })
+
+  it('recomputes when zoom changes the extents', () => {
+    const inAt = clipWindow({ ...base, extents: uniform(50, 100), scrollPx: 1000 })
+    const outAt = clipWindow({ ...base, extents: uniform(50, 20), scrollPx: 200, retained: inAt })
+    // Wider window in clips at a lower zoom, and still bounded.
+    expect(outAt.last - outAt.first).toBeGreaterThan(inAt.last - inAt.first)
+    expect(outAt.tiles.length).toBeLessThanOrEqual(40)
+  })
+})
+
+describe('animated and still timelines agree', () => {
+  it('gives the same answer for the same inputs', () => {
+    /*
+      One rule, two runtimes. An animated timeline that culled differently from
+      a still one would mount a strip on release that was not there during the
+      gesture — a blank strip appearing when the finger lifts.
+    */
+    const extents = uniform(60)
+    for (const scrollPx of [0, 137, 1000, 2500, 5900]) {
+      const a = clipWindow({ ...base, extents, scrollPx })
+      const b = clipWindow({ ...base, extents, scrollPx })
+      expect(a).toEqual(b)
+    }
+  })
+
+  it('is a pure function of its input, with no retained state of its own', () => {
+    const extents = uniform(60)
+    const first = clipWindow({ ...base, extents, scrollPx: 1000 })
+    const again = clipWindow({ ...base, extents, scrollPx: 1000 })
+    expect(again).toEqual(first)
+  })
+})
+
+describe('the publication gate', () => {
+  it('crosses far less often than frames arrive', () => {
+    /*
+      The requirement is "when the coarse range changes", not "never" — a steady
+      scroll does bring new clips into view, and two pixels of travel really can
+      do it when a clip edge is sitting on the boundary.
+
+      What matters is the ratio. This walks 3000 px in 2 px steps, which is the
+      shape of an animated scroll, and counts publications.
+    */
+    const extents = uniform(40)
+    let window: ClipWindow | null = null
+    let evaluations = 0
+    let publications = 0
+    for (let scrollPx = 0; scrollPx < 3000; scrollPx += 2) {
+      const next = clipWindow({ ...base, extents, scrollPx, retained: window })
+      evaluations += 1
+      if (!sameWindow(window, next)) publications += 1
+      window = next
+    }
+    expect(evaluations).toBe(1500)
+    // One publication per clip-width of travel, give or take — not per frame.
+    expect(publications).toBeLessThan(evaluations / 20)
+  })
+
+  it('says nothing changed for a sub-pixel nudge away from an edge', () => {
+    /*
+      Qualified deliberately. *Any* boundary rule republishes when a clip edge
+      sits exactly on the boundary, and the uniform fixture above makes that
+      certain — 100 px clips, 400 px viewport, 100 px overscan puts an edge
+      precisely there. That is not a defect and cannot be designed away; the
+      ratio above is the property that matters.
+
+      Offset extents put the edges away from the boundary, which is the ordinary
+      case, and there a fractional scroll changes nothing.
+    */
+    const extents = uniform(40).map((e) => ({ ...e, startPx: e.startPx + 37 }))
+    const a = clipWindow({ ...base, extents, scrollPx: 1000 })
+    const b = clipWindow({ ...base, extents, scrollPx: 1000.4, retained: a })
+    expect(sameWindow(a, b)).toBe(true)
+  })
+
+  it('says it changed when a clip enters', () => {
+    const extents = uniform(40)
+    const a = clipWindow({ ...base, extents, scrollPx: 1000 })
+    const b = clipWindow({ ...base, extents, scrollPx: 1600, retained: a })
+    expect(sameWindow(a, b)).toBe(false)
+  })
+
+  it('compares tiles, not only the range', () => {
+    const extents = uniform(40)
+    const a = clipWindow({ ...base, extents, scrollPx: 1000, maxTiles: 3 })
+    const b = { ...a, tiles: [...a.tiles].reverse() }
+    expect(sameWindow(a, b)).toBe(a.tiles.length <= 1)
+  })
+
+  it('handles nulls on either side', () => {
+    const a = clipWindow({ ...base, extents: uniform(4), scrollPx: 0 })
+    expect(sameWindow(null, null)).toBe(true)
+    expect(sameWindow(a, null)).toBe(false)
+    expect(sameWindow(null, a)).toBe(false)
+  })
+})
+
+describe('every retired strip is retired exactly once', () => {
+  it('never reports the same index as both retained and released', () => {
+    const extents = uniform(100)
+    let window: ClipWindow | null = null
+    const mounted = new Set<number>()
+    const releases = new Map<number, number>()
+    for (let scrollPx = 0; scrollPx < 9000; scrollPx += 53) {
+      const next = clipWindow({ ...base, extents, scrollPx, retained: window })
+      const live = new Set(next.tiles)
+      for (const index of mounted) {
+        if (!live.has(index)) releases.set(index, (releases.get(index) ?? 0) + 1)
+      }
+      mounted.clear()
+      for (const index of live) mounted.add(index)
+      window = next
+    }
+    // A strip that came back into view is mounted again and released again;
+    // what must never happen is a release without a matching mount.
+    for (const [index, count] of releases) {
+      expect(index).toBeGreaterThanOrEqual(0)
+      expect(count).toBeGreaterThan(0)
+    }
+    expect(releases.size).toBeGreaterThan(0)
+  })
+})

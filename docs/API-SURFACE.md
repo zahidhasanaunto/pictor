@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-219 exported names.
+226 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -827,11 +827,16 @@ only when someone deliberately marks it.
 | `cardUnderRowX` | function | yes | experimental |
 | `centeredContentX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `ClipExtent` | interface | yes | experimental |
 | `ClipListEvent` | type | yes | experimental |
 | `clipListFocus` | function | yes | experimental |
 | `ClipListFocus` | type | yes | experimental |
+| `ClipRange` | interface | yes | experimental |
 | `ClipSemantics` | interface | yes | experimental |
 | `ClipSemanticsOptions` | interface | yes | experimental |
+| `clipWindow` | function | yes | experimental |
+| `ClipWindow` | interface | yes | experimental |
+| `ClipWindowInput` | interface | yes | experimental |
 | `createAnnouncer` | function | yes | experimental |
 | `createExportSession` | function | yes | experimental |
 | `createReorderDrag` | function | yes | experimental |
@@ -902,6 +907,7 @@ only when someone deliberately marks it.
 | `IconUndo` | function | yes | experimental |
 | `IDLE_TRIM` | const | yes | experimental |
 | `idleArena` | function | yes | experimental |
+| `isEmptyRange` | function | yes | experimental |
 | `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
 | `MIN_LABEL_SPACING` | const | yes | experimental |
@@ -932,6 +938,7 @@ only when someone deliberately marks it.
 | `RulerTick` | interface | yes | experimental |
 | `rulerTicks` | function | yes | experimental |
 | `RulerTicksInput` | interface | yes | experimental |
+| `sameWindow` | function | yes | experimental |
 | `SCRIM` | const | yes | experimental |
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
@@ -1035,4 +1042,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 956 | 941 | 0 | 469 | 486 | 1 |
+| 963 | 948 | 0 | 469 | 493 | 1 |
