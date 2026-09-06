@@ -251,6 +251,10 @@ export interface Spec extends TurboModule {
     mixUrisJson: string,
     timeoutSeconds: number,
   ): Promise<string>
+  /** Counted work plus the beat total, for the progress pump. @experimental */
+  exportProgressSnapshot(): string
+  /** Confirm the destination is closed and parseable. @experimental */
+  exportProbeOutput(uri: string): string
   /** Gate-only: the current heartbeat epoch. @experimental */
   exportGateBeatEpoch(): string
   /** Gate-only: offer a beat for `epoch`; reports acceptance. @experimental */

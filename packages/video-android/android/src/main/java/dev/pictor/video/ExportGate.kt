@@ -189,7 +189,7 @@ internal class ExportGate(private val context: Context) {
             resetHeartbeats()
             // Ownership starts here and ends in `endJob`: beats from the job
             // before this one carry an older epoch and are discarded.
-            ExportHeartbeat.attach { source -> heartbeat(source) }
+            ExportProgress.begin(ExportHeartbeat.attach { source -> heartbeat(source) })
             return true
         }
     }
@@ -201,6 +201,7 @@ internal class ExportGate(private val context: Context) {
             cancelled = false
             activeTransformer = null
             ExportHeartbeat.detach()
+            ExportProgress.end()
         }
     }
 
@@ -298,6 +299,16 @@ internal class ExportGate(private val context: Context) {
         val after = beats[source]?.get(0) ?: 0
         return after > before
     }
+
+    /** Every beat from every source, summed. Liveness, not work. */
+    fun beatTotal(): Long {
+        var total = 0L
+        for (entry in beats.values) total += entry[0]
+        return total
+    }
+
+    /** Counted work, plus the beat total the watchdog keys on. */
+    fun progressSnapshotJson(): String = ExportProgress.snapshotJson(beatTotal())
 
     fun heartbeatJson(): String {
         val sources = JSONObject()
@@ -640,10 +651,14 @@ internal class ExportGate(private val context: Context) {
         val intermediates = mutableListOf<File>()
         val perShard = org.json.JSONArray()
         try {
-            for (shard in shards) {
+            for ((shardIndex, shard) in shards.withIndex()) {
                 if (cancelled) {
                     return failed("cancelled during betweenShards", 0, Thread.currentThread().name)
                 }
+                // Shards run one at a time, so the shader program does not have
+                // to know which one it is drawing for — Media3 constructs it and
+                // tells it nothing about the timeline.
+                ExportProgress.enterShard(shardIndex, ExportHeartbeat.currentEpoch())
                 val cadenceEffect = shard.emitsPerInput?.let { per ->
                     shard.outputPtsUs?.let { pts ->
                         CadenceEffect(
@@ -694,7 +709,13 @@ internal class ExportGate(private val context: Context) {
                         .put("overlayDraws", outcome.overlayDraws)
                         .put("overlayTexturesFreed", outcome.overlayTexturesFreed)
                         .put("timelineOffsetUs", shard.timelineOffsetUs)
-                        .put("sampleHashes", GateFrames.sampleHashes(context, outcome.uri)),
+                        // Gate-only, like the ones at the mux: reading every
+                        // sample of every intermediate is conformance work, and
+                        // a production export must not pay to verify itself.
+                        .put(
+                            "sampleHashes",
+                            if (provenance) GateFrames.sampleHashes(context, outcome.uri) else "{}",
+                        ),
                 )
                 if (!outcome.ok) {
                     return outcome.copy(
@@ -896,6 +917,9 @@ internal class ExportGate(private val context: Context) {
                 synchronized(created) { created.remove(output) }
                 return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
             }
+            // Muxed, not published. The bar must not reach 1 here: the file is
+            // written but nothing has yet confirmed it opens.
+            ExportProgress.muxed(ExportHeartbeat.currentEpoch())
             ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
             val after =
                 if (provenance) JSONObject(GateFrames.sampleHashes(context, output.absolutePath))

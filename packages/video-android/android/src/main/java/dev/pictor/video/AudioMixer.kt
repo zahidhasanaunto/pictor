@@ -774,6 +774,11 @@ internal object AudioMixer {
                             }
                             codec.queueInputBuffer(index, 0, count * 2, presentationOf(offset), 0)
                             offset += count
+                            // Interleaved samples handed to the encoder. The
+                            // planned total travels with it, because the mix's
+                            // rate and channel count are settled here and the
+                            // JavaScript plan must not restate them.
+                            ExportProgress.audio(offset.toLong(), mixed.size.toLong(), encodeEpoch)
                         }
                     }
                 }

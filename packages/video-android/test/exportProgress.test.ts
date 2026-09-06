@@ -93,6 +93,18 @@ describe('reporting', () => {
     return { seen, r, tick: (ms: number) => { clock += ms } }
   }
 
+  it('delivers nothing at all before work begins', () => {
+    const { seen, r, tick } = reporter()
+    // Refusals happen before `begin`. A bar that appears and vanishes is a
+    // worse account of an export that never started than no bar at all.
+    r.shard(0, 300)
+    r.audio(96_000)
+    r.muxed()
+    tick(500)
+    r.shard(1, 60)
+    expect(seen).toEqual([])
+  })
+
   it('emits zero exactly once, when work begins', () => {
     const { seen, r } = reporter()
     r.begin()

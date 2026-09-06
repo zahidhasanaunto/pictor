@@ -179,6 +179,9 @@ internal class CadenceEffect(
                 pending += 1
                 if (pending.toLong() > peakPending.get()) peakPending.set(pending.toLong())
                 emitted.incrementAndGet()
+                // An output frame is the unit the bar is weighted in, so it is
+                // counted here rather than inferred from anything downstream.
+                ExportProgress.frame(beatEpoch)
                 // Liveness, not progress: one repeated copy moves the bar
                 // barely at all and still proves the pipeline is running.
                 ExportHeartbeat.beat("cadence", beatEpoch)

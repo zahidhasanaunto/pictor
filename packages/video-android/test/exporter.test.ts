@@ -14,6 +14,19 @@ import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/
 const calls: { shards: string; program: string; overlays: string; audio: string; mixUris: string }[] = []
 let nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
 let released = 0
+let probeResult: { readable: boolean; error?: string } = { readable: true }
+let snapshot = {
+  shards: [] as number[],
+  audioSamples: 0,
+  audioPlanned: 0,
+  muxed: false,
+  beats: 0,
+}
+/** Native counters read while the run is in flight, script-driven per test. */
+let duringRun: (() => void) | null = null
+/** A run that only ends when something stops it, for the wedge tests. */
+let nativeStall: { hold: Promise<void> } | null = null
+let stallRelease: (() => void) | null = null
 
 vi.mock('../src/NativePictorVideo', () => ({
   default: {
@@ -30,9 +43,20 @@ vi.mock('../src/NativePictorVideo', () => ({
       _t: number,
     ) => {
       calls.push({ shards, program, overlays, audio: mixProgram, mixUris })
+      duringRun?.()
+      if (nativeStall) {
+        await nativeStall.hold
+        return JSON.stringify({ ok: false, uri: '', error: 'cancelled during shards' })
+      }
       return JSON.stringify(nativeResult)
     },
-    exportCancelJob: () => JSON.stringify({ ok: true, stopped: true }),
+    exportProgressSnapshot: () => JSON.stringify(snapshot),
+    exportProbeOutput: () => JSON.stringify(probeResult),
+    exportCancelJob: () => {
+      stallRelease?.()
+      return JSON.stringify({ ok: true, stopped: true })
+    },
+    exportGateBeatEpoch: () => JSON.stringify({ epoch: 1 }),
     exportGateReleaseTemporary: () => {
       released += 1
       return 0
@@ -66,6 +90,11 @@ beforeEach(() => {
   calls.length = 0
   released = 0
   nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
+  probeResult = { readable: true }
+  snapshot = { shards: [], audioSamples: 0, audioPlanned: 0, muxed: false, beats: 0 }
+  duringRun = null
+  nativeStall = null
+  stallRelease = null
 })
 
 describe('what it refuses, by name', () => {
@@ -293,5 +322,150 @@ describe('failure leaves nothing behind', () => {
     const first = e.export(projectOf([clip('a')]), {})
     await expect(e.export(projectOf([clip('a')]), {})).rejects.toThrow(/already running/i)
     await first
+  })
+})
+
+
+describe('progress, as a host sees it', () => {
+  const exporter = () =>
+    createMedia3VideoExporter({ resolveSource: (source) => `file:///${JSON.stringify(source)}` })
+
+  const run = async () => {
+    const seen: { progress: number; time: number }[] = []
+    const result = await exporter()
+      .export(projectOf([clip('a')]), {}, (p) => seen.push({ ...p }))
+      .catch((error: unknown) => error)
+    return { seen, result }
+  }
+
+  it('starts at zero and ends at one, exactly once each', async () => {
+    const { seen, result } = await run()
+    expect(result).toEqual({ uri: '/tmp/out.mp4' })
+    expect(seen[0]).toEqual({ progress: 0, time: 0 })
+    expect(seen.filter((s) => s.progress === 0)).toHaveLength(1)
+    expect(seen.filter((s) => s.progress === 1)).toHaveLength(1)
+    expect(seen[seen.length - 1]!.progress).toBe(1)
+  })
+
+  it('emits nothing when the export is refused before it starts', async () => {
+    const seen: { progress: number }[] = []
+    await exporter()
+      .export(projectOf([clip('a', { sourceOut: 0 })]), {}, (p) => seen.push({ ...p }))
+      .catch(() => {})
+    // Refused for having no playable window. A bar that appeared and vanished
+    // would claim an export that never began.
+    expect(seen).toEqual([])
+  })
+
+  it('never reaches one when native fails', async () => {
+    nativeResult = { ok: false, uri: '', error: 'mux: no space left' }
+    const { seen, result } = await run()
+    expect((result as Error).name).toBe('VideoExportRejected')
+    expect(seen.some((s) => s.progress === 1)).toBe(false)
+  })
+
+  it('never reaches one when the export is cancelled', async () => {
+    nativeResult = { ok: false, uri: '', error: 'cancelled during shards' }
+    const { seen, result } = await run()
+    expect((result as Error).name).toBe('VideoExportCancelled')
+    expect(seen.some((s) => s.progress === 1)).toBe(false)
+  })
+
+  it('never reaches one over a file that cannot be read back', async () => {
+    probeResult = { readable: false, error: 'IOException: no tracks' }
+    const { seen, result } = await run()
+    /*
+      The encoder finishing is not the file being playable.
+
+      A container is closed after the last sample is written, and closed is not
+      the same as parseable. Reporting 1 here would hand a host a "done" over
+      something it cannot open, which is worse than an error.
+    */
+    expect((result as Error).name).toBe('VideoExportRejected')
+    expect((result as Error).message).toMatch(/could not be read back/)
+    expect(seen.some((s) => s.progress === 1)).toBe(false)
+  })
+
+  it('delivers nothing after the promise settles', async () => {
+    const seen: number[] = []
+    const ex = exporter()
+    await ex.export(projectOf([clip('a')]), {}, (p) => seen.push(p.progress))
+    const settledCount = seen.length
+    // Whatever native still reports, the host has already seen its result.
+    snapshot = { ...snapshot, shards: [999], beats: 99 }
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(seen).toHaveLength(settledCount)
+  })
+
+  it('is not aborted by a progress callback that throws', async () => {
+    let calls = 0
+    const result = await exporter()
+      .export(projectOf([clip('a')]), {}, () => {
+        calls += 1
+        throw new Error('the indicator unmounted')
+      })
+      .catch((error: unknown) => error)
+    expect(result).toEqual({ uri: '/tmp/out.mp4' })
+    expect(calls).toBeGreaterThan(0)
+  })
+
+  it('reports a wedge as stalled rather than as a cancellation', async () => {
+    /*
+      Torn down through the cancel path, reported as neither a cancel nor a
+      failure.
+
+      A wedged Transformer only lets go of its codecs, muxer and surface through
+      the native cancel — but nobody pressed anything, so telling a host it was
+      cancelled would be a lie about who stopped it.
+    */
+    let cancelledNatively = false
+    // A run that reports nothing and only ends when something stops it: the
+    // shape of a real wedge, which no fault injection produces.
+    duringRun = () => {}
+    const ex = createMedia3VideoExporter({
+      resolveSource: (source) => `file:///${JSON.stringify(source)}`,
+      stallGraceMs: 60,
+      progressPollMs: 20,
+    })
+    nativeStall = {
+      hold: new Promise<void>((resolve) => {
+        stallRelease = () => {
+          cancelledNatively = true
+          resolve()
+        }
+      }),
+    }
+    const error = (await ex
+      .export(projectOf([clip('a')]), {}, () => {})
+      .catch((e: unknown) => e)) as Error & { stage?: string; idleMs?: number }
+    expect(error.name).toBe('VideoExportStalled')
+    expect(error.stage).toBe('shards')
+    expect(error.idleMs).toBeGreaterThanOrEqual(60)
+    // Torn down through the path cancellation proved, not left running.
+    expect(cancelledNatively).toBe(true)
+  })
+
+  it('lets a user cancel win a race with the watchdog', async () => {
+    const ex = createMedia3VideoExporter({
+      resolveSource: (source) => `file:///${JSON.stringify(source)}`,
+      stallGraceMs: 60,
+      progressPollMs: 20,
+    })
+    nativeStall = {
+      hold: new Promise<void>((resolve) => {
+        stallRelease = () => resolve()
+      }),
+    }
+    const running = ex.export(projectOf([clip('a')]), {}, () => {})
+    ex.cancel()
+    const error = (await running.catch((e: unknown) => e)) as Error
+    /*
+      One settlement, and the user's intent is the one reported.
+
+      Both paths end in the same native cancel, so the outcome cannot be
+      inferred from what native says on the way out. The registry knows a person
+      asked, and that outranks a watchdog that noticed the same silence.
+    */
+    expect(error.name).toBe('VideoExportCancelled')
   })
 })

@@ -162,6 +162,16 @@ export interface ProgressReporter {
   muxed(): void
   /** The destination is complete and readable. Emits 1, once. */
   complete(): void
+  /**
+   * Apply several updates and emit at most once.
+   *
+   * A poll reads every shard, the audio and the mux together, and without this
+   * the first of those spends the throttle slot and the rest are dropped until
+   * the next tick — so the last shard's frames and the whole audio mix could
+   * arrive a tick late or, at the end of an export, never. One read of native
+   * state is one update to the bar.
+   */
+  batch(body: () => void): void
   /** Deliver nothing further. */
   stop(): void
 }
@@ -180,6 +190,8 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
   let finished = false
   let stopped = false
   let lastEmitMs = Number.NEGATIVE_INFINITY
+  let batching = 0
+  let batchForce = false
 
   const fraction = () => {
     let sum = 0
@@ -190,7 +202,20 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
   }
 
   const emit = (value: number, force: boolean) => {
-    if (stopped) return
+    /*
+      Nothing crosses before the export is declared started.
+
+      Everything that can refuse an export runs before `begin`, and a bar that
+      appears and then vanishes because a photo clip was rejected claims work
+      that never happened.
+    */
+    if (stopped || !began) return
+    if (batching > 0) {
+      // Held until the batch closes. `force` survives, because a completion
+      // inside a batch is still a completion.
+      batchForce = batchForce || force
+      return
+    }
     /*
       Monotonic by construction.
 
@@ -250,6 +275,17 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
       finished = true
       publishDone = 1
       emit(1, true)
+    },
+    batch(body) {
+      batching += 1
+      try {
+        body()
+      } finally {
+        batching -= 1
+      }
+      const force = batchForce
+      batchForce = false
+      emit(finished ? 1 : fraction(), force)
     },
     stop() {
       stopped = true

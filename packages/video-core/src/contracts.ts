@@ -128,6 +128,33 @@ export class VideoExportCancelled extends Error {
 }
 
 /**
+ * An export that stopped reporting.
+ *
+ * Distinct from both cancellation and failure, because it is neither: nobody
+ * asked to stop, and nothing reported an error. A wedged pipeline produces no
+ * signal at all, so the only evidence is silence — and a host that cannot tell
+ * silence from a slow encode either gives up on healthy work or waits forever
+ * on dead work.
+ *
+ * Carries how long the silence lasted, so "we gave up" can be distinguished
+ * from "it failed" in a log without parsing a message.
+ */
+export class VideoExportStalled extends Error {
+  readonly jobId: string
+  /** The lifecycle point the export was at when it went quiet. */
+  readonly stage: string
+  /** How long nothing was heard from any source. */
+  readonly idleMs: number
+  constructor(jobId: string, stage: string, idleMs: number) {
+    super(`export stalled during ${stage}: nothing reported for ${idleMs} ms`)
+    this.name = 'VideoExportStalled'
+    this.jobId = jobId
+    this.stage = stage
+    this.idleMs = idleMs
+  }
+}
+
+/**
  * Encodes a project to a file.
  *
  * Takes the whole project rather than a stream of frames, so an adapter is free

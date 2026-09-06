@@ -380,6 +380,61 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /** Counted work plus the beat total, read by the JavaScript progress pump. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportProgressSnapshot(): String =
+        gate?.progressSnapshotJson()
+            ?: org.json.JSONObject()
+                .put("shards", org.json.JSONArray())
+                .put("audioSamples", 0)
+                .put("audioPlanned", 0)
+                .put("muxed", false)
+                .put("beats", 0)
+                .toString()
+
+    /**
+     * Prove the destination opens before anyone is told the export is done.
+     *
+     * Progress reaching 1 over a file that cannot be read is a worse lie than a
+     * bar that sits at 97 for a moment, and the encoder finishing is not the
+     * same event as the container being closed and parseable.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportProbeOutput(uri: String): String {
+        val result = org.json.JSONObject()
+        var extractor: android.media.MediaExtractor? = null
+        try {
+            val file = java.io.File(uri)
+            val bytes = if (file.exists()) file.length() else 0L
+            extractor = android.media.MediaExtractor()
+            extractor.setDataSource(uri)
+            var video = false
+            var audio = false
+            var durationUs = 0L
+            for (i in 0 until extractor.trackCount) {
+                val format = extractor.getTrackFormat(i)
+                val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: ""
+                if (mime.startsWith("video/")) video = true
+                if (mime.startsWith("audio/")) audio = true
+                if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) {
+                    durationUs = maxOf(durationUs, format.getLong(android.media.MediaFormat.KEY_DURATION))
+                }
+            }
+            result.put("readable", bytes > 0 && video)
+                .put("bytes", bytes)
+                .put("tracks", extractor.trackCount)
+                .put("hasVideo", video)
+                .put("hasAudio", audio)
+                .put("durationUs", durationUs)
+        } catch (e: Exception) {
+            result.put("readable", false)
+                .put("error", e.javaClass.simpleName + ": " + e.message)
+        } finally {
+            runCatching { extractor?.release() }
+        }
+        return result.toString()
+    }
+
     /** Gate-only: the current heartbeat epoch. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateBeatEpoch(): String =

@@ -252,6 +252,7 @@ export {
   type PlaybackState,
   type VideoDecoder,
   VideoExportCancelled,
+  VideoExportStalled,
   type VideoExporter,
   type VideoExportProgress,
   type VideoExportSpec,

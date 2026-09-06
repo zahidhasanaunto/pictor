@@ -1,6 +1,9 @@
 import { createExportJobs } from './exportJob'
+import { planProgressWeights } from './exportProgress'
+import { createProgressPump } from './exportProgressPump'
 import {
   VideoExportCancelled,
+  VideoExportStalled,
   compileAudioMixProgram,
   compileVideoSceneProgram,
   isPlayableWindow,
@@ -13,6 +16,7 @@ import {
   type MediaSource,
   type ResampleRequest,
   type VideoClip,
+  type VideoExportProgress,
   type VideoExportSpec,
   type VideoExporter,
   type VideoProject,
@@ -125,6 +129,25 @@ export interface Media3ExporterOptions {
    * they were stored.
    */
   releaseResources?(files: readonly string[]): void
+  /**
+   * How long without any heartbeat counts as wedged.
+   *
+   * Defaults to {@link STALL_GRACE_MS}, which is **Pixel 7 evidence**: the worst
+   * legitimate silence measured across seven production-path cases on that
+   * device, with margin. It is not a claim about Android. A slower encoder, a
+   * thermally throttled phone or a codec that batches differently can produce a
+   * longer honest gap, and the number to change is this one — raising it costs
+   * only how late a genuine wedge is noticed, while leaving it too low kills
+   * healthy exports.
+   */
+  stallGraceMs?: number
+  /**
+   * How often native counters are read, and progress delivered.
+   *
+   * Defaults to 125 ms — 8 Hz, inside the 5–10 Hz a person can actually read.
+   * Native counting is unthrottled regardless; this is only the bridge rate.
+   */
+  progressPollMs?: number
 }
 
 /** Why an export will not start. @experimental */
@@ -193,7 +216,11 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
   })
 
   return {
-    async export(project: VideoProject, spec: VideoExportSpec) {
+    async export(
+      project: VideoProject,
+      spec: VideoExportSpec,
+      onProgress?: (progress: VideoExportProgress) => void,
+    ) {
       return jobs.run(async (job) => {
       // First thing, so a cancel pressed before any work is observed before
       // the compile, the overlay pass and the source resolution rather than
@@ -355,6 +382,53 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
 
       job.checkpoint('overlays')
       const staged = resources.map((resource) => resource.file)
+
+      /*
+        Progress starts here, after everything that can refuse.
+
+        A bar that appears and then vanishes because a photo clip was rejected
+        is worse than one that never appeared: the export never began, and
+        showing 0% claims otherwise. Everything above this line either throws or
+        establishes the plan the weights are computed from.
+      */
+      const durationUs = projectDuration(project)
+      const progressPlan = planProgressWeights({
+        shards: plan.map((shard) => ({ frames: shard.plan.frameCount })),
+        audioSamples: mixProgram.spans.some((span) => !span.silent)
+          ? Math.max(0, mixProgram.durationUs)
+          : 0,
+        durationUs,
+      })
+      // A box rather than a `let`: the assignment happens in a callback, and
+      // TypeScript narrows a closed-over `let` to `never` at the read.
+      const stalled: { at: { stage: string; idleMs: number } | null } = { at: null }
+      const pump = createProgressPump({
+        plan: progressPlan,
+        durationUs,
+        read: () => JSON.parse(nativeModule().exportProgressSnapshot()) as never,
+        // Delivered through the job, so nothing arrives after settlement: a
+        // host that has already shown a result must not be told 90%.
+        onProgress: onProgress
+          ? (value) => { job.progress(value.progress, () => onProgress(value)) }
+          : undefined,
+        onStall: (verdict) => {
+          stalled.at = { stage: String(verdict.stage), idleMs: verdict.idleMs }
+          /*
+            Torn down through the path cancellation already proved.
+
+            A wedged export holds a Transformer, a muxer and its codecs, and the
+            only mechanism in this process that reliably lets go of all three is
+            the native cancel. What differs is what the caller is told: nobody
+            asked to stop, so this settles as `VideoExportStalled`.
+          */
+          nativeModule().exportCancelJob(job.id)
+        },
+        thresholdMs: options.stallGraceMs,
+        pollMs: options.progressPollMs,
+      })
+      pump.begin()
+      const ticker = setInterval(() => { pump.tick() }, pump.pollMs)
+
       let outcome: { ok: boolean; uri: string; error: string }
       try {
         outcome = JSON.parse(
@@ -374,9 +448,24 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
           ),
         ) as { ok: boolean; uri: string; error: string }
       } finally {
+        clearInterval(ticker)
         // Every path, including the one that threw: the sidecars are this
         // export's and nothing else will come back for them.
         options.releaseResources?.(staged)
+      }
+
+      /*
+        A stall outranks whatever native said on the way out.
+
+        Tearing down a wedged Transformer reports itself as a cancellation,
+        because a cancellation is how it was torn down. Reporting that would
+        tell a host the user pressed stop when nothing of the sort happened.
+      */
+      const wedged = stalled.at
+      if (wedged) {
+        pump.stop()
+        nativeModule().exportGateReleaseTemporary()
+        throw new VideoExportStalled(job.id, wedged.stage, wedged.idleMs)
       }
 
       /*
@@ -388,6 +477,7 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       */
       const cancelledDuring = /^cancelled during (\w+)/.exec(outcome.error ?? '')
       if (!outcome.ok && cancelledDuring) {
+        pump.stop()
         nativeModule().exportGateReleaseTemporary()
         throw new VideoExportCancelled(job.id, cancelledDuring[1]!)
       }
@@ -400,10 +490,35 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
           and a caller that took the uri would have no way to know. The adapter
           deletes what it created; nothing is returned.
         */
+        pump.stop()
         nativeModule().exportGateReleaseTemporary()
         throw new VideoExportRejected([outcome.error || 'the export failed'])
       }
       job.checkpoint('publishing')
+
+      /*
+        One is the destination being readable, not the encoder stopping.
+
+        The container is closed after the last sample is written, and a file
+        that is closed is not necessarily one that parses. Probing it costs a
+        `MediaExtractor` open and turns "the encode finished" into "there is a
+        file you can play", which is the only claim a bar reaching 1 should be
+        making.
+      */
+      const probe = JSON.parse(nativeModule().exportProbeOutput(outcome.uri)) as {
+        readable: boolean
+        error?: string
+        tracks?: number
+      }
+      if (!probe.readable) {
+        pump.stop()
+        nativeModule().exportGateReleaseTemporary()
+        throw new VideoExportRejected([
+          `the export wrote a file that could not be read back: ${probe.error ?? 'no video track'}`,
+        ])
+      }
+      pump.complete()
+      pump.stop()
       return { uri: outcome.uri }
       })
     },
