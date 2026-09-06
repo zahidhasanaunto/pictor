@@ -2776,3 +2776,48 @@ are recorded above as Android evidence.
 
 Font scale, orientation, 100-row opening latency and the TalkBack workflow
 remain unrun.
+
+### Blocked: the editor does not survive 100 clips
+
+The latency gate could not run at its stated size. Seeding 100 clips kills the
+app before the list is ever opened:
+
+```
+W/ActivityTaskManager: Force removing ActivityRecord{… dev.pictor.example/.MainActivity}:
+                       app died, no saved state
+```
+
+Bisected by adding two clips at a time and checking the window after each:
+**24 clips survives** at a 70 440 kB native heap; the run at 100 died during
+seeding. The death is in the *canvas*, not the list — it happens while the
+timeline is on screen and before the modal exists.
+
+The mechanism is visible in `VideoCenteredTimeline`: the off-screen cull is
+guarded by `!animated`, and `animated` is true whenever a `playheadValue` shared
+value is supplied — which the editor always does. So every clip mounts a
+thumbnail strip regardless of the viewport, and the comment on that branch
+already says as much ("Only possible when React knows the scroll"). At two clips
+that is invisible; at a hundred it is fatal.
+
+This is a **pre-existing timeline defect surfaced by an accessibility gate**, not
+a regression from the list — nothing in `VideoClipList` had run when it died.
+Recorded rather than fixed here, because culling the animated path means deciding
+what a filmstrip does while the track is being scrolled on the UI thread, and
+that is a timeline change rather than an accessibility one.
+
+### Not measured, and why
+
+- **Open-to-focus latency, first/middle/last, cold and warm.** Blocked above at
+  100 clips; the attempt at 24 also failed to produce timings, because the
+  instrumented run died before the modal opened and the rail's control positions
+  had shifted under the extra harness buttons. No numbers are claimed.
+- **Recycled-row focus, intermediate-row announcements during a scroll to clip
+  100, heap plateau across cycles, and late focus after closing during a
+  programmatic scroll.** The last of these is covered by
+  `createModalFocusCoordinator`'s unit tests — closing cancels a pending request
+  and a stale layout cannot deliver — but not on a device.
+- **The TalkBack workflow.** Not run. TalkBack was never enabled; device
+  settings were recorded before any of this work and are byte-identical after.
+
+Wording quality, speech clarity, cadence and announcement fatigue remain human
+judgments and are untouched by any of the above.
