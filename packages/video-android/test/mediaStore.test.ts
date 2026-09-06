@@ -13,6 +13,8 @@ let nativeResult: Record<string, unknown> = { ok: true, uri: 'content://media/1'
 const calls: { jobId: string; source: string }[] = []
 const cancels: string[] = []
 let sweepResult: Record<string, unknown> = { ok: true, swept: 0, inspected: 0 }
+let shareResult: Record<string, unknown> = { ok: true }
+const shared: string[] = []
 let hold: (() => void) | null = null
 
 vi.mock('../src/NativePictorVideo', () => ({
@@ -27,11 +29,20 @@ vi.mock('../src/NativePictorVideo', () => ({
       return JSON.stringify({ ok: true, stopped: true })
     },
     mediaSaveSweepPending: () => JSON.stringify(sweepResult),
+    mediaShare: (uri: string) => {
+      shared.push(uri)
+      return JSON.stringify(shareResult)
+    },
   },
 }))
 
-const { createMediaStoreSaver, sweepPendingMediaSaves, MediaSaveCancelled, MediaSaveFailed } =
-  await import('../src/mediaStore')
+const {
+  createMediaStoreSaver,
+  shareSavedMedia,
+  sweepPendingMediaSaves,
+  MediaSaveCancelled,
+  MediaSaveFailed,
+} = await import('../src/mediaStore')
 
 describe('a successful save', () => {
   it('returns a durable uri, a name and a place', async () => {
@@ -111,5 +122,51 @@ describe('the startup sweep', () => {
     // `skipped` is what shows the predicate discriminates rather than matching
     // everything it is shown.
     expect(sweepPendingMediaSaves()).toEqual({ swept: 2, inspected: 5, skipped: 3 })
+  })
+})
+
+describe('sharing a saved video', () => {
+  it('sends the durable content uri', () => {
+    shareResult = { ok: true, action: 'android.intent.action.SEND', targets: 3 }
+    expect(shareSavedMedia('content://media/external/video/media/42')).toEqual({
+      ok: true,
+      noTargets: false,
+      reason: '',
+    })
+    expect(shared).toEqual(['content://media/external/video/media/42'])
+  })
+
+  it('refuses anything that is not a saved item, without asking native', () => {
+    /*
+      The cache path the export produced is app-private: a receiver could not
+      open it, and handing one out is the mistake `FileUriExposedException`
+      exists to catch. Reaching here at all would mean the save had not
+      happened.
+    */
+    const before = shared.length
+    for (const uri of ['file:///data/user/0/dev.pictor/cache/out.mp4', '/cache/out.mp4', '']) {
+      const result = shareSavedMedia(uri)
+      expect(result.ok).toBe(false)
+      expect(result.reason).toMatch(/only a saved video/)
+    }
+    expect(shared).toHaveLength(before)
+  })
+
+  it('reports no compatible app as an outcome rather than a failure', () => {
+    shareResult = { ok: false, noTargets: true, error: 'no app on this device can share a video' }
+    const result = shareSavedMedia('content://media/external/video/media/42')
+    expect(result).toMatchObject({ ok: false, noTargets: true })
+    expect(result.reason).toMatch(/no app/)
+  })
+
+  it('changes nothing about the item, however many times it is called', () => {
+    shareResult = { ok: true, targets: 2 }
+    const uri = 'content://media/external/video/media/42'
+    const before = shared.length
+    shareSavedMedia(uri)
+    shareSavedMedia(uri)
+    shareSavedMedia(uri)
+    // Three offers of one row: no insert, no copy, no release anywhere here.
+    expect(shared.slice(before)).toEqual([uri, uri, uri])
   })
 })

@@ -261,6 +261,13 @@ export interface Spec extends TurboModule {
    * deleted. @experimental
    */
   mediaSaveAsync(jobId: string, sourceUri: string): Promise<string>
+  /**
+   * Offer a saved video to the system share sheet.
+   *
+   * The durable `content:` uri only, with a read grant and nothing else.
+   * Returns what the intent carried, so a gate can inspect it. @experimental
+   */
+  mediaShare(uri: string): string
   /** Ask a running save to stop. Idempotent. @experimental */
   mediaSaveCancel(jobId: string): string
   /** Delete this app's own stale pending rows. Never a published item. @experimental */

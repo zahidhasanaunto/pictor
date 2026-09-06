@@ -106,6 +106,7 @@ import Animated, {
 import {
   createMedia3VideoExporter,
   createMediaStoreSaver,
+  shareSavedMedia,
   sweepPendingMediaSaves,
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
@@ -350,6 +351,7 @@ function Editor() {
   const [exportState, exportSession] = useExportSession({
     exporter,
     saver,
+    shareSaved: shareSavedMedia,
     // Preview and the export both want a decoder and a surface; letting the
     // player keep one while an encode starts makes them compete for it.
     pausePlayback: () => playback.pause(),
@@ -1029,6 +1031,7 @@ function Editor() {
             onDone={() => exportSession.dismiss()}
             onSave={() => exportSession.save()}
             onCancelSave={() => exportSession.cancelSave()}
+            onShare={() => exportSession.share()}
           />
         </View>
       ) : null}

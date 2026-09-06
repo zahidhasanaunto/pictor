@@ -144,6 +144,7 @@ export {
 
 export {
   createMediaStoreSaver,
+  shareSavedMedia,
   sweepPendingMediaSaves,
   MediaSaveCancelled,
   MediaSaveFailed,

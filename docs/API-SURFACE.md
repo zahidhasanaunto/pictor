@@ -630,7 +630,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-90 exported names.
+91 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -698,6 +698,7 @@ only when someone deliberately marks it.
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
+| `shareSavedMedia` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
 | `shouldRecover` | function | yes | experimental |
 | `STALL_GRACE_MS` | const | yes | experimental |
@@ -1012,4 +1013,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 933 | 918 | 0 | 469 | 463 | 1 |
+| 934 | 919 | 0 | 469 | 464 | 1 |

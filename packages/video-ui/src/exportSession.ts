@@ -145,6 +145,14 @@ export interface ExportSessionOptions {
    * result somewhere else entirely. Omitted means the session offers no save.
    */
   saver?: MediaSaver
+  /**
+   * Offer the saved video to the platform's share sheet.
+   *
+   * Injected for the same reason the saver is, and separate from it because
+   * sharing changes nothing: it neither produces nor consumes ownership. Given
+   * the durable uri, never the temporary.
+   */
+  shareSaved?: (uri: string) => { ok: boolean; noTargets: boolean; reason: string }
   onChange?: (state: ExportSessionState) => void
 }
 
@@ -166,6 +174,14 @@ export interface ExportSession {
   save(): void
   /** Stop a running save. The temporary is kept, so Save can be retried. */
   cancelSave(): void
+  /**
+   * Offer the saved video to the share sheet.
+   *
+   * Only meaningful once a save has succeeded, and it changes nothing: the same
+   * row is offered every time, and a device with no compatible app leaves the
+   * saved state exactly as it was with a message beside it.
+   */
+  share(): void
   /** Dismiss a finished outcome, releasing anything it owned. */
   dismiss(): void
   /** Cancel anything running and release anything held. For unmount. */
@@ -467,6 +483,30 @@ export function createExportSession(options: ExportSessionOptions): ExportSessio
     cancelSave() {
       if (!saving) return
       options.saver?.cancel()
+    },
+
+    share() {
+      const media = state.save.media
+      // Nothing to share until something is saved. The temporary is not a
+      // candidate: it is app-private and a receiver could not open it.
+      if (disposed || state.save.phase !== 'saved' || media === null) return
+      const outcome = options.shareSaved?.(media.uri)
+      if (outcome === undefined || outcome.ok) return
+      /*
+        Still saved.
+
+        A share sheet that could not open has not undone the save, so the phase
+        holds and only the message changes — the Share button stays, and so does
+        the file.
+      */
+      emit({
+        save: {
+          ...state.save,
+          message: outcome.noTargets
+            ? 'No app on this device can share a video.'
+            : 'The video could not be shared.',
+        },
+      })
     },
 
     dismiss() {

@@ -39,6 +39,8 @@ export interface VideoExportSheetProps {
   onSave?(): void
   /** Stop a running save. */
   onCancelSave?(): void
+  /** Offer the saved video to the share sheet. Omitted means no Share button. */
+  onShare?(): void
 }
 
 /** The one line a person reads to know what is happening. */
@@ -57,6 +59,9 @@ function statusOf(state: ExportSessionState): string {
         case 'saving':
           return 'Saving to your device…'
         case 'saved':
+          // A share that could not open leaves the save intact and says so
+          // here, rather than replacing the confirmation the user earned.
+          if (state.save.message !== null) return state.save.message
           // The name and the folder, which are the user's own words for it.
           // Never the uri: a `content:` identifier means nothing to a person.
           return `Saved as ${state.save.media?.displayName ?? 'a video'} in ${
@@ -85,6 +90,7 @@ export function VideoExportSheet({
   onDone,
   onSave,
   onCancelSave,
+  onShare,
 }: VideoExportSheetProps): React.ReactElement | null {
   if (state.phase === 'idle') return null
 
@@ -164,6 +170,16 @@ export function VideoExportSheet({
             hint="Save this video to your device"
             primary={savePhase !== 'failed'}
             onPress={() => onSave?.()}
+          />
+        )}
+        {finished && savePhase === 'saved' && onShare !== undefined && (
+          <Action
+            // Only after a save: the temporary is app-private, so there is
+            // nothing shareable before one.
+            label="Share"
+            theme={theme}
+            hint="Send this video to another app"
+            onPress={() => onShare()}
           />
         )}
         {(finished || recoverable) && (

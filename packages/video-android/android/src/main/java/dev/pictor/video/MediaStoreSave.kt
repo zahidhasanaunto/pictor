@@ -348,6 +348,71 @@ internal object MediaStoreSave {
             .toString()
     }
 
+    /**
+     * Hand a saved video to whatever the user picks.
+     *
+     * `ACTION_SEND` with a chooser, and the **durable `content:` uri** — never
+     * the cache path the export produced. A `file:` uri would raise
+     * `FileUriExposedException` on any modern target, and even where it did not
+     * it would be a path into this app's private storage that the receiver
+     * cannot open.
+     *
+     * `FLAG_GRANT_READ_URI_PERMISSION` and nothing else. The receiver needs to
+     * read the video; it has no business writing to the user's gallery, and a
+     * write grant handed out for a share is a permission nobody asked for.
+     *
+     * The item is untouched. Sharing does not copy, rename, re-publish or
+     * release anything — the same row is offered every time.
+     */
+    fun share(context: Context, uri: String): String {
+        val target = Uri.parse(uri)
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = MIME
+            putExtra(android.content.Intent.EXTRA_STREAM, target)
+            /*
+              `ClipData` as well as the extra.
+
+              The grant travels with the clip data, and a chooser that rebuilds
+              the intent for the selected target can lose an extra-only uri —
+              which produces a receiver that is handed a uri it cannot open.
+            */
+            clipData = android.content.ClipData.newUri(context.contentResolver, "video", target)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val chooser = android.content.Intent.createChooser(send, null).apply {
+            // The chooser is started from outside an Activity context.
+            addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+            addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        val describe = JSONObject()
+            .put("action", send.action)
+            .put("type", send.type)
+            .put("uri", target.toString())
+            .put("hasClipData", send.clipData != null)
+            .put("clipUri", send.clipData?.getItemAt(0)?.uri?.toString())
+            .put("grantsRead", send.flags and android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION != 0)
+            .put("grantsWrite", send.flags and android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION != 0)
+        /*
+          No compatible app is not an error.
+
+          A device with nothing that accepts video/mp4 is unusual and possible,
+          and the saved video is untouched either way — so this reports the
+          absence and lets the UI say so.
+        */
+        val resolved = context.packageManager.queryIntentActivities(send, 0)
+        if (resolved.isEmpty()) {
+            return describe.put("ok", false).put("noTargets", true)
+                .put("error", "no app on this device can share a video").toString()
+        }
+        return try {
+            context.startActivity(chooser)
+            describe.put("ok", true).put("targets", resolved.size).toString()
+        } catch (e: Exception) {
+            describe.put("ok", false)
+                .put("error", "the share sheet could not be opened").toString()
+        }
+    }
+
     /** Gate-only support: is this uri still readable? Used after a restart. */
     fun readable(context: Context, uri: String): String =
         probe(context, Uri.parse(uri)).toString()

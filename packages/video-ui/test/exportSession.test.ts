@@ -586,6 +586,7 @@ describe('the project is not touched', () => {
         'dispose',
         'retry',
         'save',
+        'share',
         'start',
         'state',
         'subscribe',
@@ -853,5 +854,111 @@ describe('the hook forwards what the session needs', () => {
     const call = hook.slice(hook.indexOf('createExportSession({'))
     expect(call).toMatch(/exporter: options\.exporter/)
     expect(call).toMatch(/saver: options\.saver/)
+    expect(call).toMatch(/shareSaved: options\.shareSaved/)
+  })
+})
+
+describe('sharing a saved video', () => {
+  const withShare = async (
+    outcome: { ok: boolean; noTargets: boolean; reason: string } = {
+      ok: true,
+      noTargets: false,
+      reason: '',
+    },
+  ) => {
+    const fake = fakeExporter()
+    const saver = fakeSaver()
+    const shared: string[] = []
+    const s = createExportSession({
+      exporter: fake.exporter,
+      saver: saver.saver,
+      shareSaved: (uri) => {
+        shared.push(uri)
+        return outcome
+      },
+    })
+    s.start(project())
+    fake.succeed()
+    await settle()
+    return { s, fake, saver, shared }
+  }
+
+  it('offers nothing before a save has succeeded', async () => {
+    const { s, shared } = await withShare()
+    s.share()
+    expect(shared).toEqual([])
+    s.save()
+    s.share()
+    // Mid-save there is still no durable uri to hand anyone.
+    expect(shared).toEqual([])
+  })
+
+  it('shares the durable uri, never the temporary', async () => {
+    const { s, saver, shared } = await withShare()
+    s.save()
+    saver.succeed()
+    await settle()
+    s.share()
+    expect(shared).toEqual(['content://media/external/video/media/42'])
+    expect(shared[0]).not.toMatch(/^file:|\/cache\//)
+  })
+
+  it('changes nothing, however many times it is pressed', async () => {
+    const { s, fake, saver, shared } = await withShare()
+    s.save()
+    saver.succeed()
+    await settle()
+    const media = s.state.save.media
+    s.share()
+    s.share()
+    s.share()
+    // The same row offered three times: no second save, no second export, no
+    // release, and the same media object.
+    expect(shared).toEqual(Array(3).fill('content://media/external/video/media/42'))
+    expect(saver.saved).toHaveLength(1)
+    expect(fake.started).toHaveLength(1)
+    expect(fake.released).toEqual([])
+    expect(s.state.save.media).toBe(media)
+    expect(s.state.save.phase).toBe('saved')
+  })
+
+  it('keeps the saved state when no app can handle it', async () => {
+    const { s, saver } = await withShare({
+      ok: false,
+      noTargets: true,
+      reason: 'no app on this device can share a video',
+    })
+    s.save()
+    saver.succeed()
+    await settle()
+    s.share()
+    // The save is not undone by a share sheet that could not open.
+    expect(s.state.save.phase).toBe('saved')
+    expect(s.state.save.media).not.toBeNull()
+    expect(s.state.save.message).toMatch(/No app on this device/)
+  })
+
+  it('keeps the saved state when the sheet fails for another reason', async () => {
+    const { s, saver } = await withShare({ ok: false, noTargets: false, reason: 'boom' })
+    s.save()
+    saver.succeed()
+    await settle()
+    s.share()
+    expect(s.state.save.phase).toBe('saved')
+    expect(s.state.save.message).toBe('The video could not be shared.')
+  })
+
+  it('does nothing at all without a share function', async () => {
+    const fake = fakeExporter()
+    const saver = fakeSaver()
+    const s = createExportSession({ exporter: fake.exporter, saver: saver.saver })
+    s.start(project())
+    fake.succeed()
+    await settle()
+    s.save()
+    saver.succeed()
+    await settle()
+    expect(() => s.share()).not.toThrow()
+    expect(s.state.save.phase).toBe('saved')
   })
 })

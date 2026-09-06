@@ -44,6 +44,47 @@ export class MediaSaveCancelled extends Error {
   }
 }
 
+/**
+ * Offer a saved video to the system share sheet.
+ *
+ * Only after a successful save, and only ever the durable `content:` uri. The
+ * cache path the export produced is app-private: a receiver could not open it,
+ * and handing one out is the mistake `FileUriExposedException` exists to catch.
+ *
+ * Sharing changes nothing. The same row is offered every time — no copy, no
+ * rename, no re-publish, and nothing released.
+ *
+ * Returns `false` when the device has nothing that accepts a video, which is an
+ * outcome rather than a failure: the saved video is untouched either way.
+ *
+ * @experimental
+ */
+export function shareSavedMedia(uri: string): { ok: boolean; noTargets: boolean; reason: string } {
+  if (!NativePictorVideoModule) {
+    return { ok: false, noTargets: false, reason: 'sharing is not available' }
+  }
+  if (!uri.startsWith('content://')) {
+    /*
+      Refused rather than attempted.
+
+      The only uri worth sharing is the published one. A cache path reaching
+      here would mean the save had not happened, and offering it would either
+      throw on a modern target or hand a receiver something it cannot read.
+    */
+    return { ok: false, noTargets: false, reason: 'only a saved video can be shared' }
+  }
+  const result = JSON.parse(NativePictorVideoModule.mediaShare(uri)) as {
+    ok?: boolean
+    noTargets?: boolean
+    error?: string
+  }
+  return {
+    ok: result.ok === true,
+    noTargets: result.noTargets === true,
+    reason: result.error ?? '',
+  }
+}
+
 let counter = 0
 
 /** @experimental */

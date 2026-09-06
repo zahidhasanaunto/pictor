@@ -556,6 +556,16 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * Offer a saved video to the system share sheet.
+     *
+     * The durable `content:` uri only, with a read grant and nothing else.
+     * Returns what the intent actually carried, so a gate can inspect it.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun mediaShare(uri: String): String =
+        MediaStoreSave.share(reactApplicationContext, uri)
+
     /** Ask a running save to stop. Idempotent; a no-op for an unknown job. */
     @androidx.media3.common.util.UnstableApi
     override fun mediaSaveCancel(jobId: String): String =

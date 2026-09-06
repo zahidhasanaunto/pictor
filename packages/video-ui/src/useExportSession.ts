@@ -42,6 +42,7 @@ export function useExportSession(options: ExportSessionOptions): [ExportSessionS
       */
       exporter: options.exporter,
       saver: options.saver,
+      shareSaved: options.shareSaved,
       pausePlayback: () => latest.current.pausePlayback?.(),
       onReleaseFailed: (error) => latest.current.onReleaseFailed?.(error),
     })
