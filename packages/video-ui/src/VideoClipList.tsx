@@ -1,6 +1,7 @@
 import { useVideoProject, useVideoSelection, type VideoClip } from '@pictor/video-core'
-import React, { useCallback, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  Modal,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,7 @@ import {
   type ViewStyle,
 } from 'react-native'
 import { resolveTheme, type TimelineTheme } from './components'
+import { createModalFocusCoordinator } from './modalFocus'
 import {
   MIN_TOUCH_TARGET_DP,
   clipListFocus,
@@ -38,6 +40,19 @@ import {
  * scroll-to-focus works, magnification pans it, and every clip is reachable
  * without a gesture anyone has to be able to perform.
  *
+ * ## Why a `Modal` rather than an overlay
+ *
+ * Measured on a Pixel 7: an overlay rendered beside the editor left all sixteen
+ * editor controls in the accessibility tree, so a screen reader walked straight
+ * out of the back of it. `importantForAccessibility="no-hide-descendants"` had
+ * no effect — forwarded through the shell, on a plain wrapper, and finally set
+ * unconditionally as a control, which is what made it a platform finding rather
+ * than a wiring mistake.
+ *
+ * A `Modal` creates its own window, and the platform excludes everything behind
+ * a window from the active accessibility tree. The editor stays mounted — the
+ * player and its surface are untouched — and simply stops being reachable.
+ *
  * ## One model, two faces
  *
  * Every label here comes from `describeClips`, every trim from `trimStep`, every
@@ -52,14 +67,23 @@ import {
 
 /** @experimental */
 export interface VideoClipListProps {
+  /** Whether the modal window is up. */
+  visible: boolean
   theme?: TimelineTheme
   style?: StyleProp<ViewStyle>
   /** Dispatch a command. The same handler the canvas layer is given. */
   onAction: (clipId: string, action: TimelineActionName) => void
   /** Name a clip's media. Position and duration are automatic. */
   labelForSource?: (clip: VideoClip) => string | null
-  /** Dismiss the list. Focus returns to the canvas or the opening control. */
+  /**
+   * Dismiss the list. Focus returns to the canvas or the opening control.
+   *
+   * Called at most once per opening: Android Back and the Close button share
+   * this path, and both can arrive while the window is still animating.
+   */
   onClose: () => void
+  /** Skip the modal's animation. For a reduced-motion setting. */
+  reduceMotion?: boolean
   /** Which clips the canvas is currently showing, for the closing focus rule. */
   visibleClipIds?: readonly string[]
   /** Focus this when the list closes onto nothing. */
@@ -90,19 +114,83 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
   */
   const rowRefs = useRef(new Map<string, View | null>())
   const trimRefs = useRef(new Map<string, View | null>())
+  const closeRef = useRef<View | null>(null)
+  const scrollRef = useRef<ScrollView | null>(null)
+  /** Row tops, recorded on layout, so a row can be scrolled to before focusing. */
+  const rowTops = useRef(new Map<string, number>())
+  const closedOnce = useRef(false)
+
+  const nodeFor = useCallback((key: string): View | null => {
+    if (key === 'close') return closeRef.current
+    if (key.startsWith('row:')) return rowRefs.current.get(key.slice(4)) ?? null
+    if (key.startsWith('trim:')) return trimRefs.current.get(key.slice(5)) ?? null
+    if (key === 'addMedia') return props.addMediaRef?.current ?? null
+    return props.openControlRef?.current ?? null
+  }, [props.addMediaRef, props.openControlRef])
+
+  const focusKey = useCallback(
+    (key: string) => {
+      const node = nodeFor(key)
+      if (node == null) return
+      /*
+        Scrolled to first, then focused.
+
+        A row below the fold can be focused without being visible, which leaves
+        a magnification user reading an empty screen and a sighted helper unable
+        to see what the screen reader is on.
+      */
+      const top = key.startsWith('row:') ? rowTops.current.get(key.slice(4)) : undefined
+      if (top !== undefined) scrollRef.current?.scrollTo({ y: Math.max(0, top - 24), animated: false })
+      const tag = findNodeHandle(node)
+      if (tag !== null) AccessibilityInfo.setAccessibilityFocus(tag)
+    },
+    [nodeFor],
+  )
+
+  /*
+    Opening focus is coordinated, not timed.
+
+    A focus request lands nowhere before layout, and fails silently when it
+    does — which reads as "the modal did not open" to someone who cannot see it.
+    `createModalFocusCoordinator` waits for the window to report showing *and*
+    the target row to report its layout, in either order, and fires once.
+  */
+  const focusRef = useRef(createModalFocusCoordinator({ focus: focusKey }))
+  focusRef.current = useMemo(
+    () => focusRef.current ?? createModalFocusCoordinator({ focus: focusKey }),
+    [focusKey],
+  )
+
+  useEffect(() => {
+    const coordinator = focusRef.current
+    return () => {
+      // A pending request outliving the component would focus a node that is
+      // gone, which Android resolves by dropping focus to the window root.
+      coordinator.dispose()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!props.visible) return
+    closedOnce.current = false
+    const plan = clipListFocus(project, { kind: 'open', selectedId })
+    focusRef.current.open(
+      plan.target === 'clip' ? `row:${plan.clipId}` : plan.target === 'addMedia' ? 'close' : 'close',
+    )
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [props.visible])
+
+  const close = useCallback(() => {
+    // Back and the Close button share this path, and both can arrive while the
+    // window is still animating.
+    if (closedOnce.current) return
+    closedOnce.current = true
+    focusRef.current.close()
+    props.onClose()
+  }, [props])
 
   const applyFocus = useCallback(
     (event: ClipListEvent, after: typeof project) => {
-      const plan = clipListFocus(after, event)
-      const node =
-        plan.target === 'clip'
-          ? rowRefs.current.get(plan.clipId)
-          : plan.target === 'trim'
-            ? trimRefs.current.get(`${plan.clipId}:${plan.edge}`)
-            : plan.target === 'addMedia'
-              ? props.addMediaRef?.current
-              : props.openControlRef?.current
-      const tag = node == null ? null : findNodeHandle(node)
       /*
         Moved explicitly, because Android will not.
 
@@ -110,9 +198,18 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
         focus drops to the window root, and a person is returned to the top of
         the screen having edited something in the middle of a timeline.
       */
-      if (tag !== null) AccessibilityInfo.setAccessibilityFocus(tag)
+      const plan = clipListFocus(after, event)
+      focusKey(
+        plan.target === 'clip'
+          ? `row:${plan.clipId}`
+          : plan.target === 'trim'
+            ? `trim:${plan.clipId}:${plan.edge}`
+            : plan.target === 'addMedia'
+              ? 'addMedia'
+              : 'openList',
+      )
     },
-    [props.addMediaRef, props.openControlRef],
+    [focusKey],
   )
 
   const perform = useCallback(
@@ -135,21 +232,34 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
   )
 
   return (
+    <Modal
+      visible={props.visible}
+      transparent
+      /*
+        Its own window, which is the whole point.
+
+        The platform excludes everything behind an active window from the
+        accessibility tree, which is what an overlay could not achieve here: see
+        the note at the top of this file.
+      */
+      animationType={props.reduceMotion === true ? 'none' : 'fade'}
+      // Android Back, through the same path as the Close button.
+      onRequestClose={close}
+      onShow={() => focusRef.current.shown()}
+      statusBarTranslucent
+    >
+      {/* The backdrop, kept: the editor is still visible behind the list. */}
+      <View style={styles.backdrop}>
     <View style={[styles.root, { backgroundColor: theme.background }, props.style]}>
       <View style={styles.header}>
         <Text style={[styles.title, { color: theme.text }]} accessibilityRole="header">
           Clips
         </Text>
         <Control
+          ref={closeRef}
           label="Close clip list"
           theme={theme}
-          onPress={() => {
-            applyFocus(
-              { kind: 'close', selectedId, visibleIds: props.visibleClipIds ?? [] },
-              project,
-            )
-            props.onClose()
-          }}
+          onPress={close}
         />
       </View>
 
@@ -161,6 +271,7 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
         container rather than reproducing its semantics on something else.
       */}
       <ScrollView
+        ref={scrollRef}
         style={styles.scroll}
         contentContainerStyle={styles.content}
         accessibilityLabel="Clips, in timeline order"
@@ -170,7 +281,16 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
           if (clip === undefined) return null
           const open = expanded === node.clipId
           return (
-            <View key={node.clipId} style={[styles.row, { borderColor: theme.clipBorder }]}>
+            <View
+              key={node.clipId}
+              style={[styles.row, { borderColor: theme.clipBorder }]}
+              onLayout={(event) => {
+                // Two facts, coordinated: the window says when it is showing,
+                // the row says when it exists. Focus goes when both are true.
+                rowTops.current.set(node.clipId, event.nativeEvent.layout.y)
+                focusRef.current.laidOut(`row:${node.clipId}`)
+              }}
+            >
               <Pressable
                 ref={(view) => {
                   rowRefs.current.set(node.clipId, view)
@@ -266,6 +386,8 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
         })}
       </ScrollView>
     </View>
+      </View>
+    </Modal>
   )
 }
 
@@ -280,21 +402,16 @@ const ACTION_LABELS: Record<TimelineActionName, string> = {
   delete: 'Delete clip',
 }
 
-function Control({
-  label,
-  theme,
-  onPress,
-  compact = false,
-  expanded,
-}: {
+const Control = React.forwardRef<View, {
   label: string
   theme: TimelineTheme
   onPress: () => void
   compact?: boolean
   expanded?: boolean
-}): React.ReactElement {
+}>(function Control({ label, theme, onPress, compact = false, expanded }, ref) {
   return (
     <Pressable
+      ref={ref}
       accessibilityRole="button"
       accessibilityLabel={label}
       accessibilityState={expanded === undefined ? undefined : { expanded }}
@@ -307,9 +424,10 @@ function Control({
       <Text style={[styles.controlLabel, { color: theme.text }]}>{label}</Text>
     </Pressable>
   )
-}
+})
 
 const styles = StyleSheet.create({
+  backdrop: { backgroundColor: 'rgba(0,0,0,0.6)', flex: 1, paddingTop: 48 },
   root: { flex: 1 },
   header: {
     alignItems: 'center',

@@ -369,3 +369,46 @@ describe('the list is a presentation, not a second editor', () => {
     expect(source).not.toMatch(/height: \d+.*\/\/ row/)
   })
 })
+
+describe('the modal is a window, not an overlay', () => {
+  const raw = readFileSync(join(__dirname, '..', 'src', 'VideoClipList.tsx'), 'utf8')
+  const code = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+  it('renders a real Modal', () => {
+    /*
+      Measured on a Pixel 7: an overlay left all sixteen editor controls in the
+      accessibility tree, and `importantForAccessibility="no-hide-descendants"`
+      had no effect — forwarded through the shell, on a plain wrapper, and set
+      unconditionally as a control. A Modal creates its own window, and the
+      platform excludes what is behind one.
+    */
+    expect(code).toMatch(/<Modal/)
+    expect(code).toMatch(/onRequestClose=\{close\}/)
+    expect(code).toMatch(/onShow=/)
+  })
+
+  it('shares one close path between Back and the button', () => {
+    // Both can arrive while the window is still animating.
+    const closes = [...code.matchAll(/props\.onClose\(\)/g)]
+    expect(closes).toHaveLength(1)
+    expect(code).toMatch(/if \(closedOnce\.current\) return/)
+  })
+
+  it('does not time its focus', () => {
+    // A timeout is a guess about a device, and it fails silently — focus stays
+    // where it was, which reads as "the modal did not open".
+    expect(code).not.toMatch(/setTimeout/)
+    expect(code).toMatch(/createModalFocusCoordinator/)
+  })
+
+  it('honours a reduced-motion setting without depending on animation', () => {
+    expect(code).toMatch(/animationType=\{props\.reduceMotion === true \? 'none' : 'fade'\}/)
+  })
+
+  it('no longer carries the prop that did nothing', () => {
+    const shell = readFileSync(join(__dirname, '..', 'src', 'VideoEditorShell.tsx'), 'utf8')
+    // Removed rather than left as a comment: a prop that reads as a focus trap
+    // and is not one is worse than its absence.
+    expect(shell).not.toMatch(/importantForAccessibility/)
+  })
+})

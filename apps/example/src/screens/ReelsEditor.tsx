@@ -832,9 +832,6 @@ function Editor() {
     >
       {size ? (
     <VideoEditorShell
-      // A modal traps focus by removing everything else from the tree; a screen
-      // reader otherwise walks straight out of the back of a panel.
-      importantForAccessibility={clipListOpen ? 'no-hide-descendants' : 'auto'}
       theme={THEME}
       size={size}
       // The status bar is already accounted for by the container above; what is
@@ -1121,25 +1118,18 @@ function Editor() {
       ) : null}
     </VideoEditorShell>
       ) : null}
-      {clipListOpen ? (
-        /*
-          The gesture-independent timeline, beside the editor rather than inside
-          it.
-
-          A sibling, so hiding the editor from the accessibility tree does not
-          also hide this — which is what makes it a modal rather than a panel a
-          screen reader can wander out of the back of.
-        */
-        <View style={StyleSheet.absoluteFill}>
-          <VideoClipList
-            theme={THEME}
-            onAction={onClipAction}
-            visibleClipIds={project.clips.map((c) => c.id)}
-            openControlRef={openListRef}
-            onClose={() => setClipListOpen(false)}
-          />
-        </View>
-      ) : null}
+      {/*
+        Its own window, so the editor behind it leaves the accessibility tree
+        without leaving the screen — the player and its surface are untouched.
+      */}
+      <VideoClipList
+        visible={clipListOpen}
+        theme={THEME}
+        onAction={onClipAction}
+        visibleClipIds={project.clips.map((c) => c.id)}
+        openControlRef={openListRef}
+        onClose={() => setClipListOpen(false)}
+      />
     </View>
   )
 }
