@@ -103,7 +103,11 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
-import { createMedia3VideoExporter } from '@pictor/video-android'
+import {
+  createMedia3VideoExporter,
+  createMediaStoreSaver,
+  sweepPendingMediaSaves,
+} from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -327,8 +331,25 @@ function Editor() {
     // or a gesture starts, which is when its value is actually read.
   })
 
+  /*
+    Saving, and a sweep at mount.
+
+    A pending MediaStore row left by a killed process is invisible to the
+    gallery and still occupies storage, so nothing will ever prompt the user to
+    remove one. Scoped natively to this app's own still-pending rows under its
+    own folder.
+  */
+  const saver = useMemo(() => createMediaStoreSaver(), [])
+  useEffect(() => {
+    const swept = sweepPendingMediaSaves()
+    if (swept.swept > 0) {
+      console.log('[pictor.host] swept ' + swept.swept + ' stale pending media rows')
+    }
+  }, [])
+
   const [exportState, exportSession] = useExportSession({
     exporter,
+    saver,
     // Preview and the export both want a decoder and a surface; letting the
     // player keep one while an encode starts makes them compete for it.
     pausePlayback: () => playback.pause(),
@@ -1006,6 +1027,8 @@ function Editor() {
             onCancel={() => exportSession.cancel()}
             onRetry={() => exportSession.retry(project)}
             onDone={() => exportSession.dismiss()}
+            onSave={() => exportSession.save()}
+            onCancelSave={() => exportSession.cancelSave()}
           />
         </View>
       ) : null}

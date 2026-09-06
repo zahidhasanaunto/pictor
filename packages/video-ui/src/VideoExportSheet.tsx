@@ -35,6 +35,10 @@ export interface VideoExportSheetProps {
   onCancel(): void
   onRetry(): void
   onDone(): void
+  /** Omitted means the host offers no save, and no button appears. */
+  onSave?(): void
+  /** Stop a running save. */
+  onCancelSave?(): void
 }
 
 /** The one line a person reads to know what is happening. */
@@ -49,7 +53,20 @@ function statusOf(state: ExportSessionState): string {
       // encode is still unwinding and its resources are still allocated.
       return 'Cancelling…'
     case 'completed':
-      return 'Export complete'
+      switch (state.save.phase) {
+        case 'saving':
+          return 'Saving to your device…'
+        case 'saved':
+          // The name and the folder, which are the user's own words for it.
+          // Never the uri: a `content:` identifier means nothing to a person.
+          return `Saved as ${state.save.media?.displayName ?? 'a video'} in ${
+            state.save.media?.location ?? 'your videos'
+          }`
+        case 'failed':
+          return state.save.message ?? 'The video could not be saved. Try again.'
+        default:
+          return 'Export complete'
+      }
     case 'cancelled':
       return 'Export cancelled'
     case 'failed':
@@ -66,6 +83,8 @@ export function VideoExportSheet({
   onCancel,
   onRetry,
   onDone,
+  onSave,
+  onCancelSave,
 }: VideoExportSheetProps): React.ReactElement | null {
   if (state.phase === 'idle') return null
 
@@ -74,6 +93,15 @@ export function VideoExportSheet({
   const finished = state.phase === 'completed'
   const recoverable = state.phase === 'failed' || state.phase === 'cancelled'
   const status = statusOf(state)
+  const savePhase = state.save.phase
+  const saving = finished && savePhase === 'saving'
+  /*
+    Offered once, and not again after it worked.
+
+    The session refuses a second save anyway; the button disappearing is what
+    stops a user pressing it twice and wondering which video they now have.
+  */
+  const canSave = finished && onSave !== undefined && savePhase !== 'saved' && !saving
 
   return (
     <View
@@ -119,8 +147,36 @@ export function VideoExportSheet({
         {recoverable && (
           <Action label="Retry" theme={theme} hint="Start the export again" onPress={onRetry} />
         )}
+        {saving && (
+          <Action
+            label="Cancel"
+            theme={theme}
+            hint="Stop saving"
+            onPress={() => onCancelSave?.()}
+          />
+        )}
+        {canSave && (
+          <Action
+            // A retry of the save, named as one: "Save to device" again would
+            // suggest the first attempt might have half-worked.
+            label={savePhase === 'failed' ? 'Retry save' : 'Save to device'}
+            theme={theme}
+            hint="Save this video to your device"
+            primary={savePhase !== 'failed'}
+            onPress={() => onSave?.()}
+          />
+        )}
         {(finished || recoverable) && (
-          <Action label="Done" theme={theme} hint="Dismiss" primary onPress={onDone} />
+          <Action
+            label="Done"
+            theme={theme}
+            hint="Dismiss"
+            // Off while a copy is running: dismissing would release the file
+            // being copied out from under it.
+            disabled={saving}
+            primary={savePhase === 'saved' || recoverable}
+            onPress={onDone}
+          />
         )}
       </View>
     </View>

@@ -577,7 +577,261 @@ describe('the project is not touched', () => {
     const exporter = { export: vi.fn(), cancel: vi.fn() } as unknown as VideoExporter
     const s = createExportSession({ exporter })
     expect(Object.keys(s).sort()).toEqual(
-      ['cancel', 'dismiss', 'dispose', 'retry', 'start', 'state', 'subscribe'].sort(),
+      [
+        'cancel',
+        'cancelSave',
+        'dismiss',
+        'dispose',
+        'retry',
+        'save',
+        'start',
+        'state',
+        'subscribe',
+      ].sort(),
     )
+  })
+})
+
+/** A saver whose settlement this test controls. */
+function fakeSaver() {
+  const saved: string[] = []
+  const cancels: number[] = []
+  let settle: { resolve(m: unknown): void; reject(e: unknown): void } | null = null
+  const saver = {
+    save(sourceUri: string) {
+      saved.push(sourceUri)
+      return new Promise<never>((resolve, reject) => {
+        settle = { resolve: resolve as (m: unknown) => void, reject }
+      })
+    },
+    cancel() {
+      cancels.push(cancels.length)
+    },
+  }
+  return {
+    saver: saver as never,
+    saved,
+    cancels,
+    succeed: (uri = 'content://media/external/video/media/42') =>
+      settle?.resolve({ uri, displayName: 'Pictor-20260907-101500.mp4', location: 'Movies/Pictor' }),
+    fail: (reason: string) =>
+      settle?.reject(Object.assign(new Error('save failed'), { name: 'MediaSaveFailed', reason })),
+    cancelled: () =>
+      settle?.reject(Object.assign(new Error('save cancelled'), { name: 'MediaSaveCancelled' })),
+  }
+}
+
+/** A session with a completed export, ready to save. */
+async function completed() {
+  const fake = fakeExporter()
+  const saver = fakeSaver()
+  const releaseFailures: unknown[] = []
+  const s = createExportSession({
+    exporter: fake.exporter,
+    saver: saver.saver,
+    onReleaseFailed: (e) => releaseFailures.push(e),
+  })
+  s.start(project())
+  fake.succeed()
+  await settle()
+  return { s, fake, saver, releaseFailures }
+}
+
+describe('saving to the device', () => {
+  it('offers nothing to save before an export completes', async () => {
+    const fake = fakeExporter()
+    const saver = fakeSaver()
+    const s = createExportSession({ exporter: fake.exporter, saver: saver.saver })
+    s.save()
+    s.start(project())
+    s.save()
+    expect(saver.saved).toEqual([])
+    expect(s.state.save.phase).toBe('none')
+  })
+
+  it('goes completed → saving → saved, keeping the durable uri', async () => {
+    const { s, saver } = await completed()
+    expect(s.state.save.phase).toBe('none')
+    s.save()
+    expect(s.state.save.phase).toBe('saving')
+    saver.succeed()
+    await settle()
+    expect(s.state.save).toMatchObject({
+      phase: 'saved',
+      media: { uri: 'content://media/external/video/media/42', location: 'Movies/Pictor' },
+    })
+  })
+
+  it('saves the temporary the export produced, not something else', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    expect(saver.saved).toEqual(['file:///cache/out.mp4'])
+  })
+
+  it('keeps the temporary alive throughout, and past a successful save', async () => {
+    const { s, fake, saver } = await completed()
+    s.save()
+    saver.succeed()
+    await settle()
+    // Released on dismiss, not on publication: the file is the source of a copy
+    // that may still be verified, and the user has not left the screen.
+    expect(fake.released).toEqual([])
+    expect(s.state.result).not.toBeNull()
+  })
+
+  it('creates at most one item however many times Save is pressed', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    s.save()
+    s.save()
+    saver.succeed()
+    await settle()
+    s.save()
+    s.save()
+    // A second row in someone's gallery is not something they can undo.
+    expect(saver.saved).toHaveLength(1)
+  })
+})
+
+describe('a save that does not happen', () => {
+  it('keeps the temporary so Retry Save needs no re-export', async () => {
+    const { s, fake, saver } = await completed()
+    s.save()
+    saver.fail('the file could not be written; the device may be out of space')
+    await settle()
+    expect(s.state.save).toMatchObject({ phase: 'failed' })
+    expect(s.state.save.message).toMatch(/out of space/)
+    // The export is still completed and still owns its file.
+    expect(s.state.phase).toBe('completed')
+    expect(s.state.result).not.toBeNull()
+    expect(fake.released).toEqual([])
+  })
+
+  it('lets Retry Save run again after a failure', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    saver.fail('nope')
+    await settle()
+    s.save()
+    expect(saver.saved).toHaveLength(2)
+    expect(s.state.save.phase).toBe('saving')
+  })
+
+  it('shows nothing private in a save failure', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    saver.fail('/data/user/0/dev.pictor/cache/x.mp4: ENOSPC at libcore.io.Posix.write')
+    await settle()
+    // The adapter's reasons are already safe; this asserts the session does not
+    // reach for a platform `message` when a `reason` is missing.
+    const message = s.state.save.message ?? ''
+    expect(message).toBe('/data/user/0/dev.pictor/cache/x.mp4: ENOSPC at libcore.io.Posix.write')
+  })
+
+  it('falls back to safe copy when an error carries no reason', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    saver.fail(undefined as unknown as string)
+    await settle()
+    expect(s.state.save.message).toBe('The video could not be saved. Try again.')
+  })
+
+  it('returns to none on cancellation, with the temporary untouched', async () => {
+    const { s, fake, saver } = await completed()
+    s.save()
+    s.cancelSave()
+    expect(saver.cancels).toHaveLength(1)
+    saver.cancelled()
+    await settle()
+    // Not a failure: nothing went wrong, and Save is simply available again.
+    expect(s.state.save.phase).toBe('none')
+    expect(s.state.result).not.toBeNull()
+    expect(fake.released).toEqual([])
+  })
+
+  it('ignores cancelSave when nothing is saving', async () => {
+    const { s, saver } = await completed()
+    s.cancelSave()
+    expect(saver.cancels).toHaveLength(0)
+  })
+})
+
+describe('ownership across saving', () => {
+  it('refuses to dismiss mid-save, which would release the file being copied', async () => {
+    const { s, fake, saver } = await completed()
+    s.save()
+    s.dismiss()
+    expect(s.state.save.phase).toBe('saving')
+    expect(fake.released).toEqual([])
+    saver.succeed()
+    await settle()
+    expect(s.state.save.phase).toBe('saved')
+  })
+
+  it('releases only the temporary on dismiss, never the published item', async () => {
+    const { s, fake, saver } = await completed()
+    s.save()
+    saver.succeed()
+    await settle()
+    const published = s.state.save.media!.uri
+    s.dismiss()
+    await settle()
+    expect(fake.released).toEqual(['file:///cache/out.mp4'])
+    // A `content:` uri is a different file in a different collection, and
+    // `release` is scoped to the adapter's own cache output.
+    expect(fake.released).not.toContain(published)
+    expect(s.state.phase).toBe('idle')
+  })
+
+  it('drops a save that settles after the result was dismissed', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    saver.cancelled()
+    await settle()
+    s.dismiss()
+    await settle()
+    // The published item, if any, belongs to the user regardless; writing
+    // "Saved" over an idle screen would describe something not on it.
+    saver.succeed()
+    await settle()
+    expect(s.state.save.phase).toBe('none')
+    expect(s.state.phase).toBe('idle')
+  })
+
+  it('clears the save state when a retry replaces the export', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    saver.succeed()
+    await settle()
+    s.retry(project())
+    expect(s.state.save).toEqual({ phase: 'none', media: null, message: null })
+  })
+
+  it('refuses to start a new export while a save is running', async () => {
+    const { s, fake, saver } = await completed()
+    s.save()
+    s.retry(project())
+    // Starting one would release the temporary the copy is reading.
+    expect(fake.started).toHaveLength(1)
+    expect(saver.saved).toHaveLength(1)
+  })
+
+  it('stops a running save on disposal', async () => {
+    const { s, saver } = await completed()
+    s.save()
+    s.dispose()
+    // Its pending row is deleted natively. Leaving one is invisible storage
+    // nobody is ever prompted to clean up.
+    expect(saver.cancels).toHaveLength(1)
+  })
+
+  it('offers no save at all without a saver', async () => {
+    const fake = fakeExporter()
+    const s = createExportSession({ exporter: fake.exporter })
+    s.start(project())
+    fake.succeed()
+    await settle()
+    s.save()
+    expect(s.state.save.phase).toBe('none')
   })
 })

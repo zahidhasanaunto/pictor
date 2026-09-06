@@ -1,4 +1,6 @@
 import {
+  type MediaSaver,
+  type SavedMedia,
   VideoExportCancelled,
   VideoExportFailed,
   VideoExportStalled,
@@ -75,6 +77,27 @@ export interface ExportFailure {
   stage?: string
 }
 
+/**
+ * Where saving the completed export has got to.
+ *
+ * A second axis, not a continuation of {@link ExportPhase}. The export is
+ * finished either way, and folding "saving" into the export's own phases would
+ * mean a failed save reading as a failed export — which would invite the user
+ * to encode the whole thing again to fix a full disk.
+ *
+ * @experimental
+ */
+export type SavePhase = 'none' | 'saving' | 'saved' | 'failed'
+
+/** @experimental */
+export interface SaveState {
+  phase: SavePhase
+  /** The published item, once there is one. Durable; outlives the temporary. */
+  media: SavedMedia | null
+  /** Safe to display. Never a path, a stack, or a platform message. */
+  message: string | null
+}
+
 /** @experimental */
 export interface ExportSessionState {
   phase: ExportPhase
@@ -93,6 +116,8 @@ export interface ExportSessionState {
   failure: ExportFailure | null
   /** `true` while an export is running, so a button can be disabled. */
   busy: boolean
+  /** Saving the completed result to the device. */
+  save: SaveState
 }
 
 /** @experimental */
@@ -113,6 +138,13 @@ export interface ExportSessionOptions {
    * returned false would be a lie about the thing they care about.
    */
   onReleaseFailed?: (error: unknown) => void
+  /**
+   * Puts the finished export somewhere durable.
+   *
+   * Injected, so this package needs no platform module and a host can send the
+   * result somewhere else entirely. Omitted means the session offers no save.
+   */
+  saver?: MediaSaver
   onChange?: (state: ExportSessionState) => void
 }
 
@@ -125,12 +157,23 @@ export interface ExportSession {
   cancel(): void
   /** Discard the outcome and start again. */
   retry(project: VideoProject, spec?: VideoExportSpec): void
+  /**
+   * Save the completed export to the device.
+   *
+   * Idempotent while running and after success: repeated presses cannot produce
+   * a second item. Retrying after a failure is the same call.
+   */
+  save(): void
+  /** Stop a running save. The temporary is kept, so Save can be retried. */
+  cancelSave(): void
   /** Dismiss a finished outcome, releasing anything it owned. */
   dismiss(): void
   /** Cancel anything running and release anything held. For unmount. */
   dispose(): void
   subscribe(listener: (state: ExportSessionState) => void): () => void
 }
+
+const NO_SAVE: SaveState = { phase: 'none', media: null, message: null }
 
 const IDLE: ExportSessionState = {
   phase: 'idle',
@@ -139,6 +182,7 @@ const IDLE: ExportSessionState = {
   result: null,
   failure: null,
   busy: false,
+  save: NO_SAVE,
 }
 
 /**
@@ -196,6 +240,15 @@ export function createExportSession(options: ExportSessionOptions): ExportSessio
   let token = 0
   let cancelRequested = false
   let disposed = false
+  /*
+    Which save a settlement belongs to, and whether one is in flight.
+
+    Separate from the export token: a save outlives nothing, but a *cancelled*
+    save that settles after the user dismissed the result must not write
+    "Saved" over an idle screen.
+  */
+  let saveToken = 0
+  let saving = false
 
   const emit = (next: Partial<ExportSessionState>) => {
     state = { ...state, ...next }
@@ -242,15 +295,26 @@ export function createExportSession(options: ExportSessionOptions): ExportSessio
   }
 
   const begin = (project: VideoProject, spec?: VideoExportSpec) => {
-    if (disposed || state.busy) return
+    if (disposed || state.busy || saving) return
     // Anything the previous outcome owned goes before the next one starts, so
     // two results are never held at once.
     release(state.result)
     token += 1
+    saveToken += 1
     const mine = token
     cancelRequested = false
     options.pausePlayback?.()
-    emit({ phase: 'preparing', progress: 0, percent: 0, result: null, failure: null, busy: true })
+    emit({
+      phase: 'preparing',
+      progress: 0,
+      percent: 0,
+      result: null,
+      failure: null,
+      busy: true,
+      // A new export has nothing saved. Carrying the previous "Saved" over
+      // would attach a published item to a video that is not it.
+      save: NO_SAVE,
+    })
 
     void options.exporter
       .export(project, { ...spec, destination: { kind: 'temporary' } }, (update) => {
@@ -337,9 +401,87 @@ export function createExportSession(options: ExportSessionOptions): ExportSessio
       begin(project, spec)
     },
 
+    save() {
+      const result = state.result
+      /*
+        One item per export, enforced here rather than by a disabled button.
+
+        Already saving, already saved, or nothing to save: all three are a
+        no-op. A second row in someone's gallery is not recoverable by them,
+        so the guard sits where the state is rather than where the press is.
+      */
+      if (
+        disposed ||
+        options.saver === undefined ||
+        result === null ||
+        result.kind !== 'temporary' ||
+        saving ||
+        state.save.phase === 'saved' ||
+        state.save.phase === 'saving'
+      ) {
+        return
+      }
+      saveToken += 1
+      const mine = saveToken
+      saving = true
+      emit({ save: { phase: 'saving', media: null, message: null } })
+
+      void options.saver
+        .save(result.uri)
+        .then((media) => {
+          saving = false
+          // A save that settles after the result was dismissed or replaced has
+          // nothing to report to: the item is published and owned by the user
+          // either way, and writing "Saved" over an idle screen would be a
+          // claim about something no longer on it.
+          if (mine !== saveToken || disposed) return
+          emit({ save: { phase: 'saved', media, message: null } })
+        })
+        .catch((error: unknown) => {
+          saving = false
+          if (mine !== saveToken || disposed) return
+          const named = error as { name?: string; reason?: string }
+          if (named?.name === 'MediaSaveCancelled') {
+            // Back to where it was. The temporary is untouched, so Save is
+            // simply available again.
+            emit({ save: NO_SAVE })
+            return
+          }
+          /*
+            The temporary is deliberately kept.
+
+            A failed save is usually a full disk or a permission, and neither is
+            fixed by encoding the video again. Holding the result means Retry
+            Save is a retry of the save.
+          */
+          emit({
+            save: {
+              phase: 'failed',
+              media: null,
+              message: named?.reason ?? 'The video could not be saved. Try again.',
+            },
+          })
+        })
+    },
+
+    cancelSave() {
+      if (!saving) return
+      options.saver?.cancel()
+    },
+
     dismiss() {
-      if (state.busy) return
+      // Not while either job is in flight. Dismissing mid-save would release the
+      // file being copied out from under the copy.
+      if (state.busy || saving) return
+      /*
+        The temporary goes; the saved item stays.
+
+        They are different files. `release` is scoped to the adapter's own
+        cache output and refuses anything it did not create, so a published
+        `content:` item is not reachable from here even in principle.
+      */
       release(state.result)
+      saveToken += 1
       // A new token, so a settlement still in flight from the dismissed job
       // cannot resurrect it.
       token += 1
@@ -358,7 +500,11 @@ export function createExportSession(options: ExportSessionOptions): ExportSessio
         cancelRequested = true
         options.exporter.cancel()
       }
+      // A save in flight is stopped too, and its pending row deleted natively.
+      // Leaving one behind would be invisible storage nobody prompts to clean.
+      if (saving) options.saver?.cancel()
       release(state.result)
+      saveToken += 1
       disposed = true
       token += 1
       state = { ...IDLE }
