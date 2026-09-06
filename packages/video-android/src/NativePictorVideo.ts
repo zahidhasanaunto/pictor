@@ -255,6 +255,8 @@ export interface Spec extends TurboModule {
   exportProgressSnapshot(): string
   /** Confirm the destination is closed and parseable. @experimental */
   exportProbeOutput(uri: string): string
+  /** Gate-only: wedge the cadence program after N frames. -1 is off. @experimental */
+  exportGateStallAfterFrames(frames: number): string
   /** Gate-only: the current heartbeat epoch. @experimental */
   exportGateBeatEpoch(): string
   /** Gate-only: offer a beat for `epoch`; reports acceptance. @experimental */

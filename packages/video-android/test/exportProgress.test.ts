@@ -105,6 +105,18 @@ describe('reporting', () => {
     expect(seen).toEqual([])
   })
 
+  it('does not re-send a value that has not changed', () => {
+    const { seen, r, tick } = reporter()
+    r.begin()
+    for (let i = 0; i < 10; i += 1) {
+      tick(500)
+      r.shard(0, 150)
+    }
+    // One update for one change. Ten polls of an unchanged counter is ten
+    // crossings that tell a host nothing it does not already have.
+    expect(seen).toHaveLength(2)
+  })
+
   it('emits zero exactly once, when work begins', () => {
     const { seen, r } = reporter()
     r.begin()
@@ -303,23 +315,36 @@ describe('the threshold is derived, not chosen', () => {
     expect(STALL_GRACE_MS / MAX_OBSERVED_HEARTBEAT_GAP_MS).toBeGreaterThanOrEqual(3)
   })
 
-  it('sits well below the platform timeout it is meant to pre-empt', () => {
-    // Media3's own stall detection was observed at 10.5 s. A watchdog at or
-    // past that is only ever the second thing to notice.
+  it('notices meaningfully before the platform timeout it pre-empts', () => {
+    /*
+      Media3's own stall detection was observed at 10.5 s. A watchdog at or past
+      that is only ever the second thing to notice, and one just under it saves
+      no useful time.
+
+      Three seconds rather than "half", because the measured worst gap moved and
+      half no longer fits above 3x it. That is the real state of the margins on
+      this device — they are close — and a test that kept asserting the roomier
+      version would be describing a threshold that no longer exists.
+    */
     const PLATFORM_STALL_MS = 10_500
-    expect(STALL_GRACE_MS).toBeLessThanOrEqual(PLATFORM_STALL_MS / 2)
+    expect(PLATFORM_STALL_MS - STALL_GRACE_MS).toBeGreaterThanOrEqual(3_000)
   })
 
   it('is the maximum of the series it claims to be derived from', () => {
     // The constant and the series cannot drift apart silently.
-    expect(Math.max(176, 357, 1426, 315, 281, 167, 219)).toBe(MAX_OBSERVED_HEARTBEAT_GAP_MS)
+    expect(Math.max(274, 713, 468, 2046, 283, 404, 273)).toBe(MAX_OBSERVED_HEARTBEAT_GAP_MS)
   })
 
   it('would not fire on any measured case', () => {
-    // The production path, with gate provenance hashing off. Its own series,
-    // not the gate's: a watchdog calibrated on diagnostics guards a different
-    // export from the one that ships.
-    const measured = [176, 357, 1426, 315, 281, 167, 219]
+    /*
+      The production path, with all gate hashing off — per-shard as well as at
+      the mux, which the first split missed. Worst per case over three passes.
+
+      A watchdog calibrated on diagnostics guards a different export from the one
+      that ships, and a single pass is not a maximum: this same 0.1x case read
+      1668, 1426 and 2046 ms in three sessions.
+    */
+    const measured = [274, 713, 468, 2046, 283, 404, 273]
     for (const gap of measured) expect(gap).toBeLessThan(STALL_GRACE_MS)
   })
 })

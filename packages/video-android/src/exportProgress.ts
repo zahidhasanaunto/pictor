@@ -87,23 +87,37 @@ export interface ProgressPlan {
  * detection, which makes a watchdog decorative: it can only ever be the second
  * thing to notice.
  *
- * The maximum legitimate heartbeat gap, measured across seven cases on a Pixel
- * 7 — short and long 1×, 0.1× and 10× cadence, mixed-speed multi-clip, muted,
- * and project audio — is **1426 ms**, in the 0.1× case. 5 s is 3.5× that, and
- * half the platform's 10.5 s. Both margins are the point: too close to the first
- * and it fires on healthy work, too close to the second and it is not worth
- * having.
+ * The maximum legitimate heartbeat gap, measured across **three passes of seven
+ * cases** on a Pixel 7 — short and long 1×, 0.1× and 10× cadence, mixed-speed
+ * multi-clip, muted, and project audio — is **2046 ms**, in the 0.1× case. Seven
+ * seconds is 3.4× that, and 3.5 s ahead of the platform's own 10.5 s stall
+ * detection. Both margins are the point: too close to the first and it fires on
+ * healthy work, too close to the second and it is not worth having.
  *
- * The series is the *production* path. An earlier one measured 1668 ms, but with
- * gate provenance hashing running — every sample of both intermediates and the
- * result read and digested, beating as it went. A threshold calibrated against
- * work the user never pays for is calibrated against the wrong export, so the
- * hashing moved behind a conformance flag and the seven cases were run again
- * without it. Removing it did not open a new silence: every case's worst gap
- * fell or held (176, 357, 1426, 315, 281, 167, 219 ms), because the mux beats on
- * its own sample batches rather than on the hashing that was reading them.
+ * Three passes rather than one because a single pass is not a maximum. The same
+ * 0.1× case measured 1668, 1426 and 2046 ms in three different sessions, and a
+ * threshold frozen from the lowest of those would have been derived from a run
+ * that happened to go well.
  *
- * Either measurement was only possible after the silence was instrumented rather
+ * ## Two corrections this number carries
+ *
+ * The first series measured 1668 ms with gate provenance hashing running — every
+ * sample of both intermediates and the result read and digested, beating as it
+ * went. A threshold calibrated against work the user never pays for is
+ * calibrated against the wrong export, so the hashing moved behind a conformance
+ * flag. The second series missed the *per-shard* hashing, which was still
+ * running. With all of it gated the worst source moved from `muxBatch` to
+ * `audioBlock`: the mux beats on its own sample batches, and once the hashing
+ * that was reading them stopped, the audio mix became the quietest stage again.
+ *
+ * ## The headroom here is small, and that is the finding
+ *
+ * 3.4× the worst gap and 3.5 s before the platform leaves roughly one doubling
+ * of the worst legitimate silence before the two constraints meet. On a slower
+ * encoder there may be no gap between them at all, which is why
+ * `Media3ExporterOptions.stallGraceMs` exists.
+ *
+ * Any of this was only measurable after the silence was instrumented rather
  * than tolerated. Before, the maximum gap was 5.4 s and no useful threshold
  * existed between it and the platform's timeout; the gap turned out to be the
  * Sonic time-stretch and AAC encode inside the audio mix, which at 0.1× turn one
@@ -111,10 +125,10 @@ export interface ProgressPlan {
  *
  * @experimental
  */
-export const STALL_GRACE_MS = 5_000
+export const STALL_GRACE_MS = 7_000
 
 /** The measured maximum, kept beside the threshold it justifies. @experimental */
-export const MAX_OBSERVED_HEARTBEAT_GAP_MS = 1_426
+export const MAX_OBSERVED_HEARTBEAT_GAP_MS = 2_046
 
 /** A unit of work, in the same currency as the weights. */
 const AUDIO_UNIT = 1 / 512
@@ -226,6 +240,15 @@ export function createProgressReporter(options: ProgressReporterOptions): Progre
     const next = Math.max(highest, Math.min(1, value))
     const at = now()
     if (!force && at - lastEmitMs < throttleMs) return
+    /*
+      A repeat is not an update.
+
+      Polling reports the same fraction every tick while a shard encodes, and
+      delivering it is a bridge crossing that tells a host nothing — measured on
+      device, a one-second export spent three of its ten callbacks re-sending 0.
+      Liveness is the heartbeat's job, and it does not go through here.
+    */
+    if (!force && began && next === highest) return
     highest = next
     lastEmitMs = at
     /*

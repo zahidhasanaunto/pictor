@@ -290,6 +290,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optString("speedMode", "preserve"),
                     o.optInt("overlayFailAfterDraws", -1),
                     o.optBoolean("failConcat", false),
+                    o.optInt("cadenceStallAfterEmits", -1),
                 )
             }
         } catch (e: Exception) {
@@ -435,6 +436,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return result.toString()
     }
 
+    /** Gate-only: wedge the cadence program after N frames. -1 is off. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateStallAfterFrames(frames: Double): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        running.stallAfterFrames = frames.toInt()
+        return org.json.JSONObject().put("ok", true).put("stallAfterFrames", frames.toInt()).toString()
+    }
+
     /** Gate-only: the current heartbeat epoch. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateBeatEpoch(): String =
@@ -504,6 +513,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optLong("spanUs", 0),
                     o.optBoolean("removeAudio", false), o.optString("speedMode", "preserve"),
                     o.optInt("overlayFailAfterDraws", -1), o.optBoolean("failConcat", false),
+                    o.optInt("cadenceStallAfterEmits", -1),
                 )
             }
         } catch (e: Exception) {

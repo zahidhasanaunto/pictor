@@ -1957,3 +1957,99 @@ observation:
 
 No timer-generated beats anywhere: a "still alive" tick on a schedule would
 conceal exactly the blocked worker the watchdog exists to find.
+
+## V3.6 slice 2 — user-visible progress
+
+The native run is one call that resolves at the end, so progress is *read* rather
+than subscribed to. A pump polls at 8 Hz and feeds two consumers: the reporter,
+which is throttled and monotonic, and the watchdog, which keys on the beat total.
+Native counting stays unthrottled — output frames in the cadence program,
+interleaved samples in the AAC encoder, a flag at the mux — all owned by the
+heartbeat's epoch so a shader program Media3 has not finished with cannot credit
+a frame to the job running now.
+
+### Raw sequences, Pixel 7, isolated session
+
+Every successful export: exactly one 0, exactly one 1, monotonic in both
+progress and time.
+
+```
+short        [0, 0.015, 0.984, 1]
+long         [0, 0.004, 0.008, 0.011, 0.015, 0.183, 0.309, 0.351, 0.434,
+              0.518, 0.686, 0.728, 0.854, 0.998, 1]
+multiShard   [0, 0.004, 0.006, 0.007, 0.009, 0.014, 0.015, 0.283, 0.551,
+              0.752, 0.819, 0.997, 1]
+slow01x      [0, 0.005, 0.011, 0.015, 0.149, 0.284, 0.418, 0.552, 0.686,
+              0.821, 0.955, 0.998, 1]
+fast10x      [0, 0.004, 0.01, 0.015, 1]
+audio        [0, 0.01, 0.015, 0.461, 0.907, 0.995, 1]
+muted        [0, 0.011, 0.652, 1]
+overlay      [0, 0.013, 0.015, 0.682, 0.992, 1]
+
+cancelled    [0, 0.002, 0.006, 0.01, 0.014, 0.015]   VideoExportCancelled, no 1
+failed       [0]                                     VideoExportRejected, no 1
+stalled      [0, 0.001, 0.001]                       VideoExportStalled, no 1
+recovered    [0, 0.015, 0.682, 0.992, 1]             the export after the wedge
+```
+
+Nothing arrives after settlement: the callback count at the moment the promise
+settled equalled the count 1.5 s later in every cancelled, failed and stalled
+case. A callback that threw on every invocation was called seven times and the
+export still succeeded.
+
+### The forced wedge
+
+`exportGateStallAfterFrames` makes the cadence program go quiet after N frames —
+no emit, no beat, no exception. Every other fault control raises something; this
+one produces the condition the watchdog exists for and that nothing else
+imitates.
+
+```
+VideoExportStalled  stage=shards  idleMs=7048  settled at 8983 ms
+runs   started 5 = succeeded 2 + cancelled 2 + failed 1 + active 0, released 5
+temp   created 7 = released 7 + live 0
+```
+
+Settling at 8983 ms is 1.5 s ahead of Media3's own 10.5 s stall detection, which
+is the whole point of having a watchdog. The teardown is the native cancel — the
+only path in this process that reliably lets go of the Transformer, the muxer and
+the codecs — so the run counts as cancelled in the *run* domain while the job
+reports `VideoExportStalled`. Nobody pressed anything, and the outcome says so. A
+user cancel racing the watchdog still settles as `VideoExportCancelled`.
+
+### Two defects the gates found
+
+**Repeated identical emissions.** Polling reported the same fraction every tick
+while a shard encoded, and each one crossed the bridge. A one-second export spent
+three of its ten callbacks re-sending 0. Suppressed: a repeat is not an update,
+and liveness is the heartbeat's job.
+
+**The temp-file ledger disagreed with the disk.** It reported `live: 36` while
+the cache directory held nothing. `live` was computed as `created - released`,
+which makes the invariant true by construction and therefore worthless — several
+delete sites removed a file without incrementing the counter, and the difference
+absorbed it. `live` is now counted from the set the files are tracked in, release
+is a single accounted act, and the snapshot carries `reconciles`. Measured after:
+created 106 = released 106 + live 0, against an empty cache directory.
+
+### The threshold, re-derived and moved to 7 s
+
+The second commit's split missed the *per-shard* provenance hashing, so the
+1426 ms series was still measured with diagnostics running. With all of it gated,
+the worst source moved from `muxBatch` to `audioBlock` — the mux beats on its own
+sample batches, and once the hashing that was reading them stopped, the audio mix
+became the quietest stage again.
+
+Three passes of seven cases, worst gap per case: 274, 713, 468, **2046**, 283,
+404, 273 ms. Three passes rather than one because a single pass is not a maximum:
+the same 0.1× case read 1668, 1426 and 2046 ms in three sessions, and freezing
+from the lowest would have derived a threshold from a run that went well.
+
+**`STALL_GRACE_MS` is 7000 ms** — 3.4× the worst observed gap, and 3.5 s ahead of
+the platform's 10.5 s. That leaves roughly one doubling of the worst legitimate
+silence before the two constraints meet, which is the honest state of the margins
+and not much room. **This is Pixel 7 evidence, not a claim about Android**: a
+slower encoder or a thermally throttled device can produce a longer honest gap,
+and on such a device there may be no gap between the two constraints at all.
+`Media3ExporterOptions.stallGraceMs` exists for exactly that, and multi-device
+validation may move the default.

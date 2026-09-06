@@ -57,6 +57,8 @@ internal class CadenceEffect(
     /** Outstanding output frames allowed at once. */
     private val maxPending: Int = 2,
     private val failAfterEmits: Int = -1,
+    /** Gate-only: go quiet after N frames — no emit, no beat, no error. */
+    private val stallAfterEmits: Int = -1,
 ) : GlEffect {
 
     val emitted = AtomicLong(0)
@@ -168,6 +170,11 @@ internal class CadenceEffect(
                 val pts = if (emitCursor < outputPtsUs.size) outputPtsUs[emitCursor] else 0L
                 emitCursor += 1
 
+                if (stallAfterEmits >= 0 && emitted.get() >= stallAfterEmits) {
+                    // Return holding the input: nothing is emitted, nothing
+                    // beats, and no exception is raised. Silence is the point.
+                    return
+                }
                 if (failAfterEmits >= 0 && emitted.get() >= failAfterEmits) {
                     throw VideoFrameProcessingException(
                         RuntimeException("injected cadence failure at emit " + emitted.get()),

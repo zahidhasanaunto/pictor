@@ -162,6 +162,15 @@ internal class ExportGate(private val context: Context) {
      */
     @Volatile var provenance: Boolean = false
 
+    /**
+     * Gate-only: wedge the cadence program after N frames, on any shard.
+     *
+     * Set out of band rather than through the shard descriptor, because the
+     * production exporter builds those and must not gain a fault field to make
+     * a gate reachable. -1 is off.
+     */
+    @Volatile var stallAfterFrames: Int = -1
+
     /** Whether the job in flight has been asked to stop. */
     fun isCancelled(): Boolean = cancelled
 
@@ -338,6 +347,18 @@ internal class ExportGate(private val context: Context) {
     private val runsReleased = AtomicLong(0)
     private val tempFilesCreated = AtomicLong(0)
     private val tempFilesReleased = AtomicLong(0)
+
+    /**
+     * Delete a tracked temporary, and say so.
+     *
+     * The single accounted act. Deleting a file and removing it from `created`
+     * without incrementing the counter is what made the ledger disagree with the
+     * disk, so the three steps do not exist separately.
+     */
+    private fun releaseTemp(file: File) {
+        runCatching { file.delete() }
+        synchronized(created) { if (created.remove(file)) tempFilesReleased.incrementAndGet() }
+    }
     /** Every run's parent job, so a run is always attributable to an export. */
     private val runJobs = java.util.Collections.synchronizedList(mutableListOf<String>())
 
@@ -379,10 +400,22 @@ internal class ExportGate(private val context: Context) {
             .put("currentlyAllocated", started - released)
             .put("attributed", runJobs.size)
             .put("unattributed", runJobs.count { it.isEmpty() })
+        /*
+          `live` is counted, not derived.
+
+          It used to be `created - released`, which makes the invariant true by
+          construction and therefore worthless: every delete site that forgot to
+          increment the counter inflated `live` by one, and the ledger reported
+          36 files still allocated while the cache directory held none. Reading
+          the set the files are actually tracked in means a missed increment
+          shows up as `created != released + live` instead of hiding inside it.
+        */
+        val live = synchronized(created) { created.size.toLong() }
         val temp = JSONObject()
             .put("created", tempFilesCreated.get())
             .put("released", tempFilesReleased.get())
-            .put("live", tempFilesCreated.get() - tempFilesReleased.get())
+            .put("live", live)
+            .put("reconciles", tempFilesCreated.get() == tempFilesReleased.get() + live)
         return JSONObject()
             .put("runs", runs)
             .put("resources", JSONObject().put("tempFiles", temp))
@@ -570,6 +603,17 @@ internal class ExportGate(private val context: Context) {
          * that path cleans up needs it to actually fail, not to be skipped.
          */
         val failConcat: Boolean = false,
+        /**
+         * Gate-only: stop emitting, and stop beating, after N frames.
+         *
+         * A wedge, not a failure. Every other fault control here raises
+         * something; this one produces the condition the watchdog exists for and
+         * that nothing else can imitate — a pipeline that is neither making
+         * progress nor reporting an error. Media3's own stall detection finds it
+         * eventually, at 10.5 s, which is precisely why a shorter watchdog is
+         * worth having.
+         */
+        val cadenceStallAfterEmits: Int = -1,
     )
 
     /**
@@ -665,6 +709,9 @@ internal class ExportGate(private val context: Context) {
                             per,
                             pts,
                             failAfterEmits = shard.cadenceFailAfterEmits,
+                            stallAfterEmits =
+                                if (stallAfterFrames >= 0) stallAfterFrames
+                                else shard.cadenceStallAfterEmits,
                         )
                     }
                 }
@@ -754,10 +801,7 @@ internal class ExportGate(private val context: Context) {
             return concat.copy(programTrace = perShard.toString())
         } finally {
             synchronized(created) {
-                for (file in intermediates) {
-                    runCatching { file.delete() }
-                    created.remove(file)
-                }
+                for (file in intermediates) releaseTemp(file)
             }
         }
     }
@@ -869,8 +913,7 @@ internal class ExportGate(private val context: Context) {
                 AudioMixer.mix(context, mixProgramJson, mixUrisJson, mixFile),
             )
             if (!mixResult.optBoolean("ok", false)) {
-                runCatching { mixFile.delete() }
-                synchronized(created) { created.remove(mixFile) }
+                releaseTemp(mixFile)
                 return failed("audio mix: " + mixResult.optString("error"), 0, Thread.currentThread().name)
             }
             val sound = Outcome(
@@ -913,8 +956,7 @@ internal class ExportGate(private val context: Context) {
                 ),
             )
             if (!muxed.optBoolean("ok", false)) {
-                runCatching { output.delete() }
-                synchronized(created) { created.remove(output) }
+                releaseTemp(output)
                 return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
             }
             // Muxed, not published. The bar must not reach 1 here: the file is
@@ -959,8 +1001,7 @@ internal class ExportGate(private val context: Context) {
             */
             for (path in listOfNotNull(videoUri, audioUri)) {
                 val file = File(path)
-                runCatching { file.delete() }
-                synchronized(created) { created.remove(file) }
+                releaseTemp(file)
             }
         }
     }
@@ -1093,9 +1134,7 @@ internal class ExportGate(private val context: Context) {
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
         val ok = finished && failure == null && buildFailure == null && !cancelledEarly
         if (!ok) {
-            runCatching { output.delete() }
-            synchronized(created) { created.remove(output) }
-            tempFilesReleased.incrementAndGet()
+            releaseTemp(output)
         }
         ExportHeartbeat.beat("videoFrame", ExportHeartbeat.currentEpoch())
         finishRun(ok, cancelled)
@@ -1467,8 +1506,7 @@ internal class ExportGate(private val context: Context) {
         if (!ok) {
             // A failed gate leaves no partial file. Transformer writes as it
             // goes, so there usually *is* one by now.
-            runCatching { output.delete() }
-            synchronized(created) { created.remove(output) }
+            releaseTemp(output)
             probe?.release()
             finishRun(ok = false, wasCancelled = cancelled)
             return Outcome(
