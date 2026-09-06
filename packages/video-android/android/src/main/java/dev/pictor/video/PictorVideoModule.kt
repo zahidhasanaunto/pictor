@@ -442,6 +442,15 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return result.put("bytes", file.length()).put("crc32", crc.value).toString()
     }
 
+    /** Gate-only: remove a file, so a case can start from a known state. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateDeleteFile(path: String): String {
+        val file = java.io.File(path)
+        val existed = file.exists()
+        val gone = runCatching { file.delete() }.getOrDefault(false)
+        return org.json.JSONObject().put("existed", existed).put("gone", gone).toString()
+    }
+
     /** Gate-only: a writable directory that is not the gallery. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateExternalFilesDir(): String =

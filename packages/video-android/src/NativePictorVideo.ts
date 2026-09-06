@@ -263,6 +263,8 @@ export interface Spec extends TurboModule {
   exportGatePublishFault(mode: string): string
   /** Gate-only: size and CRC32, to prove a file did or did not change. @experimental */
   exportGateFileDigest(path: string): string
+  /** Gate-only: remove a file, so a case can start from a known state. @experimental */
+  exportGateDeleteFile(path: string): string
   /** Gate-only: a writable directory that is not the gallery. @experimental */
   exportGateExternalFilesDir(): string
   /** Gate-only: the current heartbeat epoch. @experimental */

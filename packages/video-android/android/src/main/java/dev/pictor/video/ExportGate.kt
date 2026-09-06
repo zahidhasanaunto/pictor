@@ -1044,6 +1044,7 @@ internal class ExportGate(private val context: Context) {
                 output, staging,
                 keepGoing = { !cancelled },
                 beatEpoch = ExportHeartbeat.currentEpoch(),
+                hold = publishFault == "holdCopy",
             )
             val injected = publishFault
             if (stageError == null && injected == "stage") {

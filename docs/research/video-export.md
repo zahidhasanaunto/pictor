@@ -2053,3 +2053,71 @@ slower encoder or a thermally throttled device can produce a longer honest gap,
 and on such a device there may be no gap between the two constraints at all.
 `Media3ExporterOptions.stallGraceMs` exists for exactly that, and multi-device
 validation may move the default.
+
+## V3.6 slice 3 — destinations
+
+`VideoExportSpec.destination` takes a temporary or a `file:` uri, and omitted
+means temporary. Nothing ever falls back: a destination that cannot be honoured
+fails naming the reason, because writing to the cache and returning that instead
+produces an export that reports success while the file is nowhere the caller
+asked for.
+
+The bytes go to a staging file in the destination's own directory — same
+filesystem, so the last step is a rename — are flushed with `fsync`, and the
+staged container is opened and verified before it is allowed to become the
+target. The copy runs inside the native job, so cancelling during it uses the
+same epoch and cleanup path everything else does.
+
+### `link(2)` does not work on emulated storage
+
+The design refused an existing target with `link(2)`, which fails with `EEXIST`
+in the kernel and so has no window for a race to happen in. On the Pixel 7 that
+made **every external destination unpublishable without an overwrite**:
+`/storage/emulated/0/Android/data/…` is a FUSE mount with no hard links, and the
+call raised `EACCES` — on a directory the app writes to freely. The errno says
+denial and means "not this operation, here".
+
+So there is a second path: `O_CREAT | O_EXCL` to claim the name, then the
+rename. Still one kernel operation for the race, and it costs a window two
+syscalls wide in which the target exists and is empty. That window only ever
+exposes a zero-byte file this export is about to fill — the branch is the one
+where the target did not exist, so there is no previous version to damage — and
+it is at publication rather than validation, so it is microseconds rather than
+the length of an export.
+
+Nothing is masked by falling through on `EACCES`: the fallback's first act is
+`open` on the same path, so a directory that genuinely cannot be written fails
+there with its own errno. The `unwritable` row below is that path working.
+
+### Measured, Pixel 7, app-external directory (not the gallery)
+
+| case | result |
+| --- | --- |
+| temporary | cache file, readable, 2 tracks, 2 005 300 µs, one 1 |
+| temporary after release | gone — it survives until the caller says so, not before |
+| new file | published, readable, video + audio, 159 597 bytes, one 1, no staging left |
+| existing, `overwrite: false` | refused; **target byte-identical**; no staging left |
+| existing, `overwrite: true` | replaced, readable, 2 tracks, correct duration, one 1 |
+| `content:` | refused, naming why a document provider is a different problem |
+| `https:` | refused as remote |
+| directory uri | refused, asking for a filename |
+| malformed escape | refused |
+| unwritable directory | refused, naming the file only |
+| failure during the copy | refused; **target preserved**; staging removed |
+| failure after staging, before the rename | refused; **target preserved**; staging removed |
+| concurrent target creation | refused with `already exists`; **the racing content kept** |
+| cancellation during the copy | `VideoExportCancelled`, stage `publishing`; **target preserved** |
+| retry in the same process | published, readable, one 1 |
+
+No case emitted `progress: 1` except the four that published. No staging file
+survived any case. The ledgers reconcile: runs 18 = succeeded 18, released 18,
+`unattributed: 0`; temporary files created 44 = released 44 + live 0.
+
+Two things stated rather than implied. **Low space is simulated**, through the
+injected copy failure — the cleanup path is the same one `ENOSPC` takes, but the
+device was not actually filled. And the cancelled publication counts as neither
+cancelled nor failed in the *run* domain, because by then every Transformer run
+had already succeeded; the job reports the cancellation, the runs report what
+they did.
+
+MediaStore, the gallery and sharing remain out of scope.
