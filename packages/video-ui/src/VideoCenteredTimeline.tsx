@@ -40,6 +40,12 @@ import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './compone
 import type { Rect } from './editorLayout'
 import { TYPE } from './tokens'
 import { trackTranslateX } from './useTimelineGestures'
+import {
+  MIN_TOUCH_TARGET_DP,
+  describeClips,
+  type ClipSemantics,
+  type TimelineActionName,
+} from './timelineSemantics'
 
 /**
  * A timeline whose playhead does not move.
@@ -217,6 +223,21 @@ export interface VideoCenteredTimelineProps {
     width: number
     height: number
   }) => ReactNode
+  /**
+   * Perform an accessible action on a clip.
+   *
+   * The timeline is drawn, so nothing in it is reachable without this: a screen
+   * reader sees a canvas, and select, trim, move and delete have no gesture a
+   * person using one can perform. Supplying this puts a labelled, focusable node
+   * over each clip carrying those actions.
+   *
+   * Omitted leaves the timeline as it was — decorative, and unusable by a screen
+   * reader. That is a defect rather than a mode, and it is a prop only because a
+   * host has to say which commands it wants dispatched.
+   */
+  onClipAction?: (clipId: string, action: TimelineActionName) => void
+  /** Name a clip's media, for its label. Position and duration are automatic. */
+  labelForSource?: (clip: ClipPlacement['clip']) => string | null
 }
 
 /**
@@ -224,6 +245,70 @@ export interface VideoCenteredTimelineProps {
  *
  * @experimental
  */
+/**
+ * The accessible face of a drawn timeline.
+ *
+ * One focusable node per clip, positioned over what Skia painted, carrying the
+ * label, the selected state and the actions. The canvas underneath is hidden
+ * from the tree entirely — filmstrip frames, handles and the playhead are
+ * decoration, and a screen reader that stops on each of them would make the
+ * timeline slower to traverse than it is unusable now.
+ */
+function ClipAccessibilityNode({
+  semantics,
+  rect,
+  height,
+  onAction,
+}: {
+  semantics: ClipSemantics
+  rect: { x: number; width: number }
+  height: number
+  onAction: (clipId: string, action: TimelineActionName) => void
+}) {
+  const actions = useMemo(
+    () =>
+      semantics.actions.map((name) => ({ name, label: ACTION_LABELS[name] })),
+    [semantics.actions],
+  )
+  return (
+    <View
+      accessible
+      accessibilityRole="button"
+      accessibilityLabel={semantics.label}
+      accessibilityHint={semantics.hint}
+      // Selection is state, not a word appended to the label: a screen reader
+      // announces it in the user's own language and settings.
+      accessibilityState={{ selected: semantics.selected }}
+      accessibilityActions={actions}
+      onAccessibilityAction={(event) => {
+        onAction(semantics.clipId, event.nativeEvent.actionName as TimelineActionName)
+      }}
+      style={{
+        position: 'absolute',
+        left: rect.x,
+        width: rect.width,
+        top: 0,
+        // The band is 54 dp; the node is grown to the touch-target floor and
+        // centred on it, so the focus rectangle a screen reader draws is one a
+        // finger can also land on.
+        height: Math.max(height, MIN_TOUCH_TARGET_DP),
+        marginTop: Math.min(0, (height - MIN_TOUCH_TARGET_DP) / 2),
+      }}
+    />
+  )
+}
+
+const ACTION_LABELS: Record<TimelineActionName, string> = {
+  select: 'Select',
+  trimStartEarlier: 'Trim start earlier',
+  trimStartLater: 'Trim start later',
+  trimEndEarlier: 'Trim end earlier',
+  trimEndLater: 'Trim end later',
+  moveEarlier: 'Move earlier',
+  moveLater: 'Move later',
+  delete: 'Delete clip',
+}
+
 export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const theme = resolveTheme(props.theme)
   const project = useVideoProject()
@@ -277,12 +362,68 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const publishSeq = React.useRef(0)
   const lastSignature = React.useRef('')
 
+  /*
+    One node per clip, and nothing else in the tree.
+
+    Built from the same placements the paint uses, so a label can never describe
+    a clip that is somewhere else. `describeClips` decides what is said and what
+    can be done; this only positions it.
+  */
+  const semantics = useMemo(
+    () =>
+      props.onClipAction === undefined
+        ? []
+        : describeClips({
+            project,
+            selectedId: selection[0] ?? null,
+            labelForSource: props.labelForSource,
+          }),
+    [project, selection, props.onClipAction, props.labelForSource],
+  )
+
   return (
     <View style={[styles.root, props.style]} pointerEvents="box-none">
       <Track
         playheadValue={props.playheadValue}
         pxPerSecond={view.pxPerSecond}
       >
+      {/*
+        The accessible layer, over the drawn one.
+
+        Positioned from the same `centeredClipRect` the paint uses, and rendered
+        before the clips so it sits under them for touch while still preceding
+        them in the tree — focus order then follows timeline order, which is what
+        the visual order is too.
+
+        The painted clips below are hidden from the tree entirely: filmstrip
+        frames, handles and the playhead are decoration, and a screen reader
+        stopping on each of them would make a timeline slower to traverse than
+        the one that has no nodes at all.
+      */}
+      {semantics.length > 0 && (
+        <View
+          style={StyleSheet.absoluteFill}
+          pointerEvents="box-none"
+          accessibilityRole="list"
+          accessibilityLabel="Timeline"
+        >
+          {placements.map((placement, index) => {
+            const node = semantics[index]
+            if (node === undefined) return null
+            const rect = centeredClipRect(placement, view)
+            if (!animated && (rect.x > view.widthPx || rect.x + rect.width < 0)) return null
+            return (
+              <ClipAccessibilityNode
+                key={'a11y-' + placement.clip.id}
+                semantics={node}
+                rect={rect}
+                height={height}
+                onAction={props.onClipAction!}
+              />
+            )
+          })}
+        </View>
+      )}
       {/*
         Ordered so the selection is last, then raised.
 
@@ -297,6 +438,8 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         placements.map((placement, index) => ({ placement, index })),
         ({ placement }) => selection.includes(placement.clip.id),
       ).map(({ placement, index }) => {
+        // See the accessible layer above: the paint is decoration once there is
+        // a labelled node for each clip.
         const rect = centeredClipRect(placement, view)
         const selected = selection.includes(placement.clip.id)
 
@@ -329,21 +472,40 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
           : []
 
         return (
-          <PlacedClip
+          <View
             key={placement.clip.id}
-            placement={placement}
-            index={index}
-            rect={rect}
-            selected={selected}
-            height={height}
-            theme={theme}
-            handles={drawn}
-            trim={props.trim}
-            strip={props.trimStrip}
-            renderClip={props.renderClip}
-            renderHandle={props.renderHandle}
-            provider={props.provider}
-          />
+            /*
+              Hidden from the accessibility tree, once there is a real node.
+
+              A filmstrip is a dozen images, a selected clip adds two handles,
+              and every one of them would otherwise be a focus stop describing
+              nothing. Traversing a three-clip timeline would take forty swipes
+              to reach the same information one labelled node carries.
+
+              `no-hide-descendants` rather than `no`, because the children are
+              what generate the stops.
+            */
+            importantForAccessibility={
+              props.onClipAction === undefined ? 'auto' : 'no-hide-descendants'
+            }
+            style={StyleSheet.absoluteFill}
+            pointerEvents="box-none"
+          >
+            <PlacedClip
+              placement={placement}
+              index={index}
+              rect={rect}
+              selected={selected}
+              height={height}
+              theme={theme}
+              handles={drawn}
+              trim={props.trim}
+              strip={props.trimStrip}
+              renderClip={props.renderClip}
+              renderHandle={props.renderHandle}
+              provider={props.provider}
+            />
+          </View>
         )
       })}
 

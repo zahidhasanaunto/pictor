@@ -38,6 +38,9 @@ import {
 import {
   useAnimatedPlayhead,
   useTimelineGestures,
+  reorderTarget,
+  trimStep,
+  focusAfterDelete,
   VideoCenteredTimeline,
   VideoEditorShell,
   VideoPreviewStage,
@@ -361,6 +364,47 @@ function Editor() {
       console.log('[pictor.host] temporary release failed: ' + String(error).slice(0, 80))
     },
   })
+  /*
+    The timeline's accessible actions, each one dispatch.
+
+    The same commands the gestures end in — `clip/trim`, `clip/reorder`,
+    `clip/remove` — so an action produces one history entry and one Undo
+    reverses it, exactly as a drag does. The arithmetic lives in
+    `timelineSemantics`; this only chooses the command and moves focus.
+  */
+  const onClipAction = useCallback(
+    (clipId: string, action: string) => {
+      const clip = project.clips.find((c) => c.id === clipId)
+      if (clip === undefined) return
+      if (action === 'select') {
+        select([clipId])
+        return
+      }
+      if (action === 'delete') {
+        // Chosen before the command, because afterwards the clip is gone and
+        // there is nothing to compute a neighbour from.
+        const next = focusAfterDelete(project, clipId)
+        editor.remove(clipId)
+        select(next === null ? [] : [next])
+        return
+      }
+      if (action === 'moveEarlier' || action === 'moveLater') {
+        const to = reorderTarget(project, clipId, action === 'moveEarlier' ? 'earlier' : 'later')
+        if (to === null) return
+        editor.reorder(clipId, to)
+        return
+      }
+      const edge = action.startsWith('trimStart') ? 'start' : 'end'
+      const direction = action.endsWith('Earlier') ? 'earlier' : 'later'
+      const patch = trimStep(clip, edge, direction, { minDurationUs: 100_000 })
+      // Null means the edge is already at its limit: no command, and nothing
+      // announced, rather than a value that did not change.
+      if (patch === null) return
+      editor.trim(clipId, patch)
+    },
+    [project, editor, select],
+  )
+
   const exportBusy = exportState.busy
   const startExport = useCallback(() => {
     exportSession.start(project)
@@ -937,6 +981,7 @@ function Editor() {
             onLayout={(event) => setTrackWidth(event.nativeEvent.layout.width)}
           >
             <VideoCenteredTimeline
+              onClipAction={onClipAction}
               trim={gestures.trim}
               trimStrip={gestures.trimStrip}
               rect={rect}
