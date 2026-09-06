@@ -51,6 +51,16 @@ internal object MediaStoreSave {
     private const val RELATIVE_PATH = "Movies/Pictor"
     private const val MIME = "video/mp4"
 
+    /**
+     * Gate-only: hold inside the copy, so a kill can land there.
+     *
+     * A 3.5 MB copy is a few hundred milliseconds and `am force-stop` takes
+     * longer than that to take effect, so the stale-pending-row case — the one
+     * the startup sweep exists for — cannot be produced by timing. Inert unless
+     * the build has diagnostics: see [Diagnostics].
+     */
+    @Volatile var holdInCopy: Boolean = false
+
     /** Cancellation, per job id, so a cancel cannot stop a different save. */
     private val cancellations = HashMap<String, AtomicBoolean>()
 
@@ -125,6 +135,13 @@ internal object MediaStoreSave {
                         if (read <= 0) break
                         output.write(buffer, 0, read)
                         copied += read
+                        if (Diagnostics.ENABLED && holdInCopy) {
+                            // Pending row inserted, bytes partly written, and
+                            // now waiting to be killed. Exactly the state a
+                            // process death leaves behind.
+                            output.flush()
+                            while (true) Thread.sleep(200)
+                        }
                     }
                     output.flush()
                 }
@@ -245,6 +262,23 @@ internal object MediaStoreSave {
         var swept = 0
         var inspected = 0
         try {
+            /*
+              Pending rows have to be asked for.
+
+              From API 30 a plain query excludes them, so the obvious
+              `IS_PENDING = 1` selection matches nothing — including the app's
+              own. Measured: a row left by a killed process was invisible to the
+              very sweep written to collect it, and the sweep reported success
+              with nothing found. `QUERY_ARG_MATCH_PENDING` is what makes them
+              visible, and only ever the caller's own.
+            */
+            val args = android.os.Bundle().apply {
+                putString(
+                    android.content.ContentResolver.QUERY_ARG_SQL_SELECTION,
+                    "${MediaStore.Video.Media.IS_PENDING} = 1",
+                )
+                putInt(MediaStore.QUERY_ARG_MATCH_PENDING, MediaStore.MATCH_INCLUDE)
+            }
             resolver.query(
                 collection,
                 arrayOf(
@@ -252,8 +286,7 @@ internal object MediaStoreSave {
                     MediaStore.Video.Media.IS_PENDING,
                     MediaStore.Video.Media.RELATIVE_PATH,
                 ),
-                "${MediaStore.Video.Media.IS_PENDING} = 1",
-                null,
+                args,
                 null,
             )?.use { cursor ->
                 val idColumn = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)

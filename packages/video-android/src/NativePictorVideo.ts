@@ -284,6 +284,8 @@ export interface Spec extends TurboModule {
   exportProgressSnapshot(): string
   /** Confirm the destination is closed and parseable. @experimental */
   exportProbeOutput(uri: string): string
+  /** Gate-only: hold inside the media copy, so a kill can land there. @experimental */
+  exportGateHoldMediaCopy(enabled: boolean): string
   /** Gate-only: wedge the cadence program after N frames. -1 is off. @experimental */
   exportGateStallAfterFrames(frames: number): string
   /**

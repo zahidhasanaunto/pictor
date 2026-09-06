@@ -422,6 +422,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun exportProbeOutput(uri: String): String =
         GateDestination.probe(uri).toString()
 
+    /** Gate-only: hold inside the media copy, so a kill can land there. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateHoldMediaCopy(enabled: Boolean): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        MediaStoreSave.holdInCopy = enabled
+        return org.json.JSONObject().put("ok", true).put("hold", enabled).toString()
+    }
+
     /** Gate-only: wedge the cadence program after N frames. -1 is off. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateStallAfterFrames(frames: Double): String {

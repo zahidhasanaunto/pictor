@@ -2526,3 +2526,65 @@ the flow ends at "Export complete" and a Done button. Audio and text tools are
 disabled placeholders. Crop, rotate and straighten are image-side only. The
 accessibility milestone (M4.3) is open, and the watchdog threshold is Pixel 7
 evidence awaiting a second device.
+
+## V3.7 — Save to device
+
+`MediaStore.Video`, `Movies/Pictor`, `video/mp4`. Insert pending, stream,
+verify, publish. No sharing, no preview, no file destination in the UI.
+
+### No legacy branch, and that is a decision
+
+`IS_PENDING` and `RELATIVE_PATH` arrived in API 29; this module's `minSdk` is 29,
+checked in `build.gradle` rather than assumed. The pre-scoped-storage path is
+unreachable on every supported device, so it is **rejected rather than written**.
+An untestable branch guarding a version nobody runs is a liability, and lowering
+`minSdk` to make it reachable would mean changing the module's support claim to
+justify code. `minSdk` was not touched.
+
+### Measured, Pixel 7, isolated session
+
+| gate | result |
+| --- | --- |
+| save a two-clip export | `Movies/Pictor/Pictor-20260907-024831.mp4`, `video/mp4`, 1920×1080, **duration 16 000 ms**, 3 581 885 bytes, `is_pending=0` |
+| appears in the video collection | queryable by an outside reader — the same table a gallery reads |
+| triple-tap Save | **one** row; the button is replaced by Cancel after the first press, so a second tap cannot reach it |
+| cancel mid-copy | returned to offering Save; **no pending row left** |
+| temporary during saving | held at every save phase (`live=[pictor-gate-final-…]`) |
+| Done after saving | temporary released; **the published row untouched** |
+| Retry save after a failure | runs again without re-exporting |
+| after a cold start | the saved item still reports 3 581 885 bytes and 16 000 ms |
+| the two pre-existing published rows in `Movies/` | untouched by every sweep |
+
+Release is proven by the native ledger rather than by a directory listing: across
+consecutive exports `created/released/live` moved 6/5/1 → 10/9/1, so `live`
+stayed at exactly one. A temporary that was not released would make it grow.
+
+### Three defects the device gates found
+
+**The hook never forwarded the saver.** `useExportSession` built the session
+without `options.saver`, so `save()` hit a guard and returned — the button did
+nothing at all: no state change, no error, nothing in a log. Pinned by a source
+test, because the defect was an option quietly not passed.
+
+**The sweep could not see the rows it existed to collect.** From API 30 a plain
+query excludes pending items, so `IS_PENDING = 1` matched nothing — including
+this app's own. The sweep reported success having found nothing while two real
+stale rows sat there. With `QUERY_ARG_MATCH_PENDING` it found and removed both,
+then removed exactly one more after a fresh kill mid-copy, and left all seven
+published rows alone.
+
+**`run-as` does not work on a release build.** Every `cache: 0` reported in the
+Slice 4 and Slice 5 evidence came from `adb shell run-as … ls cache`, which fails
+with *package not debuggable* — and `2>/dev/null` hid it, so the count was zero
+because the listing was empty, not because the directory was. **Those particular
+lines proved nothing.** The conclusions they accompanied still hold, on the
+native ledgers: `tempFiles created = released + live`, `liveTemporaries` empty at
+the end of the Slice 4 pass, and `live` pinned at one across the Slice 5 cycles.
+The correction is to the evidence, not to the behaviour.
+
+### A trap, twice now
+
+`uiautomator dump` returns a stale hierarchy when the screen is changing, and it
+has now produced two false readings — a cancelled export "completing" in Slice 5,
+and a fresh launch showing a previous session's saved sheet here. The session's
+own transition log is the record; the dump is a convenience.

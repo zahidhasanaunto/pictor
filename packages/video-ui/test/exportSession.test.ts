@@ -7,6 +7,8 @@ import {
   type VideoExporter,
   type VideoProject,
 } from '@pictor/video-core'
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 import { createExportSession, type ExportSessionState } from '../src/exportSession'
 
@@ -833,5 +835,23 @@ describe('ownership across saving', () => {
     await settle()
     s.save()
     expect(s.state.save.phase).toBe('none')
+  })
+})
+
+describe('the hook forwards what the session needs', () => {
+  it('passes the saver through, so Save is not silently refused', () => {
+    /*
+      It did not, and the session's guard made that invisible: `save()` returned
+      early because `options.saver` was undefined, so the button did nothing at
+      all — no state change, no error, nothing in a log. Found by a device gate
+      pressing a button that looked live.
+
+      Read from the source rather than by rendering, because the defect was an
+      option quietly not forwarded, and that is a property of the call.
+    */
+    const hook = readFileSync(join(__dirname, '..', 'src', 'useExportSession.ts'), 'utf8')
+    const call = hook.slice(hook.indexOf('createExportSession({'))
+    expect(call).toMatch(/exporter: options\.exporter/)
+    expect(call).toMatch(/saver: options\.saver/)
   })
 })

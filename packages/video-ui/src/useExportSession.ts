@@ -31,9 +31,17 @@ export function useExportSession(options: ExportSessionOptions): [ExportSessionS
 
   if (held.current === null) {
     held.current = createExportSession({
-      // Read through the ref so a re-render with new callbacks reaches the
-      // running job, while the session itself is never rebuilt.
+      /*
+        The two injected collaborators are captured; the callbacks are read
+        through a ref.
+
+        A session that swapped exporters or savers mid-job would have work
+        running on one and a cancel arriving at another. The callbacks are
+        different — they are the host's reactions, and a re-render should be
+        able to change them.
+      */
       exporter: options.exporter,
+      saver: options.saver,
       pausePlayback: () => latest.current.pausePlayback?.(),
       onReleaseFailed: (error) => latest.current.onReleaseFailed?.(error),
     })
