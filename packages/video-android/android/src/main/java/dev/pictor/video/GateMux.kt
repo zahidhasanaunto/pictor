@@ -34,6 +34,14 @@ internal object GateMux {
         audioLimitUs: Long = 0,
         /** Encoder priming to remove, in output frames. Measured, never assumed. */
         audioPrimingFrames: Int = 0,
+        /**
+         * Checked between samples, so a cancel does not wait out the copy.
+         *
+         * Measured: cancelling during the mux settled in 3316 ms against a 2 s
+         * target, because the only thing that could observe the request was the
+         * checkpoint *after* the whole copy had finished.
+         */
+        keepGoing: () -> Boolean = { true },
     ): String {
         val out = JSONObject()
         val beatEpoch = ExportHeartbeat.currentEpoch()
@@ -101,7 +109,7 @@ internal object GateMux {
                 .put("primingResidualFrames", audioPrimingFrames - dropUnits * frameSize)
                 .put("primingShiftUs", shiftUs)
 
-            val videoSamples = copy(video, muxer, outVideo, 0, 0, 0, beatEpoch)
+            val videoSamples = copy(video, muxer, outVideo, 0, 0, 0, beatEpoch, keepGoing)
             /*
               The AAC tail is dropped rather than carried.
 
@@ -112,13 +120,21 @@ internal object GateMux {
               are entirely after the last visible frame, so dropping them removes
               the overhang without removing anything audible.
             */
+            // Skipped entirely if the video copy stopped: there is nothing to
+            // finish, and copying an audio track into a file nobody will keep is
+            // the wait a cancel exists to avoid.
             val audioSamples =
-                copy(audio, muxer, outAudio, audioLimitUs, dropUnits, shiftUs, beatEpoch)
+                if (videoSamples < 0) -1
+                else copy(audio, muxer, outAudio, audioLimitUs, dropUnits, shiftUs, beatEpoch, keepGoing)
 
-            out.put("ok", true)
-                .put("videoSamples", videoSamples)
-                .put("audioSamples", audioSamples)
-                .put("uri", output.absolutePath)
+            if (videoSamples < 0 || audioSamples < 0) {
+                out.put("ok", false).put("cancelled", true).put("error", "cancelled during mux")
+            } else {
+                out.put("ok", true)
+                    .put("videoSamples", videoSamples)
+                    .put("audioSamples", audioSamples)
+                    .put("uri", output.absolutePath)
+            }
         } catch (e: Exception) {
             out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
         } finally {
@@ -151,12 +167,16 @@ internal object GateMux {
         dropUnits: Int,
         shiftUs: Long,
         beatEpoch: Long,
+        keepGoing: () -> Boolean,
     ): Int {
         val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
         val info = MediaCodec.BufferInfo()
         var count = 0
         var skipped = 0
         while (true) {
+            // Negative is not a count: it tells the caller the copy stopped
+            // because it was asked to, not because it ran out of samples.
+            if (!keepGoing()) return -1
             buffer.clear()
             val size = extractor.readSampleData(buffer, 0)
             if (size < 0) break

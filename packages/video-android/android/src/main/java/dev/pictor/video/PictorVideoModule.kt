@@ -530,6 +530,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .toString()
     }
 
+    /** Gate-only: which temporaries are still registered, by name only. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateLiveTemporaries(): String {
+        val names = org.json.JSONArray()
+        gate?.liveTemporaryNames()?.forEach { names.put(it) }
+        return names.toString()
+    }
+
     /** Gate-only: remove a file, so a case can start from a known state. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateDeleteFile(path: String): String {

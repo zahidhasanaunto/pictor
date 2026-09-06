@@ -2182,3 +2182,110 @@ it still succeeds on a filesystem with no no-replace primitive at all.
 Staging orphans are now swept from the destination's directory at the start of
 each publication. They are not in the cache, so nothing was ever going to
 collect them — a crash left the size of a whole export behind permanently.
+
+## V3.6 slice 4 — the production exporter
+
+`createMedia3VideoExporter` honours `VideoExporter` in full, and nothing on the
+production path calls an `exportGate*` method.
+
+### Ownership is in the type
+
+```ts
+type VideoExportResult =
+  | { kind: 'temporary'; uri: string; release(): Promise<void> }
+  | { kind: 'file'; uri: string }
+```
+
+A temporary carries the one call that disposes of it. A file destination carries
+none, because the caller chose the path and it is theirs — an optional cleanup
+method on a single shape would put "delete the user's video" one typo from every
+success path. Both branches carry `uri`, so a caller reading only that is
+unaffected.
+
+**The failure cleanup was a sweep, and a sweep takes files this export did not
+make** — including the temporary a *previous* export handed a caller who is
+still holding the uri. Production now releases nothing implicitly;
+`exportReleaseTemporaryOutput` removes one path and refuses any it did not
+create, which is what makes it both idempotent and unable to delete a host's
+file.
+
+### Every source resolved as what it is
+
+The audio path passed `playable[0]` for every span, so project music resolved
+with the first video clip as context. A resolver keyed on the clip returns that
+clip's media for the whole timeline's audio: a plausible file with the wrong
+sound in it. Resolution now takes an `ExportSourceContext`.
+
+The mix program deliberately does **not** record whether a span id names a clip
+or an audio item — that program crosses to a backend, and those are project
+concepts a backend must not interpret. The adapter has the project and looks it
+up. Gated by a test with two clips and two music items resolving to four
+distinct uris, so passing the first clip cannot accidentally pass.
+
+### Error taxonomy
+
+| type | meaning | what a caller does |
+| --- | --- | --- |
+| `VideoExportRejected` | the project, destination or a resource is not encodable | change the input |
+| `VideoExportCancelled` | someone pressed stop; carries job id and stage | nothing |
+| `VideoExportStalled` | heartbeat silence; carries stage and idle duration | retry, report |
+| `VideoExportFailed` | the platform gave up; carries stage and the native cause | retry, free space, report |
+
+Refusals are matched against the reasons native can refuse for; anything
+unrecognised is a **failure**. That default is the safe one — a new encoder error
+misreported as "unsupported" blames a user whose project was fine.
+
+### Two cancellation gaps the device pass found
+
+Cancelling 1.5 s into a three-second export settled in **3316 ms**, against a 2 s
+target. Two stages could not observe the request:
+
+- **The mux copy loop** ran to completion before the checkpoint after it.
+- **The audio mix** — decode, Sonic stretch, AAC encode — had no cancellation
+  check at all. At 0.1× that stage is most of the export.
+
+Both now check between samples and blocks. The same case settles in **78 ms**.
+
+### Diagnostics-off production pass, Pixel 7
+
+| gate | result |
+| --- | --- |
+| fault controls with diagnostics off | all three refused: "diagnostics are not enabled" |
+| temporary + release | readable, 2 tracks, 3 008 000 µs, 418 717 bytes, one 0, one 1 |
+| ↳ release, then twice more | gone after the first; repeats harmless |
+| file destination, fresh | published, one 1, **no `release` on the result** |
+| ↳ `overwrite: false` over it | refused; target byte-identical |
+| ↳ `overwrite: true` | replaced, readable, one 1 |
+| 1× + 2× + music + fades | 3 008 000 µs — 2 s at 1× plus 2 s of source at 2× |
+| cancel at 0 / 120 / 400 / 900 / 1500 ms | settled 2 / 44 / 38 / 37 / 78 ms after the request |
+| throwing progress callback | called 11 times, export succeeded |
+| reuse after success, refusal, refusal | `ok:temporary`, rejected, rejected, `ok:temporary` |
+| production heartbeat sources | `muxBatch`, `publishBytes`, `audioBlock`, `cadence` — no hashing |
+| ledgers | runs 30 = 27 + 3 + 0 + 0, released 30, `unattributed: 0` |
+| temporary files | created 49 = released 49 + live 0; `liveTemporaries: []` |
+| native heap | 69.6 MB, a plateau |
+| fatal / GL errors | none |
+
+No terminal path emitted `1` except the successful ones, and no callback arrived
+after settlement.
+
+### Armed diagnostics still work, and disarm cleanly
+
+| gate | result |
+| --- | --- |
+| arm | `{ diagnostics: true }` |
+| injected stall | `VideoExportStalled`, stage `shards`, 7363 ms |
+| injected publication failure | `VideoExportFailed`, cause preserved |
+| disarm | `{ diagnostics: false }` |
+| controls after disarm | refused again; the next export succeeded with one 1 |
+
+Gate controls are inert until armed **including the ones a shard descriptor asks
+for**, so a shipped build is not one malformed JSON field away from injecting a
+cadence failure into a real export. Disarming clears every control, so a
+conformance run cannot leave one set.
+
+### Still `@experimental`
+
+Nothing was promoted. The exporter is not wired to a UI, has run on one device,
+and its watchdog threshold is Pixel 7 evidence. Removing the tag would be a claim
+about hardware this has not seen.

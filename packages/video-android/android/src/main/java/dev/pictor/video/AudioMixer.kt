@@ -55,6 +55,24 @@ import org.json.JSONObject
  */
 internal object AudioMixer {
 
+    /**
+     * Checked in every loop that can run for seconds.
+     *
+     * The mix was the last stage with no way to observe a cancellation.
+     * Measured: cancelling 1.5 s into a three-second export settled in 1610 ms,
+     * because the decode, the Sonic stretch and the AAC encode all ran to
+     * completion before the next checkpoint could see the request. At 0.1x that
+     * stage alone is most of the export.
+     */
+    @Volatile var keepGoing: () -> Boolean = { true }
+
+    /** Raised to unwind the loops without inventing a failure. */
+    internal class Cancelled : RuntimeException("cancelled")
+
+    private fun checkCancelled() {
+        if (!keepGoing()) throw Cancelled()
+    }
+
     const val SAMPLE_RATE = 48_000
     const val CHANNELS = 2
 
@@ -596,6 +614,7 @@ internal object AudioMixer {
                         decodedFrames += frames
                         // One decoded buffer is liveness, whatever it does to
                         // the visible percentage.
+                        checkCancelled()
                         ExportHeartbeat.beat("audioBlock", beatEpoch)
                         /*
                           Intersected in source frame indices, from this buffer's
@@ -681,8 +700,13 @@ internal object AudioMixer {
         input.limit(pcm.size * 2)
         val collected = ArrayList<Short>(pcm.size)
 
+        val stretchEpoch = ExportHeartbeat.currentEpoch()
         fun drain() {
             while (true) {
+                // Sonic's drain is where a 0.1x export spends seconds in
+                // silence, stretching one second of source into ten.
+                checkCancelled()
+                ExportHeartbeat.beat("audioBlock", stretchEpoch)
                 val output = sonic.getOutput()
                 if (!output.hasRemaining()) return
                 val shorts = output.order(ByteOrder.nativeOrder()).asShortBuffer()
@@ -783,6 +807,7 @@ internal object AudioMixer {
                     }
                 }
                 // The AAC encode of the stretched result: also unbeaten before.
+                checkCancelled()
                 ExportHeartbeat.beat("audioBlock", encodeEpoch)
                 val index = codec.dequeueOutputBuffer(info, 10_000)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {

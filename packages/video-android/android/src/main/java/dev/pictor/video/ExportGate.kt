@@ -961,10 +961,26 @@ internal class ExportGate(private val context: Context) {
             val mixFile = File.createTempFile(TEMP_PREFIX + "mix-", ".m4a", context.cacheDir)
             synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(mixFile) }
             val mixResult = JSONObject(
-                AudioMixer.mix(context, mixProgramJson, mixUrisJson, mixFile),
+                run {
+                    // The mix is the longest uninterruptible stretch in an
+                    // export; without this a cancel waits out the stretch and
+                    // the AAC encode before any checkpoint can see it.
+                    AudioMixer.keepGoing = { !cancelled }
+                    try {
+                        AudioMixer.mix(context, mixProgramJson, mixUrisJson, mixFile)
+                    } catch (e: AudioMixer.Cancelled) {
+                        JSONObject().put("ok", false).put("cancelled", true).toString()
+                    } finally {
+                        AudioMixer.keepGoing = { true }
+                    }
+                },
             )
             if (!mixResult.optBoolean("ok", false)) {
                 releaseTemp(mixFile)
+                // Stopped because it was asked to, not because the mix failed.
+                if (mixResult.optBoolean("cancelled", false)) {
+                    return failed("cancelled during audio", 0, Thread.currentThread().name)
+                }
                 return failed("audio mix: " + mixResult.optString("error"), 0, Thread.currentThread().name)
             }
             val sound = Outcome(
@@ -1004,10 +1020,16 @@ internal class ExportGate(private val context: Context) {
                 GateMux.mux(
                     context, video.uri, sound.uri, output, compiledEndUs,
                     primingFramesFor(context, sound.uri),
+                    keepGoing = { !cancelled },
                 ),
             )
             if (!muxed.optBoolean("ok", false)) {
                 releaseTemp(output)
+                // A cancelled mux is a cancellation, not a mux failure: the copy
+                // stopped because it was asked to.
+                if (muxed.optBoolean("cancelled", false)) {
+                    return failed("cancelled during concatenating", 0, Thread.currentThread().name)
+                }
                 return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
             }
             // Muxed, not published. The bar must not reach 1 here: the file is
@@ -1756,6 +1778,10 @@ internal class ExportGate(private val context: Context) {
         releaseTemp(file)
         return true
     }
+
+    /** Gate-only: which temporaries are still registered, by name. */
+    fun liveTemporaryNames(): List<String> =
+        synchronized(created) { created.map { it.name } }
 
     fun releaseTemporary(): Int {
         var gone: Int
