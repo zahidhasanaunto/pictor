@@ -800,7 +800,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-187 exported names.
+194 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -817,6 +817,7 @@ only when someone deliberately marks it.
 | `cardUnderRowX` | function | yes | experimental |
 | `centeredContentX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `createExportSession` | function | yes | experimental |
 | `createReorderDrag` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
 | `createSpeedSession` | function | yes | experimental |
@@ -835,6 +836,12 @@ only when someone deliberately marks it.
 | `editorTokens` | function | yes | experimental |
 | `EditorTokens` | interface | yes | experimental |
 | `EMPHASIS` | const | yes | experimental |
+| `ExportFailure` | interface | yes | experimental |
+| `ExportFailureKind` | type | yes | experimental |
+| `ExportPhase` | type | yes | experimental |
+| `ExportSession` | interface | yes | experimental |
+| `ExportSessionOptions` | interface | yes | experimental |
+| `ExportSessionState` | interface | yes | experimental |
 | `FilmstripOrigin` | interface | yes | experimental |
 | `filmstripRange` | function | yes | experimental |
 | `filmstripSourceAt` | function | yes | experimental |
@@ -996,4 +1003,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 917 | 902 | 0 | 469 | 447 | 1 |
+| 924 | 909 | 0 | 469 | 454 | 1 |

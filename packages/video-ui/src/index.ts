@@ -278,3 +278,13 @@ export {
   filmstripX,
   type FilmstripOrigin,
 } from './trimFilmstrip'
+
+export {
+  createExportSession,
+  type ExportFailure,
+  type ExportFailureKind,
+  type ExportPhase,
+  type ExportSession,
+  type ExportSessionOptions,
+  type ExportSessionState,
+} from './exportSession'
