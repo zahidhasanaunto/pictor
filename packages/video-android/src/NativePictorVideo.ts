@@ -253,12 +253,30 @@ export interface Spec extends TurboModule {
     /** `""` for a temporary, or `{kind:'file',path,overwrite}`. @experimental */
     destinationJson: string,
   ): Promise<string>
+  /**
+   * Release one temporary output this module produced. Idempotent.
+   *
+   * Refuses any path it did not create, so it cannot delete a caller's file.
+   * @experimental
+   */
+  exportReleaseTemporaryOutput(uri: string): string
+  /**
+   * Remove `.pictor-staging-*.tmp` orphans a killed process left behind.
+   *
+   * Positively identified by prefix and suffix; never a wildcard. @experimental
+   */
+  exportSweepStagingOrphans(directory: string): string
   /** Counted work plus the beat total, for the progress pump. @experimental */
   exportProgressSnapshot(): string
   /** Confirm the destination is closed and parseable. @experimental */
   exportProbeOutput(uri: string): string
   /** Gate-only: wedge the cadence program after N frames. -1 is off. @experimental */
   exportGateStallAfterFrames(frames: number): string
+  /**
+   * Arm the gate-only controls. Everything gate-only is inert until this is
+   * called, and the production exporter never calls it. @experimental
+   */
+  exportGateEnableDiagnostics(enabled: boolean): string
   /** Gate-only: fail publication at a chosen point. @experimental */
   exportGatePublishFault(mode: string): string
   /** Gate-only: does this directory's filesystem have an atomic no-replace? @experimental */

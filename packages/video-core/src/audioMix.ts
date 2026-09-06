@@ -76,7 +76,14 @@ export interface AudioGainRamp {
 
 /** One contribution to the mix. @experimental */
 export interface AudioMixSpan {
-  /** Which item or clip this came from, so a failure can name it. */
+  /**
+   * Which item or clip this came from, so a failure can name it.
+   *
+   * Not tagged with *which* of the two, deliberately: this program crosses to a
+   * backend, and "clip" and "audio item" are project concepts a backend has no
+   * business interpreting. An adapter that needs the distinction has the project
+   * and can look the id up — see the Media3 exporter's `contextFor`.
+   */
   id: string
   /**
    * The opaque descriptor, for the host's resolver.

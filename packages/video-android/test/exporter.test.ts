@@ -1,5 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/video-core'
+import {
+  createVideoClip,
+  createVideoProject,
+  type ExportSourceContext,
+  type VideoProject,
+} from '@pictor/video-core'
 
 /**
  * What the exporter refuses, and what it hands to native.
@@ -21,6 +26,8 @@ const calls: {
 }[] = []
 let nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
 let released = 0
+/** Which temporary outputs the caller asked to have removed, in order. */
+const releasedOutputs: string[] = []
 let probeResult: { readable: boolean; error?: string } = { readable: true }
 let snapshot = {
   shards: [] as number[],
@@ -69,6 +76,10 @@ vi.mock('../src/NativePictorVideo', () => ({
       released += 1
       return 0
     },
+    exportReleaseTemporaryOutput: (uri: string) => {
+      releasedOutputs.push(uri)
+      return JSON.stringify({ released: true })
+    },
   },
 }))
 
@@ -103,6 +114,7 @@ beforeEach(() => {
   duringRun = null
   nativeStall = null
   stallRelease = null
+  releasedOutputs.length = 0
 })
 
 describe('what it refuses, by name', () => {
@@ -118,7 +130,7 @@ describe('what it refuses, by name', () => {
   it('exports a muted clip as an exact-duration silent span', async () => {
     await expect(
       exporter().export(projectOf([clip('a', { muted: true })]), {}),
-    ).resolves.toEqual({ uri: '/tmp/out.mp4' })
+    ).resolves.toMatchObject({ kind: 'temporary', uri: '/tmp/out.mp4' })
     const plan = JSON.parse(calls[0]!.audio) as { spans: { silent: boolean; endUs: number; startUs: number }[] }
     // A span of the clip's compiled length, so later clips keep their positions.
     expect(plan.spans[0]!.silent).toBe(true)
@@ -179,7 +191,7 @@ describe('what it refuses, by name', () => {
     }
     await expect(
       exporter().export(withAudio as unknown as VideoProject, {}),
-    ).resolves.toEqual({ uri: '/tmp/out.mp4' })
+    ).resolves.toMatchObject({ kind: 'temporary', uri: '/tmp/out.mp4' })
     const plan = JSON.parse(calls[0]!.audio) as { spans: { id: string }[] }
     // The clip and the music item are in one plan, because a backend given two
     // would have to decide how they relate.
@@ -197,7 +209,7 @@ describe('what it refuses, by name', () => {
   it('accepts the spec fields it does honour', async () => {
     await expect(
       exporter().export(projectOf([clip('a')]), { format: 'mp4', scale: 1, fps: 30 }),
-    ).resolves.toEqual({ uri: '/tmp/out.mp4' })
+    ).resolves.toMatchObject({ kind: 'temporary', uri: '/tmp/out.mp4' })
   })
 
   it('refuses a source the host cannot resolve, naming the clip', async () => {
@@ -298,11 +310,25 @@ describe('what crosses to native', () => {
 })
 
 describe('failure leaves nothing behind', () => {
-  it('returns no uri and releases temporaries when native fails', async () => {
+  it('returns no uri when native fails', async () => {
     nativeResult = { ok: false, uri: '', error: 'encoder died' }
-    await expect(exporter().export(projectOf([clip('a')]), {})).rejects.toThrow(/encoder died/)
     // A partial file plays and is the wrong length; nothing is handed back.
-    expect(released).toBe(1)
+    await expect(exporter().export(projectOf([clip('a')]), {})).rejects.toThrow(/encoder died/)
+  })
+
+  it('does not sweep, so an earlier temporary survives a later failure', async () => {
+    /*
+      The cleanup used to be a sweep, and a sweep takes files it did not make in
+      this export — including the temporary a *previous* export handed the
+      caller, who is still holding the uri. A result disappearing from under
+      whoever is previewing it is a worse outcome than the failure that caused
+      it.
+    */
+    const first = await exporter().export(projectOf([clip('a')]), {})
+    nativeResult = { ok: false, uri: '', error: 'encoder died' }
+    await expect(exporter().export(projectOf([clip('a')]), {})).rejects.toThrow()
+    expect(released).toBe(0)
+    expect(first.uri).toBe('/tmp/out.mp4')
   })
 
   it('releases overlay sidecars on success and on failure alike', async () => {
@@ -348,7 +374,7 @@ describe('progress, as a host sees it', () => {
 
   it('starts at zero and ends at one, exactly once each', async () => {
     const { seen, result } = await run()
-    expect(result).toEqual({ uri: '/tmp/out.mp4' })
+    expect(result).toMatchObject({ kind: 'temporary', uri: '/tmp/out.mp4' })
     expect(seen[0]).toEqual({ progress: 0, time: 0 })
     expect(seen.filter((s) => s.progress === 0)).toHaveLength(1)
     expect(seen.filter((s) => s.progress === 1)).toHaveLength(1)
@@ -368,7 +394,9 @@ describe('progress, as a host sees it', () => {
   it('never reaches one when native fails', async () => {
     nativeResult = { ok: false, uri: '', error: 'mux: no space left' }
     const { seen, result } = await run()
-    expect((result as Error).name).toBe('VideoExportRejected')
+    // An encoder that gave up is a failure, not an unsupported project: one
+    // sends a caller to retry, the other to edit something that was fine.
+    expect((result as Error).name).toBe('VideoExportFailed')
     expect(seen.some((s) => s.progress === 1)).toBe(false)
   })
 
@@ -389,7 +417,7 @@ describe('progress, as a host sees it', () => {
       the same as parseable. Reporting 1 here would hand a host a "done" over
       something it cannot open, which is worse than an error.
     */
-    expect((result as Error).name).toBe('VideoExportRejected')
+    expect((result as Error).name).toBe('VideoExportFailed')
     expect((result as Error).message).toMatch(/could not be read back/)
     expect(seen.some((s) => s.progress === 1)).toBe(false)
   })
@@ -413,7 +441,7 @@ describe('progress, as a host sees it', () => {
         throw new Error('the indicator unmounted')
       })
       .catch((error: unknown) => error)
-    expect(result).toEqual({ uri: '/tmp/out.mp4' })
+    expect(result).toMatchObject({ kind: 'temporary', uri: '/tmp/out.mp4' })
     expect(calls).toBeGreaterThan(0)
   })
 
@@ -529,18 +557,24 @@ describe('destinations', () => {
     expect(seen).toEqual([])
   })
 
+  /*
+    Refusal or failure, and the difference is what a caller does next.
+
+    "This destination is not something I can write" sends them to change the
+    destination. "The device is full" sends them to free space and retry. A
+    single error type for both would make every one of these look like the
+    caller's mistake.
+  */
   it.each([
     ["'reel.mp4' already exists; pass overwrite to replace it", /already exists/],
     ["the directory for 'reel.mp4' is not writable", /not writable/],
-    ["publishing 'reel.mp4' failed: no space left on the device", /no space/],
-    ["staging 'reel.mp4' failed: IOException", /staging/],
     ['the staged file could not be read back: no video track', /staged file/],
     [
       "'reel.mp4' cannot be written without overwrite: this filesystem has no atomic " +
         'create-if-absent, so a crash could leave an empty file; pass overwrite to replace it instead',
       /no atomic create-if-absent/,
     ],
-  ])('surfaces the native refusal %s without falling back', async (error, matcher) => {
+  ])('refuses on %s, without falling back', async (error, matcher) => {
     nativeResult = { ok: false, uri: '', error }
     const { seen, result } = await run({
       destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
@@ -548,6 +582,23 @@ describe('destinations', () => {
     expect((result as Error).name).toBe('VideoExportRejected')
     expect((result as Error).message).toMatch(matcher)
     // No uri, no completion, and nothing written to a cache path instead.
+    expect(seen.some((p) => p === 1)).toBe(false)
+  })
+
+  it.each([
+    ["publishing 'reel.mp4' failed: no space left on the device", /no space/],
+    ["staging 'reel.mp4' failed: IOException", /staging/],
+    ['mux: no output sample written', /no output sample/],
+  ])('reports %s as a failure, preserving the cause', async (error, matcher) => {
+    nativeResult = { ok: false, uri: '', error }
+    const { seen, result } = await run({
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
+    })
+    const failure = result as Error & { cause?: string; stage?: string }
+    expect(failure.name).toBe('VideoExportFailed')
+    expect(failure.message).toMatch(matcher)
+    // The platform's own words, so a bug report has something in it.
+    expect(failure.cause).toBe(error)
     expect(seen.some((p) => p === 1)).toBe(false)
   })
 
@@ -569,7 +620,7 @@ describe('destinations', () => {
     const { seen, result } = await run({
       destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
     })
-    expect(result).toEqual({ uri: '/sd/Movies/reel.mp4' })
+    expect(result).toEqual({ kind: 'file', uri: '/sd/Movies/reel.mp4' })
     expect(seen[seen.length - 1]).toBe(1)
   })
 
@@ -579,7 +630,8 @@ describe('destinations', () => {
     const { seen, result } = await run({
       destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
     })
-    expect((result as Error).name).toBe('VideoExportRejected')
+    // Written and unopenable: the work happened, so this is a failure.
+    expect((result as Error).name).toBe('VideoExportFailed')
     expect(seen.some((p) => p === 1)).toBe(false)
     // Named, but only by its filename.
     expect((result as Error).message).toContain('reel.mp4')
@@ -598,7 +650,7 @@ describe('destinations', () => {
     const second = await run({
       destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4', overwrite: true },
     })
-    expect(second.result).toEqual({ uri: '/sd/Movies/reel.mp4' })
+    expect(second.result).toEqual({ kind: 'file', uri: '/sd/Movies/reel.mp4' })
     expect(second.seen[second.seen.length - 1]).toBe(1)
   })
 
@@ -608,5 +660,195 @@ describe('destinations', () => {
       destination: { kind: 'file', uri: `content://${secret}/reel.mp4` },
     })
     expect((result as Error).message).not.toContain('/data/user')
+  })
+})
+
+describe('every source is resolved as what it is', () => {
+  /*
+    The audio path used to pass `playable[0]` for every span — project music
+    included. A resolver keyed on the clip returned the first clip's media for
+    the whole timeline's audio: a plausible file with the wrong sound in it.
+
+    Two clips and two music items, each resolving to a distinct uri, so passing
+    the first clip cannot accidentally pass.
+  */
+  const contexts: ExportSourceContext[] = []
+  const byContext = (_source: unknown, context: ExportSourceContext) => {
+    contexts.push(context)
+    return context.kind === 'clip'
+      ? `file:///clip/${context.clipId}.mp4`
+      : `file:///audio/${context.audioId}.m4a`
+  }
+
+  const music = (id: string, start: number) => ({
+    id,
+    kind: 'music' as const,
+    source: { id },
+    metadata: { duration: 10_000_000 },
+    start,
+    sourceIn: 0,
+    sourceOut: 2_000_000,
+    gain: 1,
+    fadeIn: 0,
+    fadeOut: 0,
+  })
+
+  beforeEach(() => {
+    contexts.length = 0
+  })
+
+  it('resolves each clip as itself', async () => {
+    await createMedia3VideoExporter({ resolveSource: byContext }).export(
+      projectOf([clip('a'), clip('b')]),
+      {},
+    )
+    const clipIds = contexts.filter((c) => c.kind === 'clip').map((c) => c.clipId)
+    expect(new Set(clipIds)).toEqual(new Set(['a', 'b']))
+  })
+
+  it('resolves each audio item as itself, not as the first clip', async () => {
+    await createMedia3VideoExporter({ resolveSource: byContext }).export(
+      projectOf([clip('a'), clip('b')], { audio: [music('m1', 0), music('m2', 3_000_000)] }),
+      {},
+    )
+    const audioIds = contexts.filter((c) => c.kind === 'audio').map((c) => c.audioId)
+    expect(new Set(audioIds)).toEqual(new Set(['m1', 'm2']))
+    // The bug's signature: every audio span carrying clip 'a'.
+    expect(audioIds).not.toContain('a')
+  })
+
+  it('sends the uri each context produced, not one uri for everything', async () => {
+    await createMedia3VideoExporter({ resolveSource: byContext }).export(
+      projectOf([clip('a'), clip('b')], { audio: [music('m1', 0), music('m2', 3_000_000)] }),
+      {},
+    )
+    const mixUris = JSON.parse(calls[0]!.mixUris) as Record<string, string>
+    const distinct = new Set(Object.values(mixUris))
+    expect(distinct.size).toBe(Object.keys(mixUris).length)
+    expect(Object.values(mixUris).some((u) => u.includes('/audio/m1'))).toBe(true)
+    expect(Object.values(mixUris).some((u) => u.includes('/audio/m2'))).toBe(true)
+  })
+
+  it("resolves a clip's own audio as that clip, matching the video pass", async () => {
+    // A clip contributes an audio span too. It must resolve the same way its
+    // video did, or the same media arrives under two different uris.
+    await createMedia3VideoExporter({ resolveSource: byContext }).export(
+      projectOf([clip('a')]),
+      {},
+    )
+    const mixUris = JSON.parse(calls[0]!.mixUris) as Record<string, string>
+    expect(Object.values(mixUris)).toEqual(['file:///clip/a.mp4'])
+  })
+
+  it('refuses a span whose id matches neither, rather than guessing', async () => {
+    const result = await createMedia3VideoExporter({
+      resolveSource: byContext,
+    })
+      .export(projectOf([clip('a')], { audio: [music('a', 0)] }), {})
+      .catch((e: unknown) => e)
+    /*
+      A clip and an audio item sharing an id makes every span ambiguous, and
+      picking one resolves half the timeline against the wrong collection.
+
+      Caught by `validateProject` before the exporter sees it, which is the
+      better place — the project is wrong, not the export. `contextFor` still
+      refuses the same case, because it must not be the reason this passes: a
+      later relaxation of the id rule would silently reintroduce the guess.
+    */
+    expect((result as Error).name).toBe('VideoExportRejected')
+    expect((result as Error).message).toMatch(/duplicate id/)
+  })
+})
+
+describe('ownership of the result', () => {
+  const exporter = () =>
+    createMedia3VideoExporter({ resolveSource: (source) => `file:///${JSON.stringify(source)}` })
+
+  it('hands a temporary back with the one call that disposes of it', async () => {
+    const result = await exporter().export(projectOf([clip('a')]), {})
+    expect(result.kind).toBe('temporary')
+    expect(typeof (result as { release: unknown }).release).toBe('function')
+  })
+
+  it('releases exactly once in effect, however many times it is called', async () => {
+    const result = await exporter().export(projectOf([clip('a')]), {})
+    if (result.kind !== 'temporary') throw new Error('expected a temporary')
+    await result.release()
+    await result.release()
+    await result.release()
+    // Idempotent from the caller's side: native refuses a path it did not
+    // create, so the second and third calls are not errors.
+    expect(releasedOutputs).toEqual(['/tmp/out.mp4', '/tmp/out.mp4', '/tmp/out.mp4'])
+  })
+
+  it('gives a file destination no way to delete what the caller chose', async () => {
+    nativeResult = { ok: true, uri: '/sd/Movies/reel.mp4', error: '' }
+    const result = await exporter().export(projectOf([clip('a')]), {
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
+    })
+    expect(result.kind).toBe('file')
+    // Deliberately absent rather than a no-op: an optional cleanup method on
+    // one shape puts "delete the user's video" a typo away from every success.
+    expect('release' in result).toBe(false)
+  })
+
+  it('releases nothing on its own', async () => {
+    await exporter().export(projectOf([clip('a')]), {})
+    // Nothing sweeps. The adapter cannot know when a host has finished
+    // previewing, sharing or uploading, so it does not guess.
+    expect(releasedOutputs).toEqual([])
+    expect(released).toBe(0)
+  })
+})
+
+describe('the exporter is reusable after every outcome', () => {
+  const exporter = () =>
+    createMedia3VideoExporter({ resolveSource: (source) => `file:///${JSON.stringify(source)}` })
+
+  const succeed = async (e: ReturnType<typeof exporter>) => {
+    nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
+    probeResult = { readable: true }
+    return e.export(projectOf([clip('a')]), {})
+  }
+
+  it('accepts a new export after success, refusal, cancellation and failure', async () => {
+    const e = exporter()
+    await expect(succeed(e)).resolves.toMatchObject({ kind: 'temporary' })
+
+    await expect(
+      e.export(projectOf([clip('a')]), { destination: { kind: 'file', uri: 'content://x' } }),
+    ).rejects.toThrow(/content/)
+    await expect(succeed(e)).resolves.toMatchObject({ kind: 'temporary' })
+
+    nativeResult = { ok: false, uri: '', error: 'cancelled during shards' }
+    await expect(e.export(projectOf([clip('a')]), {})).rejects.toThrow(/cancelled/)
+    await expect(succeed(e)).resolves.toMatchObject({ kind: 'temporary' })
+
+    nativeResult = { ok: false, uri: '', error: 'encoder died' }
+    await expect(e.export(projectOf([clip('a')]), {})).rejects.toThrow(/encoder died/)
+    await expect(succeed(e)).resolves.toMatchObject({ kind: 'temporary' })
+  })
+
+  it('is harmless to cancel repeatedly, and after settlement', async () => {
+    const e = exporter()
+    await succeed(e)
+    expect(() => {
+      e.cancel()
+      e.cancel()
+    }).not.toThrow()
+    await expect(succeed(e)).resolves.toMatchObject({ kind: 'temporary' })
+  })
+
+  it('holds no reference to a settled export progress callback', async () => {
+    const e = exporter()
+    let calls = 0
+    await e.export(projectOf([clip('a')]), {}, () => {
+      calls += 1
+    })
+    const settled = calls
+    // A second export must not reach the first one's callback.
+    await e.export(projectOf([clip('a')]), {}, () => {})
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    expect(calls).toBe(settled)
   })
 })

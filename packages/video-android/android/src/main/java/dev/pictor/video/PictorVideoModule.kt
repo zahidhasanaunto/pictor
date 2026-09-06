@@ -410,14 +410,49 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     @androidx.media3.common.util.UnstableApi
     override fun exportGateStallAfterFrames(frames: Double): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        if (!running.diagnostics) {
+            return org.json.JSONObject().put("ok", false)
+                .put("error", "diagnostics are not enabled").toString()
+        }
         running.stallAfterFrames = frames.toInt()
         return org.json.JSONObject().put("ok", true).put("stallAfterFrames", frames.toInt()).toString()
+    }
+
+    /**
+     * Arm the gate-only controls.
+     *
+     * Every fault control, hold, provenance hash and test beat is inert until
+     * this is called, including the ones a shard descriptor asks for. The
+     * production exporter never calls it, so a shipped build cannot be talked
+     * into injecting a failure by a malformed payload.
+     *
+     * Not reversible by accident either — passing `false` disarms and clears
+     * every control, so a conformance run cannot leave one set.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateEnableDiagnostics(enabled: Boolean): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        running.diagnostics = enabled
+        if (!enabled) {
+            running.provenance = false
+            running.publishFault = ""
+            running.stallAfterFrames = -1
+            GateDestination.legacyPlaceholderPublish = false
+            GateDestination.pretendNoAtomicNoReplace = false
+            GateDestination.killDuringCopy = false
+            GateDestination.betweenClaimAndRename = null
+        }
+        return org.json.JSONObject().put("diagnostics", enabled).toString()
     }
 
     /** Gate-only: fail publication at "stage", "afterStage" or "raceCreate". */
     @androidx.media3.common.util.UnstableApi
     override fun exportGatePublishFault(mode: String): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        if (!running.diagnostics) {
+            return org.json.JSONObject().put("ok", false)
+                .put("error", "diagnostics are not enabled").toString()
+        }
         running.publishFault = mode
         // The publication-shape controls, which are not stages of the copy.
         GateDestination.legacyPlaceholderPublish = mode == "legacyClaim" || mode == "killBetween"
@@ -467,6 +502,34 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return result.put("bytes", file.length()).put("crc32", crc.value).toString()
     }
 
+    /**
+     * Release one temporary output this module produced.
+     *
+     * Not a sweep. Idempotent, and refuses any path it did not create, so a
+     * caller cannot use it to delete something of theirs.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportReleaseTemporaryOutput(uri: String): String {
+        val running = gate
+        val released = running?.releaseTemporaryOutput(uri) ?: false
+        return org.json.JSONObject().put("released", released).toString()
+    }
+
+    /**
+     * Remove staging orphans a killed process left in a destination directory.
+     *
+     * Positively identified only: the `.pictor-staging-` prefix and the `.tmp`
+     * suffix, in a directory the caller names. Never a wildcard over user files
+     * that happen to look similar.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportSweepStagingOrphans(directory: String): String {
+        val target = GateDestination.Target(java.io.File(directory, "unused").absolutePath, false)
+        return org.json.JSONObject()
+            .put("swept", GateDestination.sweepStaging(target))
+            .toString()
+    }
+
     /** Gate-only: remove a file, so a case can start from a known state. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateDeleteFile(path: String): String {
@@ -505,6 +568,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     @androidx.media3.common.util.UnstableApi
     override fun exportGateProvenance(enabled: Boolean): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        if (!running.diagnostics) {
+            return org.json.JSONObject().put("ok", false)
+                .put("error", "diagnostics are not enabled").toString()
+        }
         running.provenance = enabled
         return org.json.JSONObject().put("ok", true).put("provenance", enabled).toString()
     }

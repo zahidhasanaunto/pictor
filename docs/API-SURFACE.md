@@ -422,7 +422,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-194 exported names.
+199 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -475,6 +475,7 @@ only when someone deliberately marks it.
 | `durationPolicyOf` | function | yes | pre-1.0 |
 | `END_EPSILON_US` | const | yes | experimental |
 | `equalValue` | function | yes | pre-1.0 |
+| `ExportSourceContext` | type | yes | experimental |
 | `formatMicros` | function | yes | pre-1.0 |
 | `frameToMicros` | function | yes | pre-1.0 |
 | `gainAt` | function | yes | experimental |
@@ -596,11 +597,15 @@ only when someone deliberately marks it.
 | `VideoExportCancelled` | class | yes | pre-1.0 |
 | `VideoExportDestination` | type | yes | experimental |
 | `VideoExporter` | interface | yes | pre-1.0 |
+| `VideoExportFailed` | class | yes | experimental |
 | `VideoExportFileDestination` | interface | yes | experimental |
+| `VideoExportFileResult` | interface | yes | experimental |
 | `VideoExportProgress` | interface | yes | pre-1.0 |
+| `VideoExportResult` | type | yes | experimental |
 | `VideoExportSpec` | interface | yes | pre-1.0 |
 | `VideoExportStalled` | class | yes | pre-1.0 |
 | `VideoExportTemporaryDestination` | interface | yes | experimental |
+| `VideoExportTemporaryResult` | interface | yes | experimental |
 | `VideoHistory` | interface | yes | pre-1.0 |
 | `VideoMigration` | interface | yes | pre-1.0 |
 | `VideoOverlay` | interface | yes | pre-1.0 |
@@ -991,4 +996,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 912 | 897 | 0 | 469 | 442 | 1 |
+| 917 | 902 | 0 | 469 | 447 | 1 |

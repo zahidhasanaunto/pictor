@@ -160,6 +160,20 @@ internal class ExportGate(private val context: Context) {
      * verify itself, and a watchdog calibrated with it present would be
      * calibrated against work the user never runs.
      */
+    /**
+     * Whether gate-only controls do anything at all.
+     *
+     * Off, and every fault control, hold, provenance hash and test beat below is
+     * inert — including the ones a shard descriptor asks for. That last part is
+     * the point: the descriptor is JSON built by the adapter, and a production
+     * build must not be one malformed payload away from injecting a failure into
+     * a real user's export.
+     *
+     * Turned on only by `exportGateEnableDiagnostics`, which a host has to call
+     * deliberately and which the production exporter never does.
+     */
+    @Volatile var diagnostics: Boolean = false
+
     @Volatile var provenance: Boolean = false
 
     /**
@@ -314,6 +328,7 @@ internal class ExportGate(private val context: Context) {
      * discarded rather than credited to whatever job happens to be current.
      */
     fun testBeat(source: String, atEpoch: Long): Boolean {
+        if (!diagnostics) return false
         val before = beats[source]?.get(0) ?: 0
         ExportHeartbeat.beat(source, atEpoch)
         val after = beats[source]?.get(0) ?: 0
@@ -719,10 +734,15 @@ internal class ExportGate(private val context: Context) {
                         CadenceEffect(
                             per,
                             pts,
-                            failAfterEmits = shard.cadenceFailAfterEmits,
-                            stallAfterEmits =
-                                if (stallAfterFrames >= 0) stallAfterFrames
-                                else shard.cadenceStallAfterEmits,
+                            // Inert without diagnostics, whatever the payload
+                            // says. A production build must not be one malformed
+                            // JSON field away from a failed user export.
+                            failAfterEmits = if (diagnostics) shard.cadenceFailAfterEmits else -1,
+                            stallAfterEmits = when {
+                                !diagnostics -> -1
+                                stallAfterFrames >= 0 -> stallAfterFrames
+                                else -> shard.cadenceStallAfterEmits
+                            },
                         )
                     }
                 }
@@ -742,7 +762,7 @@ internal class ExportGate(private val context: Context) {
                     encoderRepeatUs = shard.encoderRepeatUs,
                     cadence = cadenceEffect,
                     overlays = resources,
-                    overlayFailAfterDraws = shard.overlayFailAfterDraws,
+                    overlayFailAfterDraws = if (diagnostics) shard.overlayFailAfterDraws else -1,
                     // Shards must be concatenable by copying, and a mono track
                     // beside a stereo one is not.
                     normaliseAudioChannels = 2,
@@ -772,7 +792,11 @@ internal class ExportGate(private val context: Context) {
                         // a production export must not pay to verify itself.
                         .put(
                             "sampleHashes",
-                            if (provenance) GateFrames.sampleHashes(context, outcome.uri) else "{}",
+                            if (diagnostics && provenance) {
+                                GateFrames.sampleHashes(context, outcome.uri)
+                            } else {
+                                "{}"
+                            },
                         ),
                 )
                 if (!outcome.ok) {
@@ -784,7 +808,7 @@ internal class ExportGate(private val context: Context) {
                 intermediates.add(File(outcome.uri))
             }
 
-            if (shards.any { it.failConcat } && intermediates.isNotEmpty()) {
+            if (diagnostics && shards.any { it.failConcat } && intermediates.isNotEmpty()) {
                 // A real failure, not a synthetic one: the concatenation is left
                 // to discover a source it cannot read, so the same cleanup runs.
                 runCatching { intermediates[0].delete() }
@@ -971,10 +995,10 @@ internal class ExportGate(private val context: Context) {
             */
             stopped("concatenating")?.let { return it }
             val videoBefore =
-                if (provenance) JSONObject(GateFrames.sampleHashes(context, video.uri))
+                if (diagnostics && provenance) JSONObject(GateFrames.sampleHashes(context, video.uri))
                 else JSONObject()
             val audioBefore =
-                if (provenance) JSONObject(GateFrames.sampleHashes(context, sound.uri))
+                if (diagnostics && provenance) JSONObject(GateFrames.sampleHashes(context, sound.uri))
                 else JSONObject()
             val muxed = JSONObject(
                 GateMux.mux(
@@ -991,7 +1015,7 @@ internal class ExportGate(private val context: Context) {
             ExportProgress.muxed(ExportHeartbeat.currentEpoch())
             ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
             val after =
-                if (provenance) JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
+                if (diagnostics && provenance) JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
                 else JSONObject()
             ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
             val trace = JSONObject()
@@ -1047,9 +1071,9 @@ internal class ExportGate(private val context: Context) {
                 output, staging,
                 keepGoing = { !cancelled },
                 beatEpoch = ExportHeartbeat.currentEpoch(),
-                hold = publishFault == "holdCopy",
+                hold = diagnostics && publishFault == "holdCopy",
             )
-            val injected = publishFault
+            val injected = if (diagnostics) publishFault else ""
             if (stageError == null && injected == "stage") {
                 releaseTemp(staging)
                 releaseTemp(output)
@@ -1714,6 +1738,25 @@ internal class ExportGate(private val context: Context) {
     }
 
     /** Delete every temporary this gate still owns. Idempotent. */
+    /**
+     * Release one temporary output, by path, and only if this made it.
+     *
+     * The production counterpart to `releaseTemporary`, which sweeps. A sweep is
+     * exactly wrong here: a caller holding the temporary from an *earlier*
+     * export still owns that file, and a later export's cleanup taking it is a
+     * result disappearing under whoever was previewing it.
+     *
+     * Idempotent by construction. A path that is not in `created` was not made
+     * here, so nothing is deleted and nothing is an error — which also means a
+     * host cannot hand this an arbitrary path and have it removed.
+     */
+    fun releaseTemporaryOutput(path: String): Boolean {
+        val file = synchronized(created) { created.firstOrNull { it.absolutePath == path } }
+            ?: return false
+        releaseTemp(file)
+        return true
+    }
+
     fun releaseTemporary(): Int {
         var gone: Int
         synchronized(created) {

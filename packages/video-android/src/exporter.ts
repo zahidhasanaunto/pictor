@@ -4,6 +4,7 @@ import { planProgressWeights } from './exportProgress'
 import { createProgressPump } from './exportProgressPump'
 import {
   VideoExportCancelled,
+  VideoExportFailed,
   VideoExportStalled,
   compileAudioMixProgram,
   compileVideoSceneProgram,
@@ -14,9 +15,9 @@ import {
   validateAudioMixProgram,
   validateProject,
   VIDEO_SCENE_PROGRAM_VERSION,
+  type ExportSourceContext,
   type MediaSource,
   type ResampleRequest,
-  type VideoClip,
   type VideoExportProgress,
   type VideoExportSpec,
   type VideoExporter,
@@ -33,12 +34,24 @@ function nativeModule(): NonNullable<typeof NativePictorVideoModule> {
 }
 
 /**
- * The Media3 exporter — **experimental, and not wired to anything yet**.
+ * The Media3 exporter.
  *
- * Nothing constructs this for you. It is not on `VideoRuntime`, not behind the
- * editor's Next button, and not reachable from `@pictor/video-ui`. A host builds
- * it explicitly, which is what makes the surface reviewable before it is
- * something people depend on.
+ * Honours `VideoExporter` in full: asynchronous, cancellable while it runs,
+ * monotonic progress, temporary and file destinations, one export at a time,
+ * typed refusal, cancellation, stall and failure, and deterministic cleanup on
+ * every one of those paths.
+ *
+ * Nothing constructs it for you. It is not on `VideoRuntime`, not behind the
+ * editor's Next button, and not reachable from `@pictor/video-ui` — a host
+ * builds it explicitly, which is what keeps the surface reviewable. Wiring it
+ * to a button is Slice 5's job, not this file's.
+ *
+ * ## The gate boundary
+ *
+ * Nothing here reaches a `exportGate*` method. Provenance hashing, fault
+ * injection, artificial holds and test beats live behind
+ * `exportGateEnableDiagnostics`, which this never calls, and which leaves them
+ * inert even when a payload asks for them.
  *
  * ## The whole project is interpreted here, in TypeScript
  *
@@ -102,9 +115,15 @@ export interface Media3ExporterOptions {
    *
    * The exporter never inspects a descriptor: `MediaSource` is `JsonValue` and
    * only the host knows whether it is an asset id, a content URI or a row in a
-   * database. Returning `null` fails the export naming the clip.
+   * database. Returning `null` fails the export naming the clip or the span.
+   *
+   * `context` says which part of the project is being resolved. It used to be
+   * the clip, which left the audio path with nothing honest to pass: every
+   * span, project music included, was resolved with the *first video clip* as
+   * context. A resolver that keys on the clip returned that clip's media for
+   * the whole timeline's audio — a plausible file with the wrong sound in it.
    */
-  resolveSource(source: MediaSource, clip: VideoClip): string | null
+  resolveSource(source: MediaSource, context: ExportSourceContext): string | null
   /**
    * Rasterise every overlay the compiled program names.
    *
@@ -257,7 +276,7 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const uris: string[] = []
       const unresolved: string[] = []
       for (const clip of playable) {
-        const uri = options.resolveSource(clip.source, clip)
+        const uri = options.resolveSource(clip.source, { kind: 'clip', clipId: clip.id })
         if (typeof uri !== 'string' || uri.length === 0) {
           unresolved.push(`clip '${clip.id}' could not be resolved to a readable source`)
           continue
@@ -382,7 +401,22 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const unresolvedAudio: string[] = []
       for (const span of mixProgram.spans) {
         if (span.silent || span.source === null) continue
-        const uri = options.resolveSource(span.source, playable[0]!)
+        /*
+          Resolved as what it actually is, not as whichever clip came first.
+
+          A span carved from a clip's own audio resolves as that clip — the same
+          context the video pass used, so the same media resolves the same way.
+          A span from a music item resolves as that item. The compiler records
+          which, because the id alone cannot say.
+        */
+        const context = contextFor(project, span.id)
+        if (context === null) {
+          unresolvedAudio.push(
+            `audio span '${span.id}' matches no clip or audio item, so it has no owner to resolve against`,
+          )
+          continue
+        }
+        const uri = options.resolveSource(span.source, context)
         if (typeof uri !== 'string' || uri.length === 0) {
           unresolvedAudio.push(`audio span '${span.id}' could not be resolved to a readable source`)
           continue
@@ -483,7 +517,6 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const wedged = stalled.at
       if (wedged) {
         pump.stop()
-        nativeModule().exportGateReleaseTemporary()
         throw new VideoExportStalled(job.id, wedged.stage, wedged.idleMs)
       }
 
@@ -497,21 +530,23 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const cancelledDuring = /^cancelled during (\w+)/.exec(outcome.error ?? '')
       if (!outcome.ok && cancelledDuring) {
         pump.stop()
-        nativeModule().exportGateReleaseTemporary()
         throw new VideoExportCancelled(job.id, cancelledDuring[1]!)
       }
 
       if (!outcome.ok) {
         /*
-          No uri on failure.
+          No uri either way.
 
           A partial file is worse than none — it plays, it is the wrong length,
-          and a caller that took the uri would have no way to know. The adapter
-          deletes what it created; nothing is returned.
+          and a caller that took the uri would have no way to know. Native
+          deletes what it created on every one of its own failure paths; nothing
+          is swept here, because a sweep would also take the temporary a
+          *previous* export handed the caller.
         */
         pump.stop()
-        nativeModule().exportGateReleaseTemporary()
-        throw new VideoExportRejected([outcome.error || 'the export failed'])
+        const error = outcome.error || 'the export failed'
+        if (isRefusal(error)) throw new VideoExportRejected([error])
+        throw new VideoExportFailed(job.id, 'encoding', error)
       }
       job.checkpoint('publishing')
 
@@ -531,14 +566,40 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       }
       if (!probe.readable) {
         pump.stop()
-        nativeModule().exportGateReleaseTemporary()
-        throw new VideoExportRejected([
+        // Written and unopenable: the work happened and the platform produced
+        // something unusable, which is a failure rather than a refusal.
+        throw new VideoExportFailed(
+          job.id,
+          'publishing',
           `${describeTarget(outcome.uri)} could not be read back: ${probe.error ?? 'no video track'}`,
-        ])
+        )
       }
       pump.complete()
       pump.stop()
-      return { uri: outcome.uri }
+
+      /*
+        Ownership, stated in the type.
+
+        A temporary is the adapter's until the caller says otherwise, so it
+        carries the one call that disposes of it. A file destination is the
+        caller's — they chose the path — so that branch has no `release` at all,
+        rather than one that quietly does nothing. An optional cleanup method on
+        a single shape would put "delete the user's video" one typo away from
+        every success path.
+      */
+      if (destination.kind === 'file') return { kind: 'file', uri: outcome.uri }
+      const temporaryUri = outcome.uri
+      return {
+        kind: 'temporary',
+        uri: temporaryUri,
+        release: async () => {
+          // Idempotent, and scoped to this file: native refuses any path it did
+          // not create, so a second call — or one after the cache was cleared —
+          // is not an error.
+          await Promise.resolve()
+          nativeModule().exportReleaseTemporaryOutput(temporaryUri)
+        },
+      }
       })
     },
 
@@ -554,6 +615,57 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       jobs.cancel()
     },
   }
+}
+
+/**
+ * Refusal or failure — the distinction a caller acts on.
+ *
+ * A refusal means the project, the destination or a resource was not something
+ * this adapter could encode, decided before or instead of doing work: change
+ * the input. A failure means the work started and the platform gave up: retry,
+ * check storage, or report a bug. Reporting one as the other sends a caller to
+ * the wrong place, which is worse than an unhelpful message.
+ *
+ * Matched on the prefixes native produces rather than on a code, because the
+ * native side reports strings — and the list is exhaustive over the reasons
+ * `runProject` can refuse, so anything unrecognised is a failure. That default
+ * is the safe one: a new encoder error misreported as "unsupported" tells a user
+ * to edit a project that was fine.
+ */
+const REFUSAL_PATTERNS = [
+  /^program rejected/,
+  /^overlay resources? /,
+  /^overlay resource /,
+  /^no shards/,
+  /already exists; pass overwrite/,
+  /^the directory for /,
+  /^the destination /,
+  /cannot be written without overwrite/,
+  /^the staged file could not be read back/,
+]
+
+function isRefusal(error: string): boolean {
+  return REFUSAL_PATTERNS.some((pattern) => pattern.test(error))
+}
+
+/**
+ * Whose source this is, looked up rather than assumed.
+ *
+ * The mix program carries a span id and deliberately not what kind of thing it
+ * names — "clip" and "audio item" are project concepts, and that program crosses
+ * to a backend. The adapter still has the project, so it can answer the question
+ * the backend must not be asked.
+ *
+ * Returns `null` when the id matches neither, or both. Both is not a hypothetical
+ * tidiness: a clip and a music item sharing an id would make every span
+ * ambiguous, and picking one would resolve half the timeline against the wrong
+ * collection. Refusing says so.
+ */
+function contextFor(project: VideoProject, spanId: string): ExportSourceContext | null {
+  const isClip = project.clips.some((clip) => clip.id === spanId)
+  const isAudio = project.audio.some((item) => item.id === spanId)
+  if (isClip === isAudio) return null
+  return isClip ? { kind: 'clip', clipId: spanId } : { kind: 'audio', audioId: spanId }
 }
 
 /**

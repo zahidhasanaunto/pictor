@@ -207,6 +207,101 @@ export class VideoExportStalled extends Error {
 }
 
 /**
+ * Which part of the project a source belongs to.
+ *
+ * Passed to a host's resolver so it can answer for the right thing. Without it
+ * the adapter has to hand over *some* clip as context, and the audio path did
+ * exactly that: every span — project music included — was resolved with the
+ * first video clip. A resolver that keys on the clip returns that clip's media
+ * for the whole timeline's audio, and the result is a plausible file with the
+ * wrong sound in it.
+ *
+ * Deliberately platform-neutral and identifier-only. The adapter receives
+ * resolved uris; native code never learns what a clip or an audio item is.
+ *
+ * @experimental
+ */
+export type ExportSourceContext =
+  | { kind: 'clip'; clipId: string }
+  | { kind: 'audio'; audioId: string }
+
+/**
+ * What an export produced, and who is responsible for it.
+ *
+ * Discriminated rather than a bare uri, because the two cases have different
+ * owners. A temporary belongs to the adapter until the caller says otherwise,
+ * and something has to delete it. A file destination belongs to the caller, who
+ * chose the path — so there is deliberately no `release` on that branch. A
+ * single shape carrying an optional cleanup method would put a "delete the
+ * user's video" call one typo away from every success path.
+ *
+ * Both branches carry `uri`, so a caller that only reads that keeps working.
+ *
+ * @experimental
+ */
+export type VideoExportResult =
+  | VideoExportTemporaryResult
+  | VideoExportFileResult
+
+/** @experimental */
+export interface VideoExportTemporaryResult {
+  kind: 'temporary'
+  /** A file in the adapter's cache. Valid until {@link release} is called. */
+  uri: string
+  /**
+   * Delete it.
+   *
+   * Idempotent, and scoped to this export's own output: it removes the file
+   * this call produced and nothing else. Calling it twice, or after the file
+   * has already gone, is not an error.
+   *
+   * Nothing does this for you. The adapter cannot know when a host has finished
+   * previewing, sharing or uploading the result, so it does not guess — and a
+   * temporary that vanished under a share sheet would be worse than one that
+   * lingers until the cache is cleared.
+   */
+  release(): Promise<void>
+}
+
+/** @experimental */
+export interface VideoExportFileResult {
+  kind: 'file'
+  /** The path the caller asked for. Theirs; the adapter will not touch it. */
+  uri: string
+}
+
+/**
+ * An export that failed while running.
+ *
+ * Distinct from {@link VideoExportRejected}, which means the project, the
+ * destination or a resource was not something this adapter could encode — a
+ * judgement made before any work. This one means the work started and the
+ * platform failed: an encoder that could not be configured, a muxer that ran
+ * out of space, a decoder that gave up on a source.
+ *
+ * Reporting one as the other is worse than an unhelpful message. "Unsupported"
+ * sends a caller to change their project; "failed" sends them to retry, check
+ * storage or report a bug. Carries the platform's own text so the second is
+ * actionable.
+ *
+ * @experimental
+ */
+export class VideoExportFailed extends Error {
+  readonly jobId: string
+  /** The lifecycle point the failure was reported at. */
+  readonly stage: string
+  /** The platform's own description, unedited except for private paths. */
+  readonly cause: string
+  constructor(jobId: string, stage: string, cause: string) {
+    super(`export failed during ${stage}: ${cause}`)
+    this.name = 'VideoExportFailed'
+    this.jobId = jobId
+    this.stage = stage
+    this.cause = cause
+  }
+}
+
+/**
  * Encodes a project to a file.
  *
  * Takes the whole project rather than a stream of frames, so an adapter is free
@@ -219,7 +314,7 @@ export interface VideoExporter {
     project: VideoProject,
     spec: VideoExportSpec,
     onProgress?: (progress: VideoExportProgress) => void,
-  ): Promise<{ uri: string }>
+  ): Promise<VideoExportResult>
   /**
    * Ask a running export to stop.
    *
