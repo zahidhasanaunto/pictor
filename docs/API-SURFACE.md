@@ -984,7 +984,7 @@ only when someone deliberately marks it.
 | `VideoAddMediaButtonProps` | interface | yes | experimental |
 | `VideoBarAction` | function | yes | experimental |
 | `VideoBarActionProps` | interface | yes | experimental |
-| `VideoCenteredTimeline` | function | — | pre-1.0 |
+| `VideoCenteredTimeline` | function | yes | experimental |
 | `VideoCenteredTimelineProps` | interface | yes | experimental |
 | `VideoClipItem` | function | yes | experimental |
 | `VideoClipItemProps` | interface | yes | experimental |
@@ -1030,4 +1030,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 951 | 935 | 0 | 470 | 480 | 1 |
+| 951 | 936 | 0 | 469 | 481 | 1 |

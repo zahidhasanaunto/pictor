@@ -241,11 +241,6 @@ export interface VideoCenteredTimelineProps {
 }
 
 /**
- * The track: clips laid out around a stationary centre.
- *
- * @experimental
- */
-/**
  * The accessible face of a drawn timeline.
  *
  * One focusable node per clip, positioned over what Skia painted, carrying the
@@ -309,6 +304,11 @@ const ACTION_LABELS: Record<TimelineActionName, string> = {
   delete: 'Delete clip',
 }
 
+/**
+ * The track: clips laid out around a stationary centre.
+ *
+ * @experimental
+ */
 export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const theme = resolveTheme(props.theme)
   const project = useVideoProject()
