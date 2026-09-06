@@ -2744,3 +2744,35 @@ settings were recorded before any of it and are byte-identical afterwards —
 TalkBack was off before and was never enabled.
 
 Font scale, orientation and the 100-row opening latency are also unmeasured.
+
+### The trap, corrected: a real window
+
+`Modal` replaced the sibling overlay. The editor stays mounted — it simply stops
+being reachable, because the platform excludes what is behind an active window.
+
+| gate | result |
+| --- | --- |
+| editor tree, modal closed | 16 focusable nodes: Close, Next, Play, Undo, Redo, the canvas clip, Add media, both utility rows, the rail |
+| modal open | **12 nodes, all of them the list** — not one editor control |
+| Back | closes it; the editor's 16 nodes return |
+| four open/close cycles | one `Close clip list` node, one `Clip 1 of 2` row — no duplication, one modal |
+| playback surface | `SurfaceView[…](BLAST)#246419 parentId=246418`, **byte-identical before and after** — the player was never recreated |
+
+Focus is coordinated rather than timed. A request lands nowhere before layout
+and fails silently when it does, so the window's `onShow` and the target row's
+`onLayout` are combined and focus fires once, in whichever order they arrive.
+`createModalFocusCoordinator` is pure: seventeen tests over closing while still
+opening, a stale layout after reopening on a new target, a selection
+disappearing under a pending request, and unmounting mid-animation. No timeout
+appears in the file, and a source test asserts that.
+
+Back and the Close button share one guarded path; a row below the fold is
+scrolled to before it is focused, because focusing an invisible row leaves a
+magnification user reading an empty screen.
+
+`VideoEditorShell.importantForAccessibility` is removed. A prop that reads as a
+focus trap and is not one is worse than its absence; the three failed attempts
+are recorded above as Android evidence.
+
+Font scale, orientation, 100-row opening latency and the TalkBack workflow
+remain unrun.
