@@ -125,3 +125,18 @@ export {
   type ExportJobsOptions,
   type ExportStage,
 } from './exportJob'
+
+export {
+  STALL_GRACE_MS,
+  createProgressReporter,
+  createStallWatchdog,
+  planProgressWeights,
+  type ProgressPlan,
+  type ProgressPlanInput,
+  type ProgressReporter,
+  type ProgressReporterOptions,
+  type ShardPlan,
+  type StallVerdict,
+  type StallWatchdog,
+  type StallWatchdogOptions,
+} from './exportProgress'

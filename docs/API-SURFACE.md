@@ -619,7 +619,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-73 exported names.
+85 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -634,6 +634,8 @@ only when someone deliberately marks it.
 | `createMedia3VideoExporter` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
 | `createPlaybackLifecycle` | function | yes | experimental |
+| `createProgressReporter` | function | yes | experimental |
+| `createStallWatchdog` | function | yes | experimental |
 | `createSurfaceOwner` | function | yes | experimental |
 | `createSyncTrace` | function | — | pre-1.0 |
 | `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
@@ -664,20 +666,30 @@ only when someone deliberately marks it.
 | `OverlayResourceDescriptor` | interface | yes | experimental |
 | `Phase` | type | yes | pre-1.0 |
 | `PhaseState` | interface | — | pre-1.0 |
+| `planProgressWeights` | function | yes | experimental |
 | `PlaybackLifecycle` | interface | yes | experimental |
 | `PlaybackLifecycleEffects` | interface | yes | experimental |
 | `PlaybackStopReason` | type | yes | experimental |
 | `PlaylistIntent` | interface | yes | experimental |
 | `PlaylistSession` | interface | yes | experimental |
+| `ProgressPlan` | interface | yes | experimental |
+| `ProgressPlanInput` | interface | yes | experimental |
+| `ProgressReporter` | interface | yes | experimental |
+| `ProgressReporterOptions` | interface | yes | experimental |
 | `recordTick` | unknown | unknown | unknown |
 | `RECOVERY_GRACE_MS` | const | yes | experimental |
 | `recoveryFrames` | function | yes | pre-1.0 |
 | `RecoverySample` | interface | yes | experimental |
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
+| `ShardPlan` | interface | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
 | `shouldRecover` | function | yes | experimental |
+| `STALL_GRACE_MS` | const | yes | experimental |
 | `StallKind` | type | yes | experimental |
+| `StallVerdict` | interface | yes | experimental |
+| `StallWatchdog` | interface | yes | experimental |
+| `StallWatchdogOptions` | interface | yes | experimental |
 | `SurfaceCreateResult` | interface | yes | experimental |
 | `surfaceOwner` | function | yes | experimental |
 | `SurfaceOwner` | interface | yes | experimental |
@@ -974,4 +986,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 895 | 880 | 0 | 468 | 426 | 1 |
+| 907 | 892 | 0 | 468 | 438 | 1 |
