@@ -1,0 +1,210 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { describe, expect, it } from 'vitest'
+
+/**
+ * The gate architecture cannot be reached from a shipped build.
+ *
+ * Not "the production exporter does not call it" — that is a statement about one
+ * file, and the requirement is about the binary. These read the sources, because
+ * the properties they check are structural: a guard that a later edit removes
+ * would otherwise be discovered by a user whose export was injected with a
+ * failure.
+ *
+ * Three separate claims, and all three are needed:
+ *
+ * 1. Production TypeScript contains no gate call.
+ * 2. Whether the controls exist is a **compile-time** constant, not a mutable
+ *    runtime flag that a call can set.
+ * 3. Every site that would act on an injected fault reads that constant, so a
+ *    value which somehow got set still could not do anything.
+ */
+
+const SRC = join(__dirname, '..', 'src')
+const NATIVE = join(
+  __dirname,
+  '..',
+  'android',
+  'src',
+  'main',
+  'java',
+  'dev',
+  'pictor',
+  'video',
+)
+
+const read = (dir: string, file: string) => readFileSync(join(dir, file), 'utf8')
+
+/** Every adapter source except the TurboModule declaration. */
+const productionSources = readdirSync(SRC)
+  .filter((f) => f.endsWith('.ts') || f.endsWith('.tsx'))
+  .filter((f) => f !== 'NativePictorVideo.ts')
+  .map((f) => ({ file: f, text: read(SRC, f) }))
+
+describe('production TypeScript reaches no gate', () => {
+  it('has sources to check, so an empty glob cannot pass this suite', () => {
+    // A directory read that silently returned nothing would make every
+    // assertion below vacuous.
+    expect(productionSources.length).toBeGreaterThan(5)
+    expect(productionSources.map((s) => s.file)).toContain('exporter.ts')
+  })
+
+  it.each(productionSources.map((s) => s.file))('%s calls no exportGate method', (file) => {
+    const text = productionSources.find((s) => s.file === file)!.text
+    const calls = [...text.matchAll(/\.exportGate\w+/g)].map((m) => m[0])
+    expect(calls).toEqual([])
+  })
+
+  it('declares the gate surface only in the TurboModule spec', () => {
+    // The spec has to name them — codegen needs the shapes — but naming a
+    // method is not calling one.
+    const spec = read(SRC, 'NativePictorVideo.ts')
+    expect(spec).toMatch(/exportGate/)
+    expect(spec).not.toMatch(/\.exportGate\w+\(/)
+  })
+
+  it('has no production native method routing through a gate one', () => {
+    /*
+      The claim that mattered, and the one the TypeScript check does not make.
+
+      `exportRunProjectAsync` used to call `exportGateRunProject`, so guarding
+      the gate surface killed every real export in a release build — the
+      TypeScript was clean and the native entry point was not. Found on device,
+      pinned here.
+    */
+    const module = read(NATIVE, 'PictorVideoModule.kt')
+    const offenders: string[] = []
+    let current = ''
+    for (const line of module.split('\n')) {
+      const declaration = /(?:override |private )fun (\w+)\(/.exec(line)
+      if (declaration) current = declaration[1]!
+      if (current.startsWith('exportGate') || line.includes('override fun')) continue
+      if (/\bexportGate\w+\(/.test(line)) offenders.push(`${current}: ${line.trim()}`)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('uses the scoped release rather than the sweep', () => {
+    const exporter = read(SRC, 'exporter.ts')
+    // The sweep takes temporaries a caller may still own.
+    expect(exporter).not.toMatch(/exportGateReleaseTemporary/)
+    expect(exporter).toMatch(/exportReleaseTemporaryOutput/)
+  })
+})
+
+describe('whether the controls exist is decided at compile time', () => {
+  const gradle = readFileSync(join(__dirname, '..', 'android', 'build.gradle'), 'utf8')
+  const diagnostics = read(NATIVE, 'Diagnostics.kt')
+
+  it('comes from a BuildConfig constant, not a field', () => {
+    expect(diagnostics).toMatch(/val ENABLED: Boolean = BuildConfig\.PICTOR_DIAGNOSTICS/)
+    // A `var` here would be exactly the runtime flag this replaced.
+    expect(diagnostics).not.toMatch(/var ENABLED/)
+  })
+
+  it('is false in a release build unless the build asked for it', () => {
+    expect(gradle).toMatch(/buildConfigField "boolean", "PICTOR_DIAGNOSTICS", "true"/)
+    expect(gradle).toMatch(/hasProperty\("pictorDiagnostics"\) \? "true" : "false"/)
+  })
+
+  it('cannot be widened by the runtime arming flag', () => {
+    const gate = read(NATIVE, 'ExportGate.kt')
+    /*
+      The conjunction is the whole point. `armed` scopes a conformance run
+      inside a build that has the controls; it cannot add them to one that
+      does not.
+    */
+    expect(gate).toMatch(/get\(\) = Diagnostics\.ENABLED && armed/)
+  })
+})
+
+describe('no sequence of calls can arm anything in release', () => {
+  const module = read(NATIVE, 'PictorVideoModule.kt')
+
+  /** Every gate entry point the module registers. */
+  const entryPoints = [...module.matchAll(/override fun (exportGate\w+)\(/g)].map((m) => m[1]!)
+
+  /**
+   * The three that stay: they report what happened and change nothing.
+   *
+   * Cleanup has to be provable in a shipped build — a ledger that only exists
+   * in a diagnostics variant proves cleanup in the variant nobody ships.
+   */
+  const READ_ONLY = ['exportGateAccounting', 'exportGateHeartbeats', 'exportGateLiveTemporaries']
+
+  it('found the gate surface it is meant to be checking', () => {
+    expect(entryPoints.length).toBeGreaterThan(20)
+    for (const name of READ_ONLY) expect(entryPoints).toContain(name)
+  })
+
+  /** The body's first real statement, with comments and blank lines removed. */
+  const firstStatementOf = (name: string): string => {
+    const start = module.indexOf(`override fun ${name}(`)
+    expect(start).toBeGreaterThan(-1)
+    const after = module.slice(start)
+    // The signature can span many lines; the body starts at the first brace
+    // that closes it.
+    const opener = after.indexOf('{')
+    expect(opener).toBeGreaterThan(-1)
+    for (const raw of after.slice(opener + 1).split('\n')) {
+      const line = raw.trim()
+      if (line === '' || line.startsWith('//') || line.startsWith('/*') || line.startsWith('*')) {
+        continue
+      }
+      return line
+    }
+    return ''
+  }
+
+  it.each(
+    [...new Set(entryPoints)].filter((name) => !READ_ONLY.includes(name)),
+  )('%s refuses on its first statement without the build constant', (name) => {
+    // First statement, not merely present somewhere: a guard that runs after
+    // the work is not a guard.
+    expect(firstStatementOf(name)).toMatch(/^if \(!Diagnostics\.ENABLED\) return/)
+  })
+
+  it.each(READ_ONLY)('%s stays available and only reads counters', (name) => {
+    const start = module.indexOf(`override fun ${name}(`)
+    const body = module.slice(start, start + 400)
+    expect(body).not.toMatch(/Diagnostics\.ENABLED/)
+    // Reads only: nothing here sets a fault, a hold or a flag.
+    expect(body).not.toMatch(/publishFault\s*=|provenance\s*=|stallAfterFrames\s*=|armed\s*=/)
+  })
+})
+
+describe('every injector is dead without the constant', () => {
+  const gate = read(NATIVE, 'ExportGate.kt')
+
+  it('cannot take a fault out of a shard descriptor', () => {
+    /*
+      The descriptor is JSON. Without this a release build would be one
+      malformed payload away from injecting a cadence failure into a real
+      user's export.
+    */
+    expect(gate).toMatch(/failAfterEmits = if \(diagnostics\) shard\.cadenceFailAfterEmits else -1/)
+    expect(gate).toMatch(/!diagnostics -> -1/)
+    expect(gate).toMatch(/overlayFailAfterDraws = if \(diagnostics\) shard\.overlayFailAfterDraws else -1/)
+    expect(gate).toMatch(/if \(diagnostics && shards\.any \{ it\.failConcat \}/)
+  })
+
+  it('cannot hash provenance, at any of its four sites', () => {
+    const sites = [...gate.matchAll(/diagnostics && provenance/g)]
+    expect(sites.length).toBeGreaterThanOrEqual(4)
+    // No unguarded read of the flag is left anywhere.
+    const unguarded = [...gate.matchAll(/(?<!diagnostics && )\bprovenance\b/g)]
+      .map((m) => gate.slice(Math.max(0, m.index! - 40), m.index! + 12))
+      .filter((s) => !s.includes('var provenance') && !s.includes('*') && !s.includes('diagnostics &&'))
+    expect(unguarded).toEqual([])
+  })
+
+  it('cannot hold the destination copy or inject a publication fault', () => {
+    expect(gate).toMatch(/val injected = if \(diagnostics\) publishFault else ""/)
+    expect(gate).toMatch(/hold = diagnostics && publishFault == "holdCopy"/)
+  })
+
+  it('cannot record a synthetic heartbeat', () => {
+    const start = gate.indexOf('fun testBeat(')
+    expect(gate.slice(start, start + 160)).toMatch(/if \(!diagnostics\) return false/)
+  })
+})

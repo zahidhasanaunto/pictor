@@ -48,8 +48,36 @@ android {
     }
   }
 
+  /*
+    The diagnostics boundary is compile-time, not a runtime flag.
+
+    Fault injection, artificial stalls, timing holds, provenance hashing and
+    synthetic heartbeats exist for conformance gates. A shipped build must not
+    be able to reach them by any sequence of calls, so whether they exist at all
+    is decided here and baked into `BuildConfig` — not stored in a mutable field
+    that arbitrary JavaScript could set.
+
+    Off unless a build explicitly asks:
+
+        ./gradlew :app:assembleRelease -PpictorDiagnostics=true
+
+    A debug build gets it for free, because a debug build is already a
+    development artefact. A release build without the property has the constant
+    false, every mutating gate method refuses synchronously, and every site that
+    would act on an injected fault is dead.
+  */
+  buildTypes {
+    debug {
+      buildConfigField "boolean", "PICTOR_DIAGNOSTICS", "true"
+    }
+    release {
+      buildConfigField "boolean", "PICTOR_DIAGNOSTICS",
+        project.hasProperty("pictorDiagnostics") ? "true" : "false"
+    }
+  }
+
   buildFeatures {
-    buildConfig false
+    buildConfig true
     // Required to consume React Native's JSI headers and library.
     prefab true
   }

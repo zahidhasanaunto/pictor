@@ -161,18 +161,19 @@ internal class ExportGate(private val context: Context) {
      * calibrated against work the user never runs.
      */
     /**
-     * Whether gate-only controls do anything at all.
+     * Whether a conformance run has armed the gate controls *within a build that
+     * has them at all*.
      *
-     * Off, and every fault control, hold, provenance hash and test beat below is
-     * inert — including the ones a shard descriptor asks for. That last part is
-     * the point: the descriptor is JSON built by the adapter, and a production
-     * build must not be one malformed payload away from injecting a failure into
-     * a real user's export.
-     *
-     * Turned on only by `exportGateEnableDiagnostics`, which a host has to call
-     * deliberately and which the production exporter never does.
+     * Scoping only. Whether they exist is [Diagnostics.ENABLED], decided at
+     * compile time — this cannot widen that, only narrow it, which is why every
+     * read below is the conjunction. A release build has the constant false, so
+     * no value here makes any difference.
      */
-    @Volatile var diagnostics: Boolean = false
+    @Volatile var armed: Boolean = false
+
+    /** Armed *and* built with the controls. Every gate-only site reads this. */
+    val diagnostics: Boolean
+        get() = Diagnostics.ENABLED && armed
 
     @Volatile var provenance: Boolean = false
 

@@ -129,6 +129,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     @androidx.media3.common.util.UnstableApi
     override fun exportGateRun(uri: String, withSkia: Boolean, timeoutSeconds: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val outcome = runCatching { running.run(uri, withSkia, timeoutSeconds.toLong()) }
             .getOrElse {
@@ -183,6 +184,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         timeoutSeconds: Double,
         failAfterFrames: Double,
     ): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val outcome = runCatching {
             running.runScene(uri, sceneJson, timeoutSeconds.toLong(), failAfterFrames.toInt())
@@ -202,6 +204,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         programJson: String,
         timeoutSeconds: Double,
     ): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val list = (0 until uris.size()).mapNotNull { uris.getString(it) }
         val outcome = runCatching { running.runProgram(list, programJson, timeoutSeconds.toLong()) }
@@ -213,8 +216,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     }
 
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateReleaseTemporary(): Double =
-        (gate?.releaseTemporary() ?: 0).toDouble()
+    override fun exportGateReleaseTemporary(): Double {
+        // A sweep, not scoped cleanup: it takes temporaries a caller may still
+        // own. Production uses `exportReleaseTemporaryOutput`, which removes one
+        // path and refuses any it did not create. -1 is "not in this build",
+        // distinguishable from a sweep that found nothing.
+        if (!Diagnostics.ENABLED) return -1.0
+        return (gate?.releaseTemporary() ?: 0).toDouble()
+    }
 
     @androidx.media3.common.util.UnstableApi
     override fun exportGateRunItems(
@@ -222,6 +231,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         programJson: String,
         timeoutSeconds: Double,
     ): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val parsed = try {
             val array = org.json.JSONArray(itemsJson)
@@ -264,6 +274,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         timeoutSeconds: Double,
         overlaysJson: String,
     ): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val parsed = try {
             val array = org.json.JSONArray(shardsJson)
@@ -307,11 +318,14 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return report(outcome, running)
     }
 
-    override fun exportGateSampleHashes(uri: String): String =
-        GateFrames.sampleHashes(reactApplicationContext, uri)
+    override fun exportGateSampleHashes(uri: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateFrames.sampleHashes(reactApplicationContext, uri)
+    }
 
     @androidx.media3.common.util.UnstableApi
     override fun exportGateEncodeStill(pngBase64: String, frames: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val bytes = try {
             android.util.Base64.decode(pngBase64, android.util.Base64.DEFAULT)
@@ -336,8 +350,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         reactApplicationContext, leftUri, leftUs.toLong(), rightUri, rightUs.toLong(), maskThreshold.toInt(),
     )
 
-    override fun exportGateFramePng(uri: String, timeUs: Double): String =
-        GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
+    override fun exportGateFramePng(uri: String, timeUs: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateFrames.framePng(reactApplicationContext, uri, timeUs.toLong())
+    }
 
     /**
      * Run an export off the bridge, so it can be cancelled while it runs.
@@ -369,7 +385,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
         exportExecutor.execute {
             val outcome = try {
-                exportGateRunProject(
+                runProjectInternal(
                     shardsJson, programJson, overlaysJson, mixProgramJson, mixUrisJson, timeoutSeconds,
                     destinationJson,
                 )
@@ -409,6 +425,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     /** Gate-only: wedge the cadence program after N frames. -1 is off. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateStallAfterFrames(frames: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         if (!running.diagnostics) {
             return org.json.JSONObject().put("ok", false)
@@ -431,8 +448,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateEnableDiagnostics(enabled: Boolean): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
-        running.diagnostics = enabled
+        running.armed = enabled
         if (!enabled) {
             running.provenance = false
             running.publishFault = ""
@@ -448,6 +466,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     /** Gate-only: fail publication at "stage", "afterStage" or "raceCreate". */
     @androidx.media3.common.util.UnstableApi
     override fun exportGatePublishFault(mode: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         if (!running.diagnostics) {
             return org.json.JSONObject().put("ok", false)
@@ -479,12 +498,15 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * filesystem the file is actually going to.
      */
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateProbeNoReplace(directory: String): String =
-        GateDestination.probeNoReplace(java.io.File(directory)).toString()
+    override fun exportGateProbeNoReplace(directory: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateDestination.probeNoReplace(java.io.File(directory)).toString()
+    }
 
     /** Gate-only: size and CRC32 of a file, to prove it did or did not change. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateFileDigest(path: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val file = java.io.File(path)
         val result = org.json.JSONObject().put("exists", file.exists())
         if (!file.exists()) return result.toString()
@@ -541,6 +563,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     /** Gate-only: remove a file, so a case can start from a known state. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateDeleteFile(path: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val file = java.io.File(path)
         val existed = file.exists()
         val gone = runCatching { file.delete() }.getOrDefault(false)
@@ -549,8 +572,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     /** Gate-only: a writable directory that is not the gallery. */
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateExternalFilesDir(): String =
-        org.json.JSONObject()
+    override fun exportGateExternalFilesDir(): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return org.json.JSONObject()
             .put("path", reactApplicationContext.getExternalFilesDir(null)?.absolutePath ?: "")
             .put(
                 "staging",
@@ -559,22 +583,28 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                 }?.size) ?: -1,
             )
             .toString()
+    }
 
     /** Gate-only: the current heartbeat epoch. */
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateBeatEpoch(): String =
-        org.json.JSONObject().put("epoch", gate?.currentBeatEpoch() ?: -1L).toString()
+    override fun exportGateBeatEpoch(): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return org.json.JSONObject().put("epoch", gate?.currentBeatEpoch() ?: -1L).toString()
+    }
 
     /** Gate-only: offer a beat for `epoch`; reports whether it was accepted. */
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateTestBeat(source: String, epoch: Double): String =
-        org.json.JSONObject()
+    override fun exportGateTestBeat(source: String, epoch: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return org.json.JSONObject()
             .put("accepted", gate?.testBeat(source, epoch.toLong()) ?: false)
             .toString()
+    }
 
     /** Gate-only: enable sample hashing so conformance can be checked. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateProvenance(enabled: Boolean): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         if (!running.diagnostics) {
             return org.json.JSONObject().put("ok", false)
@@ -608,8 +638,20 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return org.json.JSONObject().put("ok", true).put("stopped", stopped).toString()
     }
 
+    /**
+     * Run a compiled project. The production path, and not a gate.
+     *
+     * Split out because the production async entry used to call
+     * `exportGateRunProject`, which meant guarding the gate surface killed real
+     * exports in a release build: every one failed with "diagnostics unavailable
+     * in this build". Caught by the boundary gate on device, which is the reason
+     * that gate exists — "the exporter calls no gate method" was true of the
+     * TypeScript and false of the native entry point it went through.
+     *
+     * The gate wrapper below now adds only its refusal.
+     */
     @androidx.media3.common.util.UnstableApi
-    override fun exportGateRunProject(
+    private fun runProjectInternal(
         shardsJson: String,
         programJson: String,
         overlaysJson: String,
@@ -630,6 +672,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                     o.optLong("encoderRepeatUs", 0),
                     o.optJSONArray("emitsPerInput")?.let { a -> IntArray(a.length()) { i -> a.getInt(i) } },
                     o.optJSONArray("outputPtsUs")?.let { a -> LongArray(a.length()) { i -> a.getLong(i) } },
+                    /*
+                      Read, and then ignored unless the build has diagnostics.
+
+                      Parsing them unconditionally keeps one payload shape; what
+                      makes a release safe is that `ExportGate` will not act on
+                      them, not that they were absent from the JSON.
+                    */
                     o.optInt("cadenceFailAfterEmits", -1),
                     o.optLong("spanUs", 0),
                     o.optBoolean("removeAudio", false), o.optString("speedMode", "preserve"),
@@ -647,12 +696,31 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             )
         }.getOrElse {
             return org.json.JSONObject().put("ok", false)
-                .put("error", "gate threw: " + it.message).toString()
+                .put("error", "export threw: " + it.message).toString()
         }
         return report(outcome, running)
     }
 
+    /** The blocking gate entry. Same work, plus the refusal. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateRunProject(
+        shardsJson: String,
+        programJson: String,
+        overlaysJson: String,
+        mixProgramJson: String,
+        mixUrisJson: String,
+        timeoutSeconds: Double,
+        destinationJson: String,
+    ): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return runProjectInternal(
+            shardsJson, programJson, overlaysJson, mixProgramJson, mixUrisJson,
+            timeoutSeconds, destinationJson,
+        )
+    }
+
     override fun exportGateMixAudio(programJson: String, urisJson: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val file = java.io.File.createTempFile(
             "pictor-gate-mix-", ".m4a", reactApplicationContext.cacheDir,
         )
@@ -688,10 +756,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * temporaries live in app-private cache where nothing else can open them.
      * This copies, so the cleanup accounting over the originals stays true.
      */
-    override fun exportGateTrajectory(uri: String, spec: String): String =
-        GateAudio.trajectory(reactApplicationContext, uri, spec)
+    override fun exportGateTrajectory(uri: String, spec: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateAudio.trajectory(reactApplicationContext, uri, spec)
+    }
 
     override fun exportGateStage(uri: String, name: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val out = org.json.JSONObject()
         return try {
             val dir = reactApplicationContext.getExternalFilesDir(null)
@@ -721,6 +792,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     ): String = AudioMixer.probeStretch(rate.toInt(), channels.toInt(), frames.toInt(), speed.toFloat())
 
     override fun exportGateStageResource(base64: String, width: Double, height: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val out = org.json.JSONObject()
         try {
             val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
@@ -738,16 +810,23 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return out.toString()
     }
 
-    override fun exportGateAudio(uri: String, windowsJson: String): String =
-        GateAudio.analyse(reactApplicationContext, uri, windowsJson)
+    override fun exportGateAudio(uri: String, windowsJson: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateAudio.analyse(reactApplicationContext, uri, windowsJson)
+    }
 
-    override fun exportGateProbe(uri: String, probesJson: String): String =
-        GateFrames.probe(reactApplicationContext, uri, probesJson)
+    override fun exportGateProbe(uri: String, probesJson: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateFrames.probe(reactApplicationContext, uri, probesJson)
+    }
 
-    override fun exportGateTracks(uri: String): String =
-        GateFrames.tracks(reactApplicationContext, uri)
+    override fun exportGateTracks(uri: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateFrames.tracks(reactApplicationContext, uri)
+    }
 
     override fun exportGateSample(uri: String, timestampsUs: ReadableArray): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val times = LongArray(timestampsUs.size()) { timestampsUs.getDouble(it).toLong() }
         return GateFrames.sample(reactApplicationContext, uri, times)
     }
@@ -757,6 +836,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         rightUri: String,
         timestampsUs: ReadableArray,
     ): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val times = LongArray(timestampsUs.size()) { timestampsUs.getDouble(it).toLong() }
         return GateFrames.compare(reactApplicationContext, leftUri, rightUri, times)
     }

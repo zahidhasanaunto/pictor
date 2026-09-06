@@ -2289,3 +2289,91 @@ conformance run cannot leave one set.
 Nothing was promoted. The exporter is not wired to a UI, has run on one device,
 and its watchdog threshold is Pixel 7 evidence. Removing the tag would be a claim
 about hardware this has not seen.
+
+## V3.6 slice 4 follow-up — the production boundary is compile-time
+
+The boundary was `ExportGate.diagnostics`, a `@Volatile var` a host armed by
+calling a method. That makes "a shipped build cannot inject a failure" a
+statement about which file calls what, and the requirement is about the binary:
+any JavaScript could arm it.
+
+So the decision moved to compile time. `BuildConfig.PICTOR_DIAGNOSTICS` is true
+in debug, true in a release built with `-PpictorDiagnostics=true`, and false in
+every other release. The runtime `armed` flag survives only to scope a
+conformance run *within* a build that has the controls — `Diagnostics.ENABLED &&
+armed`, a conjunction that can narrow and never widen.
+
+Two guards, because one is not enough. Every mutating `exportGate*` method
+refuses on its **first statement**, so arming is impossible; and every site that
+would act on an injected fault also reads the constant, so a value that somehow
+got set could still do nothing. Read-only accounting — the run and resource
+ledgers, heartbeat counts, the live-temporary list — stays available, because a
+ledger that only exists in a variant nobody ships proves nothing about cleanup.
+
+### What the device gate found
+
+The first release run failed every export with `diagnostics unavailable in this
+build`. `exportRunProjectAsync` — the production entry — called
+`exportGateRunProject` internally, so guarding the gate surface killed the real
+path. The TypeScript check was clean and the native routing was not, which is
+exactly the gap between "the exporter calls no gate method" and "a release build
+cannot reach gate behaviour". Split into `runProjectInternal`, with the gate
+wrapper adding only its refusal, and pinned by a source test that walks the
+module and fails on any non-gate method calling a gate one.
+
+### Release variant, `PICTOR_DIAGNOSTICS = false`
+
+| arming attempt | result |
+| --- | --- |
+| `exportGateEnableDiagnostics(true)` | `diagnostics unavailable in this build` |
+| cadence stall | refused |
+| publication fault | refused |
+| copy hold | refused |
+| provenance hashing | refused |
+| synthetic heartbeat | refused |
+| temporary sweep | `-1` — distinguishable from a sweep that found nothing |
+| gate run entry | refused |
+
+Then a normal export on the same build: `temporary`, readable, 2 tracks,
+video + audio, 3 008 000 µs, exactly one 0 and one 1, monotonic, released on
+request and gone. Reused twice in the same process. Runs 9 = succeeded 9 =
+released 9, `unattributed: 0`; temporary files created 15 = released 15 + live 0;
+`liveTemporaries: []`. Heartbeat sources `muxBatch`, `publishBytes`,
+`audioBlock`, `cadence` — no hashing among them.
+
+### Diagnostics variant, `-PpictorDiagnostics=true`
+
+The same script, so the guard cannot be hiding behind a broken harness:
+
+| arming attempt | result |
+| --- | --- |
+| `exportGateEnableDiagnostics(true)` | `{ diagnostics: true }` |
+| cadence stall | `{ ok: true, stallAfterFrames: 20 }` |
+| publication fault | `{ ok: true, mode: "afterStage" }` |
+| copy hold | `{ ok: true, mode: "holdCopy" }` |
+| provenance hashing | `{ ok: true, provenance: true }` |
+| synthetic heartbeat | `{ accepted: false }` — reached the method; refused by *epoch ownership*, no job being active |
+| temporary sweep | `2` — a real sweep |
+| gate run entry | reached the parser, refused on the payload rather than the build |
+
+Disarming cleared every control, and the export that followed was identical to
+the release one: temporary, readable, 2 tracks, 3 008 000 µs, one 0, one 1,
+reused twice, both ledgers reconciling.
+
+### Source gates
+
+Structural, because a later edit that removes a guard would otherwise be found
+by a user whose export had a failure injected into it.
+
+- No production TypeScript file calls an `exportGate*` method; the TurboModule
+  spec may **declare** them, since codegen needs the shapes.
+- No production *native* method routes through a gate one.
+- `Diagnostics.ENABLED` is a `val` from `BuildConfig`, and the gradle file makes
+  it false in release unless the property is passed.
+- `ExportGate.diagnostics` is the conjunction, so `armed` cannot widen it.
+- Every non-accounting gate entry refuses on its first statement.
+- The three accounting readers do not mention the constant and set no fault
+  field — they are separated from the controls and cannot change execution.
+- Every injector site — cadence failure, cadence stall, overlay failure, concat
+  failure, all four provenance sites, the publication fault, the copy hold and
+  the synthetic beat — is guarded.
