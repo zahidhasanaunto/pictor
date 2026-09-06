@@ -178,6 +178,9 @@ internal class ExportGate(private val context: Context) {
             currentJob = jobId
             cancelled = pendingCancels.remove(jobId)
             resetHeartbeats()
+            // Ownership starts here and ends in `endJob`: beats from the job
+            // before this one carry an older epoch and are discarded.
+            ExportHeartbeat.attach { source -> heartbeat(source) }
             return true
         }
     }
@@ -188,6 +191,7 @@ internal class ExportGate(private val context: Context) {
             currentJob = null
             cancelled = false
             activeTransformer = null
+            ExportHeartbeat.detach()
         }
     }
 
@@ -250,9 +254,6 @@ internal class ExportGate(private val context: Context) {
     private val beats = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
     @Volatile private var lastBeatNs = 0L
 
-    init {
-        ExportHeartbeat.attach { source -> heartbeat(source) }
-    }
 
     fun heartbeat(source: String) {
         val now = System.nanoTime()
@@ -847,11 +848,11 @@ internal class ExportGate(private val context: Context) {
               intermediates go. After that there is nothing left to compare to.
             */
             stopped("concatenating")?.let { return it }
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", ExportHeartbeat.currentEpoch())
             val videoBefore = JSONObject(GateFrames.sampleHashes(context, video.uri))
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", ExportHeartbeat.currentEpoch())
             val audioBefore = JSONObject(GateFrames.sampleHashes(context, sound.uri))
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", ExportHeartbeat.currentEpoch())
             val muxed = JSONObject(
                 GateMux.mux(
                     context, video.uri, sound.uri, output, compiledEndUs,
@@ -863,9 +864,9 @@ internal class ExportGate(private val context: Context) {
                 synchronized(created) { created.remove(output) }
                 return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
             }
-            ExportHeartbeat.beat("publishBytes")
+            ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
             val after = JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
-            ExportHeartbeat.beat("publishBytes")
+            ExportHeartbeat.beat("publishBytes", ExportHeartbeat.currentEpoch())
             val trace = JSONObject()
                 .put("videoBefore", videoBefore.optJSONArray("sampleHashes")?.length() ?: -1)
                 .put("videoAfter", after.optJSONArray("sampleHashes")?.length() ?: -1)
@@ -1038,7 +1039,7 @@ internal class ExportGate(private val context: Context) {
             synchronized(created) { created.remove(output) }
             tempFilesReleased.incrementAndGet()
         }
-        ExportHeartbeat.beat("videoFrame")
+        ExportHeartbeat.beat("videoFrame", ExportHeartbeat.currentEpoch())
         finishRun(ok, cancelled)
         return Outcome(
             ok = ok,

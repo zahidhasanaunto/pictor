@@ -79,23 +79,34 @@ export interface ProgressPlan {
 }
 
 /**
- * How long without a heartbeat counts as wedged. **Provisional.**
+ * How long without a heartbeat counts as wedged.
  *
- * The first version of this justified twelve seconds by sitting *past* Media3's
- * observed 10.5 s stall detection, which is backwards: a watchdog placed beyond
- * the platform's own timeout cannot improve on it, and is only ever the second
- * thing to notice. A threshold is worth having when it sits **below** the
- * platform's and above the longest silence real work produces.
+ * Derived from the longest silence real work produces, not from how long the
+ * platform takes to notice a wedge. The first version had that backwards — it
+ * justified twelve seconds by sitting *past* Media3's observed 10.5 s stall
+ * detection, which makes a watchdog decorative: it can only ever be the second
+ * thing to notice.
  *
- * So it must come from the other end — the maximum legitimate heartbeat gap
- * measured across short and long timelines, 0.1× and 10× cadence, overlays,
- * the audio mix, the mux and publication — times a documented safety multiple.
- * Until that measurement exists this value is a placeholder and is marked as
- * such rather than dressed up with a derivation that runs the wrong way.
+ * The maximum legitimate heartbeat gap, measured across seven cases on a Pixel
+ * 7 — short and long 1×, 0.1× and 10× cadence, mixed-speed multi-clip, muted,
+ * and project audio — is **1668 ms**, in the 0.1× case. Three times that is
+ * 5 s, which sits above every observed gap by a factor of three and below the
+ * platform's 10.5 s by a factor of two. Both margins are the point: too close to
+ * the first and it fires on healthy work, too close to the second and it is not
+ * worth having.
+ *
+ * That measurement was only possible after the silence was instrumented rather
+ * than tolerated. Before, the maximum gap was 5.4 s and no useful threshold
+ * existed between it and the platform's timeout; the gap turned out to be the
+ * Sonic time-stretch and AAC encode inside the audio mix, which at 0.1× turn one
+ * second of source into ten with nothing beating.
  *
  * @experimental
  */
-export const STALL_GRACE_MS = 12_000
+export const STALL_GRACE_MS = 5_000
+
+/** The measured maximum, kept beside the threshold it justifies. @experimental */
+export const MAX_OBSERVED_HEARTBEAT_GAP_MS = 1_668
 
 /** A unit of work, in the same currency as the weights. */
 const AUDIO_UNIT = 1 / 512

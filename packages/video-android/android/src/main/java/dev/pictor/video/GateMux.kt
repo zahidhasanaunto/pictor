@@ -36,6 +36,7 @@ internal object GateMux {
         audioPrimingFrames: Int = 0,
     ): String {
         val out = JSONObject()
+        val beatEpoch = ExportHeartbeat.currentEpoch()
         val video = MediaExtractor()
         val audio = MediaExtractor()
         var muxer: MediaMuxer? = null
@@ -52,11 +53,11 @@ internal object GateMux {
               beat. Instrumenting the gap is the fix; widening the threshold
               would have been the symptom's.
             */
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", beatEpoch)
             open(context, video, videoUri)
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", beatEpoch)
             open(context, audio, audioUri)
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", beatEpoch)
 
             val videoTrack = findTrack(video, "video/")
             if (videoTrack < 0) return out.put("ok", false).put("error", "no video track").toString()
@@ -72,7 +73,7 @@ internal object GateMux {
             val outVideo = muxer.addTrack(videoFormat)
             val outAudio = muxer.addTrack(audioFormat)
             muxer.start()
-            ExportHeartbeat.beat("muxBatch")
+            ExportHeartbeat.beat("muxBatch", beatEpoch)
 
             /*
               Priming is removed in whole access units, because that is the only
@@ -100,7 +101,7 @@ internal object GateMux {
                 .put("primingResidualFrames", audioPrimingFrames - dropUnits * frameSize)
                 .put("primingShiftUs", shiftUs)
 
-            val videoSamples = copy(video, muxer, outVideo, 0, 0, 0)
+            val videoSamples = copy(video, muxer, outVideo, 0, 0, 0, beatEpoch)
             /*
               The AAC tail is dropped rather than carried.
 
@@ -111,7 +112,8 @@ internal object GateMux {
               are entirely after the last visible frame, so dropping them removes
               the overhang without removing anything audible.
             */
-            val audioSamples = copy(audio, muxer, outAudio, audioLimitUs, dropUnits, shiftUs)
+            val audioSamples =
+                copy(audio, muxer, outAudio, audioLimitUs, dropUnits, shiftUs, beatEpoch)
 
             out.put("ok", true)
                 .put("videoSamples", videoSamples)
@@ -148,6 +150,7 @@ internal object GateMux {
         limitUs: Long,
         dropUnits: Int,
         shiftUs: Long,
+        beatEpoch: Long,
     ): Int {
         val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
         val info = MediaCodec.BufferInfo()
@@ -190,7 +193,7 @@ internal object GateMux {
             count += 1
             // A batch rather than every sample: enough to prove the copy is
             // alive without making the beat itself the work.
-            if (count % 8 == 0) ExportHeartbeat.beat("muxBatch")
+            if (count % 8 == 0) ExportHeartbeat.beat("muxBatch", beatEpoch)
             if (!extractor.advance()) break
         }
         return count

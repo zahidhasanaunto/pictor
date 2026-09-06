@@ -512,6 +512,7 @@ internal object AudioMixer {
           seek point, which is exactly what a longer-priming decoder does. It is
           zero everywhere except the probe.
         */
+        val beatEpoch = ExportHeartbeat.currentEpoch()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -595,7 +596,7 @@ internal object AudioMixer {
                         decodedFrames += frames
                         // One decoded buffer is liveness, whatever it does to
                         // the visible percentage.
-                        ExportHeartbeat.beat("audioBlock")
+                        ExportHeartbeat.beat("audioBlock", beatEpoch)
                         /*
                           Intersected in source frame indices, from this buffer's
                           own timestamp. Rational, not accumulated, so a long
@@ -733,6 +734,7 @@ internal object AudioMixer {
 
     /** Encode the finished timeline to AAC, once. */
     private fun encode(mixed: FloatArray, output: File, maxInputSize: Int): JSONObject {
+        val encodeEpoch = ExportHeartbeat.currentEpoch()
         val result = JSONObject()
         var codec: MediaCodec? = null
         var muxer: MediaMuxer? = null
@@ -775,6 +777,8 @@ internal object AudioMixer {
                         }
                     }
                 }
+                // The AAC encode of the stretched result: also unbeaten before.
+                ExportHeartbeat.beat("audioBlock", encodeEpoch)
                 val index = codec.dequeueOutputBuffer(info, 10_000)
                 if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
                     track = muxer.addTrack(codec.outputFormat)

@@ -103,6 +103,8 @@ internal class CadenceEffect(
         private var inputOrdinal = 0
         private var endOfStreamSignalled = false
         private var released = false
+        /** Captured once: a beat is only evidence for the job that made this. */
+        private val beatEpoch = ExportHeartbeat.currentEpoch()
 
         override fun setInputListener(listener: GlShaderProgram.InputListener) {
             inputListener = listener
@@ -179,7 +181,7 @@ internal class CadenceEffect(
                 emitted.incrementAndGet()
                 // Liveness, not progress: one repeated copy moves the bar
                 // barely at all and still proves the pipeline is running.
-                ExportHeartbeat.beat("cadence")
+                ExportHeartbeat.beat("cadence", beatEpoch)
                 outputListener?.onOutputFrameAvailable(target, pts)
             }
             if (owed > 0) {

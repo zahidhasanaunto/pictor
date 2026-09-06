@@ -127,6 +127,7 @@ export {
 } from './exportJob'
 
 export {
+  MAX_OBSERVED_HEARTBEAT_GAP_MS,
   STALL_GRACE_MS,
   createProgressReporter,
   createStallWatchdog,

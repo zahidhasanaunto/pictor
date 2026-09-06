@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   HEARTBEAT_SOURCES,
+  MAX_OBSERVED_HEARTBEAT_GAP_MS,
   STALL_GRACE_MS,
   createProgressReporter,
   createStallWatchdog,
@@ -273,5 +274,26 @@ describe('heartbeat is not progress', () => {
     // Bytes trickling: slow, alive, and invisible to the progress bar.
     for (let t = 0; t <= 30_000; t += 1500) w.advanced('publishing', t, t)
     expect(w.stalledFor(31_000)).toBeNull()
+  })
+})
+
+describe('the threshold is derived, not chosen', () => {
+  it('sits a documented multiple above the longest measured silence', () => {
+    // Three times the worst legitimate gap. Closer and it fires on healthy
+    // 0.1x work; the measurement is what makes that a number rather than a
+    // feeling.
+    expect(STALL_GRACE_MS / MAX_OBSERVED_HEARTBEAT_GAP_MS).toBeGreaterThanOrEqual(2.9)
+  })
+
+  it('sits well below the platform timeout it is meant to pre-empt', () => {
+    // Media3's own stall detection was observed at 10.5 s. A watchdog at or
+    // past that is only ever the second thing to notice.
+    const PLATFORM_STALL_MS = 10_500
+    expect(STALL_GRACE_MS).toBeLessThan(PLATFORM_STALL_MS / 2)
+  })
+
+  it('would not fire on any measured case', () => {
+    const measured = [189, 444, 1668, 336, 253, 164, 228]
+    for (const gap of measured) expect(gap).toBeLessThan(STALL_GRACE_MS)
   })
 })

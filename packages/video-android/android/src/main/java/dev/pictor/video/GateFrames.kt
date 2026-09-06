@@ -311,6 +311,7 @@ internal object GateFrames {
             val audioSizes = JSONArray()
             val audioTimes = JSONArray()
             val whole = java.util.zip.CRC32()
+            val beatEpoch = ExportHeartbeat.currentEpoch()
             var beatCounter = 0
             while (true) {
                 val track = extractor.sampleTrackIndex
@@ -322,7 +323,7 @@ internal object GateFrames {
                 // 0.1x it was the longest unbeaten stretch of an entire export
                 // — 5.5 s of silence in a pipeline that was working perfectly.
                 beatCounter += 1
-                if (beatCounter % 64 == 0) ExportHeartbeat.beat("muxBatch")
+                if (beatCounter % 64 == 0) ExportHeartbeat.beat("muxBatch", beatEpoch)
                 if (read <= 0) break
                 val bytes = ByteArray(read)
                 buffer.position(0)

@@ -619,7 +619,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-85 exported names.
+86 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -652,6 +652,7 @@ only when someone deliberately marks it.
 | `ExportStage` | type | yes | experimental |
 | `idlePlaylistSession` | function | yes | experimental |
 | `isCurrentGeneration` | function | yes | experimental |
+| `MAX_OBSERVED_HEARTBEAT_GAP_MS` | const | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `Media3` | const | yes | experimental |
 | `Media3ExporterOptions` | interface | yes | experimental |
@@ -986,4 +987,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 907 | 892 | 0 | 468 | 438 | 1 |
+| 908 | 893 | 0 | 468 | 439 | 1 |
