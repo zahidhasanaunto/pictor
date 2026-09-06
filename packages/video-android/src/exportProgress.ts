@@ -24,13 +24,22 @@ import type { ExportStage } from './exportJob'
  * publication. Reporting 1 at the end of encoding produces a "done" that cannot
  * yet be opened, which is worse than a bar that sits at 97 for a moment.
  *
- * ## Slow is not stuck
+ * ## Progress and heartbeat are different signals
  *
- * The watchdog exists because progress instrumentation is the first thing in
- * this pipeline that can tell the difference. It keys on *any* advance rather
- * than on elapsed wall-clock per stage, because a 0.1× export legitimately
- * spends minutes in one shard while emitting steadily — and an export that
- * emits nothing for the threshold is wedged whatever stage it claims to be in.
+ * **Progress** is completed work shown to a person, throttled to a handful of
+ * updates a second because nobody can read more than that and every update
+ * costs a bridge crossing.
+ *
+ * **Heartbeat** is evidence that work is still happening. It is not throttled,
+ * it does not have to move the visible percentage, and it is counted natively:
+ * a single muxed sample batch or a block of copied destination bytes is a
+ * heartbeat even when the bar does not visibly change for a second.
+ *
+ * Conflating them is what makes a watchdog wrong in both directions. Keyed on
+ * visible progress, a long mux or a large destination copy looks stalled
+ * because its percentage barely moves; keyed on elapsed time per stage, a 0.1×
+ * shard that legitimately runs for minutes looks stalled too. What actually
+ * marks a wedge is **silence** — no heartbeat from any source at all.
  *
  * @experimental
  */
@@ -70,12 +79,19 @@ export interface ProgressPlan {
 }
 
 /**
- * How long without any advance counts as wedged.
+ * How long without a heartbeat counts as wedged. **Provisional.**
  *
- * Measured rather than chosen: an artificially starved pipeline took 10.5 s for
- * Media3's own muxer timeout to notice, and the slowest legitimate gap observed
- * between advances at 0.1× was under a second. Twelve seconds sits past the
- * former without being reachable by the latter.
+ * The first version of this justified twelve seconds by sitting *past* Media3's
+ * observed 10.5 s stall detection, which is backwards: a watchdog placed beyond
+ * the platform's own timeout cannot improve on it, and is only ever the second
+ * thing to notice. A threshold is worth having when it sits **below** the
+ * platform's and above the longest silence real work produces.
+ *
+ * So it must come from the other end — the maximum legitimate heartbeat gap
+ * measured across short and long timelines, 0.1× and 10× cadence, overlays,
+ * the audio mix, the mux and publication — times a documented safety multiple.
+ * Until that measurement exists this value is a placeholder and is marked as
+ * such rather than dressed up with a derivation that runs the wrong way.
  *
  * @experimental
  */
@@ -234,9 +250,26 @@ export interface StallWatchdogOptions {
   thresholdMs?: number
 }
 
+/** Where a heartbeat came from, so a gap can be attributed. @experimental */
+export const HEARTBEAT_SOURCES = [
+  'videoFrame',
+  'cadence',
+  'audioBlock',
+  'muxBatch',
+  'publishBytes',
+] as const
+
+/** @experimental */
+export type HeartbeatSource = (typeof HEARTBEAT_SOURCES)[number]
+
 /** @experimental */
 export interface StallWatchdog {
-  /** Record that a stage reported. Any report counts, moved or not. */
+  /**
+   * Record a heartbeat. Any beat counts, whether or not it moved the bar.
+   *
+   * `units` is carried for the report only — a repeated count is still a
+   * heartbeat, because the pipeline spoke.
+   */
   advanced(stage: ExportStage | string, units: number, atMs: number): void
   /** The verdict if nothing has reported for the threshold, else `null`. */
   stalledFor(atMs: number): StallVerdict | null

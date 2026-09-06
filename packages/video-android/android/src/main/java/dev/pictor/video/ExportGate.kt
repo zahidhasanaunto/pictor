@@ -177,6 +177,7 @@ internal class ExportGate(private val context: Context) {
             if (currentJob != null) return false
             currentJob = jobId
             cancelled = pendingCancels.remove(jobId)
+            resetHeartbeats()
             return true
         }
     }
@@ -233,6 +234,65 @@ internal class ExportGate(private val context: Context) {
       cancelled or failed, and **release is not one of them**: a run that failed
       still releases, so releasing is lifecycle accounting kept on its own axis.
     */
+    /*
+      Heartbeat: evidence that work continues, distinct from visible progress.
+
+      Progress is throttled to a few updates a second because that is all anyone
+      can read. A heartbeat is not — a muxed sample batch or a block of copied
+      bytes counts even when the percentage does not visibly move. Keeping them
+      separate is what stops a long mux from looking stalled and a 0.1x shard
+      from being mistaken for one.
+
+      The maximum gap per source is recorded because the watchdog's threshold has
+      to be derived from the longest *legitimate* silence, not from how long the
+      platform takes to notice a wedge.
+    */
+    private val beats = java.util.concurrent.ConcurrentHashMap<String, LongArray>()
+    @Volatile private var lastBeatNs = 0L
+
+    init {
+        ExportHeartbeat.attach { source -> heartbeat(source) }
+    }
+
+    fun heartbeat(source: String) {
+        val now = System.nanoTime()
+        val previous = lastBeatNs
+        lastBeatNs = now
+        val gap = if (previous == 0L) 0L else (now - previous) / 1_000_000
+        // [count, maxGapMs, lastNs]
+        val entry = beats.getOrPut(source) { longArrayOf(0, 0, 0) }
+        synchronized(entry) {
+            entry[0] += 1
+            if (gap > entry[1]) entry[1] = gap
+            entry[2] = now
+        }
+    }
+
+    fun resetHeartbeats() {
+        beats.clear()
+        lastBeatNs = 0
+    }
+
+    fun heartbeatJson(): String {
+        val sources = JSONObject()
+        var maxGap = 0L
+        for ((name, entry) in beats) {
+            synchronized(entry) {
+                sources.put(
+                    name,
+                    JSONObject().put("count", entry[0]).put("maxGapMs", entry[1]),
+                )
+                if (entry[1] > maxGap) maxGap = entry[1]
+            }
+        }
+        val idleMs = if (lastBeatNs == 0L) -1L else (System.nanoTime() - lastBeatNs) / 1_000_000
+        return JSONObject()
+            .put("sources", sources)
+            .put("maxGapMs", maxGap)
+            .put("idleMs", idleMs)
+            .toString()
+    }
+
     private val refusals = AtomicLong(0)
     private val runsStarted = AtomicLong(0)
     private val runsSucceeded = AtomicLong(0)
@@ -787,8 +847,11 @@ internal class ExportGate(private val context: Context) {
               intermediates go. After that there is nothing left to compare to.
             */
             stopped("concatenating")?.let { return it }
+            ExportHeartbeat.beat("muxBatch")
             val videoBefore = JSONObject(GateFrames.sampleHashes(context, video.uri))
+            ExportHeartbeat.beat("muxBatch")
             val audioBefore = JSONObject(GateFrames.sampleHashes(context, sound.uri))
+            ExportHeartbeat.beat("muxBatch")
             val muxed = JSONObject(
                 GateMux.mux(
                     context, video.uri, sound.uri, output, compiledEndUs,
@@ -800,7 +863,9 @@ internal class ExportGate(private val context: Context) {
                 synchronized(created) { created.remove(output) }
                 return failed("mux: " + muxed.optString("error"), 0, Thread.currentThread().name)
             }
+            ExportHeartbeat.beat("publishBytes")
             val after = JSONObject(GateFrames.sampleHashes(context, output.absolutePath))
+            ExportHeartbeat.beat("publishBytes")
             val trace = JSONObject()
                 .put("videoBefore", videoBefore.optJSONArray("sampleHashes")?.length() ?: -1)
                 .put("videoAfter", after.optJSONArray("sampleHashes")?.length() ?: -1)
@@ -973,6 +1038,7 @@ internal class ExportGate(private val context: Context) {
             synchronized(created) { created.remove(output) }
             tempFilesReleased.incrementAndGet()
         }
+        ExportHeartbeat.beat("videoFrame")
         finishRun(ok, cancelled)
         return Outcome(
             ok = ok,

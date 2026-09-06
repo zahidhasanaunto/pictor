@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  HEARTBEAT_SOURCES,
   STALL_GRACE_MS,
   createProgressReporter,
   createStallWatchdog,
@@ -246,5 +247,31 @@ describe('the no-progress watchdog', () => {
     const w = createStallWatchdog({ thresholdMs: 100 })
     // Nothing has started; there is nothing to be stalled.
     expect(w.stalledFor(10_000)).toBeNull()
+  })
+})
+
+describe('heartbeat is not progress', () => {
+  it('treats a beat that moves nothing as liveness', () => {
+    const w = createStallWatchdog({ thresholdMs: 1000 })
+    // A long mux: batches keep arriving, the visible percentage barely moves.
+    for (let t = 0; t <= 5000; t += 400) w.advanced('concatenating', 1, t)
+    expect(w.stalledFor(5200)).toBeNull()
+  })
+
+  it('names every source a beat can come from', () => {
+    // The list exists so a measured gap can be attributed to a stage rather
+    // than to "the export".
+    expect(HEARTBEAT_SOURCES).toContain('videoFrame')
+    expect(HEARTBEAT_SOURCES).toContain('cadence')
+    expect(HEARTBEAT_SOURCES).toContain('audioBlock')
+    expect(HEARTBEAT_SOURCES).toContain('muxBatch')
+    expect(HEARTBEAT_SOURCES).toContain('publishBytes')
+  })
+
+  it('is silent for a slow publication that is still copying', () => {
+    const w = createStallWatchdog({ thresholdMs: 2000 })
+    // Bytes trickling: slow, alive, and invisible to the progress bar.
+    for (let t = 0; t <= 30_000; t += 1500) w.advanced('publishing', t, t)
+    expect(w.stalledFor(31_000)).toBeNull()
   })
 })

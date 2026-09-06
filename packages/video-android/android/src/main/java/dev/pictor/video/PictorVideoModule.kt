@@ -380,6 +380,17 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * Heartbeat counts and the maximum gap per source.
+     *
+     * The gap is what the watchdog's threshold has to be derived from: the
+     * longest silence real work produces, not how long the platform takes to
+     * notice a wedge.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateHeartbeats(): String =
+        gate?.heartbeatJson() ?: org.json.JSONObject().put("sources", org.json.JSONObject()).toString()
+
     /** Gate-only: run and resource accounting, by domain. */
     @androidx.media3.common.util.UnstableApi
     override fun exportGateAccounting(): String =

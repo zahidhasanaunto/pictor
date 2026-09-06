@@ -40,8 +40,23 @@ internal object GateMux {
         val audio = MediaExtractor()
         var muxer: MediaMuxer? = null
         try {
+            /*
+              Beats through the silent stretch.
+
+              Measured: the longest legitimate heartbeat gap in a whole export
+              was 5.7 s, and every instance of it was here — between the last
+              encoded frame and the first muxed batch, while extractors open,
+              tracks are added and the muxer starts. Nothing was beating, so the
+              watchdog would have had to tolerate six seconds of real silence
+              and would then have been slower than the platform it exists to
+              beat. Instrumenting the gap is the fix; widening the threshold
+              would have been the symptom's.
+            */
+            ExportHeartbeat.beat("muxBatch")
             open(context, video, videoUri)
+            ExportHeartbeat.beat("muxBatch")
             open(context, audio, audioUri)
+            ExportHeartbeat.beat("muxBatch")
 
             val videoTrack = findTrack(video, "video/")
             if (videoTrack < 0) return out.put("ok", false).put("error", "no video track").toString()
@@ -57,6 +72,7 @@ internal object GateMux {
             val outVideo = muxer.addTrack(videoFormat)
             val outAudio = muxer.addTrack(audioFormat)
             muxer.start()
+            ExportHeartbeat.beat("muxBatch")
 
             /*
               Priming is removed in whole access units, because that is the only
@@ -172,6 +188,9 @@ internal object GateMux {
             info.flags = extractor.sampleFlags
             muxer.writeSampleData(track, buffer, info)
             count += 1
+            // A batch rather than every sample: enough to prove the copy is
+            // alive without making the beat itself the work.
+            if (count % 8 == 0) ExportHeartbeat.beat("muxBatch")
             if (!extractor.advance()) break
         }
         return count

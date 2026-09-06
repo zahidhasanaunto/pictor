@@ -311,12 +311,18 @@ internal object GateFrames {
             val audioSizes = JSONArray()
             val audioTimes = JSONArray()
             val whole = java.util.zip.CRC32()
+            var beatCounter = 0
             while (true) {
                 val track = extractor.sampleTrackIndex
                 if (track < 0) break
                 val t = extractor.sampleTime
                 buffer.clear()
                 val read = extractor.readSampleData(buffer, 0)
+                // Provenance hashing reads the whole file, and measured at
+                // 0.1x it was the longest unbeaten stretch of an entire export
+                // — 5.5 s of silence in a pipeline that was working perfectly.
+                beatCounter += 1
+                if (beatCounter % 64 == 0) ExportHeartbeat.beat("muxBatch")
                 if (read <= 0) break
                 val bytes = ByteArray(read)
                 buffer.position(0)

@@ -593,6 +593,9 @@ internal object AudioMixer {
                         val bytesPerSample = if (encoding == android.media.AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
                         val frames = info.size / (bytesPerSample * channels)
                         decodedFrames += frames
+                        // One decoded buffer is liveness, whatever it does to
+                        // the visible percentage.
+                        ExportHeartbeat.beat("audioBlock")
                         /*
                           Intersected in source frame indices, from this buffer's
                           own timestamp. Rational, not accumulated, so a long
