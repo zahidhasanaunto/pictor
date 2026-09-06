@@ -254,6 +254,20 @@ export interface Spec extends TurboModule {
     destinationJson: string,
   ): Promise<string>
   /**
+   * Save a finished export into the device's video collection.
+   *
+   * Inserts pending, streams, verifies, then publishes. Settles once: the
+   * published `content:` uri, or an error with the pending row already
+   * deleted. @experimental
+   */
+  mediaSaveAsync(jobId: string, sourceUri: string): Promise<string>
+  /** Ask a running save to stop. Idempotent. @experimental */
+  mediaSaveCancel(jobId: string): string
+  /** Delete this app's own stale pending rows. Never a published item. @experimental */
+  mediaSaveSweepPending(): string
+  /** Confirm a saved item still opens. @experimental */
+  mediaSaveReadable(uri: string): string
+  /**
    * Release one temporary output this module produced. Idempotent.
    *
    * Refuses any path it did not create, so it cannot delete a caller's file.

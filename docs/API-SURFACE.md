@@ -422,7 +422,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-199 exported names.
+201 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -493,6 +493,7 @@ only when someone deliberately marks it.
 | `MAX_PX_PER_SECOND` | const | — | pre-1.0 |
 | `MAX_TIMELINE_MICROS` | const | yes | pre-1.0 |
 | `MediaMetadata` | interface | yes | pre-1.0 |
+| `MediaSaver` | interface | yes | experimental |
 | `MediaSource` | type | yes | pre-1.0 |
 | `Micros` | type | yes | pre-1.0 |
 | `MICROS_PER_MILLISECOND` | const | yes | pre-1.0 |
@@ -528,6 +529,7 @@ only when someone deliberately marks it.
 | `ResolveSceneOptions` | interface | yes | experimental |
 | `resolveVideoScene` | function | yes | experimental |
 | `runVideoMigrations` | function | yes | pre-1.0 |
+| `SavedMedia` | interface | yes | experimental |
 | `SCENE_IDENTITY` | const | yes | experimental |
 | `SceneClear` | interface | yes | experimental |
 | `sceneClipIdForWindow` | const | yes | experimental |
@@ -628,7 +630,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-86 exported names.
+90 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -641,6 +643,7 @@ only when someone deliberately marks it.
 | `createAndroidThumbnailProvider` | function | yes | experimental |
 | `createExportJobs` | function | yes | experimental |
 | `createMedia3VideoExporter` | function | yes | experimental |
+| `createMediaStoreSaver` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
 | `createPlaybackLifecycle` | function | yes | experimental |
 | `createProgressReporter` | function | yes | experimental |
@@ -667,6 +670,8 @@ only when someone deliberately marks it.
 | `Media3ExporterOptions` | interface | yes | experimental |
 | `Media3Playback` | interface | yes | experimental |
 | `Media3State` | interface | yes | experimental |
+| `MediaSaveCancelled` | class | yes | experimental |
+| `MediaSaveFailed` | class | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
 | `nextOwnerToken` | function | yes | experimental |
 | `NO_SURFACE` | const | yes | pre-1.0 |
@@ -705,6 +710,7 @@ only when someone deliberately marks it.
 | `SurfaceOwner` | interface | yes | experimental |
 | `SurfaceOwnerEffects` | interface | yes | experimental |
 | `SurfaceReadiness` | interface | yes | experimental |
+| `sweepPendingMediaSaves` | function | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
 | `SyncTrace` | interface | — | pre-1.0 |
@@ -1006,4 +1012,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 927 | 912 | 0 | 469 | 457 | 1 |
+| 933 | 918 | 0 | 469 | 463 | 1 |

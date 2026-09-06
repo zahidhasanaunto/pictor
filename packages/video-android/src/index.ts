@@ -141,3 +141,10 @@ export {
   type StallWatchdog,
   type StallWatchdogOptions,
 } from './exportProgress'
+
+export {
+  createMediaStoreSaver,
+  sweepPendingMediaSaves,
+  MediaSaveCancelled,
+  MediaSaveFailed,
+} from './mediaStore'

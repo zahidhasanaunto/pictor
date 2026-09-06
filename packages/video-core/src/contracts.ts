@@ -271,6 +271,41 @@ export interface VideoExportFileResult {
 }
 
 /**
+ * A file that now belongs to the device's media collection.
+ *
+ * The uri is durable — it outlives the app, the cache and the temporary the
+ * export produced — which is the whole point of saving. `location` is a folder
+ * a person can be told about, not a path: an app-private directory is not
+ * something to put on screen.
+ *
+ * @experimental
+ */
+export interface SavedMedia {
+  /** A durable `content:` uri. */
+  uri: string
+  /** The filename in the user's collection. */
+  displayName: string
+  /** Where it landed, in terms a person recognises. */
+  location: string
+}
+
+/**
+ * Puts a finished export somewhere durable.
+ *
+ * Injected rather than imported, so the UI package needs no platform module and
+ * a host can substitute its own destination. Failure must leave nothing partial
+ * behind: a half-written item in a gallery is worse than no item.
+ *
+ * @experimental
+ */
+export interface MediaSaver {
+  /** Publish `sourceUri`, or throw. Never leaves a partial item. */
+  save(sourceUri: string): Promise<SavedMedia>
+  /** Ask a running save to stop. Idempotent. */
+  cancel(): void
+}
+
+/**
  * An export that failed while running.
  *
  * Distinct from {@link VideoExportRejected}, which means the project, the

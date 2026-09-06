@@ -252,6 +252,8 @@ export {
   type PlaybackState,
   type VideoDecoder,
   type ExportSourceContext,
+  type MediaSaver,
+  type SavedMedia,
   VideoExportCancelled,
   VideoExportFailed,
   type VideoExportFileResult,

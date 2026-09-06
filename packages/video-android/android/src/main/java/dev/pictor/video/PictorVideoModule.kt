@@ -525,6 +525,51 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     }
 
     /**
+     * Save a finished export into the device's video collection.
+     *
+     * Off the bridge, because a copy is seconds of work and a cancel arriving
+     * during it has to be deliverable. Settles once: the published `content:`
+     * uri, or an error with the pending row already deleted.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun mediaSaveAsync(
+        jobId: String,
+        sourceUri: String,
+        promise: com.facebook.react.bridge.Promise,
+    ) {
+        exportExecutor.execute {
+            val result = try {
+                MediaStoreSave.save(reactApplicationContext, jobId, sourceUri)
+            } catch (e: Throwable) {
+                org.json.JSONObject().put("ok", false)
+                    .put("error", "saving failed (" + e.javaClass.simpleName + ")").toString()
+            }
+            promise.resolve(result)
+        }
+    }
+
+    /** Ask a running save to stop. Idempotent; a no-op for an unknown job. */
+    @androidx.media3.common.util.UnstableApi
+    override fun mediaSaveCancel(jobId: String): String =
+        org.json.JSONObject().put("ok", true)
+            .put("stopped", MediaStoreSave.cancel(jobId)).toString()
+
+    /**
+     * Delete pending rows a killed process left behind.
+     *
+     * Only this app's, only still-pending, and only under its own folder. A
+     * published item is never a candidate.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun mediaSaveSweepPending(): String =
+        MediaStoreSave.sweepPending(reactApplicationContext)
+
+    /** Confirm a saved item still opens. */
+    @androidx.media3.common.util.UnstableApi
+    override fun mediaSaveReadable(uri: String): String =
+        MediaStoreSave.readable(reactApplicationContext, uri)
+
+    /**
      * Release one temporary output this module produced.
      *
      * Not a sweep. Idempotent, and refuses any path it did not create, so a
