@@ -15,9 +15,12 @@ import {
   type ThumbnailProvider,
   type TimelineViewport,
 } from '@pictor/video-core'
-import React, { useMemo, type ReactNode } from 'react'
+import React, { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native'
 import Animated, {
+  runOnJS,
+  useAnimatedReaction,
+  useSharedValue,
   useAnimatedProps,
   useAnimatedStyle,
   type SharedValue,
@@ -34,12 +37,46 @@ import {
   type TrimVisualValue,
 } from './trimVisual'
 
+/**
+ * How far beyond the viewport a filmstrip is mounted.
+ *
+ * Half a viewport at a typical width: enough that a fling or a fast seek finds
+ * frames already decoded, and not so much that the saving disappears.
+ */
+const STRIP_OVERSCAN_PX = 200
+
+/**
+ * The extra distance a strip must travel before it is released.
+ *
+ * The gap between mounting and releasing, so the few pixels of reversal that
+ * ordinary playback and a hesitant scrub produce cost no mounting at all.
+ */
+const STRIP_HYSTERESIS_PX = 200
+
+/**
+ * The most filmstrips mounted at once, in total.
+ *
+ * A ceiling for the low-zoom case, where a viewport genuinely contains hundreds
+ * of clips and no viewport rule can bound them.
+ *
+ * The real bound is **budget plus active pins**: the selected or trimming clip
+ * is always prepared, so a selection far off screen costs at most one slot
+ * beyond this number.
+ */
+const STRIP_BUDGET = 24
+
 /** A `Text` cannot take a shared value; a read-only input's `text` prop can. */
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './components'
 import type { Rect } from './editorLayout'
 import { TYPE } from './tokens'
 import { trackTranslateX } from './useTimelineGestures'
+import {
+  clipWindow,
+  sameWindow,
+  type ClipExtent,
+  type ClipWindow,
+} from './clipWindow'
 import {
   MIN_TOUCH_TARGET_DP,
   describeClips,
@@ -343,6 +380,104 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const contentWidth = centeredContentWidthPx(durationUs, view)
   const height = props.rect.height
 
+  /*
+    Which clips get a filmstrip.
+
+    The rule lives in `clipWindow` and is not repeated here: this supplies the
+    extents the layout already produced and takes the answer back. A hundred
+    clips used to mount a hundred strips and kill the app, because the old cull
+    was guarded by `!animated` and the editor always animates.
+  */
+  const extents = useMemo<ClipExtent[]>(
+    () =>
+      placements.map((placement) => {
+        // Straight from `centeredClipRect`, at scroll zero, so nothing here
+        // re-derives where a clip is.
+        const rect = centeredClipRect(placement, { ...view, scrollPx: 0 })
+        return { startPx: rect.x, widthPx: rect.width }
+      }),
+    [placements, view],
+  )
+
+  /** The clip whose strip must survive wherever it is: selected, or trimming. */
+  const pinned = useMemo(() => {
+    const selectedIndex = placements.findIndex((p) => selection.includes(p.clip.id))
+    return selectedIndex < 0 ? null : selectedIndex
+  }, [placements, selection])
+
+  const windowInputs = { extents, pinned, viewportWidthPx: view.widthPx }
+  const inputsValue = useSharedValue(windowInputs)
+  inputsValue.value = windowInputs
+
+  const publishedValue = useSharedValue<ClipWindow | null>(null)
+  const [committed, setCommitted] = useState<ClipWindow | null>(null)
+
+  /*
+    Recomputed synchronously when the inputs change, not on the next frame.
+
+    Zoom, reorder, a trim commit, an insertion, a deletion, a viewport resize and
+    an orientation change all move every extent at once. Waiting for the
+    animated reaction to notice would show one render of the old window against
+    the new layout.
+  */
+  const immediate = useMemo(
+    () =>
+      clipWindow({
+        extents,
+        scrollPx: centeredScrollPx(props.playheadUs, view),
+        viewportWidthPx: view.widthPx,
+        overscanPx: STRIP_OVERSCAN_PX,
+        hysteresisPx: STRIP_HYSTERESIS_PX,
+        retained: null,
+        pinned,
+        maxTiles: STRIP_BUDGET,
+      }),
+    [extents, view, props.playheadUs, pinned],
+  )
+
+  const publish = useCallback((next: ClipWindow) => {
+    setCommitted(next)
+  }, [])
+
+  useAnimatedReaction(
+    () => (props.playheadValue ? props.playheadValue.value : null),
+    (playheadUs) => {
+      if (playheadUs === null) return
+      const inputs = inputsValue.value
+      const next = clipWindow({
+        extents: inputs.extents,
+        // The same one number the transform uses; no second scroll model.
+        scrollPx: playheadUs * (view.pxPerSecond / 1_000_000),
+        viewportWidthPx: inputs.viewportWidthPx,
+        overscanPx: STRIP_OVERSCAN_PX,
+        hysteresisPx: STRIP_HYSTERESIS_PX,
+        retained: publishedValue.value,
+        pinned: inputs.pinned,
+        maxTiles: STRIP_BUDGET,
+      })
+      /*
+        Compared on the UI runtime, before crossing.
+
+        A JavaScript callback that receives every scroll position and discards
+        the duplicates is still per-frame bridge traffic — the comparison has to
+        happen on this side of it.
+      */
+      if (sameWindow(publishedValue.value, next)) return
+      publishedValue.value = next
+      runOnJS(publish)(next)
+    },
+    [view.pxPerSecond, publish],
+  )
+
+  /*
+    The committed window, or the synchronous one until a publication arrives.
+
+    Never empty in between: the previous window stays mounted until its
+    replacement commits, which is what keeps a strip from blanking for a render.
+  */
+  const active = committed ?? immediate
+  const tiled = useMemo(() => new Set(active.tiles), [active])
+
   /**
    * The handles, as drawn.
    *
@@ -508,6 +643,10 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
             <PlacedClip
               placement={placement}
               index={index}
+              // The only decision this slice makes: whether this clip's frames
+              // are decoded. Its rectangle, its position and every gesture are
+              // unchanged.
+              tiled={tiled.has(index)}
               rect={rect}
               selected={selected}
               height={height}
@@ -624,6 +763,8 @@ function PlacedClip(props: {
   trim?: TrimVisualValue
   strip?: TrimStrip | null
   renderClip?: (args: { placement: ClipPlacement; selected: boolean; rect: Span }) => ReactNode
+  /** Whether this clip's filmstrip is mounted. See `clipWindow`. */
+  tiled: boolean
   renderHandle?: (args: {
     edge: 'start' | 'end'
     x: number
@@ -714,7 +855,7 @@ function PlacedClip(props: {
                 provider={props.provider}
               />
             </Animated.View>
-          ) : (
+          ) : props.tiled ? (
             <VideoThumbnailStrip
               clip={placement.clip}
               // Inside the border on both sides, at whatever width the border
@@ -723,6 +864,22 @@ function PlacedClip(props: {
               widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
               heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
               provider={props.provider}
+            />
+          ) : (
+            /*
+              A deliberate placeholder, not an accidental gap.
+
+              A clip outside the strip budget is still a clip and still occupies
+              its place; leaving it transparent would read as a hole in the
+              timeline rather than as a frame that has not been decoded. The fill
+              is the clip colour, so the timeline stays legible at a glance and
+              nothing looks broken.
+            */
+            <View
+              style={[
+                styles.stripPlaceholder,
+                { backgroundColor: theme.clip, borderColor: theme.clipBorder },
+              ]}
             />
           )}
           {props.selected ? (
@@ -863,6 +1020,7 @@ function Track(props: {
 const DEFAULT_PX_PER_SECOND = 40
 
 const styles = StyleSheet.create({
+  stripPlaceholder: { borderRadius: 2, borderWidth: StyleSheet.hairlineWidth, flex: 1 },
   root: { width: '100%', height: '100%', overflow: 'hidden' },
   clip: {
     position: 'absolute',

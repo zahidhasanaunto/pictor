@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
   clipWindow,
@@ -394,5 +396,67 @@ describe('every retired strip is retired exactly once', () => {
       expect(count).toBeGreaterThan(0)
     }
     expect(releases.size).toBeGreaterThan(0)
+  })
+})
+
+describe('the wiring obeys the model rather than repeating it', () => {
+  const raw = readFileSync(
+    join(__dirname, '..', 'src', 'VideoCenteredTimeline.tsx'),
+    'utf8',
+  )
+  const code = raw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+  it('compares on the UI runtime before crossing', () => {
+    /*
+      A JavaScript callback that receives every scroll position and discards the
+      duplicates is still per-frame bridge traffic. The comparison has to be on
+      the worklet side of `runOnJS`.
+    */
+    const reaction = code.slice(code.indexOf('useAnimatedReaction'))
+    const guard = reaction.indexOf('sameWindow(')
+    const cross = reaction.indexOf('runOnJS(')
+    expect(guard).toBeGreaterThan(-1)
+    expect(cross).toBeGreaterThan(guard)
+  })
+
+  it('crosses exactly once, and only from the reaction', () => {
+    expect([...code.matchAll(/runOnJS\(/g)]).toHaveLength(1)
+  })
+
+  it('publishes a window, not a scroll position', () => {
+    // What crosses is the retained range, its tiles and the budget flag.
+    expect(code).toMatch(/runOnJS\(publish\)\(next\)/)
+    expect(code).not.toMatch(/runOnJS\([a-zA-Z]+\)\(playheadUs\)/)
+  })
+
+  it('dispatches nothing when the window moves', () => {
+    const reaction = code.slice(code.indexOf('useAnimatedReaction'), code.indexOf('const active ='))
+    expect(reaction).not.toMatch(/dispatch|editor\.|store\./)
+  })
+
+  it('has no second visibility calculation', () => {
+    // The boundary logic is `clipWindow`'s. A component that re-derived it would
+    // drift from the tested rule at exactly the edges the tests cover.
+    expect(code).not.toMatch(/overscanPx \+|widthPx > 0 &&|x \+ extent/)
+    expect([...code.matchAll(/clipWindow\(/g)].length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('mounts a filmstrip only for a tiled clip', () => {
+    // Two mount sites: the trim strip, which is the pinned clip mid-gesture,
+    // and the committed strip, which is gated.
+    expect(code).toMatch(/\) : props\.tiled \? \(/)
+    expect(code).toMatch(/tiled=\{tiled\.has\(index\)\}/)
+  })
+
+  it('draws something deliberate where a strip is absent', () => {
+    // Never accidental empty transparency: a hole reads as a broken timeline.
+    expect(code).toMatch(/styles\.stripPlaceholder/)
+  })
+
+  it('names the bound as budget plus pins', () => {
+    // Documented where the constant is, so the number and its meaning cannot
+    // drift apart.
+    const doc = raw.slice(0, raw.indexOf('const STRIP_BUDGET'))
+    expect(doc.replace(/\s+/g, ' ')).toMatch(/budget plus \*\*active pins\*\*|\*\*budget plus active pins\*\*/)
   })
 })

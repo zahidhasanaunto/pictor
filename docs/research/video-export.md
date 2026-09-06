@@ -2821,3 +2821,65 @@ that is a timeline change rather than an accessibility one.
 
 Wording quality, speech clarity, cadence and announcement fatigue remain human
 judgments and are untouched by any of the above.
+
+## Timeline performance — filmstrip windowing
+
+Geometry for all clips, filmstrips for few. The rule is `clipWindow`, tested on
+its own; the component supplies extents and takes the answer back, and repeats
+none of the boundary logic.
+
+### The gate that motivated it
+
+| | before | after |
+| --- | --- | --- |
+| seed 100 clips | **app died**, no saved state | survives |
+| native heap after seeding | — | 64 188 kB (from 37 116 kB idle) |
+| accessibility node | — | `Clip 1 of 100` |
+
+Six full traversals — end, start, middle, repeatedly, scrubbing by hand:
+
+| traversal | native kB | java kB |
+| --- | --- | --- |
+| start | 64 504 | 20 376 |
+| 1 | 100 228 | 27 508 |
+| 2 | 110 984 | 28 088 |
+| 3 | 117 376 | 50 260 |
+| 4 | 120 204 | 45 392 |
+| 5 | **114 900** | 27 692 |
+| 6 | 113 504 | 48 132 |
+
+It climbs to ~120 MB as the thumbnail cache fills and then comes back down —
+traversals 5 and 6 sit below 4. A plateau with allocator noise, not
+accumulation; a leak over six identical traversals would be monotone. Java is a
+GC sawtooth.
+
+The cache bound is independent of the window and by design: the policy takes an
+explicit `capacity` and evicts LRU (`while (entries.size > capacity)`), so
+re-entry reuses frames without the cache being what grows.
+
+### The wiring, gated in source
+
+- `sameWindow` is evaluated **before** `runOnJS`, on the UI runtime — a callback
+  that receives every scroll position and discards duplicates is still per-frame
+  bridge traffic.
+- Exactly one `runOnJS` in the file, and it publishes the window, not a scroll
+  position.
+- No dispatch anywhere in the reaction.
+- No second visibility calculation: the component contains none of the boundary
+  arithmetic, and calls `clipWindow` for both the animated and the synchronous
+  path.
+- A filmstrip mounts only for a tiled clip; a clip outside the budget draws a
+  deliberate placeholder in the clip colour rather than accidental transparency.
+- The bound is documented where the constant is: **budget plus active pins**.
+
+Late thumbnail completions were already rejected — `useThumbnails` aborts its
+controller and clears a `live` flag on unmount, and checks both after every
+await, so a retired strip cannot resurrect itself.
+
+### Not yet measured
+
+Mounted-strip, active-decode and cache-entry counters; the frame-time comparison
+against the same-session scrub and trim controls; the low-zoom
+`budgetExceeded` case on device; clip-100 selection from the list; and the
+functional pass over playback, scrub, both trims, pinch, reorder and Undo/Redo.
+What is proven here is that 100 clips survive and the heap plateaus.
