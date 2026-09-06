@@ -356,6 +356,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         mixProgramJson: String,
         mixUrisJson: String,
         timeoutSeconds: Double,
+        destinationJson: String,
         promise: com.facebook.react.bridge.Promise,
     ) {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
@@ -370,6 +371,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             val outcome = try {
                 exportGateRunProject(
                     shardsJson, programJson, overlaysJson, mixProgramJson, mixUrisJson, timeoutSeconds,
+                    destinationJson,
                 )
             } catch (e: Throwable) {
                 org.json.JSONObject().put("ok", false)
@@ -401,40 +403,8 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * same event as the container being closed and parseable.
      */
     @androidx.media3.common.util.UnstableApi
-    override fun exportProbeOutput(uri: String): String {
-        val result = org.json.JSONObject()
-        var extractor: android.media.MediaExtractor? = null
-        try {
-            val file = java.io.File(uri)
-            val bytes = if (file.exists()) file.length() else 0L
-            extractor = android.media.MediaExtractor()
-            extractor.setDataSource(uri)
-            var video = false
-            var audio = false
-            var durationUs = 0L
-            for (i in 0 until extractor.trackCount) {
-                val format = extractor.getTrackFormat(i)
-                val mime = format.getString(android.media.MediaFormat.KEY_MIME) ?: ""
-                if (mime.startsWith("video/")) video = true
-                if (mime.startsWith("audio/")) audio = true
-                if (format.containsKey(android.media.MediaFormat.KEY_DURATION)) {
-                    durationUs = maxOf(durationUs, format.getLong(android.media.MediaFormat.KEY_DURATION))
-                }
-            }
-            result.put("readable", bytes > 0 && video)
-                .put("bytes", bytes)
-                .put("tracks", extractor.trackCount)
-                .put("hasVideo", video)
-                .put("hasAudio", audio)
-                .put("durationUs", durationUs)
-        } catch (e: Exception) {
-            result.put("readable", false)
-                .put("error", e.javaClass.simpleName + ": " + e.message)
-        } finally {
-            runCatching { extractor?.release() }
-        }
-        return result.toString()
-    }
+    override fun exportProbeOutput(uri: String): String =
+        GateDestination.probe(uri).toString()
 
     /** Gate-only: wedge the cadence program after N frames. -1 is off. */
     @androidx.media3.common.util.UnstableApi
@@ -443,6 +413,47 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         running.stallAfterFrames = frames.toInt()
         return org.json.JSONObject().put("ok", true).put("stallAfterFrames", frames.toInt()).toString()
     }
+
+    /** Gate-only: fail publication at "stage", "afterStage" or "raceCreate". */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGatePublishFault(mode: String): String {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        running.publishFault = mode
+        return org.json.JSONObject().put("ok", true).put("mode", mode).toString()
+    }
+
+    /** Gate-only: size and CRC32 of a file, to prove it did or did not change. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateFileDigest(path: String): String {
+        val file = java.io.File(path)
+        val result = org.json.JSONObject().put("exists", file.exists())
+        if (!file.exists()) return result.toString()
+        val crc = java.util.zip.CRC32()
+        runCatching {
+            java.io.FileInputStream(file).use { input ->
+                val buffer = ByteArray(256 * 1024)
+                while (true) {
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    crc.update(buffer, 0, read)
+                }
+            }
+        }
+        return result.put("bytes", file.length()).put("crc32", crc.value).toString()
+    }
+
+    /** Gate-only: a writable directory that is not the gallery. */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateExternalFilesDir(): String =
+        org.json.JSONObject()
+            .put("path", reactApplicationContext.getExternalFilesDir(null)?.absolutePath ?: "")
+            .put(
+                "staging",
+                (reactApplicationContext.getExternalFilesDir(null)?.listFiles { f ->
+                    f.name.startsWith(".pictor-staging-")
+                }?.size) ?: -1,
+            )
+            .toString()
 
     /** Gate-only: the current heartbeat epoch. */
     @androidx.media3.common.util.UnstableApi
@@ -496,6 +507,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         mixProgramJson: String,
         mixUrisJson: String,
         timeoutSeconds: Double,
+        destinationJson: String,
     ): String {
         val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
         val shards = try {
@@ -522,6 +534,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         val outcome = runCatching {
             running.runProject(
                 shards, programJson, overlaysJson, mixProgramJson, mixUrisJson, timeoutSeconds.toLong(),
+                destinationJson,
             )
         }.getOrElse {
             return org.json.JSONObject().put("ok", false)

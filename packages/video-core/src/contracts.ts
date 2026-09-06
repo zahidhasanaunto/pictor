@@ -86,6 +86,56 @@ export interface PlaybackClock {
 // Export
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * Where an export should end up.
+ *
+ * Omitted means {@link VideoExportTemporaryDestination}, which is what an editor
+ * wants: a file to preview, share or discard, with no permission and no name
+ * chosen before the user has seen the result.
+ *
+ * @experimental
+ */
+export type VideoExportDestination =
+  | VideoExportTemporaryDestination
+  | VideoExportFileDestination
+
+/**
+ * A unique file in the app's own cache.
+ *
+ * It survives a successful return — the caller has the uri and nothing sweeps
+ * it out from under them — until they release it. That is the trade: the adapter
+ * cannot know when a host has finished with a preview, so it does not guess.
+ *
+ * @experimental
+ */
+export interface VideoExportTemporaryDestination {
+  kind: 'temporary'
+}
+
+/**
+ * A path the host chose.
+ *
+ * `file:` only, for now. A `content:` uri is a different problem — a document
+ * provider need not be a filesystem at all, so there is no rename to be atomic
+ * about — and pretending otherwise would mean publishing by copy and hoping.
+ *
+ * @experimental
+ */
+export interface VideoExportFileDestination {
+  kind: 'file'
+  /** A `file:` uri. Anything else is refused by name. */
+  uri: string
+  /**
+   * Replace an existing file at the target.
+   *
+   * `false` (the default) refuses rather than overwriting, and refuses through
+   * an operation that cannot lose a race: checking whether the file exists and
+   * then writing it is two steps with a gap, and something else can create the
+   * target inside it.
+   */
+  overwrite?: boolean
+}
+
 /** What an exporter is being asked to produce. */
 export interface VideoExportSpec {
   /** Multiplier on `project.size`. 1 is native. */
@@ -96,6 +146,8 @@ export interface VideoExportSpec {
   format?: 'mp4' | 'webm' | (string & {})
   /** Target bitrate in bits per second. */
   bitrate?: number
+  /** Where the file goes. Omitted means a temporary in the app's cache. */
+  destination?: VideoExportDestination
 }
 
 /** How far an export has got, for a progress indicator. */

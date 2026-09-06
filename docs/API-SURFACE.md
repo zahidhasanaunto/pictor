@@ -422,7 +422,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-191 exported names.
+194 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -594,10 +594,13 @@ only when someone deliberately marks it.
 | `VideoDispatch` | type | yes | pre-1.0 |
 | `VideoEditorState` | interface | yes | experimental |
 | `VideoExportCancelled` | class | yes | pre-1.0 |
+| `VideoExportDestination` | type | yes | experimental |
 | `VideoExporter` | interface | yes | pre-1.0 |
+| `VideoExportFileDestination` | interface | yes | experimental |
 | `VideoExportProgress` | interface | yes | pre-1.0 |
 | `VideoExportSpec` | interface | yes | pre-1.0 |
 | `VideoExportStalled` | class | yes | pre-1.0 |
+| `VideoExportTemporaryDestination` | interface | yes | experimental |
 | `VideoHistory` | interface | yes | pre-1.0 |
 | `VideoMigration` | interface | yes | pre-1.0 |
 | `VideoOverlay` | interface | yes | pre-1.0 |
@@ -988,4 +991,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 909 | 894 | 0 | 469 | 439 | 1 |
+| 912 | 897 | 0 | 469 | 442 | 1 |

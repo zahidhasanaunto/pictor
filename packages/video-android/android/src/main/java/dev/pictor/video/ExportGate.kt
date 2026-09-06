@@ -171,6 +171,17 @@ internal class ExportGate(private val context: Context) {
      */
     @Volatile var stallAfterFrames: Int = -1
 
+    /**
+     * Gate-only: fail the publication at a chosen point.
+     *
+     * `"stage"` — the copy fails. `"afterStage"` — everything is written and
+     * verified and the rename does not happen. `"raceCreate"` — something else
+     * creates the target between validation and publication, which is the race
+     * the atomic no-replace exists for and which no amount of retrying produces
+     * on demand. `""` is off.
+     */
+    @Volatile var publishFault: String = ""
+
     /** Whether the job in flight has been asked to stop. */
     fun isCancelled(): Boolean = cancelled
 
@@ -873,7 +884,23 @@ internal class ExportGate(private val context: Context) {
         mixProgramJson: String,
         mixUrisJson: String,
         timeoutSeconds: Long = 600,
+        destinationJson: String = "",
     ): Outcome {
+        /*
+          Refused before anything is encoded, where that is knowable.
+
+          Not the guarantee — a directory can be unmounted and a target created
+          while the export runs, and the publication below is what actually has
+          to be safe — but the difference between failing now and failing after
+          eight seconds of work the caller cannot use.
+        */
+        val target = if (destinationJson.isEmpty()) null else GateDestination.parse(destinationJson)
+        if (target != null) {
+            GateDestination.validate(target)?.let {
+                refusals.incrementAndGet()
+                return failed(it, 0, Thread.currentThread().name)
+            }
+        }
         var videoUri: String? = null
         var audioUri: String? = null
         /*
@@ -985,9 +1012,99 @@ internal class ExportGate(private val context: Context) {
                 )
                 .put("muxVideoSamples", muxed.optInt("videoSamples"))
                 .put("muxAudioSamples", muxed.optInt("audioSamples"))
+            /*
+              Temporary: the caller keeps it.
+
+              Nothing sweeps it out from under them, because the adapter cannot
+              know when a host has finished previewing. It stays registered, so
+              an explicit release still finds it.
+            */
+            if (target == null) {
+                return video.copy(
+                    uri = output.absolutePath,
+                    fileBytes = output.length(),
+                    hasAudio = true,
+                    programTrace = video.programTrace,
+                    muxTrace = trace.toString(),
+                )
+            }
+
+            stopped("publishing")?.let { releaseTemp(output); return it }
+            /*
+              Staged beside the target, so the last step is a rename.
+
+              Writing the destination in place would make it visible while it is
+              half-written — a player opens a truncated container, a scanner
+              indexes a file that will change under it, and a failure at 90%
+              leaves something that looks like a video and is not one.
+            */
+            val staging = GateDestination.stagingFor(target, System.nanoTime())
+            synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(staging) }
+            val stageError = GateDestination.stage(
+                output, staging,
+                keepGoing = { !cancelled },
+                beatEpoch = ExportHeartbeat.currentEpoch(),
+            )
+            val injected = publishFault
+            if (stageError == null && injected == "stage") {
+                releaseTemp(staging)
+                releaseTemp(output)
+                return failed(
+                    "staging '" + GateDestination.describe(target.path) + "' failed: injected",
+                    0, Thread.currentThread().name,
+                )
+            }
+            if (stageError != null) {
+                releaseTemp(staging)
+                releaseTemp(output)
+                // The existing target has not been touched: nothing has been
+                // renamed, and the staging file is what took the damage.
+                return failed(
+                    if (stageError == "cancelled") "cancelled during publishing" else stageError,
+                    0, Thread.currentThread().name,
+                )
+            }
+            // The staged container, before it becomes the destination. A file
+            // that will not open must never be the thing that replaces one that
+            // would have.
+            val stagedProbe = GateDestination.probe(staging.absolutePath)
+            if (!stagedProbe.optBoolean("readable", false)) {
+                releaseTemp(staging)
+                releaseTemp(output)
+                return failed(
+                    "the staged file could not be read back: " + stagedProbe.optString("error", "no video track"),
+                    0, Thread.currentThread().name,
+                )
+            }
+            if (injected == "afterStage") {
+                // Written, flushed, verified — and not published. The target
+                // must be exactly as it was.
+                releaseTemp(staging)
+                releaseTemp(output)
+                return failed(
+                    "publishing '" + GateDestination.describe(target.path) + "' failed: injected",
+                    0, Thread.currentThread().name,
+                )
+            }
+            if (injected == "raceCreate") {
+                // Between the preflight check and the publication, which is
+                // exactly where a preflight-only guard loses.
+                runCatching { File(target.path).writeText("raced") }
+            }
+            GateDestination.publish(staging, target)?.let {
+                releaseTemp(staging)
+                releaseTemp(output)
+                return failed(it, 0, Thread.currentThread().name)
+            }
+            // Published: the staging entry is gone from the filesystem either
+            // way, so the ledger is told rather than left to guess.
+            synchronized(created) {
+                if (created.remove(staging)) tempFilesReleased.incrementAndGet()
+            }
+            releaseTemp(output)
             return video.copy(
-                uri = output.absolutePath,
-                fileBytes = output.length(),
+                uri = target.path,
+                fileBytes = File(target.path).length(),
                 hasAudio = true,
                 programTrace = video.programTrace,
                 muxTrace = trace.toString(),

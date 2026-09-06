@@ -250,6 +250,8 @@ export interface Spec extends TurboModule {
     mixProgramJson: string,
     mixUrisJson: string,
     timeoutSeconds: number,
+    /** `""` for a temporary, or `{kind:'file',path,overwrite}`. @experimental */
+    destinationJson: string,
   ): Promise<string>
   /** Counted work plus the beat total, for the progress pump. @experimental */
   exportProgressSnapshot(): string
@@ -257,6 +259,12 @@ export interface Spec extends TurboModule {
   exportProbeOutput(uri: string): string
   /** Gate-only: wedge the cadence program after N frames. -1 is off. @experimental */
   exportGateStallAfterFrames(frames: number): string
+  /** Gate-only: fail publication at a chosen point. @experimental */
+  exportGatePublishFault(mode: string): string
+  /** Gate-only: size and CRC32, to prove a file did or did not change. @experimental */
+  exportGateFileDigest(path: string): string
+  /** Gate-only: a writable directory that is not the gallery. @experimental */
+  exportGateExternalFilesDir(): string
   /** Gate-only: the current heartbeat epoch. @experimental */
   exportGateBeatEpoch(): string
   /** Gate-only: offer a beat for `epoch`; reports acceptance. @experimental */
@@ -276,6 +284,7 @@ export interface Spec extends TurboModule {
     mixProgramJson: string,
     mixUrisJson: string,
     timeoutSeconds: number,
+    destinationJson: string,
   ): string
   /**
    * **V3.5 gate only.** Mix a compiled `AudioMixProgram` and encode it once.

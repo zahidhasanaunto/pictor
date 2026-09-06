@@ -11,7 +11,14 @@ import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/
  * shards, a program and descriptors: never a project.
  */
 
-const calls: { shards: string; program: string; overlays: string; audio: string; mixUris: string }[] = []
+const calls: {
+  shards: string
+  program: string
+  overlays: string
+  audio: string
+  mixUris: string
+  destination: string
+}[] = []
 let nativeResult = { ok: true, uri: '/tmp/out.mp4', error: '' }
 let released = 0
 let probeResult: { readable: boolean; error?: string } = { readable: true }
@@ -41,8 +48,9 @@ vi.mock('../src/NativePictorVideo', () => ({
       mixProgram: string,
       mixUris: string,
       _t: number,
+      destination: string,
     ) => {
-      calls.push({ shards, program, overlays, audio: mixProgram, mixUris })
+      calls.push({ shards, program, overlays, audio: mixProgram, mixUris, destination })
       duringRun?.()
       if (nativeStall) {
         await nativeStall.hold
@@ -467,5 +475,133 @@ describe('progress, as a host sees it', () => {
       asked, and that outranks a watchdog that noticed the same silence.
     */
     expect(error.name).toBe('VideoExportCancelled')
+  })
+})
+
+describe('destinations', () => {
+  const exporter = () =>
+    createMedia3VideoExporter({ resolveSource: (source) => `file:///${JSON.stringify(source)}` })
+
+  const run = async (spec: Record<string, unknown>) => {
+    const seen: number[] = []
+    const result = await exporter()
+      .export(projectOf([clip('a')]), spec, (p) => seen.push(p.progress))
+      .catch((error: unknown) => error)
+    return { seen, result }
+  }
+
+  it('sends nothing when no destination is asked for', async () => {
+    await run({})
+    expect(calls[0]!.destination).toBe('')
+  })
+
+  it('sends nothing for an explicit temporary', async () => {
+    await run({ destination: { kind: 'temporary' } })
+    expect(calls[0]!.destination).toBe('')
+  })
+
+  it('sends the path and the overwrite decision, and nothing else', async () => {
+    await run({ destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4', overwrite: true } })
+    expect(JSON.parse(calls[0]!.destination)).toEqual({
+      kind: 'file',
+      path: '/sd/Movies/reel.mp4',
+      overwrite: true,
+    })
+  })
+
+  it('defaults overwrite to false across the boundary', async () => {
+    await run({ destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' } })
+    expect(JSON.parse(calls[0]!.destination).overwrite).toBe(false)
+  })
+
+  it.each([
+    ['content://media/external/video/media/42', /content/],
+    ['https://example.com/reel.mp4', /remote/],
+    ['/sd/Movies/reel.mp4', /file: uri/],
+    ['file:///sd/Movies/', /directory/],
+    ['file:///sd/%zz.mp4', /malformed/],
+  ])('refuses %s before encoding anything', async (uri, matcher) => {
+    const { seen, result } = await run({ destination: { kind: 'file', uri } })
+    expect((result as Error).name).toBe('VideoExportRejected')
+    expect((result as Error).message).toMatch(matcher)
+    // Refused, not redirected: native was never asked to run.
+    expect(calls).toHaveLength(0)
+    expect(seen).toEqual([])
+  })
+
+  it.each([
+    ["'reel.mp4' already exists; pass overwrite to replace it", /already exists/],
+    ["the directory for 'reel.mp4' is not writable", /not writable/],
+    ["publishing 'reel.mp4' failed: no space left on the device", /no space/],
+    ["staging 'reel.mp4' failed: IOException", /staging/],
+    ['the staged file could not be read back: no video track', /staged file/],
+  ])('surfaces the native refusal %s without falling back', async (error, matcher) => {
+    nativeResult = { ok: false, uri: '', error }
+    const { seen, result } = await run({
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
+    })
+    expect((result as Error).name).toBe('VideoExportRejected')
+    expect((result as Error).message).toMatch(matcher)
+    // No uri, no completion, and nothing written to a cache path instead.
+    expect(seen.some((p) => p === 1)).toBe(false)
+  })
+
+  it('reports a cancelled destination copy as a cancellation', async () => {
+    nativeResult = { ok: false, uri: '', error: 'cancelled during publishing' }
+    const { seen, result } = await run({
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
+    })
+    const error = result as Error & { stage?: string }
+    expect(error.name).toBe('VideoExportCancelled')
+    // The stage native recorded, so a log can say the copy was interrupted
+    // rather than the encode.
+    expect(error.stage).toBe('publishing')
+    expect(seen.some((p) => p === 1)).toBe(false)
+  })
+
+  it('reaches one only after the published uri is readable', async () => {
+    nativeResult = { ok: true, uri: '/sd/Movies/reel.mp4', error: '' }
+    const { seen, result } = await run({
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
+    })
+    expect(result).toEqual({ uri: '/sd/Movies/reel.mp4' })
+    expect(seen[seen.length - 1]).toBe(1)
+  })
+
+  it('does not reach one when the published file will not open', async () => {
+    nativeResult = { ok: true, uri: '/sd/Movies/reel.mp4', error: '' }
+    probeResult = { readable: false, error: 'IOException' }
+    const { seen, result } = await run({
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' },
+    })
+    expect((result as Error).name).toBe('VideoExportRejected')
+    expect(seen.some((p) => p === 1)).toBe(false)
+    // Named, but only by its filename.
+    expect((result as Error).message).toContain('reel.mp4')
+    expect((result as Error).message).not.toContain('/sd/Movies')
+  })
+
+  it('accepts a retry in the same process after a refusal', async () => {
+    nativeResult = {
+      ok: false,
+      uri: '',
+      error: "'reel.mp4' already exists; pass overwrite to replace it",
+    }
+    const first = await run({ destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4' } })
+    expect((first.result as Error).name).toBe('VideoExportRejected')
+    nativeResult = { ok: true, uri: '/sd/Movies/reel.mp4', error: '' }
+    const second = await run({
+      destination: { kind: 'file', uri: 'file:///sd/Movies/reel.mp4', overwrite: true },
+    })
+    expect(second.result).toEqual({ uri: '/sd/Movies/reel.mp4' })
+    expect(second.seen[second.seen.length - 1]).toBe(1)
+  })
+
+  it('keeps directories out of every message it produces', async () => {
+    const secret = '/data/user/0/dev.pictor.example/files'
+    const { result } = await run({
+      destination: { kind: 'file', uri: `content://${secret}/reel.mp4` },
+    })
+    expect((result as Error).message).not.toContain('/data/user')
   })
 })

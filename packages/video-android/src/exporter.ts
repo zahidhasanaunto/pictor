@@ -1,4 +1,5 @@
 import { createExportJobs } from './exportJob'
+import { describeTarget, resolveDestination } from './exportDestination'
 import { planProgressWeights } from './exportProgress'
 import { createProgressPump } from './exportProgressPump'
 import {
@@ -234,6 +235,17 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const unsupported = describeUnsupported(project, spec)
       if (unsupported.length > 0) throw new VideoExportRejected(unsupported)
 
+      /*
+        Refused, never redirected.
+
+        Falling back to a temporary would produce an export that reports success
+        while the file is nowhere the caller asked for — and nothing downstream
+        can tell that apart from having worked.
+      */
+      const decision = resolveDestination(spec.destination)
+      if (decision.destination === null) throw new VideoExportRejected(decision.reasons)
+      const destination = decision.destination
+
       const playable = project.clips.filter((clip) => isPlayableWindow(clip))
       if (playable.length === 0) throw new VideoExportRejected(['the project has no playable clips'])
       if (!(projectDuration(project) > 0)) {
@@ -445,6 +457,13 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
             JSON.stringify(mixProgram),
             JSON.stringify(mixUris),
             /* timeoutSeconds= */ 600,
+            destination.kind === 'file'
+              ? JSON.stringify({
+                  kind: 'file',
+                  path: destination.path,
+                  overwrite: destination.overwrite,
+                })
+              : '',
           ),
         ) as { ok: boolean; uri: string; error: string }
       } finally {
@@ -514,7 +533,7 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
         pump.stop()
         nativeModule().exportGateReleaseTemporary()
         throw new VideoExportRejected([
-          `the export wrote a file that could not be read back: ${probe.error ?? 'no video track'}`,
+          `${describeTarget(outcome.uri)} could not be read back: ${probe.error ?? 'no video track'}`,
         ])
       }
       pump.complete()
