@@ -2377,3 +2377,77 @@ by a user whose export had a failure injected into it.
 - Every injector site — cadence failure, cadence stall, overlay failure, concat
   failure, all four provenance sites, the publication fault, the copy hold and
   the synthetic beat — is guarded.
+
+## V3.6 slice 5 — Next, wired
+
+`createExportSession` owns the orderings; `VideoExportSheet` shows one line of
+status, a bar, and the actions that make sense for the phase. The screen builds
+the exporter with one resolver and passes the project. No sharing, gallery, file
+destinations, background work or preview player — a button for any of them would
+be a promise the adapter cannot keep.
+
+### What the session had to get right
+
+**Ownership.** A successful temporary hands back a file the adapter will not
+delete, so exactly one of dismiss, retry, unmount, or a newer result releases
+it. `release` is chosen by `kind`, so the file branch is unreachable even if its
+shape gains a method. A release that fails is reported and never promoted: the
+file exists and the user has it.
+
+**A cancel that loses the race.** The exporter settles cancelled whenever a
+cancel was requested, so the UI says cancelled — while the encode may already
+have produced a file nothing else will come back for. That result is released
+without ever being shown.
+
+**Two defects the tests found.** A throwing subscriber escaped `emit`, and since
+the first emission happens before the adapter is called it could stop an export
+from starting at all. And progress was accepted while the phase was terminal, so
+a late callback moved a bar on a screen already showing a result.
+
+One ordering is stated rather than faked: "job A's settlement replaces job B"
+cannot happen, because a promise settles once. The test asserts that contract
+instead of a call sequence no adapter can produce.
+
+### Device gates, diagnostics-off release build
+
+| gate | result |
+| --- | --- |
+| triple-tap Next | **one** export; runs 3/3/0 for a two-clip project |
+| progress | 0 → 1 → 9 → 18 … → 93 → **99**, then 100 only on the result |
+| completion | `completed`, `result=temporary`, live temporary held |
+| Done | released; **cache directory empty** |
+| Cancel mid-export | `exporting → cancelling (18%) → cancelled`, live 0, no partial output |
+| Cancel then Retry | "Export cancelled" with Retry → "Export complete" |
+| Back while exporting | `cancelling (1%) → cancelled`, live 0, editor stays put |
+| Background while exporting | `cancelling (1%) → cancelled`, live 0 |
+| three success/dismiss cycles | cache empty after each; heap 49.0 → 49.8 → 50.8 MB |
+| ledgers | runs 29 = 28 + 1 + 0, released 29, `unattributed: 0`, temp `reconciles: true` |
+
+### Outcomes rendered, diagnostics build
+
+| outcome | phases | message |
+| --- | --- | --- |
+| rejected | `preparing → failed` — never reached `exporting` | `fps 60 is not supported yet; only 30 is` |
+| stalled | `exporting → failed` | `The export stopped responding. Try again.` |
+
+Each returned to `idle` on Done, and the next export succeeded.
+
+### Two things not shown on device
+
+**The unexpected-failure sheet.** `VideoExportFailed` is unit-tested, and the
+injected publication fault does not reach a temporary export — it is
+destination-specific, and this slice exports temporaries only. There is no
+injector in this build that produces a platform failure on the temporary path,
+so the sheet's `failed` branch has been exercised in Node and not on the device.
+
+**A distinct `preparing` frame in the successful case.** React coalesced it with
+`exporting` in most runs; it was observed separately in the rejection case,
+which settles during `preparing`. The transition exists — it is not a rendering
+guarantee this pass established.
+
+### A trap worth recording
+
+Two gates initially read as failures because `uiautomator dump` returned a stale
+hierarchy — Back "did not cancel" and a cancelled export "completed". The
+transition log, emitted from the session itself, showed both had behaved
+correctly. On a screen that changes while being dumped, the dump is not evidence.
