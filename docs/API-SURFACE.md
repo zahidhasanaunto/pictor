@@ -800,7 +800,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-194 exported names.
+197 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -952,6 +952,7 @@ only when someone deliberately marks it.
 | `TYPE` | const | yes | experimental |
 | `UNITY_FRACTION` | const | yes | experimental |
 | `useAnimatedPlayhead` | function | yes | experimental |
+| `useExportSession` | function | yes | experimental |
 | `useThumbnails` | function | yes | experimental |
 | `UseThumbnailsOptions` | interface | yes | experimental |
 | `useTimelineGestures` | function | yes | experimental |
@@ -966,6 +967,8 @@ only when someone deliberately marks it.
 | `VideoClipItemProps` | interface | yes | experimental |
 | `VideoEditorShell` | function | yes | experimental |
 | `VideoEditorShellProps` | interface | yes | experimental |
+| `VideoExportSheet` | function | yes | experimental |
+| `VideoExportSheetProps` | interface | yes | experimental |
 | `VideoPlayhead` | function | yes | experimental |
 | `VideoPlayheadProps` | interface | yes | experimental |
 | `VideoPreviewStage` | function | yes | experimental |
@@ -1003,4 +1006,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 924 | 909 | 0 | 469 | 454 | 1 |
+| 927 | 912 | 0 | 469 | 457 | 1 |

@@ -143,7 +143,18 @@ describe('what is not built yet says so', () => {
     expect(text).toMatch(/Text tools are not available yet/)
   })
 
-  it('offers Next as disabled rather than faking completion', () => {
-    expect(screenSource()).toMatch(/Export is not available yet/)
+  it('wires Next to a real export rather than faking completion', () => {
+    /*
+      This used to assert the opposite — that Next was present and disabled with
+      "Export is not available yet" — because a live button doing nothing is
+      worse than an honest dead one. There is an exporter now, so the honest
+      thing changed: the button starts one, and the two disabled states it keeps
+      are the ones that are still true.
+    */
+    const source = screenSource()
+    expect(source).toMatch(/onPress=\{startExport\}/)
+    expect(source).toMatch(/An export is already running/)
+    expect(source).toMatch(/Add a clip to export/)
+    expect(source).not.toMatch(/Export is not available yet/)
   })
 })

@@ -279,6 +279,8 @@ export {
   type FilmstripOrigin,
 } from './trimFilmstrip'
 
+export { useExportSession } from './useExportSession'
+export { VideoExportSheet, type VideoExportSheetProps } from './VideoExportSheet'
 export {
   createExportSession,
   type ExportFailure,

@@ -50,6 +50,8 @@ import {
   VideoUtilityRow,
   VideoToolRail,
   VideoTopBar,
+  VideoExportSheet,
+  useExportSession,
   IconAudio,
   IconChevronRight,
   IconClips,
@@ -86,6 +88,8 @@ import { Canvas, Picture } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  AppState,
+  BackHandler,
   Pressable,
   StyleSheet,
   Text,
@@ -99,6 +103,7 @@ import Animated, {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
+import { createMedia3VideoExporter } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -257,6 +262,28 @@ function Editor() {
 
   const project = useVideoProject()
   const editor = useVideoEditor()
+
+  /*
+    The exporter, built once for this screen.
+
+    A host constructs it explicitly — the library ships no default — and this is
+    the whole of that construction: a resolver that turns the project's own
+    source descriptors into something Android can open. The screen learns
+    nothing about Media3, and the adapter learns nothing about the host's media
+    library beyond what this returns.
+  */
+  const exporter = useMemo(
+    () =>
+      createMedia3VideoExporter({
+        resolveSource: (source) => {
+          const descriptor = source as { kind?: string; uri?: string } | null
+          return descriptor?.kind === 'uri' && typeof descriptor.uri === 'string'
+            ? descriptor.uri
+            : null
+        },
+      }),
+    [],
+  )
   const [playheadUs, seek] = useVideoPlayhead()
   const [selection, select] = useVideoSelection()
   const [tool, setTool] = useState<Tool>('none')
@@ -299,6 +326,47 @@ function Editor() {
     // React. The store is told where the playhead ended up when playback stops
     // or a gesture starts, which is when its value is actually read.
   })
+
+  const [exportState, exportSession] = useExportSession({
+    exporter,
+    // Preview and the export both want a decoder and a surface; letting the
+    // player keep one while an encode starts makes them compete for it.
+    pausePlayback: () => playback.pause(),
+    onReleaseFailed: (error: unknown) => {
+      // Logged, never surfaced. The file was produced and the user has it; a
+      // cache delete that failed does not undo a finished export.
+      console.log('[pictor.host] temporary release failed: ' + String(error).slice(0, 80))
+    },
+  })
+  const exportBusy = exportState.busy
+  const startExport = useCallback(() => {
+    exportSession.start(project)
+  }, [exportSession, project])
+
+  /*
+    Back and backgrounding both cancel.
+
+    There is no foreground-service contract, so an export that outlives the
+    screen — or the app being visible — is an encode nobody can see, stop, or
+    collect the result of. Back is intercepted only while a job is active, so
+    ordinary navigation is untouched.
+  */
+  useEffect(() => {
+    if (!exportBusy) return undefined
+    const back = BackHandler.addEventListener('hardwareBackPress', () => {
+      exportSession.cancel()
+      // Handled: leaving now would strand the job. The sheet shows
+      // "Cancelling…" until settlement, and Back works again after it.
+      return true
+    })
+    const app = AppState.addEventListener('change', (next) => {
+      if (next !== 'active') exportSession.cancel()
+    })
+    return () => {
+      back.remove()
+      app.remove()
+    }
+  }, [exportBusy, exportSession])
 
   /**
    * The playhead, advanced on the UI thread between measured samples.
@@ -689,15 +757,18 @@ function Editor() {
             />
           }
           trailing={
-            // Export does not exist yet, so `Next` is present and off rather
-            // than absent or — worse — live and silently doing nothing. A host
-            // that has an export passes `onNext` and it lights up.
             <VideoBarAction
               label="Next"
               theme={THEME}
               icon={<IconChevronRight size={18} color={THEME.text} />}
-              disabled
-              disabledHint="Export is not available yet"
+              // Off while a job is active, and off with an empty timeline. The
+              // session refuses a second start anyway; disabling is what makes
+              // the refusal visible rather than a press that does nothing.
+              disabled={exportBusy || project.clips.length === 0}
+              disabledHint={
+                exportBusy ? 'An export is already running' : 'Add a clip to export'
+              }
+              onPress={startExport}
             />
           }
         />
@@ -924,6 +995,18 @@ function Editor() {
       {pickerError ? (
         <View style={styles.error} pointerEvents="none">
           <Text style={styles.errorText}>{pickerError}</Text>
+        </View>
+      ) : null}
+
+      {exportState.phase !== 'idle' ? (
+        <View style={styles.exportSheet} pointerEvents="box-none">
+          <VideoExportSheet
+            state={exportState}
+            theme={THEME}
+            onCancel={() => exportSession.cancel()}
+            onRetry={() => exportSession.retry(project)}
+            onDone={() => exportSession.dismiss()}
+          />
         </View>
       ) : null}
 
@@ -1375,6 +1458,12 @@ const styles = StyleSheet.create({
   },
   countersText: { color: '#8f8', fontSize: 10, fontVariant: ['tabular-nums'] },
   countersBanner: { color: '#fc6', fontSize: 10, fontWeight: '700', marginBottom: 2 },
+  exportSheet: {
+    position: 'absolute',
+    left: 16,
+    right: 16,
+    bottom: 24,
+  },
   error: {
     position: 'absolute',
     left: 12,
