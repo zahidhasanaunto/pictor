@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-214 exported names.
+219 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -827,6 +827,9 @@ only when someone deliberately marks it.
 | `cardUnderRowX` | function | yes | experimental |
 | `centeredContentX` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
+| `ClipListEvent` | type | yes | experimental |
+| `clipListFocus` | function | yes | experimental |
+| `ClipListFocus` | type | yes | experimental |
 | `ClipSemantics` | interface | yes | experimental |
 | `ClipSemanticsOptions` | interface | yes | experimental |
 | `createAnnouncer` | function | yes | experimental |
@@ -988,6 +991,8 @@ only when someone deliberately marks it.
 | `VideoCenteredTimelineProps` | interface | yes | experimental |
 | `VideoClipItem` | function | yes | experimental |
 | `VideoClipItemProps` | interface | yes | experimental |
+| `VideoClipList` | function | yes | experimental |
+| `VideoClipListProps` | interface | yes | experimental |
 | `VideoEditorShell` | function | yes | experimental |
 | `VideoEditorShellProps` | interface | yes | experimental |
 | `VideoExportSheet` | function | yes | experimental |
@@ -1030,4 +1035,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 951 | 936 | 0 | 469 | 481 | 1 |
+| 956 | 941 | 0 | 469 | 486 | 1 |

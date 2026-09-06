@@ -313,6 +313,78 @@ export function progressMilestone(previousPercent: number, percent: number): str
   return null
 }
 
+/**
+ * Which control should hold focus after an operation in the clip list.
+ *
+ * Focus is the part a screen reader user cannot recover from by looking. Android
+ * drops it to the window root whenever the view holding it disappears, so a
+ * deletion mid-list returns a person to the top of the screen — and a reorder
+ * that leaves focus on a *position* rather than on the moved clip silently
+ * changes which clip the next command acts on.
+ *
+ * Returned as a description rather than a node, because the rules are the part
+ * worth testing and a `reactTag` is not something a pure function can hold.
+ *
+ * @experimental
+ */
+export type ClipListFocus =
+  | { target: 'clip'; clipId: string }
+  | { target: 'trim'; clipId: string; edge: 'start' | 'end' }
+  | { target: 'addMedia' }
+  | { target: 'openList' }
+
+/** @experimental */
+export type ClipListEvent =
+  | { kind: 'open'; selectedId: string | null }
+  | { kind: 'trim'; clipId: string; edge: 'start' | 'end' }
+  | { kind: 'reorder'; clipId: string }
+  | { kind: 'delete'; clipId: string }
+  | { kind: 'close'; selectedId: string | null; visibleIds: readonly string[] }
+
+/**
+ * The focus rules, in one place.
+ *
+ * Every one of these has a wrong answer that is invisible in a screenshot and
+ * obvious to someone using the list: focus landing on the row that took the
+ * deleted clip's index rather than the next clip, or on the trim control's
+ * position rather than the control itself after an adjustment.
+ *
+ * @experimental
+ */
+export function clipListFocus(project: VideoProject, event: ClipListEvent): ClipListFocus {
+  switch (event.kind) {
+    case 'open': {
+      // The selected clip, so opening the list continues where the canvas was
+      // rather than starting a person at the top of a hundred rows.
+      const id = event.selectedId ?? project.clips[0]?.id ?? null
+      return id === null ? { target: 'addMedia' } : { target: 'clip', clipId: id }
+    }
+    case 'trim':
+      // The same control, so a person can adjust repeatedly without hunting for
+      // it again between every step.
+      return { target: 'trim', clipId: event.clipId, edge: event.edge }
+    case 'reorder':
+      // The clip, not the index. Following the position would leave the next
+      // command acting on whichever clip moved into it.
+      return { target: 'clip', clipId: event.clipId }
+    case 'delete': {
+      const next = focusAfterDelete(project, event.clipId)
+      return next === null ? { target: 'addMedia' } : { target: 'clip', clipId: next }
+    }
+    case 'close': {
+      /*
+        Back to the canvas, if the selected clip is visible there.
+
+        Otherwise the control that opened the list — which is on screen by
+        definition, and is where the person was before.
+      */
+      const id = event.selectedId
+      if (id !== null && event.visibleIds.includes(id)) return { target: 'clip', clipId: id }
+      return { target: 'openList' }
+    }
+  }
+}
+
 /** @experimental */
 export interface Announcer {
   /**

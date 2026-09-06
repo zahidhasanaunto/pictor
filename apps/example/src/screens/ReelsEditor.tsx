@@ -16,6 +16,7 @@ import {
   clipDuration,
   createVideoClip,
   formatMicros,
+  layout,
   projectDuration,
   useVideoEditor,
   useVideoPlayhead,
@@ -42,6 +43,7 @@ import {
   trimStep,
   focusAfterDelete,
   VideoCenteredTimeline,
+  VideoClipList,
   VideoEditorShell,
   VideoPreviewStage,
   ADD_MEDIA,
@@ -295,6 +297,8 @@ function Editor() {
   const [playheadUs, seek] = useVideoPlayhead()
   const [selection, select] = useVideoSelection()
   const [tool, setTool] = useState<Tool>('none')
+  const [clipListOpen, setClipListOpen] = useState(false)
+  const openListRef = useRef<View | null>(null)
   const [previewRate, setPreviewRate] = useState(1)
 
   const durationUs = useMemo(() => projectDuration(project), [project])
@@ -378,6 +382,15 @@ function Editor() {
       if (clip === undefined) return
       if (action === 'select') {
         select([clipId])
+        /*
+          Centre the canvas on it, too.
+
+          Spatial context after the fact, not the reachability mechanism — the
+          list is what makes every clip reachable. This is so that closing the
+          list leaves the canvas showing the clip the person was working on.
+        */
+        const placement = layout(project).find((p) => p.clip.id === clipId)
+        if (placement !== undefined) seek(placement.start)
         return
       }
       if (action === 'delete') {
@@ -402,7 +415,7 @@ function Editor() {
       if (patch === null) return
       editor.trim(clipId, patch)
     },
-    [project, editor, select],
+    [project, editor, select, seek],
   )
 
   const exportBusy = exportState.busy
@@ -717,6 +730,19 @@ function Editor() {
       disabled: picker.pending,
       onPress: picker.onPress,
     },
+    /*
+      The way in to the accessible timeline.
+
+      A visible control rather than a hidden affordance: the canvas serves
+      anyone who can see and drag it, and this serves everyone else — including
+      people who simply find a list easier than a 54 dp track.
+    */
+    {
+      id: 'cliplist',
+      label: 'Clips',
+      icon: <IconClips size={20} color={THEME.text} />,
+      onPress: () => setClipListOpen(true),
+    },
     ...(DIAGNOSTICS ? [{ id: 'fixtures', label: 'Fixtures', onPress: addFixtures }] : []),
     // Audio and text are rail placeholders for the same reason the utility rows
     // are: their absence changes the rail's shape, and a shipped editor that
@@ -806,6 +832,9 @@ function Editor() {
     >
       {size ? (
     <VideoEditorShell
+      // A modal traps focus by removing everything else from the tree; a screen
+      // reader otherwise walks straight out of the back of a panel.
+      importantForAccessibility={clipListOpen ? 'no-hide-descendants' : 'auto'}
       theme={THEME}
       size={size}
       // The status bar is already accounted for by the container above; what is
@@ -1091,6 +1120,25 @@ function Editor() {
         </View>
       ) : null}
     </VideoEditorShell>
+      ) : null}
+      {clipListOpen ? (
+        /*
+          The gesture-independent timeline, beside the editor rather than inside
+          it.
+
+          A sibling, so hiding the editor from the accessibility tree does not
+          also hide this — which is what makes it a modal rather than a panel a
+          screen reader can wander out of the back of.
+        */
+        <View style={StyleSheet.absoluteFill}>
+          <VideoClipList
+            theme={THEME}
+            onAction={onClipAction}
+            visibleClipIds={project.clips.map((c) => c.id)}
+            openControlRef={openListRef}
+            onClose={() => setClipListOpen(false)}
+          />
+        </View>
       ) : null}
     </View>
   )

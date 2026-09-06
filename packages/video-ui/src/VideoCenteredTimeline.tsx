@@ -412,15 +412,20 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
             if (node === undefined) return null
             const rect = centeredClipRect(placement, view)
             /*
-              Not culled off-screen, unlike the paint.
+              Culled with the paint, deliberately.
 
-              Found on device: a two-clip project exposed one node, because the
-              second was scrolled out of the viewport. Culling is right for
-              drawing — a long project should not mount a hundred filmstrips —
-              and wrong for semantics, because a screen-reader user has no
-              scroll gesture to bring a clip into view first. The node they
-              cannot reach is the clip they cannot edit.
+              A node must not claim bounds outside its own visible
+              representation: off-screen nodes overlap each other, lie to
+              magnification about where the thing is, and describe a clip a
+              sighted user cannot see either. Reachability is not their job —
+              `VideoClipList` is the gesture-independent representation, and
+              every clip is reachable there by ordinary scrolling.
+
+              This layer exists so a clip that *is* on screen can be focused
+              where it is drawn, which is what keeps magnification and TalkBack
+              agreeing about the canvas.
             */
+            if (!animated && (rect.x > view.widthPx || rect.x + rect.width < 0)) return null
             return (
               <ClipAccessibilityNode
                 key={'a11y-' + placement.clip.id}

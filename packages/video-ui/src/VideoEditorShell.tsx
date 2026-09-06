@@ -61,6 +61,14 @@ export interface VideoEditorShellProps {
   rail?: (rect: Rect) => ReactNode
   /** Anything above everything else: sheets, scrims, drag previews. */
   children?: ReactNode
+  /**
+   * Take the whole editor out of the accessibility tree.
+   *
+   * For a host presenting a modal *beside* the shell rather than inside it. A
+   * panel a screen reader can walk out of the back of is not a modal, and the
+   * only way to stop that on Android is to remove everything else.
+   */
+  importantForAccessibility?: 'auto' | 'yes' | 'no' | 'no-hide-descendants'
 
   /** How many utility rows to reserve. */
   utilityRows?: number
@@ -90,7 +98,10 @@ export function VideoEditorShell(props: VideoEditorShellProps) {
   props.onLayoutComputed?.(layout)
 
   return (
-    <View style={[styles.root, { backgroundColor: theme.background }, props.style]}>
+    <View
+      style={[styles.root, { backgroundColor: theme.background }, props.style]}
+      importantForAccessibility={props.importantForAccessibility}
+    >
       {/* Preview first: the top bar floats over it, so paint order matters. */}
       <Region rect={layout.preview} render={props.preview} />
       <Region rect={layout.transport} render={props.transport} />

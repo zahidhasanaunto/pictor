@@ -10,6 +10,7 @@ import {
   MIN_TOUCH_TARGET_DP,
   TRIM_STEP_US,
   announceTrim,
+  clipListFocus,
   createAnnouncer,
   describeClips,
   describeTrimHandle,
@@ -384,5 +385,83 @@ describe('the constants the layout has to honour', () => {
 
   it('uses a trim step a person can both hear and repeat', () => {
     expect(TRIM_STEP_US).toBe(100_000)
+  })
+})
+
+describe('where focus goes in the clip list', () => {
+  const p = projectOf([clip('a'), clip('b'), clip('c')])
+
+  it('opens on the selected clip', () => {
+    // Continuing where the canvas was, rather than starting a person at the top
+    // of a hundred rows.
+    expect(clipListFocus(p, { kind: 'open', selectedId: 'b' })).toEqual({
+      target: 'clip',
+      clipId: 'b',
+    })
+  })
+
+  it('opens on the first clip when nothing is selected', () => {
+    expect(clipListFocus(p, { kind: 'open', selectedId: null })).toEqual({
+      target: 'clip',
+      clipId: 'a',
+    })
+  })
+
+  it('opens on Add media when there are no clips', () => {
+    expect(clipListFocus(projectOf([]), { kind: 'open', selectedId: null })).toEqual({
+      target: 'addMedia',
+    })
+  })
+
+  it('stays on the same trim control after an adjustment', () => {
+    // So a person can adjust repeatedly without hunting for the control again
+    // between every step.
+    expect(clipListFocus(p, { kind: 'trim', clipId: 'b', edge: 'end' })).toEqual({
+      target: 'trim',
+      clipId: 'b',
+      edge: 'end',
+    })
+  })
+
+  it('follows the moved clip, not the position it left', () => {
+    // Following the position would leave the next command acting on whichever
+    // clip moved into it.
+    expect(clipListFocus(p, { kind: 'reorder', clipId: 'a' })).toEqual({
+      target: 'clip',
+      clipId: 'a',
+    })
+  })
+
+  it.each([
+    ['a', 'b'],
+    ['b', 'c'],
+    ['c', 'b'],
+  ])('moves to a neighbour after deleting %s', (deleted, expected) => {
+    expect(clipListFocus(p, { kind: 'delete', clipId: deleted })).toEqual({
+      target: 'clip',
+      clipId: expected,
+    })
+  })
+
+  it('falls back to Add media when the last clip is deleted', () => {
+    expect(clipListFocus(projectOf([clip('a')]), { kind: 'delete', clipId: 'a' })).toEqual({
+      target: 'addMedia',
+    })
+  })
+
+  it('closes onto the selected clip when it is visible on the canvas', () => {
+    expect(
+      clipListFocus(p, { kind: 'close', selectedId: 'b', visibleIds: ['a', 'b'] }),
+    ).toEqual({ target: 'clip', clipId: 'b' })
+  })
+
+  it('closes onto the opening control when the selection is scrolled away', () => {
+    // That control is on screen by definition, and is where the person was.
+    expect(clipListFocus(p, { kind: 'close', selectedId: 'c', visibleIds: ['a'] })).toEqual({
+      target: 'openList',
+    })
+    expect(clipListFocus(p, { kind: 'close', selectedId: null, visibleIds: ['a'] })).toEqual({
+      target: 'openList',
+    })
   })
 })

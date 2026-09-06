@@ -281,6 +281,7 @@ export {
 
 export { useExportSession } from './useExportSession'
 export { VideoExportSheet, type VideoExportSheetProps } from './VideoExportSheet'
+export { VideoClipList, type VideoClipListProps } from './VideoClipList'
 export {
   createExportSession,
   type ExportFailure,
@@ -296,6 +297,7 @@ export {
   MIN_TOUCH_TARGET_DP,
   TRIM_STEP_US,
   announceTrim,
+  clipListFocus,
   createAnnouncer,
   describeClips,
   describeTrimHandle,
@@ -305,6 +307,8 @@ export {
   trimStep,
   zoomStep,
   type Announcer,
+  type ClipListEvent,
+  type ClipListFocus,
   type ClipSemantics,
   type ClipSemanticsOptions,
   type HandleSemantics,
