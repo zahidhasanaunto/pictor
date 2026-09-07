@@ -82,6 +82,13 @@ import type { Rect } from './editorLayout'
 import { TYPE } from './tokens'
 import { trackTranslateX } from './useTimelineGestures'
 import {
+  TIMELINE_DIAGNOSTICS,
+  countEvent,
+  countLevel,
+  setLevel,
+  timelineCounters,
+} from './timelineCounters'
+import {
   clipWindow,
   sameWindow,
   type ClipExtent,
@@ -474,15 +481,36 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
 
   const publish = useCallback(
     (next: ClipWindow) => {
+      if (TIMELINE_DIAGNOSTICS) {
+        countEvent('publications')
+        if (next.budgetExceeded) countEvent('budgetExceededFrames')
+        setLevel('tiles', next.tiles.length)
+      }
       setCommitted({ generation: extentsGeneration, window: next })
     },
     [extentsGeneration],
   )
 
+  React.useEffect(() => {
+    if (!TIMELINE_DIAGNOSTICS) return
+    countEvent('generations')
+  }, [extentsGeneration])
+
+  React.useEffect(() => {
+    if (!TIMELINE_DIAGNOSTICS) return
+    countLevel('pins', pinned === null ? 0 : 1)
+    return () => countLevel('pins', pinned === null ? 0 : -1)
+  }, [pinned])
+
   useAnimatedReaction(
     () => (props.playheadValue ? props.playheadValue.value : null),
     (playheadUs) => {
       if (playheadUs === null) return
+      if (TIMELINE_DIAGNOSTICS) {
+        // Counted on the UI runtime, where the evaluation happens. The guard is
+        // a constant, so a production build has no branch here at all.
+        timelineCounters.evaluations += 1
+      }
       const inputs = inputsValue.value
       const next = clipWindow({
         extents: inputs.extents,
@@ -899,7 +927,7 @@ function PlacedClip(props: {
               />
             </Animated.View>
           ) : props.tiled ? (
-            <VideoThumbnailStrip
+            <CountedStrip
               clip={placement.clip}
               // Inside the border on both sides, at whatever width the border
               // is. Deriving it keeps the strip and the outline from disagreeing
@@ -1061,6 +1089,22 @@ function Track(props: {
 }
 
 const DEFAULT_PX_PER_SECOND = 40
+
+/**
+ * A strip that reports its own mounting, in a diagnostics build.
+ *
+ * Wrapped rather than instrumented in place, because "mounted" is a React fact
+ * and the strip itself should not know it is being counted. In a production
+ * build the constant folds and this is the strip.
+ */
+function CountedStrip(props: React.ComponentProps<typeof VideoThumbnailStrip>) {
+  React.useEffect(() => {
+    if (!TIMELINE_DIAGNOSTICS) return
+    countLevel('strips', 1)
+    return () => countLevel('strips', -1)
+  }, [])
+  return <VideoThumbnailStrip {...props} />
+}
 
 const styles = StyleSheet.create({
   stripPlaceholder: { borderRadius: 2, borderWidth: StyleSheet.hairlineWidth, flex: 1 },

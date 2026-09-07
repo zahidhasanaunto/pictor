@@ -570,3 +570,79 @@ describe('the pin has no lifetime of its own', () => {
     expect(code).toMatch(/tieSlackPx: STRIP_TIE_SLACK_PX/)
   })
 })
+
+describe('the counters are absent from the production path', () => {
+  const files = ['timelineCounters.ts', 'VideoCenteredTimeline.tsx', 'useThumbnails.ts']
+  const read = (f: string) => readFileSync(join(__dirname, '..', 'src', f), 'utf8')
+
+  it('ships with the constant false', () => {
+    /*
+      A module constant rather than a runtime flag, and for the same reason the
+      native boundary is compile-time: "the production path does not call it" is
+      a claim about one file, while a constant is a claim about the build. A
+      minifier folds the guard away; nothing at runtime can flip it.
+    */
+    expect(read('timelineCounters.ts')).toMatch(/export const TIMELINE_DIAGNOSTICS = false/)
+  })
+
+  it('guards every mutation site', () => {
+    for (const file of files) {
+      const code = read(file)
+        .replace(/\/\*[\s\S]*?\*\//g, '')
+        .replace(/(^|[^:])\/\/.*$/gm, '$1')
+      const lines = code.split('\n')
+      lines.forEach((line, index) => {
+        const mutates =
+          /timelineCounters\.\w+\s*(\+=|=)/.test(line) ||
+          /count(Event|Level)\(/.test(line)
+        if (!mutates) return
+        // The guard is either on this line, or on one of the two above it —
+        // an `if (!TIMELINE_DIAGNOSTICS) return` at the top of the function, or
+        // an `if (TIMELINE_DIAGNOSTICS)` opening a block.
+        const context = lines.slice(Math.max(0, index - 3), index + 1).join('\n')
+        const guarded =
+          /TIMELINE_DIAGNOSTICS/.test(context) || /^\s*(export )?function (count|set)/m.test(context)
+        // Named in the failure, so an unguarded site says which one it is.
+        expect(guarded ? 'guarded' : `${file}:${index + 1} ${line.trim()}`).toBe('guarded')
+      })
+    }
+  })
+
+  it('counts the levels that make "bounded" mean something', () => {
+    /*
+      A heap plateau alone is not evidence: a cache evicting exactly as fast as
+      a leak grows looks identical. Mounted strips, tiles, decodes, cache
+      entries and pins are counted as *levels* with peaks, because what matters
+      for a resource is the most that were ever live at once.
+    */
+    const counters = read('timelineCounters.ts')
+    for (const level of ['strips', 'tiles', 'decodes', 'cacheEntries', 'pins']) {
+      expect(counters).toContain(`${level}Peak`)
+    }
+  })
+
+  it('emits no bridge traffic of its own', () => {
+    // The UI-runtime counter is a plain increment on a plain object; a shared
+    // value or a `runOnJS` here would make the measurement a cost.
+    const timeline = read('VideoCenteredTimeline.tsx')
+    const reaction = timeline.slice(
+      timeline.indexOf('useAnimatedReaction'),
+      timeline.indexOf('const active ='),
+    )
+    expect(reaction).toMatch(/timelineCounters\.evaluations \+= 1/)
+    expect([...reaction.matchAll(/runOnJS\(/g)]).toHaveLength(1)
+  })
+
+  it('rejects a completion whose generation retired', () => {
+    /*
+      The layout-mutation case: React runs the cleanup — which clears `live` and
+      aborts the controller — before the next effect, so a decode still in
+      flight when a clip is deleted or trimmed is discarded rather than written
+      into `held`. It cannot populate whichever clip now occupies that index.
+    */
+    const hook = read('useThumbnails.ts')
+    expect(hook).toMatch(/if \(!live \|\| controller\.signal\.aborted\) \{/)
+    expect(hook).toMatch(/countEvent\('lateRejections'\)/)
+    expect(hook).toMatch(/live = false\s*\n\s*controller\.abort\(\)/)
+  })
+})

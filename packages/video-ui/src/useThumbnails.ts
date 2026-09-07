@@ -8,6 +8,7 @@ import {
   type VisibleRange,
 } from '@pictor/video-core'
 import { useEffect, useRef, useState } from 'react'
+import { TIMELINE_DIAGNOSTICS, countEvent, countLevel } from './timelineCounters'
 
 /**
  * Fill a clip's strip, in visible-first order, cancelling what scrolls away.
@@ -78,8 +79,21 @@ export function useThumbnails(options: UseThumbnailsOptions): {
         // A hit returns from the provider's own cache without decoding, so
         // there is nothing to skip here — deduplication belongs to the policy,
         // not to every caller of it.
+        if (TIMELINE_DIAGNOSTICS) countLevel('decodes', 1)
         const thumbnail = await provider.request(request, controller.signal)
-        if (!live || controller.signal.aborted) return
+        if (TIMELINE_DIAGNOSTICS) countLevel('decodes', -1)
+        if (!live || controller.signal.aborted) {
+          /*
+            The generation retired while this was decoding.
+
+            `live` is cleared and the controller aborted by the cleanup, which
+            React runs before the next effect — so a completion arriving after a
+            layout mutation is discarded here rather than written into `held`,
+            and cannot populate whichever clip now occupies this index.
+          */
+          if (TIMELINE_DIAGNOSTICS) countEvent('lateRejections')
+          return
+        }
         if (!thumbnail) continue
         held.current = { ...held.current, [sourceTimeUs]: thumbnail.image }
         setImages(held.current)
