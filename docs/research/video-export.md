@@ -3004,3 +3004,57 @@ traversals of a hundred clips.
 Per the stopping rule, the remaining gates are not resumed. Neither condition is
 met: memory does not plateau across repeated cycles, and the retention is
 attributed but not fixed.
+
+### Bisect: the growth begins at `useAnimatedStyle`
+
+A clean room — 100 clip rectangles, nothing else on screen, no filmstrips,
+thumbnails, cache, modal or editor. One process for the whole series, so the
+absolute levels carry forward and **the per-configuration delta is the
+measurement**. Traversal is programmatic (`withTiming` over the full range and
+back), so every configuration receives identical input rather than identical
+swipes.
+
+Six mount → traverse → unmount cycles per configuration, settled 30 s:
+
+| configuration | native before | after 6, settled | delta |
+| --- | --- | --- | --- |
+| 1 — plain `View`, static position | 18 132 | 20 340 | +2.2 MB |
+| 2 — one parent `Animated.View`, plain children | 20 344 | 20 488 | **+0.2 MB** |
+| 3 — per-clip `Animated.View`, static style, no hook | 24 140 | 25 988 | +1.8 MB |
+| 4 — per-clip `useAnimatedStyle` reading **nothing** | 25 776 | 46 128 | **+20.3 MB** |
+| 5 — `useAnimatedStyle` reading the scroll value | 45 332 | 91 332 | **+46.0 MB** |
+| 6 — two shared values | 91 276 | 102 456 | +11.2 MB |
+
+**Configuration 4 is the first that introduces repeat-cycle growth** — an order
+of magnitude above 1 through 3, from a hook that reads no shared value at all.
+Reading one roughly doubles it again in configuration 5, so subscription
+ownership adds on top of registration rather than being the cause.
+
+Per-clip `Animated.View` alone is *not* it: configuration 3 sits with 1 and 2.
+That rules out native view and shadow-node lifecycle.
+
+Graphics is flat at 52 676 kB through every configuration and every cycle, which
+is the control working.
+
+### The lifecycle counters reconcile exactly
+
+```
+config 6, cumulative: mounts 4200  unmounts 4200  live 0  livePeak 100
+                      hooks  1800  hooksLive 0    hooksLivePeak 100
+```
+
+Every component and every hook this code creates is disposed. So this is **not
+our cleanup defect** — which, by the stated rule, points at Reanimated or Hermes
+retaining disposed worklets or mapper structures.
+
+### Answer
+
+**First configuration with repeat-cycle growth: 4 — per-clip `useAnimatedStyle`.
+Its live lifecycle counts reconcile.**
+
+The mechanism is worklet/mapper *registration*, not subscription and not view
+lifecycle, and the remedy shape the brief anticipates — one parent animated
+translation with static clip placement beneath it — is exactly configuration 2,
+the one that grew by 0.2 MB.
+
+Stopping here for authorisation, as instructed.
