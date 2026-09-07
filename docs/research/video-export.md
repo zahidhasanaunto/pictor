@@ -2945,3 +2945,62 @@ why it is recorded rather than explained.
 functional pass, and the interleaved frame-timing comparison — were not
 attempted, because a plateau requirement that fails should be understood before
 more evidence is piled on top of it.
+
+### Attribution: the growth is not the filmstrips
+
+Same 100-clip project, same traversal sequence, same process, same settling
+intervals. Diagnostics collection was **off** for all of it, which rules out the
+counters as the cause.
+
+**Config 0, full production path.** The first thing this showed is that the
+earlier "+57 MB monotone" was measured without settling:
+
+| | pss | java | native | graphics | egl | ashmem | unknown |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| baseline | 292 603 | 34 348 | 76 924 | 79 380 | 59 160 | 108 | 25 878 |
+| traversal 1 | 409 666 | 61 068 | 116 524 | 107 272 | 86 736 | 300 | 40 594 |
+| traversal 2 | 392 904 | 30 432 | 116 444 | **118 540** | **95 928** | 538 | 44 922 |
+| traversal 6 | 435 921 | 49 048 | 135 656 | **118 540** | **95 928** | 1 514 | 47 822 |
+| +30 s idle | 388 271 | 17 796 | **118 988** | 118 540 | 95 928 | 1 514 | 47 830 |
+
+Graphics, GL and EGL are **completely flat from traversal 2 onwards** — decoded
+textures are bounded. Native heap falls from 135.7 MB to 119.0 MB once idle, so
+most of what looked monotone was allocator high-water during activity.
+
+**But a second identical cycle adds a comparable amount**, which is what
+distinguishes high-water from retention:
+
+| config | cycle 1 settled | cycle 2 settled | delta |
+| --- | --- | --- | --- |
+| 0 — full path | 118 988 | 139 608 | **+20.6 MB** |
+| 2 — strips mounted, no thumbnail requests | 124 500 | 136 472 | **+12.0 MB** |
+| 1 — geometry only, no filmstrip component | 88 628 | 108 096 | **+19.5 MB** |
+
+**The growth survives removing the filmstrips entirely.** With nothing on screen
+but clip rectangles, the second cycle still adds 19.5 MB — more than the full
+path's own 12 MB in config 2. Filmstrips account for a *one-time* ~28 MB
+difference in absolute level (config 0 at 139.6 MB against config 1 at 108.1 MB)
+and for none of the per-cycle growth.
+
+Graphics and EGL are identical in all three configurations — 118.5 MB and
+95.9 MB — so they are the preview surface, not the timeline.
+
+### The retaining category, and what it is not
+
+**Native Heap (Hermes) and Unknown**, in the scroll and render path. Not the
+thumbnail cache: the growth is unchanged with no requests issued at all. Not
+decoded images or textures: graphics, GL and EGL plateau at traversal 2 and stay
+there across every configuration and both cycles. Not the diagnostics: they were
+off.
+
+Repeat-cycle behaviour is retention rather than high-water — each identical cycle
+adds 12–20 MB and idling recovers only part of it.
+
+**This is a pre-existing defect in the scroll path, not something the windowing
+slice introduced or can fix**, and the windowing slice's own claim survives it:
+mounted strips, tiles and active decodes stay at 5, 5 and 2 across six
+traversals of a hundred clips.
+
+Per the stopping rule, the remaining gates are not resumed. Neither condition is
+met: memory does not plateau across repeated cycles, and the retention is
+attributed but not fixed.
