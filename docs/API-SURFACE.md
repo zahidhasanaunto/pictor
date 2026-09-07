@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-237 exported names.
+246 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -844,6 +844,7 @@ only when someone deliberately marks it.
 | `createExportSession` | function | yes | experimental |
 | `createReorderDrag` | function | yes | experimental |
 | `createReorderSession` | function | yes | experimental |
+| `createRevealCoordinator` | function | yes | experimental |
 | `createSpeedSession` | function | yes | experimental |
 | `createTrimSession` | function | yes | experimental |
 | `decideGesture` | function | yes | experimental |
@@ -918,6 +919,7 @@ only when someone deliberately marks it.
 | `MIN_SPEED` | const | yes | experimental |
 | `MIN_TOUCH_TARGET_DP` | const | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
+| `PendingReveal` | interface | yes | experimental |
 | `PlayheadAnchor` | interface | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
 | `PREVIEW_ASPECT` | const | yes | experimental |
@@ -939,6 +941,13 @@ only when someone deliberately marks it.
 | `reorderTargetIndex` | function | yes | experimental |
 | `resetTimelineCounters` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
+| `REVEAL_MAX_STALE_SAMPLES` | const | yes | experimental |
+| `REVEAL_TOLERANCE_US` | const | yes | experimental |
+| `RevealCoordinator` | interface | yes | experimental |
+| `RevealCoordinatorOptions` | interface | yes | experimental |
+| `RevealOutcome` | type | yes | experimental |
+| `RevealRevision` | type | yes | experimental |
+| `RevealTargets` | interface | yes | experimental |
 | `RULER` | const | yes | experimental |
 | `RulerTick` | interface | yes | experimental |
 | `rulerTicks` | function | yes | experimental |
@@ -1053,4 +1062,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 974 | 959 | 0 | 469 | 504 | 1 |
+| 983 | 968 | 0 | 469 | 513 | 1 |

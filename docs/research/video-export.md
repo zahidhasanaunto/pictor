@@ -3130,3 +3130,80 @@ and the clips before and after the active one, for first, middle and last clips 
 to be frozen *before* the rendering changes, and that freeze is a device session
 of its own. Beginning the refactor without it would mean changing pixels with
 nothing to compare against.
+
+## The reveal: selecting a clip did not move the canvas
+
+Found while collecting the pixel freeze. Clip 3 was selected through the
+accessible list, the trim injector accepted a draft against index 2, and the
+drafted pixels were **identical** to the un-drafted ones. The reason was not the
+harness: the only clip node on screen was clip 1.
+
+`onClipAction`'s `select` branch moved the store's playhead and nothing else.
+The centred timeline is scrolled from the animated clock, so a store write never
+reaches it, and the player was never told either. The selection landed, and the
+thing selected stayed off screen — for a screen-reader user, a selection they
+cannot then look at.
+
+### One operation, three writes
+
+`createRevealCoordinator` composes the seek that was missing. It computes no
+times: the caller supplies the clip's start from `layout()` and the clamp is
+`clampMicros` against the project's own duration, so there is still exactly one
+source of placement arithmetic. What it owns is ordering — one clamp, one epoch,
+three writes, and a rule for which player samples may be believed afterwards.
+
+Every reveal takes an epoch. While one is pending the player's samples are
+filtered rather than trusted, because for a few hundred milliseconds after a seek
+the player is still answering from where it was, and feeding those to the clock
+drags the picture back to the previous clip after the reveal has landed. A newer
+reveal supersedes an older one by taking a higher epoch, which is what makes a
+rapid sequence of selections finish on the last one.
+
+The coordinator is given no `play` and no `pause`, so it cannot change the
+transport state. It issues no commands, so it cannot write history.
+
+### Device evidence
+
+Pixel 7, isolated diagnostics session, four bundled fixture clips
+(A 10 s, B 6 s, A 10 s, B 6 s; 32 s total). Selection through the accessible clip
+list, read from the diagnostics overlay:
+
+| selected | store `head` | player seek | window | expected start |
+| --- | --- | --- | --- | --- |
+| clip 2 | 10000 ms | `g10000 → w1@0ms` | 1/4 | 10 s |
+| clip 3 (middle) | 16000 ms | `g16000 → w2@0ms` | 2/4 | 16 s |
+| clip 4 (last) | 26000 ms | `g26000 → w3@0ms` | 3/4 | 26 s |
+
+The canvas moved with them: the timeline band differs from the deselected
+baseline by 139 083 of 270 000 pixels for the middle selection, and in each
+capture the selected clip is drawn inside the viewport with the playhead exactly
+at its leading edge and its filmstrip tiles rendered rather than a placeholder.
+
+**The preview shows the clip's own first source frame**, not merely the right
+geometry. Clips 1 and 3 are source A and clips 2 and 4 are source B, each at
+`sourceIn` 0, and the preview crops agree with that split — 97.2 % of pixels
+differ between an A selection and a B selection, while two selections of the same
+source differ by 1.2 %, all of it the diagnostics counters overlaying the stage.
+
+**Rapid A→C→B finishes on the last.** Three list rows tapped in one shell
+command, then closed: `head 16000ms`, `g16000 → w2@0ms`, and the timeline band
+came back **pixel-identical** to the unhurried clip-3 selection — 0 of 270 000.
+
+**Playing state is preserved.** Playing at `head 17519ms`, clip 4 selected and
+the list closed immediately afterwards: `g26000 → w3@0ms`, `state 3 play`, and
+`head` at 27852 ms then 30912 ms across two samples. It kept playing, and the
+clock never regressed toward the pre-seek position — the epoch filter holding
+under live sampling, which is the case it exists for.
+
+### Not covered
+
+Focus restoration was not re-verified under TalkBack in this gate. Scripted
+double-tap activation proved unreliable and twice opened the system photo picker
+over the user's own media; that was stopped rather than retried. The behaviour is
+unchanged by this slice — the reveal touches only the playhead, and modal focus
+is `createModalFocusCoordinator`, which this change does not go near.
+
+Reorder and delete under a pending reveal are covered by unit tests rather than
+on device: the coordinator re-resolves against clip **identity**, so a clip that
+moved is followed to its new start and a clip that was deleted takes its pending
+epoch with it, and neither seeks a stale index.

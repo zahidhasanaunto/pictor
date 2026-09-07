@@ -336,6 +336,18 @@ export {
 } from './timelineCounters'
 
 export {
+  createRevealCoordinator,
+  REVEAL_MAX_STALE_SAMPLES,
+  REVEAL_TOLERANCE_US,
+  type PendingReveal,
+  type RevealCoordinator,
+  type RevealCoordinatorOptions,
+  type RevealOutcome,
+  type RevealRevision,
+  type RevealTargets,
+} from './revealSession'
+
+export {
   clearTrimDraft,
   injectTrimDraft,
   type TrimDraftInjection,

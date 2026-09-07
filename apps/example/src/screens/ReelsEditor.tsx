@@ -79,6 +79,7 @@ import {
   type GestureProbe as TimelineGestureProbe,
   type Rect,
   type TimelineTheme,
+  createRevealCoordinator,
   type VideoToolItem,
 } from '@pictor/video-ui'
 import { clampZoom } from '@pictor/video-core'
@@ -303,6 +304,47 @@ function Editor() {
 
   const durationUs = useMemo(() => projectDuration(project), [project])
 
+  /**
+   * The one programmatic seek, wired to all three representations.
+   *
+   * Built through refs because the clock and the player are created further
+   * down this component and the coordinator has to outlive every render — a
+   * `useMemo` on `[project]` would hand each render a new coordinator and throw
+   * away the pending epoch, which is the one piece of state that makes a rapid
+   * sequence of selections finish on the last one.
+   */
+  const projectRef = useRef(project)
+  projectRef.current = project
+  const seekRef = useRef(seek)
+  seekRef.current = seek
+  const setClockRef = useRef<(timeUs: number) => void>(() => {})
+  const seekPlayerRef = useRef<(timeUs: number) => void>(() => {})
+  const reveal = useMemo(
+    () =>
+      createRevealCoordinator({
+        targets: {
+          seekStore: (timeUs) => seekRef.current(timeUs),
+          setClock: (timeUs) => setClockRef.current(timeUs),
+          seekPlayer: (timeUs) => seekPlayerRef.current(timeUs),
+        },
+        // `layout` is the authority for where a clip begins; the coordinator
+        // computes no placement of its own.
+        startOf: (clipId) =>
+          layout(projectRef.current).find((p) => p.clip.id === clipId)?.start ?? null,
+        durationUs: () => projectDuration(projectRef.current),
+      }),
+    [],
+  )
+  /*
+    Re-resolve a reveal that is still in flight when the project changes.
+
+    A reorder or a delete under a pending seek would otherwise leave the
+    playhead heading for wherever that clip used to start.
+  */
+  useEffect(() => {
+    reveal.revise()
+  }, [project, reveal])
+
 
 
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
@@ -383,14 +425,17 @@ function Editor() {
       if (action === 'select') {
         select([clipId])
         /*
-          Centre the canvas on it, too.
+          Reveal it on the canvas, too.
 
           Spatial context after the fact, not the reachability mechanism — the
           list is what makes every clip reachable. This is so that closing the
           list leaves the canvas showing the clip the person was working on.
+
+          One call, because a store seek on its own does not reach the canvas:
+          it is drawn from the animated clock. Measured — the selection landed
+          and the clip stayed off screen.
         */
-        const placement = layout(project).find((p) => p.clip.id === clipId)
-        if (placement !== undefined) seek(placement.start)
+        reveal.reveal(clipId)
         return
       }
       if (action === 'delete') {
@@ -415,7 +460,7 @@ function Editor() {
       if (patch === null) return
       editor.trim(clipId, patch)
     },
-    [project, editor, select, seek],
+    [project, editor, select, reveal],
   )
 
   const exportBusy = exportState.busy
@@ -465,13 +510,27 @@ function Editor() {
    */
   const mountedAtUs = useRef(playheadUs)
   const clock = useAnimatedPlayhead({
-    sample: playback.positionUs,
+    /*
+      Filtered through the reveal, not taken raw.
+
+      For a few hundred milliseconds after a programmatic seek the player is
+      still answering from where it was, and re-anchoring the clock to that
+      drags the canvas back to the previous clip — the reveal would land and
+      then visibly undo itself.
+    */
+    sample: () => reveal.accept(playback.positionUs()),
     playing: playback.playing,
     rate: playback.effectiveRate,
     durationUs,
     initialUs: mountedAtUs.current,
     enabled: surfaceGeneration > 0,
   })
+
+  // The two writers the coordinator could not be handed at construction. Both
+  // are stable objects; assigning per render keeps the closure honest without
+  // rebuilding the coordinator and losing its pending epoch.
+  setClockRef.current = clock.set
+  seekPlayerRef.current = playback.seek
 
   /** Put the store back in step with the clock, for the code that reads it. */
   const commit = useCallback(() => seek(clock.read()), [clock, seek])
