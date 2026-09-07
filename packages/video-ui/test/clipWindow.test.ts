@@ -590,7 +590,9 @@ describe('the counters are absent from the production path', () => {
       const code = read(file)
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/(^|[^:])\/\/.*$/gm, '$1')
-      const lines = code.split('\n')
+      // Blank lines are what stripping a comment leaves behind, and they would
+      // otherwise push a guard out of the window that is checking for it.
+      const lines = code.split('\n').filter((l) => l.trim() !== '')
       lines.forEach((line, index) => {
         const mutates =
           /timelineCounters\.\w+\s*(\+=|=)/.test(line) ||
@@ -629,7 +631,13 @@ describe('the counters are absent from the production path', () => {
       timeline.indexOf('useAnimatedReaction'),
       timeline.indexOf('const active ='),
     )
-    expect(reaction).toMatch(/timelineCounters\.evaluations \+= 1/)
+    /*
+      A shared value, not a captured object. A worklet writing to a plain object
+      writes to the UI runtime's own copy and the increments never arrive —
+      measured as `evaluations: 0` after six full traversals, before this.
+    */
+    expect(reaction).toMatch(/evaluationsValue\.value \+= 1/)
+    expect(reaction).not.toMatch(/timelineCounters\.\w+ \+= 1/)
     expect([...reaction.matchAll(/runOnJS\(/g)]).toHaveLength(1)
   })
 

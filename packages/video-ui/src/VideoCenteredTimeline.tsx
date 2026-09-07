@@ -448,6 +448,14 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const inputsValue = useSharedValue(windowInputs)
   inputsValue.value = windowInputs
 
+  /*
+    Counted on the UI runtime, into a shared value.
+
+    A worklet writing to a captured plain object writes to its own copy, so the
+    increments never arrive — measured as `evaluations: 0` after six traversals.
+    Only a shared value crosses.
+  */
+  const evaluationsValue = useSharedValue(0)
   const publishedValue = useSharedValue<ClipWindow | null>(null)
   const [committed, setCommitted] = useState<{ generation: object; window: ClipWindow } | null>(null)
 
@@ -482,12 +490,18 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
   const publish = useCallback(
     (next: ClipWindow) => {
       if (TIMELINE_DIAGNOSTICS) {
+        // The evaluation count rides along with the publication, which is the
+        // only crossing there is: the count arrives with the thing it counted.
+        timelineCounters.evaluations = evaluationsValue.value
         countEvent('publications')
         if (next.budgetExceeded) countEvent('budgetExceededFrames')
         setLevel('tiles', next.tiles.length)
       }
       setCommitted({ generation: extentsGeneration, window: next })
     },
+    // `evaluationsValue` is a shared value: its identity is stable and reading
+    // `.value` in a callback is the intended use, not a dependency.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [extentsGeneration],
   )
 
@@ -507,9 +521,7 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
     (playheadUs) => {
       if (playheadUs === null) return
       if (TIMELINE_DIAGNOSTICS) {
-        // Counted on the UI runtime, where the evaluation happens. The guard is
-        // a constant, so a production build has no branch here at all.
-        timelineCounters.evaluations += 1
+        evaluationsValue.value += 1
       }
       const inputs = inputsValue.value
       const next = clipWindow({

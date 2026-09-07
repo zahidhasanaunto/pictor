@@ -86,6 +86,23 @@ const zero = (): TimelineCounters => ({
 })
 
 /**
+ * Evaluations, counted where they happen.
+ *
+ * A shared value rather than a field on {@link timelineCounters}, because a
+ * worklet that writes to a captured plain object writes to the UI runtime's own
+ * copy — the increments never reach JavaScript, and the counter reads zero
+ * however many frames ran. Measured exactly that way before this existed.
+ *
+ * A per-frame shared-value write is a real cost, which is why it is behind the
+ * constant: a production build has neither the write nor the value.
+ *
+ * @experimental
+ */
+export interface EvaluationCounter {
+  value: number
+}
+
+/**
  * The counters, as one mutable record.
  *
  * A plain object rather than a store: it is written from a worklet and from
@@ -96,9 +113,33 @@ const zero = (): TimelineCounters => ({
  */
 export const timelineCounters: TimelineCounters = zero()
 
-/** @experimental */
+/**
+ * Zero the totals and the peaks, but not the live levels.
+ *
+ * A level is how many things exist *now*; resetting it while strips are mounted
+ * makes the next unmount decrement from zero, and the counter goes negative.
+ * Measured: `strips=-1` after resetting between traversals, which is a defect in
+ * the instrument rather than in the timeline.
+ *
+ * @experimental
+ */
 export function resetTimelineCounters(): void {
-  Object.assign(timelineCounters, zero())
+  const live = {
+    strips: timelineCounters.strips,
+    tiles: timelineCounters.tiles,
+    decodes: timelineCounters.decodes,
+    cacheEntries: timelineCounters.cacheEntries,
+    pins: timelineCounters.pins,
+  }
+  Object.assign(timelineCounters, zero(), live, {
+    // Peaks restart from what is live, not from zero: a peak below the current
+    // level would be a lie the moment it was read.
+    stripsPeak: live.strips,
+    tilesPeak: live.tiles,
+    decodesPeak: live.decodes,
+    cacheEntriesPeak: live.cacheEntries,
+    pinsPeak: live.pins,
+  })
 }
 
 /**

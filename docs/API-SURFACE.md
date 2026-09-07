@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-226 exported names.
+233 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -837,6 +837,8 @@ only when someone deliberately marks it.
 | `clipWindow` | function | yes | experimental |
 | `ClipWindow` | interface | yes | experimental |
 | `ClipWindowInput` | interface | yes | experimental |
+| `countEvent` | function | yes | experimental |
+| `countLevel` | function | yes | experimental |
 | `createAnnouncer` | function | yes | experimental |
 | `createExportSession` | function | yes | experimental |
 | `createReorderDrag` | function | yes | experimental |
@@ -933,6 +935,7 @@ only when someone deliberately marks it.
 | `ReorderSession` | interface | yes | experimental |
 | `reorderTarget` | function | yes | experimental |
 | `reorderTargetIndex` | function | yes | experimental |
+| `resetTimelineCounters` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
 | `RULER` | const | yes | experimental |
 | `RulerTick` | interface | yes | experimental |
@@ -943,6 +946,7 @@ only when someone deliberately marks it.
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
 | `SELECTION_BORDER` | const | yes | experimental |
+| `setLevel` | function | yes | experimental |
 | `slotCentre` | function | yes | experimental |
 | `slotPitch` | function | yes | experimental |
 | `snapEdges` | function | yes | experimental |
@@ -954,7 +958,10 @@ only when someone deliberately marks it.
 | `tickIntervalUs` | function | yes | experimental |
 | `tickLabel` | function | yes | experimental |
 | `timeAtX` | function | yes | experimental |
+| `TIMELINE_DIAGNOSTICS` | const | yes | experimental |
 | `TimelineActionName` | type | yes | experimental |
+| `timelineCounters` | const | yes | experimental |
+| `TimelineCounters` | interface | yes | experimental |
 | `TimelineGestureMode` | type | yes | experimental |
 | `TimelineGestureOptions` | interface | yes | experimental |
 | `TimelineGestures` | interface | yes | experimental |
@@ -1042,4 +1049,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 963 | 948 | 0 | 469 | 493 | 1 |
+| 970 | 955 | 0 | 469 | 500 | 1 |

@@ -324,3 +324,13 @@ export {
   type ClipWindow,
   type ClipWindowInput,
 } from './clipWindow'
+
+export {
+  TIMELINE_DIAGNOSTICS,
+  countEvent,
+  countLevel,
+  resetTimelineCounters,
+  setLevel,
+  timelineCounters,
+  type TimelineCounters,
+} from './timelineCounters'

@@ -2883,3 +2883,65 @@ against the same-session scrub and trim controls; the low-zoom
 `budgetExceeded` case on device; clip-100 selection from the list; and the
 functional pass over playback, scrub, both trims, pinch, reorder and Undo/Redo.
 What is proven here is that 100 clips survive and the heap plateaus.
+
+### Counters, and what they separated
+
+Two defects in the instrument, found by running it:
+
+**The evaluation counter read zero after six full traversals.** A worklet that
+writes to a captured plain object writes to the UI runtime's *own copy*; the
+increments never reach JavaScript. It is a shared value now, carried across with
+the publication — the only crossing there is.
+
+**`strips` went negative.** Resetting the counters between traversals zeroed a
+*level* while strips were still mounted, so the next unmount decremented from
+zero. `resetTimelineCounters` now clears totals and peaks but leaves live levels
+alone, and restarts each peak at what is live rather than at zero.
+
+### Run 1 — publications track window changes, not frames
+
+100 clips, six traversals of first→last→middle, scrubbing by hand:
+
+| traversal | evaluations (cumulative) | publications | strips | tiles | decodes | late |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 165 | 22 | 4 / peak 5 | 5 / 5 | 0 / 2 | 0 |
+| 2 | 333 | 28 | 4 / 5 | 4 / 5 | 0 / 2 | 0 |
+| 3 | 491 | 28 | 4 / 5 | 5 / 5 | 0 / 2 | 0 |
+| 4 | 664 | 29 | 4 / 5 | 4 / 5 | 0 / 1 | 0 |
+| 5 | 831 | 28 | 4 / 5 | 5 / 5 | 0 / 1 | 0 |
+| 6 | 999 | 27 | 3 / 5 | 4 / 5 | 0 / 2 | 0 |
+
+About **165 evaluations per traversal against 28 publications** — roughly six to
+one, and the ratio holds. The bridge sees the window change, not the scroll.
+
+**The resources are bounded and flat.** Mounted strips peak at 5, tiles at 5 and
+active decodes at 2, and those numbers do not move across six traversals of a
+hundred-clip project. That is what this slice set out to do, and it is done.
+
+### Run 2 — the heap does *not* plateau, and it is not the filmstrips
+
+| traversal | native kB |
+| --- | --- |
+| seeded | 79 396 |
+| 1 | 99 444 |
+| 2 | 117 984 |
+| 3 | 118 820 |
+| 4 | 124 748 |
+| 5 | 134 524 |
+| 6 | 136 548 |
+
+Monotone: **+57 MB over six traversals** while mounted strips, tiles and decodes
+stay flat. An earlier run without counters came back down to ~114 MB, so it is
+not perfectly reproducible, but this one does not plateau.
+
+It is **not** the filmstrip mounting, which is the thing this slice bounded and
+which the counters show bounded. The thumbnail cache cannot account for it
+either: `DEFAULT_CAPACITY` is 240 entries of base64 JPEG, a few megabytes at
+most. So the growth is somewhere else — and naming it would be a guess, which is
+why it is recorded rather than explained.
+
+**Run 2 therefore fails its stated requirement.** Runs 3 through 7 — low-zoom
+`budgetExceeded`, fast-seek reversal for blank frames, clip-100 selection, the
+functional pass, and the interleaved frame-timing comparison — were not
+attempted, because a plateau requirement that fails should be understood before
+more evidence is piled on top of it.
