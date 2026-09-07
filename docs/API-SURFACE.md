@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-233 exported names.
+237 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -826,6 +826,7 @@ only when someone deliberately marks it.
 | `canonicalViewportX` | function | yes | experimental |
 | `cardUnderRowX` | function | yes | experimental |
 | `centeredContentX` | function | yes | experimental |
+| `clearTrimDraft` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `ClipExtent` | interface | yes | experimental |
 | `ClipListEvent` | type | yes | experimental |
@@ -909,6 +910,7 @@ only when someone deliberately marks it.
 | `IconUndo` | function | yes | experimental |
 | `IDLE_TRIM` | const | yes | experimental |
 | `idleArena` | function | yes | experimental |
+| `injectTrimDraft` | function | yes | experimental |
 | `isEmptyRange` | function | yes | experimental |
 | `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
@@ -981,6 +983,8 @@ only when someone deliberately marks it.
 | `TrimDraft` | interface | yes | experimental |
 | `trimDraftAt` | function | yes | experimental |
 | `trimDraftDuration` | function | yes | experimental |
+| `TrimDraftInjection` | interface | yes | experimental |
+| `TrimDraftRefusal` | type | yes | experimental |
 | `TrimDrag` | interface | yes | experimental |
 | `trimHandleContentX` | function | yes | experimental |
 | `TrimSession` | interface | yes | experimental |
@@ -1049,4 +1053,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 970 | 955 | 0 | 469 | 500 | 1 |
+| 974 | 959 | 0 | 469 | 504 | 1 |

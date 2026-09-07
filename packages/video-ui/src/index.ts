@@ -334,3 +334,10 @@ export {
   timelineCounters,
   type TimelineCounters,
 } from './timelineCounters'
+
+export {
+  clearTrimDraft,
+  injectTrimDraft,
+  type TrimDraftInjection,
+  type TrimDraftRefusal,
+} from './trimDraftInjector'
