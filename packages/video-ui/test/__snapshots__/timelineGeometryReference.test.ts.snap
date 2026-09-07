@@ -1,0 +1,367 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`the geometry reference, frozen before the rendering refactor > is unchanged for a first-clip selection 1`] = `
+"── idle
+  static a x=205.5 w=80.0 shift=0.0 dw=0.0
+  static b x=285.5 w=120.0 shift=0.0 dw=0.0
+  static c x=405.5 w=80.0 shift=0.0 dw=0.0
+  static d x=485.5 w=48.0 shift=0.0 dw=0.0
+  static e x=533.5 w=80.0 shift=0.0 dw=0.0
+── selected
+  active a x=205.5 w=80.0 shift=0.0 dw=0.0
+  follow b x=285.5 w=120.0 shift=0.0 dw=0.0
+  follow c x=405.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── playback offset
+  active a x=145.5 w=80.0 shift=0.0 dw=0.0
+  follow b x=225.5 w=120.0 shift=0.0 dw=0.0
+  follow c x=345.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=425.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=473.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── scrub offset
+  active a x=35.5 w=80.0 shift=0.0 dw=0.0
+  follow b x=115.5 w=120.0 shift=0.0 dw=0.0
+  follow c x=235.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=315.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=363.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── trim start -40
+  active a x=205.5 w=80.0 shift=0.0 dw=0.0
+  follow b x=285.5 w=120.0 shift=0.0 dw=0.0
+  follow c x=405.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── trim end +40
+  active a x=205.5 w=80.0 shift=0.0 dw=40.0
+  follow b x=285.5 w=120.0 shift=40.0 dw=0.0
+  follow c x=405.5 w=80.0 shift=40.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=40.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=40.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=40.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:03.000
+── trim end reversal -20
+  active a x=205.5 w=80.0 shift=0.0 dw=-20.0
+  follow b x=285.5 w=120.0 shift=-20.0 dw=0.0
+  follow c x=405.5 w=80.0 shift=-20.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=-20.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=-20.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=-20.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:01.500
+── clamp source
+  active a x=205.5 w=80.0 shift=0.0 dw=0.0
+  follow b x=285.5 w=120.0 shift=0.0 dw=0.0
+  follow c x=405.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── clamp minimum
+  active a x=205.5 w=80.0 shift=0.0 dw=-80.0
+  follow b x=285.5 w=120.0 shift=-80.0 dw=0.0
+  follow c x=405.5 w=80.0 shift=-80.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=-80.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=-80.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=-80.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:00.001
+── pinch in
+  active a x=205.5 w=192.0 shift=0.0 dw=0.0
+  follow b x=397.5 w=288.0 shift=0.0 dw=0.0
+  follow c x=685.5 w=192.0 shift=0.0 dw=0.0
+  follow d x=877.5 w=115.2 shift=0.0 dw=0.0
+  follow e x=992.7 w=192.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=192.0
+  strip translate=0.0
+  badge=0:02.000
+── pinch out
+  active a x=205.5 w=24.0 shift=0.0 dw=0.0
+  follow b x=229.5 w=36.0 shift=0.0 dw=0.0
+  follow c x=265.5 w=24.0 shift=0.0 dw=0.0
+  follow d x=289.5 w=14.4 shift=0.0 dw=0.0
+  follow e x=303.9 w=24.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=24.0
+  strip translate=0.0
+  badge=0:02.000"
+`;
+
+exports[`the geometry reference, frozen before the rendering refactor > is unchanged for a last-clip selection 1`] = `
+"── idle
+  static a x=205.5 w=80.0 shift=0.0 dw=0.0
+  static b x=285.5 w=120.0 shift=0.0 dw=0.0
+  static c x=405.5 w=80.0 shift=0.0 dw=0.0
+  static d x=485.5 w=48.0 shift=0.0 dw=0.0
+  static e x=533.5 w=80.0 shift=0.0 dw=0.0
+── selected
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=405.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=485.5 w=48.0 shift=0.0 dw=0.0
+  active e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── playback offset
+  prefix a x=145.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=225.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=345.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=425.5 w=48.0 shift=0.0 dw=0.0
+  active e x=473.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── scrub offset
+  prefix a x=35.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=115.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=235.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=315.5 w=48.0 shift=0.0 dw=0.0
+  active e x=363.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── trim start -40
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=405.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=485.5 w=48.0 shift=0.0 dw=0.0
+  active e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── trim end +40
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=405.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=485.5 w=48.0 shift=0.0 dw=0.0
+  active e x=533.5 w=80.0 shift=0.0 dw=40.0
+  handle start shift=0.0
+  handle end shift=40.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:03.000
+── trim end reversal -20
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=405.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=485.5 w=48.0 shift=0.0 dw=0.0
+  active e x=533.5 w=80.0 shift=0.0 dw=-20.0
+  handle start shift=0.0
+  handle end shift=-20.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:01.500
+── clamp source
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=405.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=485.5 w=48.0 shift=0.0 dw=0.0
+  active e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── clamp minimum
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  prefix c x=405.5 w=80.0 shift=0.0 dw=0.0
+  prefix d x=485.5 w=48.0 shift=0.0 dw=0.0
+  active e x=533.5 w=80.0 shift=0.0 dw=-80.0
+  handle start shift=0.0
+  handle end shift=-80.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:00.001
+── pinch in
+  prefix a x=205.5 w=192.0 shift=0.0 dw=0.0
+  prefix b x=397.5 w=288.0 shift=0.0 dw=0.0
+  prefix c x=685.5 w=192.0 shift=0.0 dw=0.0
+  prefix d x=877.5 w=115.2 shift=0.0 dw=0.0
+  active e x=992.7 w=192.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=192.0
+  strip translate=0.0
+  badge=0:02.000
+── pinch out
+  prefix a x=205.5 w=24.0 shift=0.0 dw=0.0
+  prefix b x=229.5 w=36.0 shift=0.0 dw=0.0
+  prefix c x=265.5 w=24.0 shift=0.0 dw=0.0
+  prefix d x=289.5 w=14.4 shift=0.0 dw=0.0
+  active e x=303.9 w=24.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=24.0
+  strip translate=0.0
+  badge=0:02.000"
+`;
+
+exports[`the geometry reference, frozen before the rendering refactor > is unchanged for a middle-clip selection 1`] = `
+"── idle
+  static a x=205.5 w=80.0 shift=0.0 dw=0.0
+  static b x=285.5 w=120.0 shift=0.0 dw=0.0
+  static c x=405.5 w=80.0 shift=0.0 dw=0.0
+  static d x=485.5 w=48.0 shift=0.0 dw=0.0
+  static e x=533.5 w=80.0 shift=0.0 dw=0.0
+── selected
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  active c x=405.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── playback offset
+  prefix a x=145.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=225.5 w=120.0 shift=0.0 dw=0.0
+  active c x=345.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=425.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=473.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── scrub offset
+  prefix a x=35.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=115.5 w=120.0 shift=0.0 dw=0.0
+  active c x=235.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=315.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=363.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── trim start -40
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  active c x=405.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── trim end +40
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  active c x=405.5 w=80.0 shift=0.0 dw=40.0
+  follow d x=485.5 w=48.0 shift=40.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=40.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=40.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:03.000
+── trim end reversal -20
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  active c x=405.5 w=80.0 shift=0.0 dw=-20.0
+  follow d x=485.5 w=48.0 shift=-20.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=-20.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=-20.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:01.500
+── clamp source
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  active c x=405.5 w=80.0 shift=0.0 dw=0.0
+  follow d x=485.5 w=48.0 shift=0.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:02.000
+── clamp minimum
+  prefix a x=205.5 w=80.0 shift=0.0 dw=0.0
+  prefix b x=285.5 w=120.0 shift=0.0 dw=0.0
+  active c x=405.5 w=80.0 shift=0.0 dw=-80.0
+  follow d x=485.5 w=48.0 shift=-80.0 dw=0.0
+  follow e x=533.5 w=80.0 shift=-80.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=-80.0
+  strip width=80.0
+  strip translate=0.0
+  badge=0:00.001
+── pinch in
+  prefix a x=205.5 w=192.0 shift=0.0 dw=0.0
+  prefix b x=397.5 w=288.0 shift=0.0 dw=0.0
+  active c x=685.5 w=192.0 shift=0.0 dw=0.0
+  follow d x=877.5 w=115.2 shift=0.0 dw=0.0
+  follow e x=992.7 w=192.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=192.0
+  strip translate=0.0
+  badge=0:02.000
+── pinch out
+  prefix a x=205.5 w=24.0 shift=0.0 dw=0.0
+  prefix b x=229.5 w=36.0 shift=0.0 dw=0.0
+  active c x=265.5 w=24.0 shift=0.0 dw=0.0
+  follow d x=289.5 w=14.4 shift=0.0 dw=0.0
+  follow e x=303.9 w=24.0 shift=0.0 dw=0.0
+  handle start shift=0.0
+  handle end shift=0.0
+  strip width=24.0
+  strip translate=0.0
+  badge=0:02.000"
+`;
+
+exports[`the geometry reference, frozen before the rendering refactor > is unchanged with nothing selected 1`] = `
+"── idle
+  static a x=205.5 w=80.0 shift=0.0 dw=0.0
+  static b x=285.5 w=120.0 shift=0.0 dw=0.0
+  static c x=405.5 w=80.0 shift=0.0 dw=0.0
+  static d x=485.5 w=48.0 shift=0.0 dw=0.0
+  static e x=533.5 w=80.0 shift=0.0 dw=0.0"
+`;
