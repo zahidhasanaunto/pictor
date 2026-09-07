@@ -65,6 +65,16 @@ const STRIP_HYSTERESIS_PX = 200
  */
 const STRIP_BUDGET = 24
 
+/**
+ * How much nearer the centre a clip must be to take a mounted strip's slot.
+ *
+ * Two clips either side of the viewport centre are within a pixel of each other
+ * as the playhead passes between them, and without a margin they would exchange
+ * the last slot on every frame the scroll wobbles — two decodes per exchange,
+ * for no visible difference.
+ */
+const STRIP_TIE_SLACK_PX = 32
+
 /** A `Text` cannot take a shared value; a read-only input's `text` prop can. */
 const AnimatedTextInput = Animated.createAnimatedComponent(TextInput)
 import { resolveTheme, VideoThumbnailStrip, type TimelineTheme } from './components'
@@ -399,18 +409,40 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
     [placements, view],
   )
 
-  /** The clip whose strip must survive wherever it is: selected, or trimming. */
+  /**
+   * The clip whose strip must survive wherever it is.
+   *
+   * Derived from the selection, which is also what a trim gesture acts on — so
+   * the pin follows a gesture for its whole duration and is released the moment
+   * the selection changes, the clip is deleted, or the component unmounts. There
+   * is no separate pin lifetime to get wrong, which is the point: a pin held by
+   * its own flag is a pin something has to remember to clear.
+   */
   const pinned = useMemo(() => {
     const selectedIndex = placements.findIndex((p) => selection.includes(p.clip.id))
     return selectedIndex < 0 ? null : selectedIndex
   }, [placements, selection])
+
+  /**
+   * The generation a committed window belongs to.
+   *
+   * `extents` is a fresh array whenever zoom, reorder, a trim commit, an
+   * insertion, a deletion, a resize or an orientation change moves every clip at
+   * once — so its identity *is* the generation, and a second memo to manufacture
+   * one would only be another thing to keep in step.
+   *
+   * Those changes invalidate a committed window's **indices**, not merely its
+   * contents: index 7 after a deletion is a different clip, and holding the old
+   * window would keep a strip mounted for something that is no longer there.
+   */
+  const extentsGeneration = extents
 
   const windowInputs = { extents, pinned, viewportWidthPx: view.widthPx }
   const inputsValue = useSharedValue(windowInputs)
   inputsValue.value = windowInputs
 
   const publishedValue = useSharedValue<ClipWindow | null>(null)
-  const [committed, setCommitted] = useState<ClipWindow | null>(null)
+  const [committed, setCommitted] = useState<{ generation: object; window: ClipWindow } | null>(null)
 
   /*
     Recomputed synchronously when the inputs change, not on the next frame.
@@ -429,15 +461,23 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         overscanPx: STRIP_OVERSCAN_PX,
         hysteresisPx: STRIP_HYSTERESIS_PX,
         retained: null,
+        retainedTiles: committed?.window.tiles,
+        tieSlackPx: STRIP_TIE_SLACK_PX,
         pinned,
         maxTiles: STRIP_BUDGET,
       }),
+    // `committed` is deliberately absent: it seeds the tie-break and must not
+    // make this recompute, or a publication would immediately invalidate itself.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [extents, view, props.playheadUs, pinned],
   )
 
-  const publish = useCallback((next: ClipWindow) => {
-    setCommitted(next)
-  }, [])
+  const publish = useCallback(
+    (next: ClipWindow) => {
+      setCommitted({ generation: extentsGeneration, window: next })
+    },
+    [extentsGeneration],
+  )
 
   useAnimatedReaction(
     () => (props.playheadValue ? props.playheadValue.value : null),
@@ -452,6 +492,8 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         overscanPx: STRIP_OVERSCAN_PX,
         hysteresisPx: STRIP_HYSTERESIS_PX,
         retained: publishedValue.value,
+        retainedTiles: publishedValue.value ? publishedValue.value.tiles : undefined,
+        tieSlackPx: STRIP_TIE_SLACK_PX,
         pinned: inputs.pinned,
         maxTiles: STRIP_BUDGET,
       })
@@ -475,7 +517,8 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
     Never empty in between: the previous window stays mounted until its
     replacement commits, which is what keeps a strip from blanking for a render.
   */
-  const active = committed ?? immediate
+  const active =
+    committed !== null && committed.generation === extentsGeneration ? committed.window : immediate
   const tiled = useMemo(() => new Set(active.tiles), [active])
 
   /**

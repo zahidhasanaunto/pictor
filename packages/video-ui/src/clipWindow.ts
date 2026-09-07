@@ -80,6 +80,22 @@ export interface ClipWindowInput {
    * hundreds of clips.
    */
   maxTiles?: number
+  /**
+   * The tiles from the previous evaluation.
+   *
+   * A retained tile keeps its slot unless a challenger is nearer the centre by
+   * more than {@link tieSlackPx}. Without that margin two clips either side of
+   * the centre exchange the last slot on every frame the scroll wobbles, at two
+   * decodes per exchange and no visible difference.
+   */
+  retainedTiles?: readonly number[]
+  /**
+   * How much nearer a challenger must be to take a retained tile's slot.
+   *
+   * A margin rather than an equality test: exact ties almost never occur, and
+   * the churn this prevents happens at fractions of a pixel either side of one.
+   */
+  tieSlackPx?: number
 }
 
 /** @experimental */
@@ -204,25 +220,48 @@ export function clipWindow(input: ClipWindowInput): ClipWindow {
   if (last < first) return { ...EMPTY, tiles: [], budgetExceeded: false }
 
   /*
-    The budget, applied last.
+    The budget, applied last, and spent nearest the centre.
 
-    `first..last` can be wide when a pinned clip is far from the viewport, and it
-    is genuinely wide at a low zoom. Tiles are chosen from the *visible* part
-    first and the pin is always included, so a budget can degrade the picture at
-    the edges without ever dropping what the person is working on.
+    `first..last` is wide when a pinned clip is far away, and genuinely wide at a
+    low zoom. What a person is looking at is the middle of the viewport, so that
+    is what gets frames — index order would fill the left edge and leave the
+    centre blank, which is the worst possible arrangement of the same budget.
   */
   const maxTiles = input.maxTiles ?? Number.POSITIVE_INFINITY
+  const centre = input.viewportWidthPx / 2
+  const held = input.retainedTiles ?? []
+
+  const candidates: number[] = []
+  for (let i = first; i <= last; i += 1) candidates.push(i)
+  /*
+    Distance from the centre, discounted for a tile already mounted.
+
+    A bias rather than a comparison rule: a comparator that says "keep the held
+    one unless the other is much nearer" is not transitive, and an intransitive
+    comparator makes `sort` produce a different answer depending on the input
+    order. Folding the margin into the key keeps the ordering total and gives
+    exactly the hysteresis wanted.
+  */
+  const slack = input.tieSlackPx ?? 0
+  const keyOf = (index: number): number => {
+    const extent = input.extents[index]!
+    const distance = Math.abs(extent.startPx - input.scrollPx + extent.widthPx / 2 - centre)
+    return distance - (held.includes(index) ? slack : 0)
+  }
+  candidates.sort((a, b) => {
+    // The pin first, always: it is the clip being trimmed or the one the person
+    // just selected, and blanking it is the one thing the budget must not do.
+    if (a === pinned) return -1
+    if (b === pinned) return 1
+    const ka = keyOf(a)
+    const kb = keyOf(b)
+    if (ka !== kb) return ka - kb
+    return a - b
+  })
+
   const tiles: number[] = []
   let budgetExceeded = false
-  const wanted: number[] = []
-  if (pinned !== null && pinned >= first && pinned <= last) wanted.push(pinned)
-  for (let i = enter.first; i <= enter.last; i += 1) {
-    if (i !== pinned && i >= first && i <= last) wanted.push(i)
-  }
-  for (let i = first; i <= last; i += 1) {
-    if (i !== pinned && (i < enter.first || i > enter.last)) wanted.push(i)
-  }
-  for (const index of wanted) {
+  for (const index of candidates) {
     if (tiles.length >= maxTiles) {
       budgetExceeded = true
       break

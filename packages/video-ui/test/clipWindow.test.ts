@@ -196,6 +196,84 @@ describe('many tiny clips: culling alone is not enough', () => {
     expect(w.budgetExceeded).toBe(false)
   })
 
+  it('spends the budget from the viewport centre outwards', () => {
+    /*
+      Index order would fill the left edge and leave the middle blank, which is
+      the worst possible arrangement of the same budget: the centre is what a
+      person is looking at.
+    */
+    const w = clipWindow({ ...base, extents: tiny(), scrollPx: 0, maxTiles: 5 })
+    // Viewport 0..400, so the centre is content x 200 → clip 100.
+    for (const index of w.tiles) {
+      expect(Math.abs(index - 100)).toBeLessThanOrEqual(3)
+    }
+  })
+
+  it('keeps an equidistant clip that was already mounted', () => {
+    // Two clips either side of the centre are exactly equidistant when the
+    // playhead sits between them; without a tie-break they swap the last slot
+    // on every frame the scroll wobbles, at two decodes per exchange.
+    const extents = [
+      { startPx: 0, widthPx: 100 },
+      { startPx: 100, widthPx: 100 },
+    ]
+    const input = {
+      ...base,
+      extents,
+      scrollPx: 0,
+      viewportWidthPx: 200,
+      maxTiles: 1,
+    }
+    expect(clipWindow({ ...input, retainedTiles: [1], tieSlackPx: 24 }).tiles).toEqual([1])
+    expect(clipWindow({ ...input, retainedTiles: [0], tieSlackPx: 24 }).tiles).toEqual([0])
+  })
+
+  it('yields the slot when a challenger is decisively nearer', () => {
+    // The margin must not become a lock: a real move past the centre has to
+    // move the strips with it.
+    const extents = [
+      { startPx: 0, widthPx: 100 },
+      { startPx: 100, widthPx: 100 },
+    ]
+    /*
+      Viewport 200, so the centre is screen x 100. At a scroll of 40 clip 0's
+      centre sits at 10 and clip 1's at 110 — clip 1 is nearer by 80, well past
+      the 24 px margin, so the held tile must give way.
+    */
+    const tiles = clipWindow({
+      ...base,
+      extents,
+      scrollPx: 40,
+      viewportWidthPx: 200,
+      maxTiles: 1,
+      retainedTiles: [0],
+      tieSlackPx: 24,
+    }).tiles
+    expect(tiles).toEqual([1])
+  })
+
+  it('does not exchange strips while the scroll wobbles around the centre', () => {
+    const extents = [
+      { startPx: 0, widthPx: 100 },
+      { startPx: 100, widthPx: 100 },
+    ]
+    let tiles: number[] = [1]
+    const seen = new Set<string>()
+    for (const scrollPx of [0, 0.2, -0.2, 0.1, -0.1, 0]) {
+      tiles = clipWindow({
+        ...base,
+        extents,
+        scrollPx,
+        viewportWidthPx: 200,
+        maxTiles: 1,
+        retainedTiles: tiles,
+        tieSlackPx: 24,
+      }).tiles
+      seen.add(tiles.join(','))
+    }
+    expect(seen.size).toBe(1)
+  })
+
   it('spends the budget on what is in view before the overscan', () => {
     const w = clipWindow({
       ...base,
@@ -458,5 +536,37 @@ describe('the wiring obeys the model rather than repeating it', () => {
     // drift apart.
     const doc = raw.slice(0, raw.indexOf('const STRIP_BUDGET'))
     expect(doc.replace(/\s+/g, ' ')).toMatch(/budget plus \*\*active pins\*\*|\*\*budget plus active pins\*\*/)
+  })
+})
+
+describe('the pin has no lifetime of its own', () => {
+  const code = readFileSync(join(__dirname, '..', 'src', 'VideoCenteredTimeline.tsx'), 'utf8')
+
+  it('derives the pin from the selection rather than a flag', () => {
+    /*
+      A trim gesture acts on the selected clip, so a selection-derived pin
+      follows the gesture for its whole duration and is released the moment the
+      selection changes, the clip is deleted, or the component unmounts. A pin
+      held by its own flag is a pin something has to remember to clear — on
+      completion, on cancellation, on deletion, on unmount, and on whichever of
+      those is forgotten.
+    */
+    const pin = code.slice(code.indexOf('const pinned = useMemo'), code.indexOf('const extentsGeneration'))
+    expect(pin).toMatch(/selection\.includes/)
+    expect(pin).not.toMatch(/useState|useRef/)
+  })
+
+  it('discards a committed window when every extent moves', () => {
+    // Index 7 after a deletion is a different clip; holding the old window
+    // would keep a strip mounted for something that is no longer there.
+    expect(code).toMatch(/committed\.generation === extentsGeneration/)
+    // `extents` is already a fresh array when the layout moves, so its identity
+    // is the generation; a second memo would be another thing to keep in step.
+    expect(code).toMatch(/const extentsGeneration = extents/)
+  })
+
+  it('seeds the tie-break from what is already mounted', () => {
+    expect(code).toMatch(/retainedTiles: publishedValue\.value \? publishedValue\.value\.tiles : undefined/)
+    expect(code).toMatch(/tieSlackPx: STRIP_TIE_SLACK_PX/)
   })
 })
