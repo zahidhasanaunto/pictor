@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-247 exported names.
+248 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -822,6 +822,7 @@ only when someone deliberately marks it.
 | `announceTrim` | function | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
 | `ArenaState` | interface | yes | experimental |
+| `badgeText` | function | yes | experimental |
 | `canonicalRowX` | function | yes | experimental |
 | `canonicalViewportX` | function | yes | experimental |
 | `cardUnderRowX` | function | yes | experimental |
@@ -1063,4 +1064,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 984 | 969 | 0 | 469 | 514 | 1 |
+| 985 | 970 | 0 | 469 | 515 | 1 |

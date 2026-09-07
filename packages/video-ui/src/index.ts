@@ -263,6 +263,7 @@ export {
 } from './trimSession'
 export {
   IDLE_TRIM,
+  badgeText,
   formatMicrosWorklet,
   trimShift,
   trimWidthDelta,

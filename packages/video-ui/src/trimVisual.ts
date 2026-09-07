@@ -172,5 +172,44 @@ export function formatMicrosWorklet(micros: number): string {
   return sign + String(minutes) + ':' + ss + '.' + ms
 }
 
+/**
+ * What the duration badge must read, drafted or committed.
+ *
+ * ## Why this exists as a function
+ *
+ * Because the branch that mattered was the one nobody wrote. The badge was
+ *
+ * ```ts
+ * if (!active || clipId !== mine) return {}
+ * return { text: formatMicrosWorklet(trim.value.durationUs) }
+ * ```
+ *
+ * and an empty props object does not mean "revert" — it means "update nothing".
+ * So a `TextInput` whose text had been driven to a drafted length kept that
+ * length after the draft was cleared. Measured on a Pixel 7: the clamped
+ * minimum draft put `0:00.001` on the badge, clearing the draft left it there,
+ * and the geometry the presentation was handed said `0:10.000` the whole time.
+ * Correct numbers, stale view — the one failure a comparison of the numbers
+ * alone can never catch.
+ *
+ * Returning the committed text instead of nothing is the whole fix. Both
+ * branches format through {@link formatMicrosWorklet}, so a drafted length and
+ * a committed one can never disagree about how a duration is spelled, and the
+ * committed value is passed in per evaluation rather than captured once — the
+ * worklet re-runs when it changes, which is what makes a commit, an undo and a
+ * selection change all land.
+ *
+ * @experimental
+ */
+export function badgeText(
+  trim: TrimVisual | null,
+  clipId: string,
+  committedUs: number,
+): string {
+  'worklet'
+  const drafting = trim !== null && trim.active && trim.clipId === clipId
+  return formatMicrosWorklet(drafting ? trim.durationUs : committedUs)
+}
+
 /** @experimental */
 export type TrimVisualValue = SharedValue<TrimVisual>

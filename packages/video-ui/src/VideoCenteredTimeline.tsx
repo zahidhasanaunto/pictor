@@ -29,7 +29,7 @@ import { filmstripTranslate, filmstripWidth } from './trimFilmstrip'
 import type { TrimStrip } from './useTimelineGestures'
 import {
   SELECTED_Z,
-  formatMicrosWorklet,
+  badgeText,
   paintOrder,
   trimHandleShift,
   trimShift,
@@ -879,11 +879,33 @@ function PlacedClip(props: {
     }
   })
 
+  /*
+    The committed length, read fresh on every evaluation.
+
+    A number rather than a formatted string, so both branches of `badgeText`
+    spell a duration the same way. `placement.clip` is a new object whenever the
+    project changes, so the worklet is rebuilt on a commit, an undo, a redo and
+    a selection change — which is what makes the badge follow all four without
+    any of them being handled separately.
+  */
+  const committedUs = clipDuration(placement.clip)
+  const selected = props.selected
   const badgeProps = useAnimatedProps(() => {
-    if (!trim || !trim.value.active || trim.value.clipId !== clipId) return {}
-    // The live length, updated on the UI runtime. A `Text` cannot take a shared
-    // value, so the badge is a read-only input whose text is an animated prop.
-    return { text: formatMicrosWorklet(trim.value.durationUs) } as never
+    /*
+      Only the selected clip has a badge, so only it formats one.
+
+      The early-out is on *rendering* a badge rather than on drafting one, which
+      is the distinction the old code got wrong: it skipped whenever no draft
+      was active, and skipping means "update nothing", so the last drafted text
+      stayed on screen. Here the clips without a badge return nothing because
+      there is genuinely nothing attached, and the one clip with a badge always
+      returns a text.
+
+      It also keeps the cost where it was: one string per frame during a drag,
+      not one per mounted clip.
+    */
+    if (!selected) return {}
+    return { text: badgeText(trim ? trim.value : null, clipId, committedUs) } as never
   })
 
   return (

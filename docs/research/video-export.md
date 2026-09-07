@@ -3243,3 +3243,91 @@ Reorder and delete under a pending reveal are covered by unit tests rather than
 on device: the coordinator re-resolves against clip **identity**, so a clip that
 moved is followed to its new start and a clip that was deleted takes its pending
 epoch with it, and neither seeks a stale index.
+
+
+## The duration badge kept a cleared draft's number
+
+Found by the pixel freeze, which is what it was built for. Two acquisitions of
+the same state differed by exactly 468 pixels while every number the
+presentation had been handed was identical.
+
+The differing region was 86 x 22 px at screen x 589..674, y 1735..1756 — a text
+label inside the clip body. It read `0:10.000` in one capture and `0:00.001` in
+the other. `0:00.001` is `MIN_CLIP_MICROS`, the length a clamped end-trim
+produces.
+
+### Two wrong answers on the way
+
+It looked like a zoom problem, because the case that failed was `zoomIn` and it
+failed on both the first and the middle clip at an identical 468. It is not:
+`zoomIn` standalone reproduces exactly, and `zoomIn` **after** `clampMinimum`
+fails. The same 468 reproduces at 40 px/s with no zoom involved.
+
+It then looked like the filmstrip or its cache. Also no: `strips` is 0 at that
+zoom, so no filmstrip is mounted, and `cacheEntries`, `cacheHits` and
+`cacheEvictions` are 0 throughout.
+
+### The actual path
+
+```ts
+const badgeProps = useAnimatedProps(() => {
+  if (!trim || !trim.value.active || trim.value.clipId !== clipId) return {}
+  return { text: formatMicrosWorklet(trim.value.durationUs) } as never
+})
+```
+
+**Clearing the draft worked.** `clearTrimDraft` set `active` to false, the
+shared value changed, and the worklet re-ran — all three were checked first and
+all three were fine. The failure is narrower than "something survived the
+clear": the inactive branch **failed to overwrite the native text**. `{}` means
+"update no props", not "revert", so the `TextInput` kept the last text it had
+been given, and `defaultValue` applies only at mount. Nothing persisted through
+the clear; nothing was ever written after it.
+
+That distinction matters for where to look next time. A value that survives a
+reset is a state-management bug. A view that is never told the new value is a
+rendering bug, and only a comparison of pixels against the numbers can see it —
+the numbers were correct throughout.
+
+`badgeText` returns the committed text instead of nothing. Both branches format
+through `formatMicrosWorklet`, so a drafted length and a committed one cannot
+disagree about spelling, and the committed value is an argument rather than a
+capture — `placement.clip` is a new object whenever the project changes, so the
+worklet is rebuilt on commit, undo, redo and selection change without any of
+them being special-cased.
+
+The early-out moved from "no draft is active" to "this clip has no badge".
+Returning text unconditionally would have made every mounted clip format a
+string on every frame of a drag; only the selected clip renders a badge, so only
+it formats one. No store dispatch, no new mapper, nothing proportional to clip
+count.
+
+### Device gate
+
+Pixel 7, isolated fixtures. Committed, drafted to the clamp, cleared, and the
+cleared crop compared against a freshly committed capture at delta 0 — for
+first, middle and last, each unzoomed and zoomed, because the first diagnosis
+blamed zoom and the gate should keep saying that it does not matter.
+
+| clip | zoom | committed | drafted | cleared | draft visible | cleared vs committed | cleared vs fresh |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| first | 40 | 0:10.000 | 0:00.001 | 0:10.000 | 15400 | 0 | 0 |
+| first | 96 | 0:10.000 | 0:05.833 | 0:10.000 | 959 | 0 | 0 |
+| middle | 40 | 0:10.000 | 0:00.001 | 0:10.000 | 15400 | 0 | 0 |
+| middle | 96 | 0:10.000 | 0:05.833 | 0:10.000 | 959 | 0 | 0 |
+| last | 40 | 0:06.000 | 0:00.001 | 0:06.000 | 15400 | 0 | 0 |
+| last | 96 | 0:06.000 | 0:01.833 | 0:06.000 | 739 | 0 | 0 |
+
+The last clip reads its own `0:06.000` rather than the first clip's `0:10.000`
+after the same cycle, which is the cross-clip requirement on the device rather
+than only in a unit test. At 96 px/s a -400 px delta is only -4.167 s, so those
+drafts do not reach the minimum clamp — a smaller difference, and still a
+visible one.
+
+### Consequence for the freeze
+
+Every pixel reference captured before this fix is discarded. A reference
+photographed while the badge was stale would encode the defect as the expected
+picture, and the renderer refactor would then be measured against it. The
+arithmetic snapshot is unaffected: its inputs and its expected text never
+changed, because the numbers were right the whole time.
