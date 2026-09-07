@@ -3058,3 +3058,75 @@ translation with static clip placement beneath it — is exactly configuration 2
 the one that grew by 0.2 MB.
 
 Stopping here for authorisation, as instructed.
+
+## The O(1) architecture is expressible — design, before any rendering changes
+
+### What is per-clip today
+
+`PlacedClip` calls three animated hooks, and hooks cannot be conditional, so
+every clip pays for all three whether or not it is the one being trimmed:
+
+| hook | what it does | who actually needs it |
+| --- | --- | --- |
+| `bodyStyle` | width delta and shift | the dragged clip, and the clips after it |
+| `stripStyle` | filmstrip translation | the dragged clip only |
+| `badgeProps` | live duration text | the selected clip only |
+
+That is **3N + O(1)** animated styles. Configuration 4 measured what the first
+of those costs: 20.3 MB per six cycles from a hook reading nothing at all.
+
+### Why one grouped transform suffices
+
+`trimShift` has exactly three cases, and this is what makes the refactor
+possible rather than merely desirable:
+
+```
+index === trim.index  →  edge === 'start' ? deltaPx : 0
+index  <  trim.index  →  0
+index  >  trim.index  →  edge === 'end'   ? deltaPx : 0
+```
+
+Every clip *before* the dragged one is static. Every clip *after* it shares one
+identical value. Only the dragged clip differs. So the ripple is not N distinct
+animations — it is one number applied to a contiguous suffix, which is a group.
+
+`trimWidthDelta` is likewise non-zero only for the dragged clip, so every other
+clip can take a static width.
+
+### The structure
+
+Split `PlacedClip` into two components, so the hooks live where they are needed
+rather than being made conditional:
+
+- **`StaticClip`** — no animated hooks at all. Rendered for every clip that is
+  not the active one, which in the ordinary case is *all* of them: with no trim
+  in flight, the timeline has **zero** per-clip animated styles.
+- **`ActiveClip`** — the current `PlacedClip`, rendered once.
+- **A follower group** — one `Animated.View` wrapping the suffix after the
+  dragged clip, carrying the single shared `trimShift` translation.
+
+Constant count, independent of 2, 100 or 500 clips:
+
+| | count |
+| --- | --- |
+| track translation | 1 |
+| follower group | 1 |
+| active body, strip, badge | 3 |
+| two handles | 2 |
+| **total** | **7** |
+
+Paint order is unaffected: clips are absolutely positioned, so the active clip
+can be rendered last and still land where it does now, which is how it stays
+raised above its neighbours.
+
+**Nothing requires per-clip animation.** The brief's stop-and-report branch does
+not apply.
+
+### Not started, and why
+
+Production rendering is unchanged. The brief requires the regression evidence —
+idle, selected, playback, scrub, both edges mid-drag, reversal, clamps, pinch,
+and the clips before and after the active one, for first, middle and last clips —
+to be frozen *before* the rendering changes, and that freeze is a device session
+of its own. Beginning the refactor without it would mean changing pixels with
+nothing to compare against.
