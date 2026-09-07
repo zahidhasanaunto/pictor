@@ -1,0 +1,5184 @@
+{
+  "contract": "Exact pixel equality. No tolerance, no masks. A candidate capture must match byte for byte in every region of every reference, and the positive controls must still differ.",
+  "apkCommit": "13e80f85087cfc627a157c4f15fe9279e0c022b4",
+  "device": {
+    "model": "Pixel 7",
+    "serial": "redacted",
+    "density": 2.625,
+    "resolution": "1080x2400",
+    "orientation": "portrait",
+    "fontScale": 1.0,
+    "windowAnimationScale": 1.0,
+    "talkBack": false
+  },
+  "build": {
+    "variant": "release",
+    "DIAGNOSTICS": false,
+    "HARNESS": true,
+    "HARNESS_CONTROLS": true,
+    "TIMELINE_DIAGNOSTICS": true,
+    "note": "The capture build carries three extra tool-rail items and writes the timeline counters. Both are outside the comparison regions, and that is measured rather than assumed: see cleanPathCheck."
+  },
+  "cleanPathCheck": {
+    "what": "A reference build \u2014 same source, HARNESS_CONTROLS off and the counters off, so nothing diagnostic exists \u2014 was photographed in the same state as the capture build.",
+    "states": {
+      "fullSource": {
+        "state": {
+          "project": "fullSource",
+          "durationUs": 32000000,
+          "headUs": 16000000,
+          "selIndex": 2,
+          "zoom": 40,
+          "badge": "0:10.000",
+          "draft": null,
+          "strips": 3,
+          "tiles": 4
+        },
+        "regions": {
+          "preview": {
+            "differing": 0,
+            "of": 899968,
+            "worst": 0
+          },
+          "timeline": {
+            "differing": 0,
+            "of": 313200,
+            "worst": 0
+          }
+        }
+      },
+      "preTrimmed": {
+        "state": {
+          "project": "preTrimmed",
+          "durationUs": 18000000,
+          "headUs": 9000000,
+          "selIndex": 2,
+          "zoom": 40,
+          "badge": "0:06.000",
+          "draft": null,
+          "strips": 3,
+          "tiles": 4
+        },
+        "regions": {
+          "preview": {
+            "differing": 0,
+            "of": 899968,
+            "worst": 0
+          },
+          "timeline": {
+            "differing": 0,
+            "of": 313200,
+            "worst": 0
+          }
+        }
+      }
+    },
+    "meaning": "The references are the diagnostics-off rendering path. Nothing the harness adds paints where a reference is cut."
+  },
+  "projects": {
+    "fullSource": {
+      "clips": [
+        "clipa 0..10s",
+        "clipb 0..6s",
+        "clipa 0..10s",
+        "clipb 0..6s"
+      ],
+      "durationUs": 32000000,
+      "placedBy": "the Fixtures rail item, twice",
+      "covers": "idle, selection, inward trims at both edges, both clamps, zoom in and out, and two playhead offsets, for first, middle and last.",
+      "doesNotCover": "Outward trimming. These clips use their whole source, so sourceIn is already 0 and sourceOut is already the media duration: every outward delta is refused by injectTrimDraft as out of bounds, and clampSource collapses to a zero delta. Its clamp rows are retained and labelled \"already at source boundary\" \u2014 they are real states the app draws, and they are not evidence about a movable boundary."
+    },
+    "preTrimmed": {
+      "clips": [
+        "clipa 2..8s of 10s",
+        "clipb 1.5..4.5s of 6s",
+        "clipa 2..8s of 10s",
+        "clipb 1.5..4.5s of 6s"
+      ],
+      "durationUs": 18000000,
+      "placedBy": "the Fixtures* rail item, twice",
+      "headroom": "2s each side on clipa and 1.5s each side on clipb. At 40 px/s one pixel is 25000us, so the +/-20 and +/-40 px drafts stay inside the headroom and the exact boundaries fall at -80/+80 px and -60/+60 px.",
+      "covers": "The movable-boundary evidence the full-source project cannot give: start inward and outward, end inward and outward, start reaching exact source zero, end reaching exact media duration, and a reversal into an outward target \u2014 for first, middle and last, with the active clip drawn among its prefix and followers."
+    }
+  },
+  "separation": "Every case name carries its project, and boot asserts the timeline duration before any capture \u2014 32000000 or 18000000. A run cannot photograph one project under the other one's name.",
+  "protocol": [
+    "Place the state from its anchor: select the clip through the accessible list, clear any draft, reset zoom, reset the playhead offset, then apply one command.",
+    "Settle: repeat until two consecutive photographs are identical in both regions and two consecutive state readings agree.",
+    "Photograph twice and require an exact null pair in both regions.",
+    "Rebuild the state from the same anchor and photograph a third time; require it to equal the first exactly.",
+    "Read the recorded state before and after every photograph and reject the case if any field moved during acquisition."
+  ],
+  "recorded": [
+    "frameUs",
+    "frameWindow",
+    "clockUs",
+    "headUs",
+    "sel",
+    "selIndex",
+    "gen",
+    "strips",
+    "tiles",
+    "decodes",
+    "zoom",
+    "draft",
+    "clips",
+    "durationUs",
+    "project",
+    "modalOpen",
+    "strip",
+    "badge",
+    "handles",
+    "follow"
+  ],
+  "monotonic": {
+    "fields": [
+      "gen"
+    ],
+    "why": "Lifetime totals, recorded and required not to go backwards, but not required to be equal across a recreation. gen counts committed windows, so re-zooming advances it even when the picture is identical - measured at gen 8 -> 10 with all four regions at zero differing. What describes the retained window is the levels: strips, tiles and decodes, and those must match exactly."
+  },
+  "regions": {
+    "preview": [
+      184,
+      160,
+      712,
+      1264
+    ],
+    "timeline": [
+      0,
+      1560,
+      1080,
+      290
+    ]
+  },
+  "positiveControls": [
+    {
+      "region": "timeline",
+      "project": "fullSource",
+      "a": "fullSource-middle-selected-timeline.png",
+      "b": "fullSource-middle-s+40-timeline.png",
+      "minimumDiffering": 1000,
+      "why": "a trim draft moves the handle and the body; if these match, the timeline comparison is reading the wrong bytes"
+    },
+    {
+      "region": "preview",
+      "project": "fullSource",
+      "a": "fullSource-middle-selected-preview.png",
+      "b": "fullSource-last-selected-preview.png",
+      "minimumDiffering": 100000,
+      "why": "different source clips at their own first frame; if these match, the preview comparison is reading black or nothing"
+    },
+    {
+      "region": "timeline",
+      "project": "preTrimmed",
+      "a": "preTrimmed-middle-selected-timeline.png",
+      "b": "preTrimmed-middle-startToZero-timeline.png",
+      "minimumDiffering": 1000,
+      "why": "a trim draft moves the handle and the body; if these match, the timeline comparison is reading the wrong bytes"
+    },
+    {
+      "region": "preview",
+      "project": "preTrimmed",
+      "a": "preTrimmed-middle-selected-preview.png",
+      "b": "preTrimmed-last-selected-preview.png",
+      "minimumDiffering": 100000,
+      "why": "different source clips at their own first frame; if these match, the preview comparison is reading black or nothing"
+    }
+  ],
+  "controlMeasurements": [
+    {
+      "project": "fullSource",
+      "region": "timeline",
+      "control": "s+40",
+      "measured": 26910,
+      "why": "a start-edge draft shifts the whole clip body and its filmstrip"
+    },
+    {
+      "project": "fullSource",
+      "region": "preview",
+      "control": "clip 3 vs clip 4",
+      "measured": 899844,
+      "why": "different source clips at their own first frame"
+    },
+    {
+      "project": "preTrimmed",
+      "region": "timeline",
+      "control": "startToZero",
+      "measured": 41487,
+      "why": "a start-edge draft shifts the body; end-edge drafts move only ~190 pixels on these fixtures because the clip colour is flat, so only the boundary and the badge change - a weak control, and not the one chosen"
+    },
+    {
+      "project": "preTrimmed",
+      "region": "preview",
+      "control": "clip 3 vs clip 4",
+      "measured": 899871,
+      "why": "different source clips at their own first frame"
+    }
+  ],
+  "weakerControlsKept": "endToDuration and e+20 move only 190 and 198 pixels on these fixtures, because the clip colour is flat: shifting a uniform block changes its boundary and the badge and nothing else. Exact comparison detects those 190 pixels perfectly well, so the measurements stay on the record; the chosen control is a start-edge draft because it shifts the body and its filmstrip, which is what proves the wider crop is live rather than a mostly static region that happens to match.",
+  "badgeRule": "Every state with no active draft must name a badge, and it must equal the committed text its fixture declares. The badge is the field that read 0:00.001 while every other number said 0:10.000, so a capture is not allowed to define its own expectation for it. See the duration-badge section of docs/research/video-export.md.",
+  "references": [
+    {
+      "file": "fullSource-idle-preview.png",
+      "case": "fullSource-idle",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": null,
+        "selIndex": -1,
+        "strips": 2,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": null,
+        "badge": null,
+        "handles": null,
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-idle-timeline.png",
+      "case": "fullSource-idle",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": null,
+        "selIndex": -1,
+        "strips": 2,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": null,
+        "badge": null,
+        "handles": null,
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-first-selected-preview.png",
+      "case": "fullSource-first-selected",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-selected-timeline.png",
+      "case": "fullSource-first-selected",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-s+20-preview.png",
+      "case": "fullSource-first-s+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -20
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-s+20-timeline.png",
+      "case": "fullSource-first-s+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -20
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-s+40-preview.png",
+      "case": "fullSource-first-s+40",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -40
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 40,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-s+40-timeline.png",
+      "case": "fullSource-first-s+40",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -40
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 40,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-e-20-preview.png",
+      "case": "fullSource-first-e-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": -20,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-e-20-timeline.png",
+      "case": "fullSource-first-e-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": -20,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-e-40-preview.png",
+      "case": "fullSource-first-e-40",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 0,
+          "end": -40
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": -40,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-e-40-timeline.png",
+      "case": "fullSource-first-e-40",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 0,
+          "end": -40
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": -40,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-clampSource-preview.png",
+      "case": "fullSource-first-clampSource",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 0
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-clampSource-timeline.png",
+      "case": "fullSource-first-clampSource",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 0
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-clampMinimum-preview.png",
+      "case": "fullSource-first-clampMinimum",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -399.96
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:00.001",
+        "handles": {
+          "start": 0,
+          "end": -399.96
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": -399.96,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-clampMinimum-timeline.png",
+      "case": "fullSource-first-clampMinimum",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro99e63802my1",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -399.96
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:00.001",
+        "handles": {
+          "start": 0,
+          "end": -399.96
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": -399.96,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-zoomIn-preview.png",
+      "case": "fullSource-first-zoomIn",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 0,
+        "tiles": 1,
+        "decodes": 0,
+        "zoom": 96,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 960,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 1165.5,
+          "width": 576
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-zoomIn-timeline.png",
+      "case": "fullSource-first-zoomIn",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 0,
+        "tiles": 1,
+        "decodes": 0,
+        "zoom": 96,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 960,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 1165.5,
+          "width": 576
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-zoomOut-preview.png",
+      "case": "fullSource-first-zoomOut",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 12,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 325.5,
+          "width": 72
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-zoomOut-timeline.png",
+      "case": "fullSource-first-zoomOut",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 12,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 325.5,
+          "width": 72
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-offsetPlayback-preview.png",
+      "case": "fullSource-first-offsetPlayback",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 0,
+        "clockUs": 1500000,
+        "headUs": 1500000,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-offsetPlayback-timeline.png",
+      "case": "fullSource-first-offsetPlayback",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 0,
+        "clockUs": 1500000,
+        "headUs": 1500000,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-offsetScrub-preview.png",
+      "case": "fullSource-first-offsetScrub",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 4266666,
+        "frameWindow": 0,
+        "clockUs": 4250000,
+        "headUs": 4250000,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-first-offsetScrub-timeline.png",
+      "case": "fullSource-first-offsetScrub",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 4266666,
+        "frameWindow": 0,
+        "clockUs": 4250000,
+        "headUs": 4250000,
+        "sel": "clip_mtro99e63802my1",
+        "selIndex": 0,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro99e745ojp8w",
+          "shift": 0,
+          "x": 605.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-selected-preview.png",
+      "case": "fullSource-middle-selected",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-selected-timeline.png",
+      "case": "fullSource-middle-selected",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-s+20-preview.png",
+      "case": "fullSource-middle-s+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -20
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-s+20-timeline.png",
+      "case": "fullSource-middle-s+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -20
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-s+40-preview.png",
+      "case": "fullSource-middle-s+40",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -40
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 40,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-s+40-timeline.png",
+      "case": "fullSource-middle-s+40",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": -40
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 40,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-e-20-preview.png",
+      "case": "fullSource-middle-e-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": -20,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-e-20-timeline.png",
+      "case": "fullSource-middle-e-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": -20,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-e-40-preview.png",
+      "case": "fullSource-middle-e-40",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 0,
+          "end": -40
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": -40,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-e-40-timeline.png",
+      "case": "fullSource-middle-e-40",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:09.000",
+        "handles": {
+          "start": 0,
+          "end": -40
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": -40,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-clampSource-preview.png",
+      "case": "fullSource-middle-clampSource",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtrqhfij58kqn54",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrqhfij58kqn54",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 0
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrqhfik6lajunt",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-clampSource-timeline.png",
+      "case": "fullSource-middle-clampSource",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtrqhfij58kqn54",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrqhfij58kqn54",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 0
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrqhfik6lajunt",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-clampMinimum-preview.png",
+      "case": "fullSource-middle-clampMinimum",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -399.96
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:00.001",
+        "handles": {
+          "start": 0,
+          "end": -399.96
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": -399.96,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-clampMinimum-timeline.png",
+      "case": "fullSource-middle-clampMinimum",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs85jdabk0",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -399.96
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:00.001",
+        "handles": {
+          "start": 0,
+          "end": -399.96
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": -399.96,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-zoomIn-preview.png",
+      "case": "fullSource-middle-zoomIn",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 96,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 960,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 2701.5,
+          "width": 576
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-zoomIn-timeline.png",
+      "case": "fullSource-middle-zoomIn",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 96,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 960,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 2701.5,
+          "width": 576
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-zoomOut-preview.png",
+      "case": "fullSource-middle-zoomOut",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 12,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 517.5,
+          "width": 72
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-zoomOut-timeline.png",
+      "case": "fullSource-middle-zoomOut",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 2,
+        "clockUs": 16000000,
+        "headUs": 16000000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 12,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 517.5,
+          "width": 72
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-offsetPlayback-preview.png",
+      "case": "fullSource-middle-offsetPlayback",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 2,
+        "clockUs": 17500000,
+        "headUs": 17500000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-offsetPlayback-timeline.png",
+      "case": "fullSource-middle-offsetPlayback",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 2,
+        "clockUs": 17500000,
+        "headUs": 17500000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-offsetScrub-preview.png",
+      "case": "fullSource-middle-offsetScrub",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 4266666,
+        "frameWindow": 2,
+        "clockUs": 20250000,
+        "headUs": 20250000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 2,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-middle-offsetScrub-timeline.png",
+      "case": "fullSource-middle-offsetScrub",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 4266666,
+        "frameWindow": 2,
+        "clockUs": 20250000,
+        "headUs": 20250000,
+        "sel": "clip_mtro9bs85jdabk0",
+        "selIndex": 2,
+        "strips": 2,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 400,
+          "translate": 0
+        },
+        "badge": "0:10.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtro9bs964wzn1g",
+          "shift": 0,
+          "x": 1245.5,
+          "width": 240
+        }
+      }
+    },
+    {
+      "file": "fullSource-last-selected-preview.png",
+      "case": "fullSource-last-selected",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-selected-timeline.png",
+      "case": "fullSource-last-selected",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-s+20-preview.png",
+      "case": "fullSource-last-s+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -20
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-s+20-timeline.png",
+      "case": "fullSource-last-s+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -20
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-s+40-preview.png",
+      "case": "fullSource-last-s+40",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -40
+        },
+        "badge": "0:05.000",
+        "handles": {
+          "start": 40,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-s+40-timeline.png",
+      "case": "fullSource-last-s+40",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -40
+        },
+        "badge": "0:05.000",
+        "handles": {
+          "start": 40,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-e-20-preview.png",
+      "case": "fullSource-last-e-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-e-20-timeline.png",
+      "case": "fullSource-last-e-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-e-40-preview.png",
+      "case": "fullSource-last-e-40",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.000",
+        "handles": {
+          "start": 0,
+          "end": -40
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-e-40-timeline.png",
+      "case": "fullSource-last-e-40",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -40
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.000",
+        "handles": {
+          "start": 0,
+          "end": -40
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-clampSource-preview.png",
+      "case": "fullSource-last-clampSource",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 0
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-clampSource-timeline.png",
+      "case": "fullSource-last-clampSource",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 0
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-clampMinimum-preview.png",
+      "case": "fullSource-last-clampMinimum",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -239.96
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:00.001",
+        "handles": {
+          "start": 0,
+          "end": -239.96
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-clampMinimum-timeline.png",
+      "case": "fullSource-last-clampMinimum",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtro9bs964wzn1g",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -239.96
+        },
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:00.001",
+        "handles": {
+          "start": 0,
+          "end": -239.96
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-zoomIn-preview.png",
+      "case": "fullSource-last-zoomIn",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 96,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 576,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-zoomIn-timeline.png",
+      "case": "fullSource-last-zoomIn",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 1,
+        "tiles": 2,
+        "decodes": 0,
+        "zoom": 96,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 576,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-zoomOut-preview.png",
+      "case": "fullSource-last-zoomOut",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 12,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 72,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-zoomOut-timeline.png",
+      "case": "fullSource-last-zoomOut",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 0,
+        "frameWindow": 3,
+        "clockUs": 26000000,
+        "headUs": 26000000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 12,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 72,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-offsetPlayback-preview.png",
+      "case": "fullSource-last-offsetPlayback",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 27500000,
+        "headUs": 27500000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 1,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-offsetPlayback-timeline.png",
+      "case": "fullSource-last-offsetPlayback",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 27500000,
+        "headUs": 27500000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 1,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-offsetScrub-preview.png",
+      "case": "fullSource-last-offsetScrub",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 4266666,
+        "frameWindow": 3,
+        "clockUs": 30250000,
+        "headUs": 30250000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 1,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "fullSource-last-offsetScrub-timeline.png",
+      "case": "fullSource-last-offsetScrub",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 4266666,
+        "frameWindow": 3,
+        "clockUs": 30250000,
+        "headUs": 30250000,
+        "sel": "clip_mtro9bs964wzn1g",
+        "selIndex": 3,
+        "strips": 1,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 32000000,
+        "project": "fullSource",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-first-selected-preview.png",
+      "case": "preTrimmed-first-selected",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrq80ep36ozeor",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrq80ep4rvnzs2",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-selected-timeline.png",
+      "case": "preTrimmed-first-selected",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrq80ep36ozeor",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrq80ep4rvnzs2",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-s+20-preview.png",
+      "case": "preTrimmed-first-s+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrq80ep36ozeor",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrq80ep36ozeor",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -20
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrq80ep4rvnzs2",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-s+20-timeline.png",
+      "case": "preTrimmed-first-s+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrq80ep36ozeor",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrq80ep36ozeor",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -20
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrq80ep4rvnzs2",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-s-20-preview.png",
+      "case": "preTrimmed-first-s-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrq80ep36ozeor",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrq80ep36ozeor",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 20
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": -20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrq80ep4rvnzs2",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-s-20-timeline.png",
+      "case": "preTrimmed-first-s-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrq80ep36ozeor",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrq80ep36ozeor",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 20
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": -20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrq80ep4rvnzs2",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-e-20-preview.png",
+      "case": "preTrimmed-first-e-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": -20,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-e-20-timeline.png",
+      "case": "preTrimmed-first-e-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": -20,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-e+20-preview.png",
+      "case": "preTrimmed-first-e+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": 0,
+          "end": 20
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": 20,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-e+20-timeline.png",
+      "case": "preTrimmed-first-e+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": 0,
+          "end": 20
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": 20,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-startToZero-preview.png",
+      "case": "preTrimmed-first-startToZero",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": -80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 80
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": -80,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-startToZero-timeline.png",
+      "case": "preTrimmed-first-startToZero",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "start",
+          "deltaPx": -80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 80
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": -80,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": 0,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-endToDuration-preview.png",
+      "case": "preTrimmed-first-endToDuration",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": 80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": 0,
+          "end": 80
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": 80,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-first-endToDuration-timeline.png",
+      "case": "preTrimmed-first-endToDuration",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 0,
+        "clockUs": 0,
+        "headUs": 0,
+        "sel": "clip_mtrql03h3a3a15g",
+        "selIndex": 0,
+        "strips": 2,
+        "tiles": 3,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql03h3a3a15g",
+          "index": 0,
+          "edge": "end",
+          "deltaPx": 80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": 0,
+          "end": 80
+        },
+        "follow": {
+          "id": "clip_mtrql03h4j7bl34",
+          "shift": 80,
+          "x": 445.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-selected-preview.png",
+      "case": "preTrimmed-middle-selected",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-selected-timeline.png",
+      "case": "preTrimmed-middle-selected",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-s+20-preview.png",
+      "case": "preTrimmed-middle-s+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -20
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-s+20-timeline.png",
+      "case": "preTrimmed-middle-s+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": -20
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-s-20-preview.png",
+      "case": "preTrimmed-middle-s-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 20
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": -20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-s-20-timeline.png",
+      "case": "preTrimmed-middle-s-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 20
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": -20,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-e-20-preview.png",
+      "case": "preTrimmed-middle-e-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": -20,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-e-20-timeline.png",
+      "case": "preTrimmed-middle-e-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:05.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": -20,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-e+20-preview.png",
+      "case": "preTrimmed-middle-e+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": 0,
+          "end": 20
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 20,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-e+20-timeline.png",
+      "case": "preTrimmed-middle-e+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:06.500",
+        "handles": {
+          "start": 0,
+          "end": 20
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 20,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-startToZero-preview.png",
+      "case": "preTrimmed-middle-startToZero",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": -80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 80
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": -80,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-startToZero-timeline.png",
+      "case": "preTrimmed-middle-startToZero",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "start",
+          "deltaPx": -80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 80
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": -80,
+          "end": 0
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 0,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-endToDuration-preview.png",
+      "case": "preTrimmed-middle-endToDuration",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": 80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": 0,
+          "end": 80
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 80,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-middle-endToDuration-timeline.png",
+      "case": "preTrimmed-middle-endToDuration",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 2000000,
+        "frameWindow": 2,
+        "clockUs": 9000000,
+        "headUs": 9000000,
+        "sel": "clip_mtrql2ho515awk3",
+        "selIndex": 2,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2ho515awk3",
+          "index": 2,
+          "edge": "end",
+          "deltaPx": 80
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 240,
+          "translate": 0
+        },
+        "badge": "0:08.000",
+        "handles": {
+          "start": 0,
+          "end": 80
+        },
+        "follow": {
+          "id": "clip_mtrql2hp6pnfotf",
+          "shift": 80,
+          "x": 805.5,
+          "width": 120
+        }
+      }
+    },
+    {
+      "file": "preTrimmed-last-selected-preview.png",
+      "case": "preTrimmed-last-selected",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:03.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-selected-timeline.png",
+      "case": "preTrimmed-last-selected",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": null,
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:03.000",
+        "handles": {
+          "start": 0,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-s+20-preview.png",
+      "case": "preTrimmed-last-s+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": -20
+        },
+        "badge": "0:02.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-s+20-timeline.png",
+      "case": "preTrimmed-last-s+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": -20
+        },
+        "badge": "0:02.500",
+        "handles": {
+          "start": 20,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-s-20-preview.png",
+      "case": "preTrimmed-last-s-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 20
+        },
+        "badge": "0:03.500",
+        "handles": {
+          "start": -20,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-s-20-timeline.png",
+      "case": "preTrimmed-last-s-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 20
+        },
+        "badge": "0:03.500",
+        "handles": {
+          "start": -20,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-e-20-preview.png",
+      "case": "preTrimmed-last-e-20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:02.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-e-20-timeline.png",
+      "case": "preTrimmed-last-e-20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": -20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:02.500",
+        "handles": {
+          "start": 0,
+          "end": -20
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-e+20-preview.png",
+      "case": "preTrimmed-last-e+20",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:03.500",
+        "handles": {
+          "start": 0,
+          "end": 20
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-e+20-timeline.png",
+      "case": "preTrimmed-last-e+20",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": 20
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:03.500",
+        "handles": {
+          "start": 0,
+          "end": 20
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-startToZero-preview.png",
+      "case": "preTrimmed-last-startToZero",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": -60
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 60
+        },
+        "badge": "0:04.500",
+        "handles": {
+          "start": -60,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-startToZero-timeline.png",
+      "case": "preTrimmed-last-startToZero",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "start",
+          "deltaPx": -60
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 60
+        },
+        "badge": "0:04.500",
+        "handles": {
+          "start": -60,
+          "end": 0
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-endToDuration-preview.png",
+      "case": "preTrimmed-last-endToDuration",
+      "region": "preview",
+      "crop": [
+        184,
+        160,
+        712,
+        1264
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": 60
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:04.500",
+        "handles": {
+          "start": 0,
+          "end": 60
+        },
+        "follow": null
+      }
+    },
+    {
+      "file": "preTrimmed-last-endToDuration-timeline.png",
+      "case": "preTrimmed-last-endToDuration",
+      "region": "timeline",
+      "crop": [
+        0,
+        1560,
+        1080,
+        290
+      ],
+      "state": {
+        "frameUs": 1500000,
+        "frameWindow": 3,
+        "clockUs": 15000000,
+        "headUs": 15000000,
+        "sel": "clip_mtrql2hp6pnfotf",
+        "selIndex": 3,
+        "strips": 3,
+        "tiles": 4,
+        "decodes": 0,
+        "zoom": 40,
+        "draft": {
+          "clipId": "clip_mtrql2hp6pnfotf",
+          "index": 3,
+          "edge": "end",
+          "deltaPx": 60
+        },
+        "clips": 4,
+        "durationUs": 18000000,
+        "project": "preTrimmed",
+        "modalOpen": false,
+        "strip": {
+          "width": 120,
+          "translate": 0
+        },
+        "badge": "0:04.500",
+        "handles": {
+          "start": 0,
+          "end": 60
+        },
+        "follow": null
+      }
+    }
+  ],
+  "rejected": [],
+  "coldVerification": {
+    "passes": 2,
+    "each": "55 states, 110 comparisons, 0 mismatches",
+    "independence": "Each pass cold-starts the process, re-seeds the fixtures from the rail and rebuilds every state from its anchor through the accessible list. Nothing is re-read from the acquisition run \u2014 the claim is that the same renderer, asked the same question again, produces the same pixels.",
+    "onMismatch": "The verifier stops at the first disagreement. No golden was regenerated; a reference that disagrees is a finding, and re-shooting it would erase the finding while keeping the disagreement."
+  },
+  "badgeRegression": {
+    "permanentTest": "packages/video-ui/test/badgeText.test.ts \u2014 9 tests, runs in CI",
+    "deviceProcedure": [
+      "Select the clip and capture the badge region with no draft.",
+      "Apply the minimum clamp draft and require the region to change.",
+      "Clear the draft and require the region to equal the committed capture.",
+      "Rebuild the state from its anchor and require the cleared region to equal a freshly committed capture at max delta 0.",
+      "Repeat unzoomed and zoomed, for first, middle and last."
+    ],
+    "measured": [
+      {
+        "clip": "first",
+        "zoom": 40,
+        "committed": "0:10.000",
+        "drafted": "0:00.001",
+        "visible": 15400,
+        "clearedVsCommitted": 0,
+        "clearedVsFresh": 0
+      },
+      {
+        "clip": "first",
+        "zoom": 96,
+        "committed": "0:10.000",
+        "drafted": "0:05.833",
+        "visible": 959,
+        "clearedVsCommitted": 0,
+        "clearedVsFresh": 0
+      },
+      {
+        "clip": "middle",
+        "zoom": 40,
+        "committed": "0:10.000",
+        "drafted": "0:00.001",
+        "visible": 15400,
+        "clearedVsCommitted": 0,
+        "clearedVsFresh": 0
+      },
+      {
+        "clip": "middle",
+        "zoom": 96,
+        "committed": "0:10.000",
+        "drafted": "0:05.833",
+        "visible": 959,
+        "clearedVsCommitted": 0,
+        "clearedVsFresh": 0
+      },
+      {
+        "clip": "last",
+        "zoom": 40,
+        "committed": "0:06.000",
+        "drafted": "0:00.001",
+        "visible": 15400,
+        "clearedVsCommitted": 0,
+        "clearedVsFresh": 0
+      },
+      {
+        "clip": "last",
+        "zoom": 96,
+        "committed": "0:06.000",
+        "drafted": "0:01.833",
+        "visible": 739,
+        "clearedVsCommitted": 0,
+        "clearedVsFresh": 0
+      }
+    ],
+    "why": "Zoom is in the procedure because the first diagnosis blamed it and was wrong. At 96 px/s a -400 px delta is only -4.167 s, so those drafts do not reach the clamp \u2014 a smaller difference, and still a visible one."
+  }
+}

@@ -3331,3 +3331,108 @@ photographed while the badge was stale would encode the defect as the expected
 picture, and the renderer refactor would then be measured against it. The
 arithmetic snapshot is unaffected: its inputs and its expected text never
 changed, because the numbers were right the whole time.
+
+
+## The pixel freeze, completed
+
+110 golden references over two named projects, frozen from the diagnostics-off
+rendering path at the revision that fixed the duration badge. Everything
+captured before that fix was discarded rather than kept: a reference
+photographed while the badge was stale would have encoded the defect as the
+expected picture, and the renderer refactor would then have been measured
+against it.
+
+### Two projects, kept apart on purpose
+
+`fullSource` — the bundled clips at their full extent, 32 s. It covers idle,
+selection, inward trims at both edges, both clamps, zoom in and out, and two
+playhead offsets, for first, middle and last. It **cannot** cover outward
+trimming: `sourceIn` is already 0 and `sourceOut` is already the media duration,
+so every outward delta is refused as out of bounds and `clampSource` collapses
+to a zero delta. Those rows are retained and labelled *already at source
+boundary* — real states the app draws, and not evidence about a movable
+boundary.
+
+`preTrimmed` — the same media taken from the middle of its source, 18 s, with
+2 s and 1.5 s of headroom. It supplies what the other cannot: start and end
+inward and outward, start reaching exact source zero, end reaching exact media
+duration, and a reversal into an outward target.
+
+Every case name carries its project and `boot` asserts the timeline duration
+before any capture, so a run cannot photograph one project under the other's
+name.
+
+### The two gates, and why both
+
+The arithmetic is recorded beside the pixels — filmstrip width and translation,
+badge text, both handle shifts, and the following clip's shift, x and width —
+computed by calling the presentation's own exported functions rather than
+re-deriving them. That is a reading of the arithmetic, not a second copy of it.
+
+Pixels alone would have shown the badge defect as an unattributable difference.
+The arithmetic alone would have said everything was fine, because every number
+was correct. Only the two together name it: correct numbers, stale view.
+
+### Acquisition
+
+Each case is placed from its anchor, settled until two consecutive photographs
+and two consecutive state readings agree, photographed twice for an exact null
+pair, then rebuilt from the same anchor and photographed a third time. The
+recorded state is read before and after every photograph, and a case whose
+project, duration, selection, playhead, draft, badge, retained window or modal
+state moved during acquisition is invalidated rather than retried over its own
+files.
+
+Acknowledgements are tagged with a process id and a strictly increasing
+sequence, so "the button fired" can never be inferred from a log line that
+predates the press — the failure that made a shrunken log window look like a
+missing harness.
+
+**55 of 55 cases kept, every comparison exact.** The reversal into an outward
+target passes for first, middle and last with identity equal.
+
+### Clean-path equivalence
+
+A reference build with no harness controls and no counters at all, photographed
+in the same state as the capture build:
+
+| project | preview | timeline |
+| --- | --- | --- |
+| fullSource | 0 of 899968 | 0 of 313200 |
+| preTrimmed | 0 of 899968 | 0 of 313200 |
+
+The capture build's three extra rail items are outside both comparison regions,
+and this is what makes that a measurement rather than an argument.
+
+### Positive controls
+
+One per region per project, because an empty or wrongly-cropped region would
+otherwise match everything forever.
+
+| project | region | control | differing |
+| --- | --- | --- | --- |
+| fullSource | timeline | `s+40` | 26910 |
+| fullSource | preview | clip 3 vs clip 4 | 899844 |
+| preTrimmed | timeline | `startToZero` | 41487 |
+| preTrimmed | preview | clip 3 vs clip 4 | 899871 |
+
+The end-edge candidates were measured and rejected as controls: `endToDuration`
+moves 190 pixels and `e+20` moves 198, because these fixtures render as flat
+colour so shifting a uniform block changes only its boundary and the badge.
+Exact comparison detects those 190 pixels perfectly well — the measurements stay
+on the record — but a start-edge draft shifts the body and its filmstrip, which
+is what proves the wider crop is live rather than a mostly static region that
+happens to match.
+
+### Cold verification, twice
+
+| pass | states | comparisons | mismatches |
+| --- | --- | --- | --- |
+| 1 | 55 | 110 | 0 |
+| 2 | 55 | 110 | 0 |
+
+Each pass cold-starts the process, re-seeds the fixtures and rebuilds every
+state from its anchor through the accessible list. Nothing is re-read from the
+acquisition run. `tools/pixelfreeze/verify.py` stops at the first disagreement
+and regenerates nothing: a reference that disagrees is a finding, and re-shooting
+it would erase the finding while keeping the disagreement.
