@@ -807,7 +807,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-246 exported names.
+247 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -918,6 +918,7 @@ only when someone deliberately marks it.
 | `MIN_LABEL_SPACING` | const | yes | experimental |
 | `MIN_SPEED` | const | yes | experimental |
 | `MIN_TOUCH_TARGET_DP` | const | yes | experimental |
+| `monotonicNow` | function | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
 | `PendingReveal` | interface | yes | experimental |
 | `PlayheadAnchor` | interface | yes | experimental |
@@ -941,7 +942,7 @@ only when someone deliberately marks it.
 | `reorderTargetIndex` | function | yes | experimental |
 | `resetTimelineCounters` | function | yes | experimental |
 | `resolveTheme` | function | yes | experimental |
-| `REVEAL_MAX_STALE_SAMPLES` | const | yes | experimental |
+| `REVEAL_DEADLINE_MS` | const | yes | experimental |
 | `REVEAL_TOLERANCE_US` | const | yes | experimental |
 | `RevealCoordinator` | interface | yes | experimental |
 | `RevealCoordinatorOptions` | interface | yes | experimental |
@@ -1062,4 +1063,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 983 | 968 | 0 | 469 | 513 | 1 |
+| 984 | 969 | 0 | 469 | 514 | 1 |

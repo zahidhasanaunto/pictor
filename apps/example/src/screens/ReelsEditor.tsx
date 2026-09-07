@@ -80,6 +80,7 @@ import {
   type Rect,
   type TimelineTheme,
   createRevealCoordinator,
+  monotonicNow,
   type VideoToolItem,
 } from '@pictor/video-ui'
 import { clampZoom } from '@pictor/video-core'
@@ -319,6 +320,7 @@ function Editor() {
   seekRef.current = seek
   const setClockRef = useRef<(timeUs: number) => void>(() => {})
   const seekPlayerRef = useRef<(timeUs: number) => void>(() => {})
+  const rateRef = useRef(1)
   const reveal = useMemo(
     () =>
       createRevealCoordinator({
@@ -332,6 +334,10 @@ function Editor() {
         startOf: (clipId) =>
           layout(projectRef.current).find((p) => p.clip.id === clipId)?.start ?? null,
         durationUs: () => projectDuration(projectRef.current),
+        // Monotonic, so the deadline measures elapsed time rather than however
+        // many samples the poll rate happened to deliver.
+        now: monotonicNow,
+        rate: () => rateRef.current,
       }),
     [],
   )
@@ -531,6 +537,9 @@ function Editor() {
   // rebuilding the coordinator and losing its pending epoch.
   setClockRef.current = clock.set
   seekPlayerRef.current = playback.seek
+  // The composed rate, so a reveal during 2× playback still recognises a player
+  // that arrived and kept going as having arrived.
+  rateRef.current = playback.effectiveRate
 
   /** Put the store back in step with the clock, for the code that reads it. */
   const commit = useCallback(() => seek(clock.read()), [clock, seek])

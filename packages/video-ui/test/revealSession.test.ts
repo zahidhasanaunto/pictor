@@ -9,7 +9,8 @@ import {
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   createRevealCoordinator,
-  REVEAL_MAX_STALE_SAMPLES,
+  monotonicNow,
+  REVEAL_DEADLINE_MS,
   type RevealCoordinator,
   type RevealTargets,
 } from '../src/revealSession'
@@ -48,6 +49,9 @@ interface Harness {
   project(): VideoProject
   setProject(next: VideoProject): void
   startOf(clipId: string): number | null
+  /** Move the injected monotonic clock forward. */
+  advance(ms: number): void
+  nowMs(): number
 }
 
 function build(): VideoProject {
@@ -56,8 +60,11 @@ function build(): VideoProject {
   return store.getState().project
 }
 
-function harness(): Harness {
+function harness(options: { rate?: () => number } = {}): Harness {
   let project = build()
+  // Starts well above zero so a test that forgets to advance cannot pass by
+  // accident on a deadline that happened to be in the past.
+  let clockMs = 10_000
   const startOf = (clipId: string) =>
     layout(project).find((p) => p.clip.id === clipId)?.start ?? null
   const targets = {
@@ -69,6 +76,8 @@ function harness(): Harness {
     targets,
     startOf,
     durationUs: () => projectDuration(project),
+    now: () => clockMs,
+    rate: options.rate,
   })
   return {
     coordinator,
@@ -78,6 +87,10 @@ function harness(): Harness {
       project = next
     },
     startOf,
+    advance: (ms) => {
+      clockMs += ms
+    },
+    nowMs: () => clockMs,
   }
 }
 
@@ -138,6 +151,7 @@ describe('revealing a clip', () => {
       targets,
       startOf: () => 999_000_000,
       durationUs: () => 4_000_000,
+      now: () => 0,
     })
     c.reveal('x')
     expect(targets.setClock).toHaveBeenCalledWith(4_000_000)
@@ -187,16 +201,6 @@ describe('epochs and late player callbacks', () => {
   it('passes samples through untouched when nothing is pending', () => {
     expect(h.coordinator.accept(1_234_000)).toBe(1_234_000)
     expect(h.coordinator.accept(null)).toBeNull()
-  })
-
-  it('gives up rather than freezing when the player never arrives', () => {
-    h.coordinator.reveal('e')
-    for (let i = 0; i < REVEAL_MAX_STALE_SAMPLES; i += 1) {
-      expect(h.coordinator.accept(0)).toBeNull()
-    }
-    // A frozen playhead would be a worse failure than a visibly wrong one.
-    expect(h.coordinator.accept(0)).toBe(0)
-    expect(h.coordinator.pending).toBeNull()
   })
 
   it('finishes on the last of a rapid A→C→B sequence, whatever settles', () => {
@@ -287,6 +291,7 @@ describe('navigation is not an edit', () => {
       startOf: (id) =>
         layout(store.getState().project).find((p) => p.clip.id === id)?.start ?? null,
       durationUs: () => projectDuration(store.getState().project),
+      now: () => 0,
     })
     coordinator.reveal('d')
 
@@ -300,5 +305,287 @@ describe('navigation is not an edit', () => {
     expect(store.getState().project.clips.find((c) => c.id === 'b')!.sourceOut).toBe(
       3_500_000,
     )
+  })
+})
+
+describe('the deadline, measured in time rather than in samples', () => {
+  /**
+   * The property under test is that the *outcome* depends on elapsed time.
+   *
+   * A sample-count limit is a poll rate in disguise: at eight rejections it gave
+   * a 10 Hz player 800 ms and a 60 Hz player 133 ms to answer the same seek. So
+   * each scenario below runs at three sampling rates and asserts they agree,
+   * which a count-based rule cannot do.
+   */
+  const RATES = [
+    ['slow, 4 Hz', 250],
+    ['normal, 10 Hz', 100],
+    ['fast, 60 Hz', 16],
+  ] as const
+
+  /** Poll until `untilMs` has elapsed, feeding the stale pre-seek position. */
+  function pollStale(h: Harness, intervalMs: number, untilMs: number, staleUs: number) {
+    const accepted: (number | null)[] = []
+    const startedAt = h.nowMs()
+    while (h.nowMs() - startedAt < untilMs) {
+      h.advance(intervalMs)
+      accepted.push(h.coordinator.accept(staleUs))
+    }
+    return accepted
+  }
+
+  it.each(RATES)('holds the epoch before the deadline at %s', (_name, intervalMs) => {
+    const h = harness()
+    const stale = h.startOf('a')!
+    h.coordinator.reveal('e')
+    const accepted = pollStale(h, intervalMs, REVEAL_DEADLINE_MS - 500, stale)
+    // Every one rejected, however many there were.
+    expect(accepted.every((a) => a === null)).toBe(true)
+    expect(h.coordinator.pending?.clipId).toBe('e')
+    expect(h.coordinator.timeouts).toBe(0)
+    // The store and clock still hold the revealed instant, not the stale one.
+    expect(h.targets.setClock.mock.calls.length).toBe(1)
+  })
+
+  it.each(RATES)('expires at the same moment at %s', (_name, intervalMs) => {
+    const h = harness()
+    const stale = h.startOf('a')!
+    h.coordinator.reveal('e')
+    pollStale(h, intervalMs, REVEAL_DEADLINE_MS - intervalMs, stale)
+    expect(h.coordinator.pending).not.toBeNull()
+
+    // One more poll carries it past the deadline, at every rate.
+    h.advance(intervalMs)
+    expect(h.coordinator.accept(stale)).toBeNull()
+    expect(h.coordinator.pending).toBeNull()
+    expect(h.coordinator.timeouts).toBe(1)
+  })
+
+  it('lets a 60 Hz poll survive far more rejections than a 4 Hz one', () => {
+    // The direct refutation of a sample count: same scenario, same outcome,
+    // wildly different numbers of samples.
+    const counts = [250, 16].map((intervalMs) => {
+      const h = harness()
+      h.coordinator.reveal('e')
+      let n = 0
+      while (h.coordinator.pending !== null && n < 1000) {
+        h.advance(intervalMs)
+        h.coordinator.accept(0)
+        n += 1
+      }
+      return n
+    })
+    expect(counts[0]).toBeLessThan(counts[1]!)
+    expect(counts[1]! / counts[0]!).toBeGreaterThan(5)
+  })
+
+  it('resynchronises store and clock to the player’s latest observed position', () => {
+    const h = harness()
+    const target = h.startOf('e')!
+    h.coordinator.reveal('e')
+    const clocks = h.targets.setClock.mock.calls.length
+    const stores = h.targets.seekStore.mock.calls.length
+    const players = h.targets.seekPlayer.mock.calls.length
+
+    h.advance(REVEAL_DEADLINE_MS + 1)
+    const observed = 4_321_000
+    expect(observed).not.toBe(target)
+    expect(h.coordinator.accept(observed)).toBeNull()
+
+    // Store and clock follow the player. The player is not seeked again — it is
+    // already there, and that is where the number came from.
+    expect(h.targets.setClock.mock.calls.length).toBe(clocks + 1)
+    expect(h.targets.seekStore.mock.calls.length).toBe(stores + 1)
+    expect(h.targets.seekPlayer.mock.calls.length).toBe(players)
+    expect(h.targets.setClock.mock.calls[clocks]![0]).toBe(observed)
+    expect(h.targets.seekStore.mock.calls[stores]![0]).toBe(observed)
+  })
+
+  it('does not hand the expiring sample back through the ordinary path', () => {
+    // A snap-back and an arrival are different events. If the timeout returned
+    // the sample, every future investigation would see convergence.
+    const h = harness()
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS + 1)
+    expect(h.coordinator.accept(0)).toBeNull()
+  })
+
+  it('counts the timeout and stays quiet when nothing times out', () => {
+    const h = harness()
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS + 1)
+    h.coordinator.accept(0)
+    h.advance(REVEAL_DEADLINE_MS + 1)
+    // No pending epoch, so no second timeout however long is waited.
+    h.coordinator.accept(0)
+    expect(h.coordinator.timeouts).toBe(1)
+  })
+
+  it('converges when the sample lands one millisecond before the deadline', () => {
+    const h = harness()
+    const target = h.startOf('e')!
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS - 1)
+    expect(h.coordinator.accept(target)).toBe(target)
+    expect(h.coordinator.pending).toBeNull()
+    expect(h.coordinator.timeouts).toBe(0)
+  })
+
+  it('still converges on a sample that arrives after the deadline has passed', () => {
+    /*
+      The deadline is a floor on waiting, not a rule that the right answer
+      becomes wrong. A late but correct sample is an arrival — expiring it would
+      resynchronise to the position the seek asked for, then count a failure for
+      having got what it wanted.
+    */
+    const h = harness()
+    const target = h.startOf('e')!
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS + 1)
+    expect(h.coordinator.accept(target)).toBe(target)
+    expect(h.coordinator.timeouts).toBe(0)
+  })
+
+  it('expires the reveal when the same late sample is the pre-seek position', () => {
+    // The mirror of the case above, so the difference is the sample and not the
+    // clock.
+    const h = harness()
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS + 1)
+    expect(h.coordinator.accept(h.startOf('a')!)).toBeNull()
+    expect(h.coordinator.timeouts).toBe(1)
+  })
+
+  it('gives a newer reveal its own deadline rather than the old one’s', () => {
+    const h = harness()
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS - 100)
+    // A second selection, just before the first would have expired.
+    h.coordinator.reveal('c')
+    const pending = h.coordinator.pending!
+    expect(pending.clipId).toBe('c')
+    expect(pending.deadlineAtMs).toBe(h.nowMs() + REVEAL_DEADLINE_MS)
+
+    // The first reveal's deadline passes and nothing expires: it is gone.
+    h.advance(200)
+    expect(h.coordinator.accept(0)).toBeNull()
+    expect(h.coordinator.pending?.clipId).toBe('c')
+    expect(h.coordinator.timeouts).toBe(0)
+  })
+
+  it('gives a revised reveal a fresh deadline too', () => {
+    const h = harness()
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS - 100)
+
+    const store = createVideoStore()
+    for (const c of seed()) store.dispatch({ type: 'clip/add', clip: c })
+    store.dispatch({ type: 'clip/reorder', id: 'e', to: 0 })
+    h.setProject(store.getState().project)
+    h.coordinator.revise()
+
+    expect(h.coordinator.pending!.deadlineAtMs).toBe(h.nowMs() + REVEAL_DEADLINE_MS)
+  })
+
+  it('leaves the epoch pending when the player reports no position at all', () => {
+    // Nothing to resynchronise to, so nothing is decided. The deadline is
+    // evaluated on the next sample that names a position.
+    const h = harness()
+    h.coordinator.reveal('e')
+    h.advance(REVEAL_DEADLINE_MS * 10)
+    expect(h.coordinator.accept(null)).toBeNull()
+    expect(h.coordinator.pending?.clipId).toBe('e')
+    expect(h.coordinator.timeouts).toBe(0)
+  })
+
+  it('writes no history and touches no transport when it expires', () => {
+    const store = createVideoStore()
+    for (const c of seed()) store.dispatch({ type: 'clip/add', clip: c })
+    store.dispatch({ type: 'clip/trim', id: 'b', sourceOut: 3_000_000 })
+    const before = store.getState()
+    let clockMs = 10_000
+    const coordinator = createRevealCoordinator({
+      targets: {
+        seekStore: (timeUs) => store.seek(timeUs),
+        setClock: () => {},
+        seekPlayer: () => {},
+      },
+      startOf: (id) =>
+        layout(store.getState().project).find((p) => p.clip.id === id)?.start ?? null,
+      durationUs: () => projectDuration(store.getState().project),
+      now: () => clockMs,
+    })
+    coordinator.reveal('e')
+    clockMs += REVEAL_DEADLINE_MS + 1
+    coordinator.accept(1_000_000)
+
+    const after = store.getState()
+    expect(after.playheadUs).toBe(1_000_000)
+    expect(after.project).toBe(before.project)
+    expect(after.canUndo).toBe(before.canUndo)
+    expect(after.canRedo).toBe(before.canRedo)
+  })
+})
+
+describe('convergence while the player is playing', () => {
+  it('accepts a player that arrived and kept going', () => {
+    // At 1×, 400 ms of playback is 400 000 µs past the target — four times the
+    // positional tolerance, and still an arrival.
+    const h = harness()
+    const target = h.startOf('c')!
+    h.coordinator.reveal('c')
+    h.advance(400)
+    expect(h.coordinator.accept(target + 400_000)).toBe(target + 400_000)
+    expect(h.coordinator.pending).toBeNull()
+  })
+
+  it('scales the forward allowance with the playback rate', () => {
+    const fast = harness({ rate: () => 2 })
+    const target = fast.startOf('c')!
+    fast.coordinator.reveal('c')
+    fast.advance(400)
+    // 800 000 µs of project time in 400 ms of wall clock.
+    expect(fast.coordinator.accept(target + 800_000)).toBe(target + 800_000)
+
+    const normal = harness()
+    normal.coordinator.reveal('c')
+    normal.advance(400)
+    // The same overshoot at 1× is not yet explicable by playback.
+    expect(normal.coordinator.accept(target + 800_000)).toBeNull()
+  })
+
+  it('never accepts a sample behind the target, however long has elapsed', () => {
+    /*
+      The forward half of the window grows and the backward half does not, which
+      is what makes a *backwards* reveal work: selecting clip 1 while playing
+      clip 5 leaves the stale samples far ahead of the target, and a symmetric
+      "close enough either side" rule would have believed them at once.
+    */
+    const h = harness()
+    const target = h.startOf('c')!
+    h.coordinator.reveal('c')
+    h.advance(REVEAL_DEADLINE_MS - 1)
+    expect(h.coordinator.accept(target - 200_000)).toBeNull()
+    expect(h.coordinator.pending).not.toBeNull()
+  })
+
+  it('rejects the stale ahead-of-target samples of a backwards reveal', () => {
+    const h = harness()
+    const from = h.startOf('e')!
+    h.coordinator.reveal('a')
+    // Playing clip e, revealed clip a: the stale position is seconds ahead.
+    h.advance(100)
+    expect(h.coordinator.accept(from)).toBeNull()
+    expect(h.coordinator.pending?.clipId).toBe('a')
+  })
+})
+
+describe('the monotonic clock', () => {
+  it('reads forward and never backward', () => {
+    const a = monotonicNow()
+    const b = monotonicNow()
+    expect(typeof a).toBe('number')
+    expect(Number.isFinite(a)).toBe(true)
+    expect(b).toBeGreaterThanOrEqual(a)
   })
 })

@@ -337,7 +337,8 @@ export {
 
 export {
   createRevealCoordinator,
-  REVEAL_MAX_STALE_SAMPLES,
+  monotonicNow,
+  REVEAL_DEADLINE_MS,
   REVEAL_TOLERANCE_US,
   type PendingReveal,
   type RevealCoordinator,

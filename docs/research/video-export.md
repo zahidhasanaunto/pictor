@@ -3195,6 +3195,42 @@ the list closed immediately afterwards: `g26000 → w3@0ms`, `state 3 play`, and
 clock never regressed toward the pre-seek position — the epoch filter holding
 under live sampling, which is the case it exists for.
 
+### The deadline, after the fact
+
+The first version gave up after eight rejected samples, which is a poll rate in
+disguise: the same failed seek would have been waited out for 800 ms at 10 Hz
+and 133 ms at 60 Hz. What a person experiences is the second the picture stopped
+moving, so the limit is now elapsed time on an injected monotonic clock —
+`performance.now` where the runtime has it — and `REVEAL_DEADLINE_MS` is 3000.
+
+That number is honestly a lower bound doubled, not a measured worst case.
+`RECOVERY_GRACE_MS` is 1500 and `media3-mapping.md` records that window as **too
+short for a seek**, with post-seek convergence left unresolved; nobody has yet
+timed a Media3 seek to convergence on this hardware. Unlike `STALL_GRACE_MS`,
+which is 3.4× a measured 2046 ms, this multiple buys margin rather than proving
+sufficiency.
+
+At the deadline the store and clock resynchronise to the player's latest
+observed position and a `revealTimeouts` event is counted. The expiring sample
+is **not** returned through the ordinary path: a snap-back and an arrival are
+different events, and letting the second wear the first's clothes is what would
+make every future investigation see convergence.
+
+Convergence became asymmetric at the same time. Behind the target is the
+pre-seek position and is always rejected; ahead of it is a player that arrived
+and kept going, so the forward half of the window grows with elapsed time at the
+playback rate. A symmetric window would have failed the case the epoch exists
+for — a reveal *backwards* leaves the stale samples far ahead of the target, and
+"close enough either side" would have believed them at once.
+
+Re-measured on device. Middle selection unchanged: `head 16000ms`,
+`g16000 → w2@0ms`, `win 2/4`. The overshoot case is the one the new rule decides:
+revealing clip 4 during playback gave `head 26159ms` at the first sample —
+159 000 µs past the target, beyond the 100 000 µs positional tolerance, and
+recognised as arrival rather than rejected. It then read 31208 ms with
+`win 3/4 @5218ms` and `state 3 play` throughout: still playing, still monotonic,
+never snapping back toward the pre-seek position.
+
 ### Not covered
 
 Focus restoration was not re-verified under TalkBack in this gate. Scripted

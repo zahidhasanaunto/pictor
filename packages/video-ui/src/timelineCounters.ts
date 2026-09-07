@@ -63,6 +63,8 @@ export interface TimelineCounters {
   pinsPeak: number
   /** Publications whose window could not fit every visible clip. */
   budgetExceededFrames: number
+  /** Programmatic reveals that expired at their deadline instead of arriving. */
+  revealTimeouts: number
 }
 
 const zero = (): TimelineCounters => ({
@@ -83,6 +85,7 @@ const zero = (): TimelineCounters => ({
   pins: 0,
   pinsPeak: 0,
   budgetExceededFrames: 0,
+  revealTimeouts: 0,
 })
 
 /**
@@ -181,7 +184,15 @@ export function setLevel(key: 'strips' | 'tiles' | 'decodes' | 'cacheEntries' | 
 
 /** @experimental */
 export function countEvent(
-  key: 'evaluations' | 'publications' | 'generations' | 'cacheHits' | 'cacheEvictions' | 'lateRejections' | 'budgetExceededFrames',
+  key:
+    | 'evaluations'
+    | 'publications'
+    | 'generations'
+    | 'cacheHits'
+    | 'cacheEvictions'
+    | 'lateRejections'
+    | 'budgetExceededFrames'
+    | 'revealTimeouts',
 ): void {
   if (!TIMELINE_DIAGNOSTICS) return
   timelineCounters[key] += 1
