@@ -3513,6 +3513,24 @@ concurrent capture differed in every one of 270 000 pixels between two identical
 runs. What it exercises is the render path a drag drives. Real-finger smoothness
 is a human confirmation and is still outstanding.
 
+### The blocker, closed
+
+**Timeline scalability: closed at `13eceae0f27890cc3656e9f8a47e788bf67b50cc`**, the
+commit that restored `trimShift` at the dragged index after the frozen pixels
+caught its removal. Evidence committed at `665d8b7`.
+
+Four gates, and what each one is:
+
+| gate | result | what it establishes |
+| --- | --- | --- |
+| 110 pixel references | exact, 0 mismatches, cold-verified twice | the refactor changed no pixel of any frozen state |
+| hook and resource bounds | 7 sites, 8 live, none per clip; strips/tiles/decodes identical at 100 and 500 | animated cost does not depend on clip count |
+| fixed-project lifecycle memory | native +1.5 MB over six real editor lifecycles, identity held, levels to zero | the editor can mount and unmount repeatedly over a held project without accumulating |
+| 24-clip steady-state presentation | p50 x1.0, p90 x1.2, p95 x1.09, p99 x1.38 against 4 clips | interaction cost stays in band as the project grows |
+
+Text proceeds because of this, and only because of it. Three things stay open
+and are not covered by any of the four:
+
 ### Carried forward, not resolved
 
 **Store/project replacement retention.** The same six mounts and unmounts, over a
