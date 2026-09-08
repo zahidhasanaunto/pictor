@@ -20,10 +20,10 @@ index 7da0656..2278756 100644
    renderLab: { title: 'Render Lab', component: RenderLab },
 diff --git a/apps/example/src/screens/MemoryGate.tsx b/apps/example/src/screens/MemoryGate.tsx
 new file mode 100644
-index 0000000..0ebcd18
+index 0000000..9c703ea
 --- /dev/null
 +++ b/apps/example/src/screens/MemoryGate.tsx
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,237 @@
 +/**
 + * A persistent host for the editor, so retention can be attributed to a layer.
 + *
@@ -179,8 +179,9 @@ index 0000000..0ebcd18
 +  const providerKey = control === 'rebuild' ? `rebuild-${rebuildGeneration}` : control
 +
 +  return (
-+    <View style={styles.root}>
-+      <View style={styles.bar}>
++    <VideoProvider key={providerKey} initialProject={project}>
++      <View style={styles.root}>
++        <View style={styles.bar}>
 +        {(['empty', 'fixed', 'rebuild'] as const).map((name) => (
 +          <Pressable
 +            key={name}
@@ -219,20 +220,26 @@ index 0000000..0ebcd18
 +        >
 +          <Text style={styles.label}>replace</Text>
 +        </Pressable>
++        {/*
++          The probe belongs in the bar, not over the stage.
++
++          It was absolutely positioned inside the stage with a high zIndex, and
++          the editor — a later sibling — painted over it and took the taps. Two
++          controls produced no readings at all because of it. A sibling of the
++          stage cannot be covered by the stage.
++        */}
++        <Probe control={control} mounted={mounted} mountGeneration={mountGeneration.current} />
 +      </View>
 +
 +      {/*
-+        Mounted once, for the whole run. Only its child comes and goes.
++        The provider is mounted once above all of this. Only the editor, inside
++        the stage, comes and goes.
 +      */}
 +      <View style={styles.stage}>
-+        <VideoProvider key={providerKey} initialProject={project}>
-+          <View style={styles.probe}>
-+            <Probe control={control} mounted={mounted} mountGeneration={mountGeneration.current} />
-+          </View>
-+          {mounted ? <ReelsEditor /> : <View style={styles.blank} />}
-+        </VideoProvider>
++        {mounted ? <ReelsEditor /> : <View style={styles.blank} />}
 +      </View>
-+    </View>
++      </View>
++    </VideoProvider>
 +  )
 +}
 +
@@ -252,6 +259,5 @@ index 0000000..0ebcd18
 +  on: { backgroundColor: '#3a3a3c' },
 +  label: { color: '#f2f2f7', fontSize: 11 },
 +  stage: { flex: 1 },
-+  probe: { position: 'absolute', top: 0, right: 0, width: 70, height: 40, zIndex: 50 },
 +  blank: { flex: 1 },
 +})
