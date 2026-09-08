@@ -120,6 +120,7 @@ import {
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 import { createTextEditing } from '../media/textEditing'
+import { createDisposableHolder } from '../media/disposableGraph'
 import { createTextDraft, type TextDraft } from '@pictor/video-text'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -363,9 +364,16 @@ function Editor() {
     both rasterisation paths — so `ready` in the picker and `drawable` in the
     renderer are the same fact rather than two lists that agree until they do
     not. Built here, at the screen, never during render and never per edit.
+
+    Held by a ref-backed holder rather than `useMemo`. A memo is a performance
+    hint React may discard, and StrictMode mounts, unmounts and remounts — so a
+    memoised graph freed by an effect cleanup is disposed and then used, with
+    every later call going to a dead object and nothing saying so until a font
+    never loads. The holder rebuilds on demand instead of handing back a corpse.
   */
-  const textEditing = useMemo(() => createTextEditing(), [])
-  useEffect(() => () => textEditing.dispose(), [textEditing])
+  const textGraph = useRef(createDisposableHolder(createTextEditing)).current
+  useEffect(() => () => textGraph.release(), [textGraph])
+  const textEditing = textGraph.get()
 
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])
