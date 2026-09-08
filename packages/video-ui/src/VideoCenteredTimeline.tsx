@@ -30,7 +30,6 @@ import type { TrimStrip } from './useTimelineGestures'
 import {
   SELECTED_Z,
   badgeText,
-  paintOrder,
   trimHandleShift,
   trimShift,
   trimWidthDelta,
@@ -657,28 +656,61 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
         </View>
       )}
       {/*
-        Ordered so the selection is last, then raised.
+        Partitioned on selection, not on the drag.
 
-        Two mechanisms for one requirement, deliberately: `zIndex` alone is not
-        dependable across platforms for a child that must escape a sibling's
-        stacking context, and order alone would be undone by any future
-        `zIndex` on a neighbour. Publication is unaffected because only the
-        selected clip has handles at all, so reordering the siblings cannot
-        reorder the rects that get published.
+        Prefix clips and follower clips are the same component — a plain view
+        with no hooks — and the only difference between them is that the
+        followers sit inside one animated group. The selected clip is mounted as
+        the sole `ActiveClip` and stays mounted while the selection lasts, so a
+        trim touch-down mounts nothing and registers no mapper.
+
+        Rendered last so the selection paints over its neighbours, which is what
+        lets a handle reach past its own clip's edges. `zIndex` as well as order,
+        deliberately: neither is dependable alone across platforms. Publication
+        is unaffected because only the selected clip has handles, so the ordering
+        cannot reorder the rects that get published.
       */}
-      {paintOrder(
-        placements.map((placement, index) => ({ placement, index })),
-        ({ placement }) => selection.includes(placement.clip.id),
-      ).map(({ placement, index }) => {
-        // See the accessible layer above: the paint is decoration once there is
-        // a labelled node for each clip.
-        const rect = centeredClipRect(placement, view)
-        const selected = selection.includes(placement.clip.id)
+      {(() => {
+        const drawable = placements
+          .map((placement, index) => ({ placement, index, rect: centeredClipRect(placement, view) }))
+          // Off-screen by more than a viewport: nothing to draw, and a long
+          // project should not mount a hundred thumbnail strips. Only possible
+          // when React knows the scroll; see the note on `playheadValue`.
+          .filter(({ rect }) => animated || !(rect.x > view.widthPx || rect.x + rect.width < 0))
 
-        // Off-screen by more than a viewport: nothing to draw, and a long
-        // project should not mount a hundred thumbnail strips. Only possible
-        // when React knows the scroll; see the note on `playheadValue`.
-        if (!animated && (rect.x > view.widthPx || rect.x + rect.width < 0)) return null
+        const selectedIndex = placements.findIndex((p) => selection.includes(p.clip.id))
+        const active = selectedIndex < 0 ? undefined : drawable.find((d) => d.index === selectedIndex)
+        const before = drawable.filter((d) => selectedIndex < 0 || d.index < selectedIndex)
+        const after = selectedIndex < 0 ? [] : drawable.filter((d) => d.index > selectedIndex)
+
+        const staticClip = ({ placement, index, rect }: (typeof drawable)[number]) => (
+          <View
+            key={placement.clip.id}
+            /*
+              Hidden from the accessibility tree, once there is a real node.
+
+              A filmstrip is a dozen images, and every one of them would
+              otherwise be a focus stop describing nothing. Traversing a
+              three-clip timeline would take forty swipes to reach the same
+              information one labelled node carries.
+            */
+            importantForAccessibility={
+              props.onClipAction === undefined ? 'auto' : 'no-hide-descendants'
+            }
+            style={StyleSheet.absoluteFill}
+            pointerEvents="box-none"
+          >
+            <StaticClip
+              placement={placement}
+              rect={rect}
+              tiled={tiled.has(index)}
+              height={height}
+              theme={theme}
+              provider={props.provider}
+              renderClip={props.renderClip}
+            />
+          </View>
+        )
 
         /*
           Handle geometry stays here, in the parent, because publication does.
@@ -687,13 +719,14 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
           drag deliberately leaves the model alone — so during one the paint runs
           ahead of the publication and resynchronises on release. Computing them
           in the child would reorder that against the parent's collection and
-          publish a frame late for every clip.
+          publish a frame late.
         */
-        const drawn = selected
+        const rect = active?.rect
+        const drawn = active && rect
           ? (['start', 'end'] as const).map((edge) => {
               const placed = trimHandleContentX(rect, edge)
               drawnHandles.push({
-                clipId: placement.clip.id,
+                clipId: active.placement.clip.id,
                 edge,
                 contentX: placed.contentX,
                 width: placed.width,
@@ -704,46 +737,42 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
           : []
 
         return (
-          <View
-            key={placement.clip.id}
-            /*
-              Hidden from the accessibility tree, once there is a real node.
-
-              A filmstrip is a dozen images, a selected clip adds two handles,
-              and every one of them would otherwise be a focus stop describing
-              nothing. Traversing a three-clip timeline would take forty swipes
-              to reach the same information one labelled node carries.
-
-              `no-hide-descendants` rather than `no`, because the children are
-              what generate the stops.
-            */
-            importantForAccessibility={
-              props.onClipAction === undefined ? 'auto' : 'no-hide-descendants'
-            }
-            style={StyleSheet.absoluteFill}
-            pointerEvents="box-none"
-          >
-            <PlacedClip
-              placement={placement}
-              index={index}
-              // The only decision this slice makes: whether this clip's frames
-              // are decoded. Its rectangle, its position and every gesture are
-              // unchanged.
-              tiled={tiled.has(index)}
-              rect={rect}
-              selected={selected}
-              height={height}
-              theme={theme}
-              handles={drawn}
-              trim={props.trim}
-              strip={props.trimStrip}
-              renderClip={props.renderClip}
-              renderHandle={props.renderHandle}
-              provider={props.provider}
-            />
-          </View>
+          <>
+            {before.map(staticClip)}
+            {after.length > 0 && (
+              <FollowerGroup index={selectedIndex} trim={props.trim}>
+                {after.map(staticClip)}
+              </FollowerGroup>
+            )}
+            {active && (
+              <View
+                key={active.placement.clip.id}
+                importantForAccessibility={
+                  props.onClipAction === undefined ? 'auto' : 'no-hide-descendants'
+                }
+                style={[StyleSheet.absoluteFill, { zIndex: SELECTED_Z }]}
+                pointerEvents="box-none"
+              >
+                <ActiveClip
+                  placement={active.placement}
+                  index={active.index}
+                  tiled={tiled.has(active.index)}
+                  rect={active.rect}
+                  selected
+                  height={height}
+                  theme={theme}
+                  handles={drawn}
+                  trim={props.trim}
+                  strip={props.trimStrip}
+                  renderClip={props.renderClip}
+                  renderHandle={props.renderHandle}
+                  provider={props.provider}
+                />
+              </View>
+            )}
+          </>
         )
-      })}
+      })()}
 
         {/*
           After the map that fills `drawnHandles`, not before it.
@@ -828,14 +857,113 @@ export function VideoCenteredTimeline(props: VideoCenteredTimelineProps) {
  * `centeredTimeline.test.ts` pins the two against each other.
  */
 /**
- * One clip, its selection outline and its handles, able to move without React.
+ * A clip that is not selected, drawn with no animated hooks at all.
  *
- * Extracted so the drag can paint from a shared value: hooks cannot live in a
- * `map`, and an animated style is a hook. Everything it draws comes either from
- * the committed layout (`rect`) or from the in-flight draft (`trim`) — never
- * from a store read during a gesture.
+ * The whole point of the split. This renders the same body, filmstrip and
+ * placeholder as {@link ActiveClip} and reaches for no shared value, so its cost
+ * is a plain view whatever the timeline is doing. A hundred clips mount a
+ * hundred of these and still register no mappers.
+ *
+ * It carries no handles and no badge, because only the selected clip has either.
  */
-function PlacedClip(props: {
+function StaticClip(props: {
+  placement: ClipPlacement
+  rect: Span
+  height: number
+  theme: TimelineTheme
+  tiled: boolean
+  provider?: ThumbnailProvider
+  renderClip?: (args: { placement: ClipPlacement; selected: boolean; rect: Span }) => ReactNode
+}) {
+  const { rect, placement, height, theme } = props
+  if (props.renderClip) {
+    return <>{props.renderClip({ placement, selected: false, rect })}</>
+  }
+  return (
+    <View
+      // Painted, never touched: the arena hit-tests from published rects on the
+      // UI thread, so a body that swallowed touches would only stop a
+      // neighbouring clip being selected.
+      pointerEvents="none"
+      style={[
+        styles.clip,
+        {
+          left: rect.x,
+          width: rect.width,
+          height,
+          backgroundColor: theme.clip,
+          borderColor: 'transparent',
+        },
+      ]}
+    >
+      {props.tiled ? (
+        <CountedStrip
+          clip={placement.clip}
+          widthPx={Math.max(0, rect.width - SELECTION_BORDER * 2)}
+          heightPx={Math.max(0, height - SELECTION_BORDER * 2)}
+          provider={props.provider}
+        />
+      ) : (
+        <View
+          style={[
+            styles.stripPlaceholder,
+            { backgroundColor: theme.clip, borderColor: theme.clipBorder },
+          ]}
+        />
+      )}
+    </View>
+  )
+}
+
+/**
+ * Every clip after the dragged one, moved by one number.
+ *
+ * `trimShift` gives the same value to every index past the dragged clip, which
+ * is what makes a single transform correct rather than merely cheap — see the
+ * frozen reference. Asking it at `index + 1` reads that one value.
+ *
+ * Mounted whenever something is selected, so the group is already in place when
+ * a drag starts and touch-down costs no mount.
+ */
+function FollowerGroup(props: {
+  index: number
+  trim?: TrimVisualValue
+  children: ReactNode
+}) {
+  const { trim, index } = props
+  const style = useAnimatedStyle(() => {
+    if (!trim) return { transform: [{ translateX: 0 }] }
+    return { transform: [{ translateX: trimShift(trim.value, index + 1) }] }
+  })
+  return (
+    <Animated.View style={[StyleSheet.absoluteFill, style]} pointerEvents="box-none">
+      {props.children}
+    </Animated.View>
+  )
+}
+
+/**
+ * The selected clip, and the only one with animated hooks.
+ *
+ * ## Why exactly one
+ *
+ * A trim moves three things and nothing else: the dragged clip's width, its
+ * filmstrip's translation and its badge — plus its two handles, and every clip
+ * after it by one shared amount. `timelineGeometryReference.test.ts` freezes
+ * that: every follower gets the *same* shift, and every clip before the dragged
+ * one gets none. So a hook per clip was paying N times for a number that only
+ * ever has one value.
+ *
+ * This component is mounted for the selected clip and stays mounted for as long
+ * as the selection does. It is **not** swapped in at trim touch-down: mounting
+ * three hooks and a filmstrip in the frame the finger lands would put the cost
+ * exactly where it is most visible. The partition follows selection, which
+ * changes when the person is not dragging.
+ *
+ * Everything it draws comes either from the committed layout (`rect`) or from
+ * the in-flight draft (`trim`) — never from a store read during a gesture.
+ */
+function ActiveClip(props: {
   placement: ClipPlacement
   index: number
   rect: Span
@@ -870,13 +998,16 @@ function PlacedClip(props: {
   })
 
   const bodyStyle = useAnimatedStyle(() => {
-    if (!trim) return { width: rect.width, transform: [{ translateX: 0 }] }
-    return {
-      // Width for the clip being dragged, translation for the ones after it:
-      // the same delta, applied where each clip actually needs it.
-      width: Math.max(0, rect.width + trimWidthDelta(trim.value, clipId)),
-      transform: [{ translateX: trimShift(trim.value, index) }],
-    }
+    /*
+      Width only. The dragged clip never translates.
+
+      `trimShift` is zero at the dragged index by definition — a start trim moves
+      the clip's *content*, not its left edge, because where a clip begins on the
+      timeline is decided by the clips before it. The shift belongs to the
+      followers, and they get it once, from their group.
+    */
+    if (!trim) return { width: rect.width }
+    return { width: Math.max(0, rect.width + trimWidthDelta(trim.value, clipId)) }
   })
 
   /*
@@ -916,7 +1047,7 @@ function PlacedClip(props: {
       child cannot escape a lower sibling's stacking context with its own
       `zIndex` — the handle painted underneath the next clip however high it was
       lifted. So the whole selected clip goes up together, body, surround, badge
-      and both handles, and `paintOrder` puts it last among its siblings as well.
+      and both handles, and the render order puts it last among its siblings.
     */
     <View pointerEvents="box-none" style={props.selected ? { zIndex: SELECTED_Z } : undefined}>
       {props.renderClip ? (
