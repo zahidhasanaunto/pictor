@@ -104,11 +104,20 @@ HOST = [None]
 
 
 def dump():
-    """Press the probe and read the acknowledgement this press produced."""
+    """Press the probe and read the acknowledgement this press produced.
+
+    The buffer is cleared first. Reading a fixed tail was fine in isolation and
+    failed inside a real run: `dumpsys meminfo` on a half-gigabyte process and
+    the platform's own chatter push a line out of the window between the press
+    and the read, which looks exactly like a probe that never fired. Clearing
+    makes the next line the only line, and the host and sequence checks still
+    reject anything stale.
+    """
     for _ in range(4):
+        sh('logcat', '-c')
         press('mg-dump', 0.6)
         for _ in range(10):
-            lines = [l for l in sh('logcat', '-d', '-t', '4000').stdout.splitlines()
+            lines = [l for l in sh('logcat', '-d').stdout.splitlines()
                      if 'MGSTATE ' in l]
             for line in reversed(lines):
                 event = json.loads(line.split('MGSTATE ', 1)[1])
