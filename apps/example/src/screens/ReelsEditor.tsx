@@ -22,6 +22,7 @@ import {
   useVideoPlayhead,
   useVideoProject,
   useVideoSelection,
+  type VideoOverlay,
   type VideoProject,
 } from '@pictor/video-core'
 import {
@@ -56,6 +57,7 @@ import {
   VideoToolRail,
   VideoTopBar,
   VideoExportSheet,
+  VideoTextSheet,
   useExportSession,
   IconAudio,
   IconChevronRight,
@@ -93,7 +95,7 @@ import {
 } from '@pictor/video-ui'
 import { Canvas, Picture } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import {
   AppState,
   BackHandler,
@@ -117,6 +119,8 @@ import {
   sweepPendingMediaSaves,
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
+import { createTextEditing } from '../media/textEditing'
+import { createTextDraft, type TextDraft } from '@pictor/video-text'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
 const THEME: TimelineTheme = {
@@ -300,8 +304,7 @@ function Editor() {
   const [selection, select] = useVideoSelection()
   const [tool, setTool] = useState<Tool>('none')
   const [clipListOpen, setClipListOpen] = useState(false)
-  const openListRef = useRef<View | null>(null)
-  const [previewRate, setPreviewRate] = useState(1)
+
 
   const durationUs = useMemo(() => projectDuration(project), [project])
 
@@ -352,6 +355,17 @@ function Editor() {
   }, [project, reveal])
 
 
+
+  /*
+    The font graph, built once.
+
+    One store backs the sheet's catalog, paragraph preparation, measurement and
+    both rasterisation paths — so `ready` in the picker and `drawable` in the
+    renderer are the same fact rather than two lists that agree until they do
+    not. Built here, at the screen, never during render and never per edit.
+  */
+  const textEditing = useMemo(() => createTextEditing(), [])
+  useEffect(() => () => textEditing.dispose(), [textEditing])
 
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])
@@ -540,6 +554,96 @@ function Editor() {
   // The composed rate, so a reveal during 2× playback still recognises a player
   // that arrived and kept going as having arrived.
   rateRef.current = playback.effectiveRate
+
+  /*
+    One draft at a time, held here rather than inside the sheet.
+
+    The sheet is presentational so that closing it cannot commit anything; the
+    draft outlives a re-render and dies only when Save or Cancel says so.
+  */
+  const [textDraft, setTextDraft] = useState<TextDraft | null>(null)
+  /** Which overlay the sheet is editing, or `null` when it is creating one. */
+  const [textDraftSubject, setTextDraftSubject] = useState<string | null>(null)
+  const [textDraftTick, bumpTextDraft] = useReducer((n: number) => n + 1, 0)
+  const textRailRef = useRef<View | null>(null)
+
+  /**
+   * Open the sheet on a new overlay, or on one that already exists.
+   *
+   * The draft is built here, from the catalog the host already owns. Nothing
+   * about opening the sheet touches the project.
+   */
+  const openTextSheet = useCallback(
+    (overlay: VideoOverlay | null) => {
+      const draft = createTextDraft({
+        catalog: textEditing.catalog,
+        overlay: overlay ?? undefined,
+        start: overlay ? undefined : clock.read(),
+        // Re-render on every keystroke and on a font arriving. The draft is the
+        // truth; this only asks React to look at it again.
+        onChange: bumpTextDraft,
+      })
+      setTextDraft(draft)
+      setTextDraftSubject(overlay?.id ?? null)
+    },
+    [textEditing, clock],
+  )
+
+  const closeTextSheet = useCallback(
+    (draft: TextDraft | null) => {
+      draft?.dispose()
+      setTextDraft(null)
+      setTextDraftSubject(null)
+    },
+    [],
+  )
+
+  /**
+   * Save: exactly one command, then the draft is gone.
+   *
+   * `commit` refuses blank text, a pending or missing face and an inconsistent
+   * identity, so reaching a dispatch here means all four conditions held.
+   */
+  const saveTextSheet = useCallback(() => {
+    if (!textDraft) return
+    const result = textDraft.commit()
+    if (result === null) return
+    if (result.kind === 'create') {
+      editor.dispatch({ type: 'overlay/add', overlay: result.overlay })
+      select([result.overlay.id])
+    } else {
+      editor.dispatch({ type: 'overlay/patch', id: result.id, patch: result.patch })
+    }
+    closeTextSheet(textDraft)
+  }, [textDraft, editor, select, closeTextSheet])
+
+  /*
+    Read once per render, so the sheet's props are one consistent view of the
+    draft rather than eleven separate reads that could straddle a change.
+  */
+  const textDraftData = textDraft?.data() ?? null
+  const textDraftEditing = textDraft !== null && textDraftSubject !== null
+  const textFaces = useMemo(
+    () =>
+      textEditing.catalog
+        .snapshot()
+        .faces.map((face) => ({
+          id: face.id,
+          label: face.label,
+          status: textEditing.catalog.snapshot().status(face.id),
+        })),
+    // The revision is the dependency: a face changing state is exactly when
+    // this list means something different.
+    [textEditing, textDraftTick],
+  )
+
+  /** Cancel, Back and the scrim. No command, ever. */
+  const cancelTextSheet = useCallback(() => {
+    textDraft?.cancel()
+    closeTextSheet(textDraft)
+  }, [textDraft, closeTextSheet])
+  const openListRef = useRef<View | null>(null)
+  const [previewRate, setPreviewRate] = useState(1)
 
   /** Put the store back in step with the clock, for the code that reads it. */
   const commit = useCallback(() => seek(clock.read()), [clock, seek])
@@ -824,8 +928,8 @@ function Editor() {
     {
       id: 'text',
       label: 'Text',
-      icon: icon(<IconText size={20} color={THEME.text} />),
-      disabled: true,
+      icon: <IconText size={20} color={THEME.text} />,
+      onPress: () => openTextSheet(null),
     },
     /*
       One dial per rate, at three needle angles.
@@ -1190,6 +1294,53 @@ function Editor() {
         Its own window, so the editor behind it leaves the accessibility tree
         without leaving the screen — the player and its surface are untouched.
       */}
+      {/*
+        The sheet reads the draft; the draft is the only state.
+
+        `textDraftTick` is in the dependency list of nothing — it exists to make
+        React look at the draft again after a keystroke or a font arriving. The
+        sheet itself stays presentational, so no path through it can commit.
+      */}
+      <VideoTextSheet
+        visible={textDraft !== null}
+        theme={THEME}
+        editing={textDraftEditing}
+        text={textDraft?.text() ?? ''}
+        faces={textFaces}
+        selectedFaceId={textDraft?.face().id ?? ''}
+        fontSize={textDraftData?.spans[0]?.fontSize ?? 0.08}
+        color={textDraftData?.spans[0]?.color ?? '#ffffff'}
+        align={textDraftData?.align ?? 'center'}
+        maxWidth={textDraftData?.maxWidth ?? 0.8}
+        hasFill={Boolean(textDraftData?.fill)}
+        hasStroke={Boolean(textDraftData?.stroke)}
+        hasShadow={Boolean(textDraftData?.shadow)}
+        blockedReason={textDraft?.blockedReason() ?? null}
+        canSave={textDraft?.canSave() ?? false}
+        onChangeText={(next) => textDraft?.setText(next)}
+        onSelectFace={(id) => textDraft?.setFace(id)}
+        onChangeSize={(next) => textDraft?.setSize(next)}
+        onChangeColor={(next) => textDraft?.setColor(next)}
+        onChangeAlign={(next) => textDraft?.setAlign(next)}
+        onChangeMaxWidth={(next) => textDraft?.setMaxWidth(next)}
+        onToggleFill={(on) =>
+          textDraft?.setDecoration({
+            fill: on ? { color: '#000000', radius: 8, padding: 8, mode: 'perLine' } : null,
+          })
+        }
+        onToggleStroke={(on) =>
+          textDraft?.setDecoration({ stroke: on ? { color: '#000000', width: 0.004 } : null })
+        }
+        onToggleShadow={(on) =>
+          textDraft?.setDecoration({
+            shadow: on ? { color: '#000000aa', blur: 0.006, dx: 0, dy: 0.004 } : null,
+          })
+        }
+        onSave={saveTextSheet}
+        onCancel={cancelTextSheet}
+        returnFocusRef={textRailRef}
+      />
+
       <VideoClipList
         visible={clipListOpen}
         theme={THEME}

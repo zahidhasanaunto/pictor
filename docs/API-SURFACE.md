@@ -816,7 +816,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-248 exported names.
+251 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -976,6 +976,7 @@ only when someone deliberately marks it.
 | `speedAtFraction` | function | yes | experimental |
 | `SpeedSession` | interface | yes | experimental |
 | `targetSlot` | function | yes | experimental |
+| `TextSheetFace` | interface | yes | experimental |
 | `ThumbnailMap` | type | yes | experimental |
 | `tickIntervalUs` | function | yes | experimental |
 | `tickLabel` | function | yes | experimental |
@@ -1045,6 +1046,8 @@ only when someone deliberately marks it.
 | `VideoReorderSheetProps` | interface | yes | experimental |
 | `VideoSpeedBand` | function | yes | experimental |
 | `VideoSpeedBandProps` | interface | yes | experimental |
+| `VideoTextSheet` | function | yes | experimental |
+| `VideoTextSheetProps` | interface | yes | experimental |
 | `VideoThumbnailStrip` | function | yes | experimental |
 | `VideoThumbnailStripProps` | interface | yes | experimental |
 | `VideoTimeline` | function | yes | experimental |
@@ -1073,4 +1076,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 994 | 977 | 0 | 469 | 522 | 3 |
+| 997 | 980 | 0 | 469 | 525 | 3 |

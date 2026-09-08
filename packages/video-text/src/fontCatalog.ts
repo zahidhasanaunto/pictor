@@ -107,3 +107,25 @@ export function faceById(
   if (known) return known
   return { id: faceId, family: fallbackFamily ?? faceId, label: fallbackFamily ?? faceId }
 }
+
+/**
+ * Does a span's stored family agree with the face its id names?
+ *
+ * Refused rather than reconciled. A span naming face `x` while storing family
+ * `y` renders differently depending on which field a reader trusts, and picking
+ * one silently is how the two drift apart permanently. A face the catalog does
+ * not know cannot disagree with anything, so it is left to the missing-face
+ * path instead.
+ *
+ * @experimental
+ */
+export function faceIdentityMismatch(
+  snapshot: FontCatalogSnapshot,
+  span: { fontId?: string; fontFamily?: string },
+): string | null {
+  if (span.fontId === undefined || span.fontFamily === undefined) return null
+  const face = snapshot.faces.find((f) => f.id === span.fontId)
+  if (!face) return null
+  if (face.family === span.fontFamily) return null
+  return `font ${span.fontId} is family ${face.family}, but the text stores ${span.fontFamily}`
+}

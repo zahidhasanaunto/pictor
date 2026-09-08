@@ -3,6 +3,7 @@ import type { Micros, VideoOverlay } from '@pictor/video-core'
 import {
   SYSTEM_FACE,
   faceById,
+  faceIdentityMismatch,
   fontBlockedReason,
   type FontCatalog,
   type FontFace,
@@ -166,13 +167,23 @@ export function createTextDraft(options: TextDraftOptions): TextDraft {
 
     blockedReason() {
       if (isBlankText(text)) return null
-      return fontBlockedReason(currentFace(), currentStatus())
+      const face = currentFace()
+      const blocked = fontBlockedReason(face, currentStatus())
+      if (blocked) return blocked
+      /*
+        A document whose stored family contradicts its face id. Reported rather
+        than repaired: repairing means choosing which of the two the person
+        meant, and the editor does not know.
+      */
+      return faceIdentityMismatch(snapshot, { fontId: face.id, fontFamily: declaredFamily })
     },
 
     canSave() {
       if (cancelled || disposed) return false
       if (isBlankText(text)) return false
-      return currentStatus() === 'ready'
+      if (currentStatus() !== 'ready') return false
+      const face = currentFace()
+      return faceIdentityMismatch(snapshot, { fontId: face.id, fontFamily: declaredFamily }) === null
     },
 
     setText(next) { text = next; touched() },
@@ -194,8 +205,8 @@ export function createTextDraft(options: TextDraftOptions): TextDraft {
       if (cancelled || disposed) return null
       if (isBlankText(text)) return null
       if (currentStatus() !== 'ready') return null
-
       const face = currentFace()
+      if (faceIdentityMismatch(snapshot, { fontId: face.id, fontFamily: declaredFamily })) return null
       if (overlay === undefined) {
         const created = createTextOverlay({
           start: options.start ?? 0,

@@ -355,3 +355,9 @@ export {
   type TrimDraftInjection,
   type TrimDraftRefusal,
 } from './trimDraftInjector'
+
+export {
+  VideoTextSheet,
+  type TextSheetFace,
+  type VideoTextSheetProps,
+} from './VideoTextSheet'

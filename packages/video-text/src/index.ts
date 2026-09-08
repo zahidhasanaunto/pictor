@@ -41,6 +41,7 @@ export {
 export {
   SYSTEM_FACE,
   faceById,
+  faceIdentityMismatch,
   fontBlockedReason,
   type FontCatalog,
   type FontCatalogSnapshot,
