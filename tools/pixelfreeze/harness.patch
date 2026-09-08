@@ -1,0 +1,566 @@
+diff --git a/apps/example/src/screens/ReelsEditor.tsx b/apps/example/src/screens/ReelsEditor.tsx
+index 1662ae5..3aa83e5 100644
+--- a/apps/example/src/screens/ReelsEditor.tsx
++++ b/apps/example/src/screens/ReelsEditor.tsx
+@@ -15,6 +15,7 @@ import {
+   availablePreviewRates,
+   clipDuration,
+   createVideoClip,
++  centeredClipRect,
+   formatMicros,
+   layout,
+   projectDuration,
+@@ -22,6 +23,7 @@ import {
+   useVideoPlayhead,
+   useVideoProject,
+   useVideoSelection,
++  type VideoClip,
+   type VideoProject,
+ } from '@pictor/video-core'
+ import {
+@@ -79,8 +81,17 @@ import {
+   type GestureProbe as TimelineGestureProbe,
+   type Rect,
+   type TimelineTheme,
++  type TrimVisual,
+   createRevealCoordinator,
+   monotonicNow,
++  clearTrimDraft,
++  injectTrimDraft,
++  timelineCounters,
++  trimBounds,
++  trimHandleShift,
++  trimShift,
++  filmstripTranslate,
++  filmstripWidth,
+   type VideoToolItem,
+ } from '@pictor/video-ui'
+ import { clampZoom } from '@pictor/video-core'
+@@ -167,6 +178,32 @@ const GESTURE_BAR = 0
+  */
+ const DIAGNOSTICS = false
+ 
++/**
++ * Whether the pixel-freeze harness exists.
++ *
++ * Kept apart from {@link DIAGNOSTICS} on purpose: the golden references have to
++ * be captured from the diagnostics-off rendering path, so the overlay stays off
++ * while state placement stays reachable. Everything this adds is either
++ * invisible (zero-opacity controls) or unpainted (logcat), and the claim is
++ * checked rather than asserted — a harness capture and a clean-build capture of
++ * the same state are required to be pixel-identical.
++ *
++ * Flipped by hand and reverted before committing.
++ */
++const HARNESS = true
++
++/**
++ * Whether the harness paints its control surface.
++ *
++ * Separate from {@link HARNESS} so the same build configuration can produce a
++ * **reference** APK — fixtures reachable, counters unwritten, no controls — and
++ * a **capture** APK, and the two can be photographed in the same state. The
++ * comparison regions are required to be pixel-identical between them; that is
++ * what makes "the references came from the diagnostics-off rendering path" a
++ * measurement rather than a promise.
++ */
++const HARNESS_CONTROLS = true
++
+ /**
+  * Bundled clips, so the editor can be exercised without personal media.
+  *
+@@ -175,6 +212,37 @@ const DIAGNOSTICS = false
+  * that uses them needs no picker, no permission, and captures nothing of the
+  * user's.
+  */
++/**
++ * The same media, taken from the middle of its source.
++ *
++ * A second, explicitly named project, because the full-source fixtures cannot
++ * express an outward trim: their `sourceIn` is already 0 and their `sourceOut`
++ * is already the media duration, so every outward delta is refused as out of
++ * bounds and the source clamp collapses to a zero delta. Those are real states
++ * and they are frozen as themselves — but they are *not* evidence about a
++ * movable boundary, and counting them as such would be the kind of coverage
++ * claim that is worse than a gap.
++ *
++ * The headroom is chosen against the deltas the matrix uses. At 40 px/s one
++ * pixel is 25 000 µs, so ±40 px is ±1 s; 2 s and 1.5 s of headroom leave both
++ * edges movable in both directions with room to spare, and give exact
++ * boundaries at −80/+80 px and −60/+60 px respectively.
++ */
++const FIXTURE_CLIPS_TRIMMED = [
++  {
++    uri: 'android.resource://dev.pictor.example/raw/clipa',
++    durationUs: 10_000_000,
++    sourceIn: 2_000_000,
++    sourceOut: 8_000_000,
++  },
++  {
++    uri: 'android.resource://dev.pictor.example/raw/clipb',
++    durationUs: 6_000_000,
++    sourceIn: 1_500_000,
++    sourceOut: 4_500_000,
++  },
++]
++
+ const FIXTURE_CLIPS = [
+   // Durations measured from the files, not assumed: a wrong duration puts the
+   // seam somewhere the media is not, and every seam test then measures the
+@@ -223,6 +291,9 @@ interface SlotIdentity {
+ interface ConsumerCounters {
+   displayTicks: { value: number }
+   frames: { value: number }
++  /** The presented frame's own timestamp. Frame identity, for the manifest. */
++  timestampUs: { value: number }
++  presentedWindowIndex: { value: number }
+   idleTicks: { value: number }
+   idleNoPending: { value: number }
+   idleGenerationMismatch: { value: number }
+@@ -753,7 +824,28 @@ function Editor() {
+     if (!rates.includes(previewRate)) applyRate(1)
+   }, [rates, previewRate, applyRate])
+ 
++  /** Which fixture project is loaded. Asserted before every capture. */
++  const [projectId, setProjectId] = useState<string | null>(null)
++
++  const addTrimmedFixtures = useCallback(() => {
++    setProjectId('preTrimmed')
++    editor.transact(() => {
++      for (const fixture of FIXTURE_CLIPS_TRIMMED) {
++        editor.dispatch({
++          type: 'clip/add',
++          clip: createVideoClip(
++            'video',
++            { kind: 'uri', uri: fixture.uri },
++            { duration: fixture.durationUs },
++            { sourceIn: fixture.sourceIn, sourceOut: fixture.sourceOut },
++          ),
++        })
++      }
++    })
++  }, [editor])
++
+   const addFixtures = useCallback(() => {
++    setProjectId('fullSource')
+     editor.transact(() => {
+       for (const fixture of FIXTURE_CLIPS) {
+         editor.dispatch({
+@@ -790,7 +882,25 @@ function Editor() {
+     return <IconRateNormal size={20} color={THEME.text} />
+   }
+ 
+-  const globalTools: VideoToolItem[] = [
++  const harnessTools = useCaptureHarness({
++    project,
++    selectedId: selectedId ?? null,
++    playheadUs,
++    pxPerSecond,
++    setPxPerSecond,
++    trim: gestures.trim,
++    clock,
++    moveTo: (timeUs) => {
++      clock.set(timeUs)
++      seek(timeUs)
++      playback.seek(timeUs)
++    },
++    consumer,
++    projectId,
++    modalOpen: clipListOpen,
++  })
++
++  const globalToolsFull: VideoToolItem[] = [
+     {
+       id: 'add',
+       label: picker.pending ? 'Opening…' : 'Add clip',
+@@ -811,7 +921,12 @@ function Editor() {
+       icon: <IconClips size={20} color={THEME.text} />,
+       onPress: () => setClipListOpen(true),
+     },
+-    ...(DIAGNOSTICS ? [{ id: 'fixtures', label: 'Fixtures', onPress: addFixtures }] : []),
++    ...(DIAGNOSTICS || HARNESS
++      ? [
++          { id: 'fixtures', label: 'Fixtures', onPress: addFixtures },
++          { id: 'fixtures-trimmed', label: 'Fixtures*', onPress: addTrimmedFixtures },
++        ]
++      : []),
+     // Audio and text are rail placeholders for the same reason the utility rows
+     // are: their absence changes the rail's shape, and a shipped editor that
+     // grows two icons later looks like a different product. Off, and honest.
+@@ -843,7 +958,7 @@ function Editor() {
+     })),
+   ]
+ 
+-  const clipTools: VideoToolItem[] = selectedId
++  const clipToolsFull: VideoToolItem[] = selectedId
+     ? [
+         {
+           id: 'back',
+@@ -888,6 +1003,23 @@ function Editor() {
+       ]
+     : []
+ 
++  /*
++    A shorter rail while capturing.
++
++    The rail scrolls and shows about six items; with three harness controls in
++    front, Clips and Fixtures fell off the edge and the run had no way to load
++    the fixtures or select a clip. So the capture build carries only what the
++    run touches. The rail is outside both comparison regions, and the region
++    identity check against the reference build is what proves that.
++  */
++  const globalTools = HARNESS && HARNESS_CONTROLS
++    ? [...harnessTools, ...globalToolsFull.filter((t) => t.id === 'cliplist' || t.id === 'fixtures' || t.id === 'fixtures-trimmed')]
++    : globalToolsFull
++  const clipTools = HARNESS && HARNESS_CONTROLS
++    ? [...harnessTools, ...clipToolsFull.filter((t) => t.id === 'back' || t.id === 'cliplist')]
++    : clipToolsFull
++
++
+   return (
+     <View
+       style={styles.root}
+@@ -945,7 +1077,7 @@ function Editor() {
+               surfaceGeneration={surfaceGeneration}
+               project={project}
+               playheadUs={clock.value}
+-              onCounters={DIAGNOSTICS ? setConsumer : undefined}
++              onCounters={DIAGNOSTICS || HARNESS ? setConsumer : undefined}
+             />
+           )}
+         </VideoPreviewStage>
+@@ -1202,6 +1334,291 @@ function Editor() {
+   )
+ }
+ 
++
++/**
++ * The pixel-freeze harness, as tool-rail items. Reverted before committing.
++ *
++ * ## Why it lives in the rail
++ *
++ * Because the rail is the one control surface on this screen that is reliably
++ * reachable. Measured, at length: an absolutely-positioned control in the band
++ * above the rail has its taps taken by the track's `GestureDetector`, and one in
++ * the band below by the rail itself, whatever the z-order says — the same trap
++ * the add-media button fell into, and documented there. Two hours of moving an
++ * invisible row up and down proved only that the reachable band is the one the
++ * rail already owns.
++ *
++ * ## What this costs, and why it is still the clean rendering path
++ *
++ * These items paint, in the rail, which is **outside both comparison regions**.
++ * That is not taken on trust: a reference build without them is photographed in
++ * the same state, and the preview and timeline crops are required to differ in
++ * zero pixels before any golden image is kept. Nothing diagnostic is painted
++ * where a reference is cut.
++ *
++ * The state readout goes to logcat rather than to the screen, for the same
++ * reason — an overlay printing the playhead would change the thing being
++ * photographed.
++ *
++ * ## Cycled rather than laid out
++ *
++ * Twelve placements behind five buttons. The armed index and its name are
++ * logged on every step, so the driver never assumes which command is armed: it
++ * steps until the log says the right name, then applies.
++ */
++/**
++ * The active clip's geometry, read from the functions that draw it.
++ *
++ * Deliberately not recomputed: `filmstripWidth`, `filmstripTranslate`,
++ * `trimHandleShift` and `trimShift` are the presentation's own, and asking them
++ * the same question the renderer asks is a reading. Writing the formulae out
++ * again here would make the manifest agree with a copy rather than with the
++ * timeline.
++ */
++function describeGeometry(
++  project: VideoProject,
++  clip: VideoClip | null,
++  index: number,
++  trim: TrimVisual,
++  pxPerSecond: number,
++) {
++  if (clip === null) return { strip: null, badge: null, handles: null, follow: null }
++  const drafting = trim.active && trim.clipId === clip.id
++  const origin = {
++    startUs: clip.sourceIn,
++    endUs: clip.sourceOut,
++    speed: clip.speed,
++    pxPerSecond,
++  }
++  const placements = layout(project)
++  const view = { widthPx: 411, pxPerSecond, scrollPx: 0 }
++  const next = placements[index + 1]
++  return {
++    strip: {
++      width: filmstripWidth(origin),
++      translate: filmstripTranslate(origin, drafting ? trim.sourceInUs : clip.sourceIn),
++    },
++    badge: formatMicros(drafting ? trim.durationUs : clipDuration(clip)),
++    handles: {
++      start: trimHandleShift(trim, clip.id, index, 'start'),
++      end: trimHandleShift(trim, clip.id, index, 'end'),
++    },
++    // The clip after the active one: an outward trim has to move it, and a
++    // freeze that only looked at the dragged clip would not notice if it did not.
++    follow: next
++      ? {
++          id: next.clip.id,
++          shift: trimShift(trim, index + 1),
++          x: centeredClipRect(next, view).x,
++          width: centeredClipRect(next, view).width,
++        }
++      : null,
++  }
++}
++
++/**
++ * This process, and how many harness lines it has emitted.
++ *
++ * Every acknowledgement carries both. The driver reads logcat, and a bigger
++ * tail window — needed because device noise was pushing acknowledgements out of
++ * a small one — widens the chance of matching a line from an earlier press or
++ * an earlier process. A run id rejects the second, a strictly increasing
++ * sequence rejects the first, and together they mean "the button fired" can
++ * never be inferred from a line that predates the press.
++ */
++const PX_RUN = Math.floor(Math.random() * 1_000_000_000)
++let pxSeq = 0
++
++function pxEmit(kind: string, payload: Record<string, unknown>): void {
++  pxSeq += 1
++  console.log(`PX${kind} ` + JSON.stringify({ run: PX_RUN, seq: pxSeq, ...payload }))
++}
++
++function useCaptureHarness(input: {
++  project: VideoProject
++  selectedId: string | null
++  playheadUs: number
++  pxPerSecond: number
++  setPxPerSecond: (next: number) => void
++  trim: SharedValue<TrimVisual>
++  clock: { read(): number; set(timeUs: number): void }
++  moveTo: (timeUs: number) => void
++  consumer: ConsumerCounters | null
++  /** Which fixture project was placed. Asserted before every capture. */
++  projectId: string | null
++  /** Whether the clip list is open. A capture behind a modal is not the editor. */
++  modalOpen: boolean
++}): VideoToolItem[] {
++  const { project, selectedId, trim, consumer } = input
++  const clip = project.clips.find((c) => c.id === selectedId) ?? null
++  const index = project.clips.findIndex((c) => c.id === selectedId)
++  const anchorUs = layout(project).find((p) => p.clip.id === selectedId)?.start ?? 0
++  const armed = useRef(0)
++  // The last injection's outcome, so the state dump can be asked "did anything
++  // get refused" rather than the driver having to correlate two log lines.
++  const lastRefusal = useRef<string | null>(null)
++  const lastApplied = useRef<string | null>(null)
++  // What the injector actually took, echoed back on the apply line so the
++  // driver compares one acknowledgement against the state rather than
++  // correlating two log entries by position.
++  const lastInject = useRef<{ edge: string | null; deltaPx: number | null }>({
++    edge: null,
++    deltaPx: null,
++  })
++
++  /** Everything the manifest records, in one line, read on demand. */
++  const dump = () => {
++    const t = trim.value
++    pxEmit('STATE', {
++          frameUs: consumer ? consumer.timestampUs.value : null,
++          frameWindow: consumer ? consumer.presentedWindowIndex.value : null,
++          frames: consumer ? consumer.frames.value : null,
++          clockUs: input.clock.read(),
++          headUs: input.playheadUs,
++          sel: selectedId,
++          selIndex: index,
++          gen: timelineCounters.generations,
++          strips: timelineCounters.strips,
++          tiles: timelineCounters.tiles,
++          decodes: timelineCounters.decodes,
++          // The provider's cache, because the strip renders from whatever it
++          // holds. If two identical states draw differently, this is where the
++          // difference would have to come from.
++          cacheEntries: timelineCounters.cacheEntries,
++          cacheHits: timelineCounters.cacheHits,
++          cacheEvictions: timelineCounters.cacheEvictions,
++          zoom: input.pxPerSecond,
++          draft: t.active
++            ? { clipId: t.clipId, index: t.index, edge: t.edge, deltaPx: t.deltaPx }
++            : null,
++          /*
++            The numbers the presentation is given, recorded beside the pixels.
++
++            Computed by the same exported functions the timeline draws from —
++            not re-derived here — so this is a reading of the arithmetic rather
++            than a second copy of it. It is what makes a pixel difference
++            attributable: a changed strip translation and a changed badge are
++            different failures with the same screenshot.
++          */
++          ...describeGeometry(project, clip, index, t, input.pxPerSecond),
++          clips: project.clips.length,
++          durationUs: projectDuration(project),
++          project: input.projectId,
++          modalOpen: input.modalOpen,
++          refusal: lastRefusal.current,
++          applied: lastApplied.current,
++    })
++  }
++
++  /** Inject a draft, or say why it was refused. Never clamps silently. */
++  const inject = (edge: 'start' | 'end', deltaPx: number) => {
++    if (clip === null) {
++      lastRefusal.current = 'nothing selected'
++      pxEmit('INJECT', { refusal: 'nothing selected' })
++      return
++    }
++    const refusal = injectTrimDraft(trim, {
++      clip,
++      index,
++      edge,
++      deltaPx,
++      pxPerSecond: input.pxPerSecond,
++    })
++    lastRefusal.current = refusal
++    lastInject.current = refusal === null ? { edge, deltaPx } : { edge: null, deltaPx: null }
++    pxEmit('INJECT', { edge, deltaPx, refusal })
++  }
++
++  /**
++   * The clamped draft, computed here because the injector refuses rather than
++   * clamps.
++   *
++   * A clamp state is a real thing the presentation renders — the finger went
++   * past the source and the draft stopped — but `injectTrimDraft` deliberately
++   * will not manufacture it, since a silent clamp would photograph a different
++   * draft from the one the manifest records. So the clamped delta is worked out
++   * from the model's own bounds and injected as itself.
++   */
++  const injectClamped = (edge: 'start' | 'end', rawDeltaPx: number) => {
++    if (clip === null) return
++    const perPx = 1_000_000 / input.pxPerSecond
++    const from = edge === 'start' ? clip.sourceIn : clip.sourceOut
++    const bounds = trimBounds(clip, edge)
++    const point = Math.max(bounds.lo, Math.min(bounds.hi, from + Math.round(rawDeltaPx * perPx)))
++    inject(edge, (point - from) / perPx)
++  }
++
++  const commands: [string, () => void][] = [
++    /*
++      The anchor, in one press.
++
++      Cycling through seventeen commands to reset three things cost about
++      twenty-four taps per capture and twice that per case, and the run took
++      longer than the thing it was measuring. Same three resets, applied
++      together, so rebuilding a state from its anchor is one arm and one apply.
++    */
++    ['reset', () => {
++      clearTrimDraft(trim)
++      input.setPxPerSecond(PX_PER_SECOND)
++      input.moveTo(anchorUs)
++    }],
++    ['clear', () => clearTrimDraft(trim)],
++    ['s+20', () => inject('start', 20)],
++    ['s+40', () => inject('start', 40)],
++    ['e-20', () => inject('end', -20)],
++    ['e-40', () => inject('end', -40)],
++    ['s-20', () => inject('start', -20)],
++    ['e+20', () => inject('end', 20)],
++    // Exact boundaries, computed from the clip rather than typed: the two
++    // fixtures have different headroom, so one hard-coded delta would be right
++    // for one of them and silently refused for the other.
++    ['startToZero', () => inject('start', clip ? -clip.sourceIn / (1_000_000 / input.pxPerSecond) : 0)],
++    ['endToDuration', () => inject('end', clip
++      ? ((clip.metadata.duration ?? 0) - clip.sourceOut) / (1_000_000 / input.pxPerSecond)
++      : 0)],
++    ['clampSource', () => injectClamped('start', -400)],
++    ['clampMinimum', () => injectClamped('end', -400)],
++    ['zoomIn', () => input.setPxPerSecond(96)],
++    ['zoomOut', () => input.setPxPerSecond(12)],
++    ['offsetPlayback', () => input.moveTo(anchorUs + 1_500_000)],
++    ['offsetScrub', () => input.moveTo(anchorUs + 4_250_000)],
++  ]
++  const step = (by: number) => {
++    armed.current = (armed.current + by + commands.length) % commands.length
++    pxEmit('ARM', { index: armed.current, name: commands[armed.current]![0] })
++  }
++
++  /*
++    Three, not five. The rail scrolls and shows about six items, and the run
++    still needs Clips, Fixtures and Done — a harness that pushes the controls it
++    depends on off the edge is the same unreachable-control failure again, one
++    level up. Stepping wraps, so `prev` is unnecessary, and `clear` is a command
++    in the cycle rather than a button of its own.
++  */
++  return [
++    { id: 'px-dump', label: '·d', onPress: dump },
++    { id: 'px-next', label: '·>', onPress: () => step(1) },
++    {
++      id: 'px-apply',
++      label: '·!',
++      onPress: () => {
++        const [name, run] = commands[armed.current]!
++        lastRefusal.current = null
++        lastApplied.current = name
++        lastInject.current = { edge: null, deltaPx: null }
++        run()
++        pxEmit('APPLY', {
++          name,
++          refusal: lastRefusal.current,
++          edge: lastInject.current.edge,
++          deltaPx: lastInject.current.deltaPx,
++        })
++      },
++    },
++  ]
++}
++
++
+ /**
+  * The composition. The only place this screen touches Skia.
+  *
+@@ -1285,6 +1702,8 @@ function Preview(props: {
+     onCounters?.({
+       displayTicks,
+       frames,
++      timestampUs,
++      presentedWindowIndex: windowIndex,
+       idleTicks,
+       idleNoPending,
+       idleGenerationMismatch,
+@@ -1309,6 +1728,8 @@ function Preview(props: {
+     onCounters,
+     displayTicks,
+     frames,
++    timestampUs,
++    windowIndex,
+     idleTicks,
+     idleNoPending,
+     idleGenerationMismatch,
+diff --git a/packages/video-ui/src/index.ts b/packages/video-ui/src/index.ts
+index 88ab398..bd5b071 100644
+--- a/packages/video-ui/src/index.ts
++++ b/packages/video-ui/src/index.ts
+@@ -265,6 +265,7 @@ export {
+   IDLE_TRIM,
+   badgeText,
+   formatMicrosWorklet,
++  trimHandleShift,
+   trimShift,
+   trimWidthDelta,
+   type TrimVisual,
+diff --git a/packages/video-ui/src/timelineCounters.ts b/packages/video-ui/src/timelineCounters.ts
+index 811ddf6..58d37e9 100644
+--- a/packages/video-ui/src/timelineCounters.ts
++++ b/packages/video-ui/src/timelineCounters.ts
+@@ -32,7 +32,7 @@
+  *
+  * @experimental
+  */
+-export const TIMELINE_DIAGNOSTICS = false
++export const TIMELINE_DIAGNOSTICS = true
+ 
+ /** @experimental */
+ export interface TimelineCounters {
