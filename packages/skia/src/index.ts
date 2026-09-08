@@ -26,7 +26,19 @@ export { renderTextLayer } from './renderers/TextLayer'
 export { fontFamiliesFor } from './renderers/textMetrics'
 export { renderDrawLayer } from './renderers/DrawLayer'
 export { renderStickerLayer } from './renderers/StickerLayer'
-export { createFontStore, type FontStore } from './fonts'
+export { createFontStore as createLegacyFontStore, type FontStore as LegacyFontStore } from './fonts'
+
+export {
+  SYSTEM_FACE,
+  createFontStore,
+  createSkiaFontStore,
+  fontIdentityMismatch,
+  type FontFaceRecord,
+  type FontResource,
+  type FontStatus,
+  type FontStore,
+  type FontStoreOptions,
+} from './fontStore'
 export {
   createTextMeasureStore,
   preferMeasuredSize,
