@@ -3436,3 +3436,98 @@ state from its anchor through the accessible list. Nothing is re-read from the
 acquisition run. `tools/pixelfreeze/verify.py` stops at the first disagreement
 and regenerates nothing: a reference that disagrees is a finding, and re-shooting
 it would erase the finding while keeping the disagreement.
+
+
+## The O(1) timeline: what the gates said
+
+The refactor is `13eceae`: one animated clip instead of one per clip. `StaticClip`
+has no animated hook and reads no shared value, `FollowerGroup` moves every clip
+after the dragged one with a single transform, and `ActiveClip` keeps three —
+width, filmstrip translation, badge — with one per handle. Seven hook sites in
+the file, eight alive at once, none of them per clip.
+
+Partitioned on **selection**, not on the drag. Swapping a static clip for an
+animated one at touch-down would mount three hooks and a filmstrip in the frame
+the finger lands, which is the most expensive moment to spend anything.
+
+### Pixels
+
+All 110 references exact, twice cold-verified, no reference adjusted.
+
+The freeze earned itself immediately. The first version of the refactor deleted
+`ActiveClip`'s body transform on the belief that `trimShift` is zero at the
+dragged index. It is not — for a start edge it returns the delta, so the clip's
+left edge stays under the finger while the negative width delta puts its right
+edge back. `fullSource-first-s+20` disagreed by 17168 pixels, on the third state
+the verifier reached. The hook-count test passed throughout, because the
+structure was right and only the geometry was wrong: exactly the failure one
+gate alone cannot see.
+
+### Resources
+
+| clips | mounted strips / tiles / decodes |
+| --- | --- |
+| 100 | 3 / 4 / 0 |
+| 500 | 3 / 4 / 0 |
+
+Identical. A 4000-second project mounts what a 800-second one does.
+
+### Lifecycle memory
+
+Six real editor mount/unmount cycles over **one immutable project**, provider
+mounted throughout, identity verified by object id rather than assumed:
+
+| cycle | store | project | clips | undo | mount gen | native @30 s |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1 | 3 | 4 | 96 | false | 1 | 69 041 |
+| 2 | 3 | 4 | 96 | false | 2 | 75 725 |
+| 3 | 3 | 4 | 96 | false | 3 | 65 545 |
+| 4 | 3 | 4 | 96 | false | 4 | 68 677 |
+| 5 | 3 | 4 | 96 | false | 5 | 72 861 |
+| 6 | 3 | 4 | 96 | false | 6 | 70 497 |
+
+Native heap +1.5 MB across five cycles with no trend, resources 0/0/0 after
+every unmount, one process throughout. **The refactored editor can be mounted
+and unmounted repeatedly over a held project without accumulating memory.**
+
+That is the whole claim. It is not "no leak anywhere".
+
+### Steady-state presentation performance
+
+Seeding, mounting, selection and first layout all happen before the counters are
+reset, so none of them is counted. Five interleaved rounds of playback, scrub and
+both trim edges:
+
+| | frames | janky | p50 | p90 | p95 | p99 | missed vsync |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 4 clips | 1263 | 0.48 % | 7 ms | 10 ms | 11 ms | 13 ms | 2 |
+| 24 clips | 1241 | 1.77 % | 7 ms | 12 ms | 12 ms | 18 ms | 5 |
+
+Six times the project costs ×1.0 at the median and ×1.09 at p95. Everything but
+p99 at 24 clips sits inside a 16.7 ms budget.
+
+**Presentation performance, not gesture-input performance.** The trim leg drives
+the injector rather than a finger, because adb cannot produce a repeatable drag —
+`input motionevent` never reaches the gesture handler, and `input swipe` with a
+concurrent capture differed in every one of 270 000 pixels between two identical
+runs. What it exercises is the render path a drag drives. Real-finger smoothness
+is a human confirmation and is still outstanding.
+
+### Carried forward, not resolved
+
+**Store/project replacement retention.** The same six mounts and unmounts, over a
+project *replaced* each cycle instead of held, grow native heap by 12–17 MB —
+reproduced three times (+16.7, +12.3, +14.8 MB). Store and project ids advance
+in pairs, no commands are dispatched and no history accumulates, and resources
+still return to zero. So retention tracks replacement rather than the editor
+lifecycle; whether it is the discarded stores, the discarded projects, or
+runtime registrations outliving them is **not** established by this measurement.
+
+Mandatory before integration, with a concrete rule for the target app: **own one
+long-lived session and store above editor navigation until this is fixed.**
+
+**The empty-project control is unmeasured**, not passed. Its driver never
+produced a cycle.
+
+**100 and 500 clips** remain documented scalability limits: per-clip geometry is
+still O(N), the tail widens, and 500 clips settle around 539 MB.
