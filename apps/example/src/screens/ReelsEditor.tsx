@@ -119,7 +119,7 @@ import {
   sweepPendingMediaSaves,
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
-import { createTextEditing, type TextEditing } from '../media/textEditing'
+import { createTextEditing, releaseDeferredFace, type TextEditing } from '../media/textEditing'
 import { createResourceOwner } from '../media/disposableGraph'
 import { createTextDraft, type TextDraft } from '@pictor/video-text'
 
@@ -171,6 +171,18 @@ const GESTURE_BAR = 0
  * never be the shipped default. It costs four renders a second on its own.
  */
 const DIAGNOSTICS = false
+
+/**
+ * Whether the diagnostics-only font faces exist.
+ *
+ * Two faces that put the sheet into `pending` and `missing` on demand. A
+ * catalog whose only face is always ready cannot exercise either, and shipping
+ * a real asset to create them would ship a font that might fail on someone
+ * else's device for unrelated reasons.
+ *
+ * Flipped by hand for the text gate and reverted before committing.
+ */
+const TEXT_GATE = true
 
 /**
  * Bundled clips, so the editor can be exercised without personal media.
@@ -376,7 +388,33 @@ function Editor() {
     rather than a dead object it cannot tell apart from a working one.
   */
   const [textEditing, setTextEditing] = useState<TextEditing | null>(null)
-  useEffect(() => createResourceOwner(createTextEditing, setTextEditing).setup(), [])
+  /*
+    The catalog's revision, tracked at the screen.
+
+    The font list used to be memoised on a draft tick, which only moves while a
+    sheet is open and something in it changes. A face that finished loading
+    before the sheet was opened therefore left the picker showing the state it
+    had when the memo last ran — measured on the device as "Gate Deferred,
+    pending" against a catalog that said ready.
+
+    The revision is the contract's own answer to "has anything about the faces
+    changed", so it is what the list depends on.
+  */
+  const [catalogRevision, setCatalogRevision] = useState(0)
+  useEffect(() => {
+    if (!textEditing) return
+    const read = () => setCatalogRevision(textEditing.catalog.snapshot().revision)
+    read()
+    return textEditing.catalog.subscribe(read)
+  }, [textEditing])
+  useEffect(
+    () =>
+      createResourceOwner(
+        () => createTextEditing({ diagnosticsFaces: TEXT_GATE }),
+        setTextEditing,
+      ).setup(),
+    [],
+  )
 
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])
@@ -651,7 +689,7 @@ function Editor() {
     },
     // The revision is the dependency: a face changing state is exactly when
     // this list means something different.
-    [textEditing, textDraftTick],
+    [textEditing, catalogRevision],
   )
 
   /** Cancel, Back and the scrim. No command, ever. */
@@ -911,7 +949,52 @@ function Editor() {
     return <IconRateNormal size={20} color={THEME.text} />
   }
 
+  const textGateTools: VideoToolItem[] = TEXT_GATE
+    ? [
+        {
+          id: 'tg-release',
+          label: '·rel',
+          onPress: () => {
+            releaseDeferredFace()
+            console.log('TGRELEASE {}')
+          },
+        },
+        {
+          id: 'tg-dump',
+          label: '·tg',
+          onPress: () => {
+            const snapshot = textEditing?.catalog.snapshot()
+            console.log(
+              'TGSTATE ' +
+                JSON.stringify({
+                  catalogRevision: snapshot?.revision ?? null,
+                  storeRevision: textEditing?.fonts.revision ?? null,
+                  faces: snapshot
+                    ? snapshot.faces.map((f) => ({
+                        id: f.id,
+                        family: f.family,
+                        label: f.label,
+                        status: snapshot.status(f.id),
+                        cause: textEditing?.fonts.causeOf(f.id) ?? null,
+                        resource: textEditing?.fonts.resourceOf(f.id) ?? null,
+                      }))
+                    : [],
+                  overlayIds: project.overlays.map((o) => o.id),
+                  overlayData: project.overlays.map((o) => o.data),
+                  draftOpen: textDraft !== null,
+                  draftText: textDraft?.text() ?? null,
+                  draftFace: textDraft?.face().id ?? null,
+                  draftBlocked: textDraft?.blockedReason() ?? null,
+                  draftCanSave: textDraft?.canSave() ?? false,
+                }),
+            )
+          },
+        },
+      ]
+    : []
+
   const globalTools: VideoToolItem[] = [
+    ...textGateTools,
     {
       id: 'add',
       label: picker.pending ? 'Opening…' : 'Add clip',

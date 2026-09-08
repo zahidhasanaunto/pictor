@@ -3549,3 +3549,114 @@ produced a cycle.
 
 **100 and 500 clips** remain documented scalability limits: per-clip geometry is
 still O(N), the tail widens, and 500 clips settle around 539 MB.
+
+## Text 2a — the sheet, on the device
+
+The nine sheet checks were run on the Pixel 7 against the release build, in the
+isolated session, on `Reels Editor (empty state)`. `TEXT_GATE` injected two
+diagnostics-only faces — one that never resolves until released, one that throws
+— because `pending` and `missing` are the two states the sheet exists to refuse,
+and neither is reachable from a shipped font that loads.
+
+### The face fixtures are honest ones
+
+The deferred face is registered under its **own declared family**, not the
+system family:
+
+```
+before release:  catalogRevision 2  storeRevision 2
+  system          family=System        status=ready
+  gate-deferred   family=GateDeferred  status=pending
+  gate-rejecting  family=GateRejecting status=missing
+                  cause=Error: gate fixture: the face was declared unreadable on purpose
+after release:   catalogRevision 3  storeRevision 3
+  gate-deferred   family=GateDeferred  status=ready  resource=gate-deferred:released
+```
+
+The observed lifecycle is exactly `declared → pending → ready`. A fixture that
+resolved to `System` would have passed the same assertions while proving nothing
+about identity, so the alias is the point of the fixture rather than a detail of
+it.
+
+### What the checks found
+
+| # | Check | Result |
+|---|---|---|
+| 1 | Sheet opens and focuses its input | **failed, fixed, re-run passes** |
+| 2 | Blank cannot be saved | pass — empty field, `Save enabled=false` |
+| 3 | Create with all properties → one overlay, one Undo | pass |
+| 4 | Edit → one patch, one Undo | **deferred** — unreachable in 2a |
+| 5 | Cancel / Back / outside leave the project unchanged | pass |
+| 6 | Keyboard show and hide preserve the draft | pass |
+| 7 | `pending` names its loading state and disables Save | pass |
+| 8 | `missing` names the face and never substitutes System | pass |
+| 9 | `pending → ready` updates the sheet without dismissing it | pass |
+
+Check 3 stored the identity it was given, not a resolved one:
+
+```json
+{"align":"center","maxWidth":0.8,
+ "spans":[{"color":"#ffffff","fontFamily":"GateDeferred","fontId":"gate-deferred",
+           "fontSize":0.08,"fontWeight":700,"text":"Hello"}]}
+```
+
+Check 8 is the one worth stating precisely. With the rejecting face chosen, the
+sheet showed `Font unavailable: Gate Rejecting`, `Save` was `enabled=false`, and
+pressing it anyway changed nothing. Every other chip, `System` included, read
+`selected="false"` — the missing face stayed selected rather than being quietly
+replaced by one that works.
+
+Check 9 held the draft across the transition: the face arrived while the sheet
+covered the release control, and the sheet went from
+`Font Gate Deferred, pending` to `Font Gate Deferred, ready` with `Save` becoming
+enabled, the field still reading `Hello`, and no dismissal.
+
+### Check 1 was a real defect
+
+The sheet opened with `focused=false` and no keyboard. Focus was requested from
+a render effect 50 ms after `visible` turned true, but on Android the modal is a
+separate window that slides in and cannot take focus until it is attached, so
+the request was dropped — silently, which is the whole problem. To someone who
+cannot see the screen it is indistinguishable from the sheet failing to open.
+
+The fix is not a longer timeout. `createModalFocusCoordinator` already existed
+in this package for exactly this race and was already tested: it waits for the
+window (`onShow`) and the field (`onLayout`) in either order, delivers once per
+opening, and refuses to fire after a close or a disposal. The sheet now uses it
+instead of guessing at a duration. Re-run on the rebuilt APK: `focused=true`,
+and typed characters land in the field, which is the fact that actually matters
+— the soft keyboard's own appearance lags the dump.
+
+### Three checks are deferred, not passed — one more than expected
+
+Prepared-entry identity, and paragraph preparation happening only after a face
+is released, both need the renderer. Both were expected to defer.
+
+**Check 4 defers as well, and that was not anticipated.** Editing an existing
+overlay requires selecting one, and in 2a there is no way to. A saved overlay
+produces no node in the timeline's text track and no node anywhere bearing its
+text:
+
+```
+any node bearing the overlay text: []
+nodes inside the text track row:    'Add text' only
+```
+
+So the create path is reachable and measured, and the patch path is reachable
+only from a selection that does not exist yet. `createTextDraft` returns
+`{kind:'patch'}` under unit test, but nothing on the device can currently ask it
+to. This is not a defect in the draft or the reducer — it is missing UI, and it
+lands squarely in 2b's first step (renderer wiring and selection) rather than in
+2c's timing work.
+
+All three deferred checks therefore have the same precondition, and 2b's opening
+move clears all three at once.
+
+### A harness correction worth keeping
+
+Two mis-aimed taps were recorded during the run: the keyboard shifts the sheet
+up by roughly 60 px, and coordinates captured with it hidden then land inside
+the text field. One such tap silently corrupted a draft to `Mi,,ssing`, and a
+"pressing disabled Save does nothing" step actually pressed the text field and
+proved nothing. Both were re-run against bounds read live from the accessibility
+tree rather than remembered, which is now how the harness taps anything.

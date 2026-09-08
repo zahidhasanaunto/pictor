@@ -1,9 +1,5 @@
 import { Skia } from '@shopify/react-native-skia'
-import {
-  GATE_DEFERRED,
-  GATE_REJECTING,
-  PRODUCTION_FACES,
-} from './textFaces'
+import { GATE_DEFERRED, GATE_REJECTING, composeFaces } from './textFaces'
 import { createSkiaFontStore, type FontStore } from '@pictor/skia'
 import { createFontCatalog, type FontCatalogAdapter } from '@pictor/video-text'
 
@@ -30,10 +26,22 @@ import { createFontCatalog, type FontCatalogAdapter } from '@pictor/video-text'
  */
 
 /** The faces this app offers. The system face is added by the store itself. */
-/** Resolved when the gate releases the deferred face. */
+/**
+ * Resolved when the gate releases the deferred face.
+ *
+ * Also released on a timer, because the release control lives on the tool rail
+ * and the rail is behind the sheet: proving that a face arriving *updates an
+ * open sheet* needs the arrival to happen while that sheet is covering the
+ * control. The manual release stays for the cases where the sheet is closed.
+ */
+const GATE_AUTO_RELEASE_MS = 45_000
 let releaseDeferred: (() => void) | null = null
 let deferredGate = new Promise<void>((resolve) => {
   releaseDeferred = resolve
+  setTimeout(() => {
+    console.log('TGRELEASE {"by":"timer"}')
+    resolve()
+  }, GATE_AUTO_RELEASE_MS)
 })
 
 /** Let the deferred face finish loading. Diagnostics only. */
@@ -45,6 +53,7 @@ export function releaseDeferredFace(): void {
 export function resetDeferredFace(): void {
   deferredGate = new Promise<void>((resolve) => {
     releaseDeferred = resolve
+    setTimeout(resolve, GATE_AUTO_RELEASE_MS)
   })
 }
 
@@ -58,9 +67,7 @@ export interface TextEditing {
 
 /** Build the graph. */
 export function createTextEditing(options: { diagnosticsFaces?: boolean } = {}): TextEditing {
-  const faces = options.diagnosticsFaces
-    ? [...PRODUCTION_FACES, GATE_DEFERRED, GATE_REJECTING]
-    : PRODUCTION_FACES
+  const faces = composeFaces(options.diagnosticsFaces === true)
   const provider = Skia.TypefaceFontProvider.Make()
 
   const fonts = createSkiaFontStore({

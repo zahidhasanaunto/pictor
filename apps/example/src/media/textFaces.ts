@@ -46,3 +46,15 @@ export const GATE_REJECTING: HostFace = {
   source: 'gate://rejecting',
 }
 
+
+/**
+ * The faces a build declares, before the store adds the guaranteed system one.
+ *
+ * The composed catalog is this plus `SYSTEM_FACE`, which the store registers
+ * synchronously. So a diagnostics-off snapshot must contain exactly one face —
+ * and that is asserted on the device, where the composition actually happens,
+ * rather than inferred from this list being empty.
+ */
+export function composeFaces(diagnostics: boolean): readonly HostFace[] {
+  return diagnostics ? [...PRODUCTION_FACES, GATE_DEFERRED, GATE_REJECTING] : PRODUCTION_FACES
+}

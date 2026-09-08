@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useEffect, useRef } from 'react'
 import {
   AccessibilityInfo,
   Modal,
@@ -12,6 +12,7 @@ import {
   type ReturnKeyTypeOptions,
 } from 'react-native'
 import { TYPE } from './tokens'
+import { createModalFocusCoordinator } from './modalFocus'
 import type { TimelineTheme } from './components'
 
 /**
@@ -95,30 +96,43 @@ export interface VideoTextSheetProps {
 const COLORS = ['#ffffff', '#000000', '#ff3b30', '#ffcc00', '#34c759', '#0a84ff']
 const SIZES = [0.05, 0.08, 0.12, 0.18]
 const RETURN_KEY: ReturnKeyTypeOptions = 'done'
+/** The only focus target this sheet has. */
+const INPUT_KEY = 'text-content'
 
 /** @experimental */
 export function VideoTextSheet(props: VideoTextSheetProps) {
   const { theme, visible } = props
   const inputRef = useRef<TextInput | null>(null)
-  const [everShown, setEverShown] = useState(false)
 
-  /*
-    Focused once per opening, never on every render.
+  /**
+   * Focus when the modal window exists *and* the field is laid out.
+   *
+   * `visible` turning true only means the element was rendered. On Android the
+   * modal is a separate window that slides in, and it cannot take focus until
+   * that window is attached — a `focus()` fired from the render effect is
+   * silently dropped, leaving the sheet open with no cursor and no keyboard,
+   * which reads as "the sheet is broken".
+   *
+   * A timeout would be a guess about a device, wrong on both ends and silent
+   * when it loses. The coordinator waits for the two facts instead: `onShow`
+   * from the window, `onLayout` from the input, in whichever order they arrive,
+   * and delivers once per opening.
+   */
+  const focusRef = useRef(
+    createModalFocusCoordinator({ focus: () => inputRef.current?.focus() }),
+  )
 
-    The catalog can notify while the sheet is open — a font finishing loading —
-    and re-focusing on that would move the cursor to the end of what someone is
-    still typing.
-  */
   useEffect(() => {
-    if (!visible) {
-      setEverShown(false)
-      return
-    }
-    if (everShown) return
-    setEverShown(true)
-    const id = setTimeout(() => inputRef.current?.focus(), 50)
-    return () => clearTimeout(id)
-  }, [visible, everShown])
+    const coordinator = focusRef.current
+    if (visible) coordinator.open(INPUT_KEY)
+    else coordinator.close()
+  }, [visible])
+
+  // Unmounting mid-animation must not fire a focus into a dead window.
+  useEffect(() => {
+    const coordinator = focusRef.current
+    return () => coordinator.dispose()
+  }, [])
 
   const dismiss = () => {
     /*
@@ -154,6 +168,7 @@ export function VideoTextSheet(props: VideoTextSheetProps) {
       visible={visible}
       animationType="slide"
       transparent
+      onShow={() => focusRef.current.shown()}
       // Android's back gesture and button, routed to the same cancel.
       onRequestClose={dismiss}
     >
@@ -190,6 +205,7 @@ export function VideoTextSheet(props: VideoTextSheetProps) {
 
         <TextInput
           ref={inputRef}
+          onLayout={() => focusRef.current.laidOut(INPUT_KEY)}
           accessibilityLabel="Text content"
           style={[styles.input, { color: theme.text, borderColor: theme.clipBorder }]}
           value={props.text}

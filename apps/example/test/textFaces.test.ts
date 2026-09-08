@@ -3,6 +3,7 @@ import {
   GATE_DEFERRED,
   GATE_REJECTING,
   PRODUCTION_FACES,
+  composeFaces,
 } from '../src/media/textFaces'
 
 /**
@@ -45,5 +46,19 @@ describe('the gate faces', () => {
     // The sheet shows the label; the document stores the id.
     expect(GATE_DEFERRED.label).not.toBe(GATE_DEFERRED.id)
     expect(GATE_REJECTING.label).not.toBe(GATE_REJECTING.id)
+  })
+})
+
+describe('composition', () => {
+  it('declares nothing beyond the system face when diagnostics are off', () => {
+    // The store adds SYSTEM_FACE itself, so an empty declaration means a
+    // catalog of exactly one. That the *snapshot* really contains exactly one
+    // is asserted on the device, where the composition happens.
+    expect(composeFaces(false)).toHaveLength(0)
+  })
+
+  it('adds both gate faces, and only those, when diagnostics ask', () => {
+    const ids = composeFaces(true).map((f) => f.id)
+    expect(ids).toEqual([GATE_DEFERRED.id, GATE_REJECTING.id])
   })
 })
