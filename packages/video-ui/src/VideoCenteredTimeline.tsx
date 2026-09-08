@@ -999,15 +999,24 @@ function ActiveClip(props: {
 
   const bodyStyle = useAnimatedStyle(() => {
     /*
-      Width only. The dragged clip never translates.
+      Both, and they are never both non-zero.
 
-      `trimShift` is zero at the dragged index by definition — a start trim moves
-      the clip's *content*, not its left edge, because where a clip begins on the
-      timeline is decided by the clips before it. The shift belongs to the
-      followers, and they get it once, from their group.
+      A start drag slides this clip by the delta so its left edge stays under
+      the finger, and the negative width delta puts its right edge back where it
+      was; the clips after it do not move at all. An end drag is the mirror: this
+      clip's left edge is pinned, its width grows, and the followers slide.
+
+      So `trimShift` is asked here *and* by the group, at different indices, and
+      exactly one of the two answers is non-zero for any given drag. Dropping it
+      here on the assumption that the dragged clip never moves cost a 17168-pixel
+      mismatch against the frozen `s+20` reference — the first drafted state the
+      verifier reached.
     */
-    if (!trim) return { width: rect.width }
-    return { width: Math.max(0, rect.width + trimWidthDelta(trim.value, clipId)) }
+    if (!trim) return { width: rect.width, transform: [{ translateX: 0 }] }
+    return {
+      width: Math.max(0, rect.width + trimWidthDelta(trim.value, clipId)),
+      transform: [{ translateX: trimShift(trim.value, index) }],
+    }
   })
 
   /*

@@ -74,13 +74,22 @@ describe('the timeline costs the same at two clips and at five hundred', () => {
     expect(body('AnimatedHandle').match(HOOKS)).toHaveLength(1)
   })
 
-  it('never translates the dragged clip’s own body', () => {
-    // `trimShift` is zero at the dragged index by definition: a start trim moves
-    // the clip's content, not its left edge. Applying it here as well would be a
-    // second, silent source of the same number.
+  it('asks trimShift at both the dragged index and the first follower', () => {
+    /*
+      Not a duplicate. A start drag moves the dragged clip and leaves the
+      followers alone; an end drag pins the dragged clip and moves the
+      followers. `trimShift` encodes both, and exactly one of the two answers is
+      non-zero for any given drag — so the group cannot serve the active clip
+      and the active clip cannot serve the group.
+
+      Asserted because the first version of this refactor deleted the active
+      clip's transform, believing the dragged clip never moves. It does, on a
+      start drag, and the frozen `s+20` reference said so by 17168 pixels.
+    */
     const active = body('ActiveClip')
     const bodyStyle = active.slice(active.indexOf('const bodyStyle'))
-    expect(bodyStyle.slice(0, bodyStyle.indexOf('})') + 2)).not.toContain('trimShift')
+    expect(bodyStyle).toContain('trimShift(trim.value, index)')
+    expect(body('FollowerGroup')).toContain('trimShift(trim.value, index + 1)')
   })
 
   it('mounts exactly one ActiveClip, chosen by selection rather than by drag', () => {
