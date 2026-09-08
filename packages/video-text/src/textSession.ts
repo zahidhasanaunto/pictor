@@ -48,6 +48,23 @@ export const DEFAULT_TEXT_SPAN: Omit<TextSpan, 'text'> = {
   color: '#ffffff',
 }
 
+/**
+ * The keys that were actually given, without the ones explicitly set undefined.
+ *
+ * Spreading `{ fontSize: undefined }` over a default replaces it with
+ * `undefined` rather than falling back to it, which produced a span the
+ * renderer's own validator rejected — from a caller that had simply not set a
+ * size.
+ */
+function defined<T extends object>(value: T | undefined): Partial<T> {
+  if (!value) return {}
+  const out: Record<string, unknown> = {}
+  for (const [key, item] of Object.entries(value)) {
+    if (item !== undefined) out[key] = item
+  }
+  return out as Partial<T>
+}
+
 /** Nothing a reader could see. @experimental */
 export function isBlankText(text: string): boolean {
   return text.trim().length === 0
@@ -79,7 +96,7 @@ export function createTextOverlay(input: CreateTextOverlayInput): VideoOverlay {
     throw new Error('@pictor/video-text: refusing to create a text overlay from blank text')
   }
   const data: TextLayerData = {
-    spans: [{ ...DEFAULT_TEXT_SPAN, ...input.span, text: input.text }],
+    spans: [{ ...DEFAULT_TEXT_SPAN, ...defined(input.span), text: input.text }],
     align: input.align ?? 'center',
     maxWidth: input.maxWidth ?? 0.8,
   }
@@ -149,7 +166,8 @@ export function withSpanStyle(
   style: Partial<Omit<TextSpan, 'text'>>,
 ): OverlayPatch {
   const data = requireData(overlay)
-  return asPatch({ ...data, spans: data.spans.map((span) => ({ ...span, ...style })) })
+  const given = defined(style)
+  return asPatch({ ...data, spans: data.spans.map((span) => ({ ...span, ...given })) })
 }
 
 /** @experimental */

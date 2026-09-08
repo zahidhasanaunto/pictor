@@ -339,6 +339,20 @@ export interface TiltShift {
 export interface TextSpan {
   text: string
   fontFamily: string
+  /**
+   * Stable identity of the face this span declares, when a catalog supplied it.
+   *
+   * Additive and optional, so every existing document and every host that never
+   * heard of a font catalog keeps working unchanged.
+   *
+   * `fontFamily` is what a layout engine is asked for; it is not identity. Two
+   * devices can resolve the same family name to different files, and a label
+   * can be localised or renamed. An id that the reading device does not have
+   * stays named and unresolved rather than being remapped to something
+   * available — "this device cannot show your font" and "your font changed" are
+   * different things to tell someone.
+   */
+  fontId?: string
   fontSize: number // relative to document width (0..1)
   fontWeight?: number
   color: string

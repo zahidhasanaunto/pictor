@@ -37,3 +37,20 @@ export {
   type CreateTextOverlayInput,
   type DecorationInput,
 } from './textSession'
+
+export {
+  SYSTEM_FACE,
+  faceById,
+  fontBlockedReason,
+  type FontCatalog,
+  type FontCatalogSnapshot,
+  type FontFace,
+  type FontStatus,
+} from './fontCatalog'
+
+export {
+  createTextDraft,
+  type TextDraft,
+  type TextDraftCommit,
+  type TextDraftOptions,
+} from './textDraft'
