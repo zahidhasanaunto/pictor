@@ -54,3 +54,9 @@ export {
   type TextDraftCommit,
   type TextDraftOptions,
 } from './textDraft'
+
+export {
+  createFontCatalog,
+  type FontCatalogAdapter,
+  type FontStoreLike,
+} from './fontCatalogAdapter'
