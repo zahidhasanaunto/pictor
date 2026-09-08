@@ -28,9 +28,17 @@ CONTROLS = {}
 
 
 def sh(*args):
+    """adb, decoding leniently.
+
+    logcat carries whatever any process on the device wrote, and some of it is
+    not valid UTF-8. Strict decoding turns one stray byte in half a megabyte of
+    unrelated log into a crash that reads like a device failure — it killed a
+    control run at position 576498.
+    """
     if not DEV:
         raise RuntimeError('set PICTOR_DEVICE')
-    return subprocess.run(['adb', '-s', DEV, *args], capture_output=True, text=True)
+    return subprocess.run(['adb', '-s', DEV, *args], capture_output=True,
+                          text=True, errors='replace')
 
 
 def tap(x, y, wait=0.8):
