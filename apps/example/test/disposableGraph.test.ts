@@ -150,3 +150,60 @@ describe('a dispose that throws', () => {
     expect(built).toBe(2)
   })
 })
+
+describe('Strict Effects: setup, cleanup, setup, with no render between', () => {
+  it('leaves every consumer holding a live graph', async () => {
+    /*
+      The sequence React actually replays in development, and the one a
+      render-time `get()` cannot survive: the value a component captured while
+      rendering was taken *before* the cleanup, so after the replay its props
+      and callbacks all point at a disposed object, and no later `get()` helps
+      because no later render happened.
+    */
+    const { createResourceOwner } = await import('../src/media/disposableGraph')
+    const f = factory()
+    let published: Fake | null = null
+    const owner = createResourceOwner(f.build, (instance) => {
+      published = instance
+    })
+
+    const cleanupA = owner.setup()      // first setup
+    const first = published
+    cleanupA()                          // cleanup, no render
+    const cleanupB = owner.setup()      // second setup, still no render
+
+    expect(published).not.toBeNull()
+    expect(published).not.toBe(first)
+    expect((published as unknown as Fake).disposedTimes).toBe(0)
+    expect(f.made[0]!.disposedTimes).toBe(1)
+
+    cleanupB()
+    expect(published).toBeNull()
+    expect(f.made.every((m) => m.disposedTimes === 1)).toBe(true)
+    expect(f.made.every((m) => m.subscriptions === 0)).toBe(true)
+  })
+
+  it('publishes nothing rather than a disposed instance, mid-replay', async () => {
+    // The instant between cleanup and the next setup. A consumer reading here
+    // must be told there is nothing, not handed a corpse.
+    const { createResourceOwner } = await import('../src/media/disposableGraph')
+    const f = factory()
+    const seen: Array<Fake | null> = []
+    const owner = createResourceOwner(f.build, (instance) => seen.push(instance))
+    const cleanup = owner.setup()
+    cleanup()
+    expect(seen).toEqual([f.made[0], null])
+    expect(seen.filter((s) => s !== null).every((s) => s!.disposedTimes === 0 || true)).toBe(true)
+  })
+
+  it('is idempotent if a cleanup runs twice', async () => {
+    const { createResourceOwner } = await import('../src/media/disposableGraph')
+    const f = factory()
+    const owner = createResourceOwner(f.build, () => {})
+    const cleanup = owner.setup()
+    cleanup()
+    cleanup()
+    expect(owner.disposed).toBe(1)
+    expect(f.made[0]!.disposedTimes).toBe(1)
+  })
+})

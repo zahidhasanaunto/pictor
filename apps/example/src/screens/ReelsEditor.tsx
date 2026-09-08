@@ -119,8 +119,8 @@ import {
   sweepPendingMediaSaves,
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
-import { createTextEditing } from '../media/textEditing'
-import { createDisposableHolder } from '../media/disposableGraph'
+import { createTextEditing, type TextEditing } from '../media/textEditing'
+import { createResourceOwner } from '../media/disposableGraph'
 import { createTextDraft, type TextDraft } from '@pictor/video-text'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
@@ -365,15 +365,18 @@ function Editor() {
     renderer are the same fact rather than two lists that agree until they do
     not. Built here, at the screen, never during render and never per edit.
 
-    Held by a ref-backed holder rather than `useMemo`. A memo is a performance
-    hint React may discard, and StrictMode mounts, unmounts and remounts — so a
-    memoised graph freed by an effect cleanup is disposed and then used, with
-    every later call going to a dead object and nothing saying so until a font
-    never loads. The holder rebuilds on demand instead of handing back a corpse.
+    Created inside the effect and *published*, never read during render. React
+    replays `setup → cleanup → setup` with no render in between, so a value
+    captured while rendering is taken before the cleanup: after the replay every
+    prop and callback built from that render points at a disposed object, and no
+    later read helps because no later render happened.
+
+    Publishing means consumers hold `null` until a live graph exists. That is an
+    initialising instant the UI has to show honestly — the Text control waits —
+    rather than a dead object it cannot tell apart from a working one.
   */
-  const textGraph = useRef(createDisposableHolder(createTextEditing)).current
-  useEffect(() => () => textGraph.release(), [textGraph])
-  const textEditing = textGraph.get()
+  const [textEditing, setTextEditing] = useState<TextEditing | null>(null)
+  useEffect(() => createResourceOwner(createTextEditing, setTextEditing).setup(), [])
 
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])
@@ -583,6 +586,9 @@ function Editor() {
    */
   const openTextSheet = useCallback(
     (overlay: VideoOverlay | null) => {
+      // No graph yet means no fonts yet: opening now would show a picker with
+      // nothing in it and a Save that could never be enabled.
+      if (!textEditing) return
       const draft = createTextDraft({
         catalog: textEditing.catalog,
         overlay: overlay ?? undefined,
@@ -632,14 +638,17 @@ function Editor() {
   const textDraftData = textDraft?.data() ?? null
   const textDraftEditing = textDraft !== null && textDraftSubject !== null
   const textFaces = useMemo(
-    () =>
-      textEditing.catalog
-        .snapshot()
-        .faces.map((face) => ({
-          id: face.id,
-          label: face.label,
-          status: textEditing.catalog.snapshot().status(face.id),
-        })),
+    () => {
+      if (!textEditing) return []
+      // One snapshot, read for every face: two snapshots could straddle a
+      // change and describe a catalog that never existed.
+      const snapshot = textEditing.catalog.snapshot()
+      return snapshot.faces.map((face) => ({
+        id: face.id,
+        label: face.label,
+        status: snapshot.status(face.id),
+      }))
+    },
     // The revision is the dependency: a face changing state is exactly when
     // this list means something different.
     [textEditing, textDraftTick],
@@ -937,6 +946,8 @@ function Editor() {
       id: 'text',
       label: 'Text',
       icon: <IconText size={20} color={THEME.text} />,
+      // Waits for the font graph rather than opening an empty picker.
+      disabled: textEditing === null,
       onPress: () => openTextSheet(null),
     },
     /*
