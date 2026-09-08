@@ -11,11 +11,29 @@
  *
  * @experimental Every export here may change before 1.0.
  */
+export { validateTextOverlayData } from './textData'
+
 export {
   createTextOverlayRenderer,
-  validateTextOverlayData,
   type TextOverlayRenderer,
   type TextOverlayRendererOptions,
 } from './textOverlay'
 
 export { textVisualBounds, type TextBleed } from './exportRaster'
+
+export {
+  DEFAULT_TEXT_DURATION_US,
+  DEFAULT_TEXT_SPAN,
+  createTextOverlay,
+  duplicateTextOverlay,
+  isBlankText,
+  readTextData,
+  retimeOverlay,
+  withAlign,
+  withDecoration,
+  withMaxWidth,
+  withSpanStyle,
+  withText,
+  type CreateTextOverlayInput,
+  type DecorationInput,
+} from './textSession'
