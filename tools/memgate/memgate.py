@@ -123,7 +123,10 @@ def open_gate():
     target = next((k for k in CONTROLS if k.startswith('Memory Gate')), None)
     if target is None:
         raise RuntimeError(f'no Memory Gate entry; menu: {sorted(CONTROLS)}')
-    tap(*CONTROLS[target], 6)
+    tap(*CONTROLS[target], 8)
+    # The first launch after an install is slow, and a probe pressed before the
+    # screen is up produces no line at all.
+    time.sleep(4)
     scan()
 
 
@@ -141,9 +144,16 @@ def traverse():
         row = next((rows[k] for k in rows if k.startswith('Clip ')), None)
         if row:
             tap(*row, 2.0)
-        close = scan().get('Close clip list')
-        if close:
-            tap(*close, 2.0)
+        # Closed until it is closed. A single tap can land mid re-layout, and a
+        # modal left open sits over the probe — which reads as "the gate never
+        # reported its state" and aborts the leg three cycles in.
+        for _ in range(8):
+            found = scan()
+            if 'Close clip list' not in found:
+                break
+            tap(*found['Close clip list'], 1.5)
+        else:
+            raise RuntimeError('the clip list would not close')
     time.sleep(3)
 
 
