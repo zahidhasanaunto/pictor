@@ -1,4 +1,9 @@
 import { Skia } from '@shopify/react-native-skia'
+import {
+  GATE_DEFERRED,
+  GATE_REJECTING,
+  PRODUCTION_FACES,
+} from './textFaces'
 import { createSkiaFontStore, type FontStore } from '@pictor/skia'
 import { createFontCatalog, type FontCatalogAdapter } from '@pictor/video-text'
 
@@ -25,20 +30,23 @@ import { createFontCatalog, type FontCatalogAdapter } from '@pictor/video-text'
  */
 
 /** The faces this app offers. The system face is added by the store itself. */
-interface HostFace {
-  id: string
-  family: string
-  label: string
-  source: string
+/** Resolved when the gate releases the deferred face. */
+let releaseDeferred: (() => void) | null = null
+let deferredGate = new Promise<void>((resolve) => {
+  releaseDeferred = resolve
+})
+
+/** Let the deferred face finish loading. Diagnostics only. */
+export function releaseDeferredFace(): void {
+  releaseDeferred?.()
 }
 
-/*
-  Empty for now: the app bundles no custom faces, so the picker shows System
-  alone. Adding one here is all it takes. The sheet's pending and missing paths
-  are covered by the store's own tests rather than by shipping a face that might
-  fail to load on someone else's device.
-*/
-const FACES: readonly HostFace[] = []
+/** Put the deferred face back to pending, for a second run. */
+export function resetDeferredFace(): void {
+  deferredGate = new Promise<void>((resolve) => {
+    releaseDeferred = resolve
+  })
+}
 
 export interface TextEditing {
   fonts: FontStore
@@ -49,15 +57,38 @@ export interface TextEditing {
 }
 
 /** Build the graph. */
-export function createTextEditing(): TextEditing {
+export function createTextEditing(options: { diagnosticsFaces?: boolean } = {}): TextEditing {
+  const faces = options.diagnosticsFaces
+    ? [...PRODUCTION_FACES, GATE_DEFERRED, GATE_REJECTING]
+    : PRODUCTION_FACES
   const provider = Skia.TypefaceFontProvider.Make()
 
   const fonts = createSkiaFontStore({
     provider,
     async loadTypeface(face) {
+      if (face.id === GATE_REJECTING.id) {
+        // A fixture failure with a cause worth logging and a label worth
+        // showing. The two are deliberately different strings.
+        throw new Error('gate fixture: the face was declared unreadable on purpose')
+      }
+      if (face.id === GATE_DEFERRED.id) {
+        await deferredGate
+        /*
+          The system typeface, registered under the face's *declared* family.
+
+          The bytes are a fixture; the identity is not. The provider must hold
+          this face under `GateDeferred`, because that is what the document
+          stores and what layout will ask for — a face that resolved to the
+          system family would make the gate pass while proving nothing about
+          identity.
+        */
+        const typeface = Skia.FontMgr.System().matchFamilyStyle('System', { weight: 400 })
+        if (!typeface) throw new Error('gate fixture: no system typeface to alias')
+        return { typeface, resourceId: `${face.id}:released` }
+      }
       // The one platform call. A face with no source cannot be loaded, and
       // saying so is better than resolving to something that is not it.
-      const source = FACES.find((f) => f.id === face.id)?.source
+      const source = faces.find((f) => f.id === face.id)?.source
       if (!source) throw new Error(`no source registered for ${face.id}`)
       const data = await Skia.Data.fromURI(String(source))
       const typeface = Skia.Typeface.MakeFreeTypeFaceFromData(data)
@@ -65,6 +96,10 @@ export function createTextEditing(): TextEditing {
       return { typeface, resourceId: `${face.id}:${String(source)}` }
     },
   })
+
+  // Declared before the catalog is read, so the picker never shows a shorter
+  // list on its first frame than it will a moment later.
+  fonts.ensure({ fonts: faces.map((f) => ({ family: f.family, source: f.source, label: f.label, id: f.id })) as never })
 
   const catalog = createFontCatalog(fonts)
 
