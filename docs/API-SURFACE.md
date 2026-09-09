@@ -657,7 +657,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-91 exported names.
+97 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -672,6 +672,7 @@ only when someone deliberately marks it.
 | `createMedia3VideoExporter` | function | yes | experimental |
 | `createMediaStoreSaver` | function | yes | experimental |
 | `createMemoryGuard` | function | — | pre-1.0 |
+| `createOverlayStagingSink` | function | yes | experimental |
 | `createPlaybackLifecycle` | function | yes | experimental |
 | `createProgressReporter` | function | yes | experimental |
 | `createStallWatchdog` | function | yes | experimental |
@@ -690,9 +691,11 @@ only when someone deliberately marks it.
 | `ExportJobsOptions` | interface | yes | experimental |
 | `ExportStage` | type | yes | experimental |
 | `idlePlaylistSession` | function | yes | experimental |
+| `installOverlayStaging` | function | yes | pre-1.0 |
 | `isCurrentGeneration` | function | yes | experimental |
 | `MAX_OBSERVED_HEARTBEAT_GAP_MS` | const | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
+| `measureStagingStall` | function | yes | experimental |
 | `Media3` | const | yes | experimental |
 | `Media3ExporterOptions` | interface | yes | experimental |
 | `Media3Playback` | interface | yes | experimental |
@@ -706,6 +709,7 @@ only when someone deliberately marks it.
 | `observeMemory` | function | yes | pre-1.0 |
 | `OverlayPreparationResult` | interface | yes | experimental |
 | `OverlayResourceDescriptor` | interface | yes | experimental |
+| `OverlayStagingSink` | interface | yes | experimental |
 | `Phase` | type | yes | pre-1.0 |
 | `PhaseState` | interface | — | pre-1.0 |
 | `planProgressWeights` | function | yes | experimental |
@@ -728,6 +732,7 @@ only when someone deliberately marks it.
 | `shareSavedMedia` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
 | `shouldRecover` | function | yes | experimental |
+| `StagedRaster` | interface | yes | experimental |
 | `STALL_GRACE_MS` | const | yes | experimental |
 | `StallKind` | type | yes | experimental |
 | `StallVerdict` | interface | yes | experimental |
@@ -738,6 +743,7 @@ only when someone deliberately marks it.
 | `SurfaceOwner` | interface | yes | experimental |
 | `SurfaceOwnerEffects` | interface | yes | experimental |
 | `SurfaceReadiness` | interface | yes | experimental |
+| `sweepOverlayStaging` | function | yes | experimental |
 | `sweepPendingMediaSaves` | function | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
@@ -1122,4 +1128,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1043 | 1026 | 0 | 480 | 560 | 3 |
+| 1049 | 1032 | 0 | 481 | 565 | 3 |

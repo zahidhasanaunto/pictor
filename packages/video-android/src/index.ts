@@ -149,3 +149,12 @@ export {
   MediaSaveCancelled,
   MediaSaveFailed,
 } from './mediaStore'
+
+export {
+  createOverlayStagingSink,
+  installOverlayStaging,
+  measureStagingStall,
+  sweepOverlayStaging,
+  type OverlayStagingSink,
+  type StagedRaster,
+} from './overlayStaging'

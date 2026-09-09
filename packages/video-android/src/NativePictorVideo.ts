@@ -20,6 +20,12 @@ import { TurboModuleRegistry, type TurboModule } from 'react-native'
 export interface Spec extends TurboModule {
   /** Publishes `__pictorVideoSurface` on the JS runtime. */
   installVideoSurface(): boolean
+  /**
+   * Publishes `__pictorOverlayStaging` on the JS runtime.
+   *
+   * Native chooses the directory; JS never supplies a destination.
+   */
+  installOverlayStaging(): boolean
 
   /** Open a source — local `android.resource:`/`file:` or remote — and render it. */
   media3Prepare(uri: string): boolean

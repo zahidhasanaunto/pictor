@@ -42,6 +42,20 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         return runCatching { nativeInstallVideoSurface(pointer) }.getOrDefault(false)
     }
 
+    /**
+     * Publishes `__pictorOverlayStaging`, for writing export sidecars.
+     *
+     * The cache directory is handed over here and nowhere else: JS supplies
+     * bytes and dimensions, and native decides where they land. A destination
+     * that crossed the boundary would let a document string reach a path.
+     */
+    override fun installOverlayStaging(): Boolean {
+        val pointer = reactApplicationContext.javaScriptContextHolder?.get() ?: return false
+        if (pointer == 0L) return false
+        val cache = reactApplicationContext.cacheDir?.absolutePath ?: return false
+        return runCatching { nativeInstallOverlayStaging(pointer, cache) }.getOrDefault(false)
+    }
+
     // ---- Media3 ----------------------------------------------------------
     // Numbers and strings only. ExoPlayer, MediaItem and every other Media3
     // type stops at this boundary.
@@ -1008,5 +1022,9 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
         /** Implemented in `cpp/pictor_videosurface.cpp`. */
         @JvmStatic external fun nativeInstallVideoSurface(runtimePtr: Long): Boolean
+        @JvmStatic external fun nativeInstallOverlayStaging(
+            runtimePtr: Long,
+            cacheDir: String,
+        ): Boolean
     }
 }
