@@ -439,6 +439,48 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * document's word for whether a source has audio, so this is the only
      * thing that can establish it.
      */
+    /**
+     * Prepare the audio a preview plays, off the JS thread.
+     *
+     * The same mixer an export runs, over the same compiled program — see
+     * [PreviewMix]. Asynchronous because it decodes, re-times and encodes every
+     * contributing source: this is preparation, not playback.
+     */
+    override fun previewMixPrepare(
+        jobId: String,
+        programJson: String,
+        urisJson: String,
+        promise: com.facebook.react.bridge.Promise,
+    ) {
+        PreviewMix.submit {
+            val outcome = try {
+                PreviewMix.prepare(reactApplicationContext, jobId, programJson, urisJson)
+            } catch (e: Throwable) {
+                org.json.JSONObject().put("ok", false)
+                    .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+            }
+            promise.resolve(outcome)
+        }
+    }
+
+    override fun previewMixCancel(): String = PreviewMix.cancel()
+
+    override fun previewMixKey(programJson: String, urisJson: String): String =
+        PreviewMix.keyFor(programJson, urisJson)
+
+    override fun previewMixRelease(key: String): String =
+        PreviewMix.release(reactApplicationContext, key)
+
+    override fun previewMixSweep(keepKeysJson: String): String =
+        try {
+            PreviewMix.sweep(reactApplicationContext, org.json.JSONArray(keepKeysJson))
+        } catch (e: Exception) {
+            // An unreadable keep list must never be read as "keep nothing".
+            org.json.JSONObject().put("ok", false).put("error", "unparseable keep list").toString()
+        }
+
+    override fun previewMixLedger(): String = PreviewMix.ledger(reactApplicationContext)
+
     /** Copy a picked source into durable, app-owned storage. @see ManagedSources */
     override fun ingestManagedSource(uri: String): String =
         ManagedSources.ingest(reactApplicationContext, uri).toString()

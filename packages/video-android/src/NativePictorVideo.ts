@@ -307,6 +307,29 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   /**
+   * Prepare the audio a preview plays, off the JS thread.
+   *
+   * The same mixer an export runs, over the same compiled program. Resolves
+   * `{ok, uri, key, cached, byteLength}`, or `{ok:false, superseded}` when a
+   * newer request replaced it — which a caller must never publish.
+   * @experimental
+   */
+  previewMixPrepare(
+    jobId: string,
+    programJson: string,
+    urisJson: string,
+  ): Promise<string>
+  /** Stop whatever is preparing. @experimental */
+  previewMixCancel(): string
+  /** The cache key for a program, without preparing it. @experimental */
+  previewMixKey(programJson: string, urisJson: string): string
+  /** Drop one prepared mix. @experimental */
+  previewMixRelease(key: string): string
+  /** Keep only these keys; remove the rest and every partial. @experimental */
+  previewMixSweep(keepKeysJson: string): string
+  /** What is prepared, for assertions. @experimental */
+  previewMixLedger(): string
+  /**
    * Copy a picked source into app-owned durable storage.
    *
    * A picker returns a reference, not a file: a `content://` grant dies with

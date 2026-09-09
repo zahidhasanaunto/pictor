@@ -66,6 +66,22 @@ internal object AudioMixer {
      */
     @Volatile var keepGoing: () -> Boolean = { true }
 
+    /**
+     * One mix at a time, process-wide.
+     *
+     * [keepGoing] is a single mutable predicate on a singleton, which was safe
+     * while the exporter was the only caller: it set the flag, mixed, and put
+     * it back. A second caller — preview — makes that a race with two ways to
+     * lose. A preview starting during an export would replace the export's
+     * cancel predicate with its own, leaving the export uninterruptible; and
+     * restoring `{ true }` afterwards would silently un-cancel it.
+     *
+     * Serialising is the honest fix at this size. Mixing is CPU-bound work that
+     * saturates a core anyway, so two at once buys nothing, and a preview job
+     * is cancelled before it ever reaches this lock when it is superseded.
+     */
+    private val mixLock = Any()
+
     /** Raised to unwind the loops without inventing a failure. */
     internal class Cancelled : RuntimeException("cancelled")
 
@@ -113,6 +129,14 @@ internal object AudioMixer {
         urisJson: String,
         output: File,
         /**
+         * Whether to keep going, asked in every loop that can run for seconds.
+         *
+         * Passed rather than assigned, so two callers cannot clobber each
+         * other's cancellation. Installed for the duration of this call under
+         * [mixLock] and restored afterwards.
+         */
+        keepGoing: () -> Boolean = { true },
+        /**
          * Encoder input buffer size, for proving it does not matter.
          *
          * The mix itself cannot depend on it — contributions are accumulated by
@@ -121,6 +145,22 @@ internal object AudioMixer {
          * anyone should turn.
          */
         maxInputSize: Int = 64 * 1024,
+    ): String = synchronized(mixLock) {
+        val previous = this.keepGoing
+        this.keepGoing = keepGoing
+        try {
+            mixLocked(context, programJson, urisJson, output, maxInputSize)
+        } finally {
+            this.keepGoing = previous
+        }
+    }
+
+    private fun mixLocked(
+        context: Context,
+        programJson: String,
+        urisJson: String,
+        output: File,
+        maxInputSize: Int,
     ): String {
         val out = JSONObject()
         try {

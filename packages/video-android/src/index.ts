@@ -171,3 +171,12 @@ export {
   sweepManagedSources,
 } from './managedSources'
 export type { IngestResult, ManagedSource, ManagedSourceFailure } from './managedSources'
+export {
+  cancelPreviewMix,
+  preparePreviewMix,
+  previewMixKey,
+  previewMixLedger,
+  releasePreviewMix,
+  sweepPreviewMixes,
+} from './previewMix'
+export type { PreparedMix, PreviewMixResult } from './previewMix'

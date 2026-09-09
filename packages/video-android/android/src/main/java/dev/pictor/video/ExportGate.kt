@@ -1119,13 +1119,18 @@ internal class ExportGate(private val context: Context) {
                     // The mix is the longest uninterruptible stretch in an
                     // export; without this a cancel waits out the stretch and
                     // the AAC encode before any checkpoint can see it.
-                    AudioMixer.keepGoing = { !cancelled }
+                    //
+                    // Passed rather than assigned to the singleton: preview
+                    // mixes the same way now, and two callers sharing one
+                    // mutable predicate is a race where the loser becomes
+                    // uncancellable.
                     try {
-                        AudioMixer.mix(context, mixProgramJson, mixUrisJson, mixFile)
+                        AudioMixer.mix(
+                            context, mixProgramJson, mixUrisJson, mixFile,
+                            keepGoing = { !cancelled },
+                        )
                     } catch (e: AudioMixer.Cancelled) {
                         JSONObject().put("ok", false).put("cancelled", true).toString()
-                    } finally {
-                        AudioMixer.keepGoing = { true }
                     }
                 },
             )

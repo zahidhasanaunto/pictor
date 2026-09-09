@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-111 exported names.
+119 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -685,6 +685,7 @@ only when someone deliberately marks it.
 | `AudioProbeFailure` | interface | yes | experimental |
 | `AudioProbeResult` | type | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
+| `cancelPreviewMix` | function | yes | experimental |
 | `classifyStall` | function | yes | experimental |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `createAndroidThumbnailProvider` | function | yes | experimental |
@@ -745,6 +746,11 @@ only when someone deliberately marks it.
 | `PlaybackStopReason` | type | yes | experimental |
 | `PlaylistIntent` | interface | yes | experimental |
 | `PlaylistSession` | interface | yes | experimental |
+| `PreparedMix` | interface | yes | experimental |
+| `preparePreviewMix` | function | yes | experimental |
+| `previewMixKey` | function | yes | experimental |
+| `previewMixLedger` | function | yes | experimental |
+| `PreviewMixResult` | type | yes | experimental |
 | `probeAudioSource` | function | yes | experimental |
 | `ProgressPlan` | interface | yes | experimental |
 | `ProgressPlanInput` | interface | yes | experimental |
@@ -755,6 +761,7 @@ only when someone deliberately marks it.
 | `recoveryFrames` | function | yes | pre-1.0 |
 | `RecoverySample` | interface | yes | experimental |
 | `releaseManagedSource` | function | yes | experimental |
+| `releasePreviewMix` | function | yes | experimental |
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `seedManagedSourceForGate` | function | yes | experimental |
@@ -777,6 +784,7 @@ only when someone deliberately marks it.
 | `sweepManagedSourcesRawForGate` | function | yes | experimental |
 | `sweepOverlayStaging` | function | yes | experimental |
 | `sweepPendingMediaSaves` | function | yes | experimental |
+| `sweepPreviewMixes` | function | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
 | `SyncReport` | interface | — | pre-1.0 |
 | `SyncTrace` | interface | — | pre-1.0 |
@@ -1177,4 +1185,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1098 | 1081 | 0 | 481 | 614 | 3 |
+| 1106 | 1089 | 0 | 481 | 622 | 3 |
