@@ -87,13 +87,18 @@ interface Prepared {
   /** The project width it was laid out for. */
   docWidth: number
   /**
-   * The exact overlay object this was laid out from.
+   * The exact `data` this was laid out from.
    *
-   * The edit check. An id is stable across an edit and the object is not, so
-   * matching on the id alone would keep the old text laid out under the new
-   * one — same size, same line breaks, wrong words.
+   * The edit check, and deliberately **not** the overlay object. An id is
+   * stable across an edit and the object is not, so matching on the id alone
+   * would keep the old text laid out under the new one — same size, same line
+   * breaks, wrong words. But matching on the whole overlay is too coarse in the
+   * other direction: retiming produces a new object with the *same* `data`, and
+   * keying on identity re-laid out every paragraph whenever a bar was dragged
+   * along the timeline. Layout depends on `data`, the project width and the
+   * fonts; a start and a duration change none of them.
    */
-  overlay: VideoOverlay
+  data: VideoOverlay['data']
   /** The resource revision it was laid out at. */
   revision: number
 }
@@ -130,6 +135,21 @@ export interface TextOverlayRenderer extends OverlayRenderer {
   setFonts(fonts: SkTypefaceFontProvider | undefined): void
   /** Overlays laid out and ready. Diagnostics. */
   readonly preparedCount: number
+  /**
+   * Paragraphs laid out since construction. Diagnostics.
+   *
+   * The number that says whether reuse is working: retiming an overlay must
+   * not advance it, and dragging one bar must not advance it seven times.
+   */
+  readonly layoutCount: number
+  /**
+   * How many times the fonts have been swapped. Diagnostics.
+   *
+   * Every prepared entry records the generation it was laid out at, so a bump
+   * here invalidates all of them. Exposed because "everything was rebuilt" and
+   * "the fonts changed" are otherwise indistinguishable from outside.
+   */
+  readonly fontGeneration: number
   /**
    * The measured project-space box of a prepared overlay, or `undefined`.
    *
@@ -264,6 +284,8 @@ export function createTextOverlayRenderer(
     prepare every entry looks stale, so everything relayouts, so it bumps again.
   */
   let resources = 0
+  /** Diagnostics: paragraphs actually built. */
+  let layouts = 0
   let fonts = options.fonts
 
   /**
@@ -304,6 +326,12 @@ export function createTextOverlayRenderer(
     get preparedCount() {
       return Object.keys(local.prepared).length
     },
+    get layoutCount() {
+      return layouts
+    },
+    get fontGeneration() {
+      return resources
+    },
 
     prepare(overlays, projectSize) {
       if (!(projectSize.width > 0) || !Number.isFinite(projectSize.width)) return
@@ -318,7 +346,7 @@ export function createTextOverlayRenderer(
         // immutable overlay object, the same project width, the same fonts.
         if (
           existing &&
-          existing.overlay === overlay &&
+          existing.data === overlay.data &&
           existing.docWidth === projectSize.width &&
           existing.revision === resources
         ) {
@@ -354,13 +382,14 @@ export function createTextOverlayRenderer(
         // The one layout formula, at project width. Line breaks are decided
         // here and nowhere else.
         const laid = layoutTextParagraph(check.data, projectSize.width, fonts)
+        layouts += 1
         nextPrepared[overlay.id] = {
           paragraph: laid.paragraph,
           stroke: laid.stroke,
           fills: laid.fills,
           size: { width: laid.widthPx, height: laid.heightPx },
           docWidth: projectSize.width,
-          overlay,
+          data: overlay.data,
           revision: resources,
         }
         changed = true
@@ -449,7 +478,7 @@ export function createTextOverlayRenderer(
         return { status: 'invalid', reason: `overlay '${overlayId}' measured empty` }
       }
 
-      const parsed = validateTextOverlayData(entry.overlay.data)
+      const parsed = validateTextOverlayData(entry.data)
       if (!parsed.ok) return { status: 'invalid', reason: parsed.reason }
       /*
         The same scaling formula the layout used, not a second copy of it.

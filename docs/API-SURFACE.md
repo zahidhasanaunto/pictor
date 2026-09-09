@@ -431,13 +431,14 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-206 exported names.
+219 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `AbortLike` | interface | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
+| `assignOverlayLanes` | function | yes | experimental |
 | `AUDIO_DECLICK_US` | const | yes | experimental |
 | `AUDIO_MIX_RULE` | const | yes | experimental |
 | `audioDuration` | function | yes | pre-1.0 |
@@ -462,6 +463,7 @@ only when someone deliberately marks it.
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
 | `ClipShard` | interface | yes | experimental |
+| `commitOverlaySpan` | function | yes | experimental |
 | `compileAudioMixProgram` | function | yes | experimental |
 | `compileVideoSceneProgram` | function | yes | experimental |
 | `ComposedRate` | interface | yes | experimental |
@@ -513,8 +515,14 @@ only when someone deliberately marks it.
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
 | `MIN_PLAYBACK_RATE` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
+| `moveOverlaySpan` | function | yes | experimental |
+| `overlayEndUs` | function | yes | experimental |
 | `OverlayHit` | interface | yes | experimental |
+| `OverlayLane` | interface | yes | experimental |
+| `overlayLaneCount` | function | yes | experimental |
 | `overlayLocalPoint` | function | yes | experimental |
+| `OverlaySpan` | interface | yes | experimental |
+| `OverlayTransformDraft` | interface | yes | experimental |
 | `panToTime` | function | yes | pre-1.0 |
 | `planClipShards` | function | yes | experimental |
 | `playableDuration` | function | yes | pre-1.0 |
@@ -542,6 +550,7 @@ only when someone deliberately marks it.
 | `ResolveSceneOptions` | interface | yes | experimental |
 | `resolveVideoScene` | function | yes | experimental |
 | `runVideoMigrations` | function | yes | pre-1.0 |
+| `sameSpan` | function | yes | experimental |
 | `SavedMedia` | interface | yes | experimental |
 | `SCENE_IDENTITY` | const | yes | experimental |
 | `SceneClear` | interface | yes | experimental |
@@ -564,6 +573,8 @@ only when someone deliberately marks it.
 | `sourceDuration` | function | yes | pre-1.0 |
 | `sourceToTimeline` | function | yes | pre-1.0 |
 | `Span` | interface | yes | experimental |
+| `spanContains` | function | yes | experimental |
+| `spansOverlap` | function | yes | experimental |
 | `splitPoint` | function | yes | pre-1.0 |
 | `Thumbnail` | interface | yes | experimental |
 | `thumbnailKey` | function | yes | pre-1.0 |
@@ -577,6 +588,8 @@ only when someone deliberately marks it.
 | `timelineToSource` | function | yes | pre-1.0 |
 | `TimelineViewport` | interface | yes | experimental |
 | `trimHandleRects` | function | yes | pre-1.0 |
+| `trimOverlayEnd` | function | yes | experimental |
+| `trimOverlayStart` | function | yes | experimental |
 | `trimTo` | function | yes | pre-1.0 |
 | `UnsupportedSource` | interface | yes | pre-1.0 |
 | `useVideoClips` | function | yes | experimental |
@@ -821,7 +834,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-257 exported names.
+279 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -837,6 +850,7 @@ only when someone deliberately marks it.
 | `applyAutoscroll` | function | yes | experimental |
 | `ArenaState` | interface | yes | experimental |
 | `badgeText` | function | yes | experimental |
+| `barDraftShift` | function | yes | experimental |
 | `canonicalRowX` | function | yes | experimental |
 | `canonicalViewportX` | function | yes | experimental |
 | `cardUnderRowX` | function | yes | experimental |
@@ -871,6 +885,7 @@ only when someone deliberately marks it.
 | `draftOverlayTransform` | function | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
 | `draggedCardCentre` | function | yes | experimental |
+| `dragToMicros` | function | yes | experimental |
 | `DrawnHandle` | interface | yes | experimental |
 | `durationAtSpeed` | function | yes | experimental |
 | `EditorInsets` | interface | yes | experimental |
@@ -894,6 +909,7 @@ only when someone deliberately marks it.
 | `filmstripWidth` | function | yes | experimental |
 | `filmstripX` | function | yes | experimental |
 | `fitInStage` | function | yes | experimental |
+| `FittedRect` | interface | yes | pre-1.0 |
 | `focusAfterDelete` | function | yes | experimental |
 | `formatMicrosWorklet` | function | yes | experimental |
 | `formatSpeed` | function | yes | experimental |
@@ -933,18 +949,26 @@ only when someone deliberately marks it.
 | `isEmptyRange` | function | yes | experimental |
 | `MAX_AHEAD_MS` | const | yes | experimental |
 | `MAX_SPEED` | const | yes | experimental |
+| `MIN_BAR_WIDTH` | const | yes | pre-1.0 |
 | `MIN_LABEL_SPACING` | const | yes | experimental |
 | `MIN_SPEED` | const | yes | experimental |
 | `MIN_TOUCH_TARGET_DP` | const | yes | experimental |
 | `monotonicNow` | function | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
+| `overlayLabel` | function | yes | pre-1.0 |
+| `OverlayScreenBox` | interface | yes | pre-1.0 |
+| `overlayScreenBoxes` | function | yes | pre-1.0 |
+| `overlaySpanCommand` | function | yes | experimental |
 | `OverlayTransform` | interface | yes | experimental |
 | `overlayTransformChanged` | function | yes | experimental |
+| `overlayTransformCommand` | function | yes | experimental |
 | `PendingReveal` | interface | yes | experimental |
 | `PLACEMENT_BOUND` | const | yes | pre-1.0 |
 | `PlayheadAnchor` | interface | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
+| `PreparedSizes` | interface | yes | pre-1.0 |
 | `PREVIEW_ASPECT` | const | yes | experimental |
+| `previewPointToProject` | function | yes | pre-1.0 |
 | `progressMilestone` | function | yes | experimental |
 | `recognise` | function | yes | experimental |
 | `Rect` | interface | yes | experimental |
@@ -979,6 +1003,7 @@ only when someone deliberately marks it.
 | `scrubTimeAt` | function | yes | experimental |
 | `SEEK_INTERVAL_MS` | const | yes | experimental |
 | `SELECTION_BORDER` | const | yes | experimental |
+| `selectionForTap` | function | yes | pre-1.0 |
 | `setLevel` | function | yes | experimental |
 | `slotCentre` | function | yes | experimental |
 | `slotPitch` | function | yes | experimental |
@@ -987,7 +1012,14 @@ only when someone deliberately marks it.
 | `speedAtFraction` | function | yes | experimental |
 | `SpeedSession` | interface | yes | experimental |
 | `targetSlot` | function | yes | experimental |
+| `TEXT_NUDGE_US` | const | yes | experimental |
+| `TextBarAction` | type | yes | experimental |
+| `textBarRect` | function | yes | experimental |
+| `TextBarRect` | interface | yes | experimental |
+| `textBarRects` | function | yes | experimental |
+| `textCommandsAt` | function | yes | pre-1.0 |
 | `TextSheetFace` | interface | yes | experimental |
+| `TextTrackDraft` | interface | yes | experimental |
 | `ThumbnailMap` | type | yes | experimental |
 | `tickIntervalUs` | function | yes | experimental |
 | `tickLabel` | function | yes | experimental |
@@ -1057,8 +1089,11 @@ only when someone deliberately marks it.
 | `VideoReorderSheetProps` | interface | yes | experimental |
 | `VideoSpeedBand` | function | yes | experimental |
 | `VideoSpeedBandProps` | interface | yes | experimental |
+| `VideoTextSelectionLayer` | function | yes | pre-1.0 |
 | `VideoTextSheet` | function | yes | experimental |
 | `VideoTextSheetProps` | interface | yes | experimental |
+| `VideoTextTrack` | function | yes | experimental |
+| `VideoTextTrackProps` | interface | yes | experimental |
 | `VideoThumbnailStrip` | function | yes | experimental |
 | `VideoThumbnailStripProps` | interface | yes | experimental |
 | `VideoTimeline` | function | yes | experimental |
@@ -1087,4 +1122,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1008 | 991 | 0 | 470 | 535 | 3 |
+| 1043 | 1026 | 0 | 480 | 560 | 3 |

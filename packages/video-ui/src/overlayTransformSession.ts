@@ -169,3 +169,45 @@ export function commitOverlayTransform(options: {
   if (!overlayTransformChanged(settled, options.anchor)) return null
   return settled
 }
+
+/**
+ * The command a committed transform becomes.
+ *
+ * Built here rather than by the host. A host acquires media and owns the store;
+ * it does not decide how a placement is written into a document — that is the
+ * library's, and `overlay/patch` is the existing branch for it, so a transform
+ * gesture adds nothing to the closed command set.
+ *
+ * Returning the command instead of dispatching keeps this package free of any
+ * store: the caller dispatches into whatever it owns.
+ *
+ * @experimental
+ */
+export function overlayTransformCommand(
+  overlayId: string,
+  transform: OverlayTransform,
+): { type: 'overlay/patch'; id: string; patch: { transform: OverlayTransform } } {
+  return { type: 'overlay/patch', id: overlayId, patch: { transform } }
+}
+
+/**
+ * The command a committed retime becomes.
+ *
+ * `overlay/move` when only the start moved and `overlay/trim` when the duration
+ * did — the existing branches, chosen from what actually changed rather than
+ * from which gesture the person used.
+ *
+ * @experimental
+ */
+export function overlaySpanCommand(
+  overlayId: string,
+  anchor: { start: number; duration: number },
+  next: { start: number; duration: number },
+):
+  | { type: 'overlay/move'; id: string; start: number }
+  | { type: 'overlay/trim'; id: string; start: number; duration: number } {
+  if (next.duration === anchor.duration) {
+    return { type: 'overlay/move', id: overlayId, start: next.start }
+  }
+  return { type: 'overlay/trim', id: overlayId, start: next.start, duration: next.duration }
+}

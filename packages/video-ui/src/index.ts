@@ -350,13 +350,45 @@ export {
 } from './revealSession'
 
 export {
+  VideoTextTrack,
+  TEXT_NUDGE_US,
+  type TextBarAction,
+  type TextTrackDraft,
+  type VideoTextTrackProps,
+} from './VideoTextTrack'
+
+export {
+  MIN_BAR_WIDTH,
+  barDraftShift,
+  dragToMicros,
+  textBarRect,
+  textBarRects,
+  type TextBarRect,
+} from './textTrackGeometry'
+
+export {
   PLACEMENT_BOUND,
   clampOverlayTransform,
   commitOverlayTransform,
   draftOverlayTransform,
+  overlaySpanCommand,
   overlayTransformChanged,
+  overlayTransformCommand,
   type OverlayTransform,
 } from './overlayTransformSession'
+
+export { VideoTextSelectionLayer } from './VideoTextSelectionLayer'
+
+export {
+  overlayLabel,
+  overlayScreenBoxes,
+  previewPointToProject,
+  selectionForTap,
+  textCommandsAt,
+  type FittedRect,
+  type OverlayScreenBox,
+  type PreparedSizes,
+} from './textSelection'
 
 export {
   clearTrimDraft,

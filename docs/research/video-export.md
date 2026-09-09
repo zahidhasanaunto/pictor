@@ -3945,3 +3945,465 @@ during the modal's transition enumerated neither the sheet nor the screen
 beneath it, which looked exactly like the overlay having vanished from a
 release build. Re-run deliberately, nothing was wrong. Third occurrence in this
 gate of an accessibility dump being trusted at the wrong instant.
+
+## Text 2c — the timeline track
+
+### Lanes are computed, never painted
+
+Two overlays on screen at once need two bars a person can tell apart and tap
+separately. The cheap version draws them at the same height and lets whichever
+is painted last take the touch — which makes selection depend on array order,
+and array order is not something the document promises. An undo, a reload or a
+retime can reorder `project.overlays` without changing what is drawn, and the
+bar under a finger would silently change identity.
+
+`assignOverlayLanes` sorts by start then by project position and gives each
+overlay the lowest lane whose occupant has already ended. The test that matters
+asserts the same answer from a shuffled array.
+
+### Half-open, everywhere
+
+`[start, start + duration)`. An overlay ending at exactly the microsecond
+another begins does not overlap it, shares its lane, and its bar meets the next
+edge-to-edge with no gap — which is what makes a run of captions read as one row
+rather than a staircase.
+
+The resolver's own rule was pinned at the boundary rather than assumed, and
+`spanContains` was asserted to agree with it at every one of those instants:
+
+```
+start−1  999_999    not drawn
+start    1_000_000  drawn
+start+1  1_000_001  drawn
+end−1    2_999_999  drawn
+end      3_000_000  not drawn
+end+1    3_000_001  not drawn
+```
+
+One rule, two callers. A bar that highlighted on a different test than the
+renderer draws on would be wrong for exactly one microsecond — the hardest kind
+of wrong to notice.
+
+### One transform, however many bars
+
+The track is slid by a single `useAnimatedStyle` on the parent, through the same
+`trackTranslateX` the clip track and the ruler use. Bars are laid out in content
+space and know nothing about the playhead.
+
+The tempting alternative gives each bar an animated style reading the live
+playhead — the exact shape the clip track's O(1) refactor deleted, where it cost
+an animated hook per clip and made scrolling scale with the project. A
+source-level guard asserts exactly two `useAnimatedStyle` sites: one on the
+slider, one on a bar whose body returns identity for every overlay that is not
+the draft's subject.
+
+Gestures follow the same rule: one detector for the whole track, deciding at
+touch-down which bar and which edge, rather than a detector per bar.
+
+### Edges only on the selected bar
+
+A first touch near an edge must not start trimming something the person has not
+chosen — that is an edit nobody asked for. An unselected bar's whole width
+selects it; the handles appear once it is selected. The grab width is also
+capped at a third of the bar, because at the minimum drawn width two full-size
+handles would meet and the bar could never be moved again.
+
+### Timing clamps are the existing ones
+
+`overlay/move` accepts a start in `[0, MAX_TIMELINE_MICROS]`; `overlay/trim`
+floors duration at `MIN_CLIP_MICROS`. Nothing new was invented — the session
+computes what those commands would settle on so a gesture can decide *before
+dispatching* whether it is asking for anything.
+
+Moving preserves duration at **both** boundaries: an overlay dragged past zero
+parks at zero with its length intact. One that shortened itself by running out
+of room would be a retime that silently edited content.
+
+Trimming the start holds the end fixed and floors on the minimum span measured
+back from that end — which is why it cannot be written as "clamp the start to
+the end": at the right-hand limit the binding constraint is the minimum
+duration, not the project start.
+
+Four outcomes dispatch nothing: cancellation, reversal to the anchor, a
+sub-minimum duration, and **a clamp that was already in force**. The last is
+worth naming — dragging further left an overlay that already starts at zero
+produces a stream of identical clamped values, and the reducer would return the
+same project for each, but not saying it is a stronger guarantee than being
+ignored.
+
+No reducer branch was added. A move is `overlay/move`, a trim is `overlay/trim`,
+a duplicate is `overlay/add` with the established duplicate rule, a delete is
+`overlay/remove`.
+
+### Accessibility is not an afterthought here
+
+Each bar announces its words, its start and its length — `"Opening, starts
+0:00.000, lasts 0:02.000"` — and carries nine adjustment actions, because a drag
+is not a timing path everyone has, and an exact repeatable step is also the only
+way to set a boundary precisely. Traversal follows **timeline order**,
+deliberately independent of lane: a person moving through captions is moving
+through time, not down a column of rows.
+
+### The fixture contains the cases it claims
+
+Three clips — 10 s, 6 s, 6 s — giving seams at 10 s and 16 s and a 22 s project.
+
+| overlay | span | what it is for |
+|---|---|---|
+| `first` | `[0, 2s)` | at the project start; the left clamp |
+| `mid-a` | `[3s, 6s)` | wholly inside the first clip |
+| `mid-b` | `[5s, 8s)` | overlaps `mid-a`; forces a second lane |
+| `seam` | `[9s, 11s)` | crosses the first seam |
+| `multiseam` | `[9.5s, 17s)` | crosses **both** seams |
+| `adjacent` | `[11s, 12s)` | touches `seam`'s end exactly |
+| `last` | `[20s, 22s)` | ends exactly at the project end |
+
+The third clip was added specifically because the gate asks for an overlay
+crossing *multiple* seams, and a two-clip fixture cannot contain that case at
+all — reporting it covered would have been reporting on a case nobody ran. Clip
+durations were measured with `ffprobe`, not assumed; a guessed duration puts a
+seam where the media is not and every seam gate then measures the mistake.
+
+The arrangement is asserted in its own test rather than trusted, since the
+description is the only thing anyone reads afterwards.
+
+### The track rendered off the bottom of the screen
+
+First device run of the fixture: the project loaded correctly (`0:00.000 /
+0:22.000`, three clips) but no bars appeared and no `Text track` node was in the
+dump. The track had not failed to render — it had rendered at twice its
+intended offset:
+
+```
+contentDescription: Text track
+boundsInScreen: Rect(0, 3724 - 1080, 2400)   visible: false
+```
+
+`3724` is `1862 × 2`. `VideoEditorShell` already wraps every utility row in its
+measured `rectStyle(rect)`, and the track wrapper applied `rect` a second time.
+The sibling `VideoUtilityRow` takes `rect` as a prop, which is what made
+double-positioning look like the established pattern; it uses it for its own
+internal layout, not to place itself.
+
+The lane height was wrong for the same reason it was invisible: passing
+`laneHeight = rect.height` made a two-lane track twice the reserved row. Lanes
+now **divide** the row rather than extending it — a track that grew past its
+row would overlap the tool rail.
+
+Worth recording because of how it presented: `uiautomator dump` omits invisible
+children entirely, so the top-level dump showed *no track at all*, which reads
+as "the component did not render" rather than "it rendered somewhere you cannot
+see". The `AccessibilityNodeInfoDumper` lines in logcat carry the bounds of
+every skipped child and are what actually identified it. Fourth harness lesson
+of this milestone, and the first where the answer was in logcat rather than in
+the dump.
+
+### And then it rendered in the wrong place horizontally
+
+With the row fixed, the track appeared with the right bars in the right lanes:
+
+```
+lane 0   Opening (0:00.000, 0:02.000)      Middle A (0:03)   Across seam (0:09)
+lane 1   Middle B (0:05.000, 0:03.000)     Across two seams (0:09.500, 0:07.500)
+```
+
+exactly the assignment the unit tests predict. But `Opening`, which starts at
+timeline zero, was drawn at screen x≈1 — while the ruler's `0s` tick sits at
+x=540.
+
+The timeline is **centred**: `centeredClipRect` places a clip at
+`view.widthPx / 2 + usToPx(start)`, because the playhead is the middle of the
+viewport and timeline zero is therefore half a screen in. The track was placing
+content at `usToPx(start)` alone, so every bar sat half a viewport to the left
+of the video it annotates — internally consistent, and wrong against everything
+else on screen.
+
+This is the second time in one component that "correct relative to itself" was
+the failure mode, and both times the unit tests were happy because they only
+ever compared the track to itself. The fix adds the same leading pad, and the
+regression test now compares a bar's placement to `centeredClipRect`'s answer
+for the same span rather than to a number written down twice.
+
+The touch decision subtracts the pad before asking which bar was hit, so the
+painted position and the hit test still come from one convention.
+
+### A third "consistent with itself, wrong against the timeline"
+
+The track was passed `PX_PER_SECOND`, the module constant. The rest of the
+timeline uses `pxPerSecond`, a **state** initialised from that constant and
+changed by zoom. At default zoom the two agree, which is why the alignment
+measurement passed; the moment anyone zooms, the bars keep the default scale
+while the clip track moves, and the track is once again internally consistent
+and wrong against the video.
+
+Fixed by passing the live scale. Three instances of the same failure in one
+component — the leading pad, the row offset, and now the scale — and the common
+thread is that each was a value the track owned a private copy of instead of
+sharing the timeline's.
+
+### The accessibility bounds inside the translated track are not usable
+
+While placing taps, three different bar coordinates all selected the same
+overlay. The reported bounds explained it: a one-second bar claimed 616 px, and
+the ruler's own ticks for 6 s, 8 s, 10 s, 12 s and 14 s **all reported x=97**.
+
+The bounds are wrong for everything inside the timeline's translated container,
+the ruler included, so this is a property of the transform architecture rather
+than anything the text track introduced. It matters for the harness: tap targets
+inside the timeline cannot be taken from `uiautomator`, and must be computed
+from the playhead readout and the scale.
+
+The device also reports **physical pixels** while React Native lays out in dp —
+40 dp/s is 105 px/s at this density. Both numbers appear in these notes, and
+confusing them would make a correct alignment look like a 2.6× error.
+
+### Dragging a bar killed the process
+
+The first retime attempt crashed the app, fatally:
+
+```
+FATAL EXCEPTION: main
+com.facebook.jni.CppException: Object is not a function
+TypeError: Object is not a function
+  at RNGestureHandlerEventDispatcher.onHandlerUpdate
+  at GestureHandler.dispatchHandlerUpdate
+```
+
+The gesture worklets called `moveOverlaySpan`, `trimOverlayStart`,
+`trimOverlayEnd` and `commitOverlaySpan` — all `'worklet'` functions, all in
+`@pictor/video-core`. A `'worklet'` function from another package is **not
+linked at the call site**, and on the UI runtime that is a fatal exception, not
+something a `try` can catch.
+
+This was already written down. `trackTranslateX` lives in `@pictor/video-ui`,
+duplicating a single line of arithmetic, and its comment says exactly why:
+
+> Written out rather than calling `usToPx` because it runs in a worklet, and a
+> `'worklet'` function from another package is not linked at the call site.
+
+Prose in a neighbouring file did not prevent it, so the guard is now a test that
+extracts every worklet body in the track and fails if it names a `video-core`
+function.
+
+**The fix was not to duplicate the rules.** Inlining the clamps into worklets
+would have put the timing rules in two places, which is what the reducer's
+closed command set exists to prevent. Instead the live draft now carries the one
+thing the UI runtime can compute alone — the finger's displacement in pixels —
+and the span is derived **once, on the JS runtime**, when the gesture ends:
+
+```
+draft:  { overlayId, kind: 'move' | 'trim', edge, deltaPx }
+end  →  runOnJS(settle) → video-core clamps → one command, or nothing
+```
+
+The visible consequence is honest and small: a bar being dragged past a boundary
+overshoots visually until release, when it settles to the clamped span. Making
+the preview exact would require the clamps on the UI thread, which is the thing
+that cannot be done without duplicating them.
+
+Both packages resolve to `./src/index.ts` under React Native, so this is not
+simply "the built output was not workletized" — the same shape
+(app → `@pictor/video-ui`) is what 2b's transform gestures use, and those were
+verified working on device. The asymmetry is not fully explained, and the track
+is now structured so it cannot matter there.
+
+### Retiming rebuilt every paragraph it touched
+
+`prepare` reused a layout only when the overlay was **the same object**:
+
+```ts
+existing.overlay === overlay && existing.docWidth === … && existing.revision === …
+```
+
+Object identity is the right check for "did the text change" and the wrong one
+for "did anything that decides layout change". `overlay/move` and
+`overlay/trim` return `{ ...overlay, start, duration }` — a new object carrying
+the *same* `data` reference — so every commit of a timeline drag re-laid out the
+paragraph, rebuilt its stroke and refilled its boxes, to produce a box of
+identical size. The output was correct and the work was proportional to how much
+someone dragged.
+
+Layout depends on `data`, the project width and the fonts. A start and a
+duration change none of them, so the key is now `existing.data === overlay.data`.
+Five tests pin both directions: a retime re-uses the entry *and* its identity,
+so the composition's measurement cache is not invalidated either; a text edit, a
+project-width change and a font change all still force a relayout.
+
+### The device results
+
+Run against the isolated fixture, with the playhead readout recorded beside
+every observation.
+
+| Gate | Result |
+|---|---|
+| First / middle / last placement | pass |
+| Overlapping overlays, distinguishable | pass — two lanes, both selectable |
+| Adjacent overlays share a lane | pass |
+| Overlay crossing one seam | pass — drawn at `0:10.097` |
+| Overlay crossing two seams | pass — still drawn at `0:16.707` |
+| Entry inclusive at an exact boundary | pass — drawn at exactly `0:20.000` |
+| Selection shared with preview and Edit Text | pass |
+| Move preserves duration | pass — `0:03.000 → 0:04.774`, still `+0:03.000` |
+| Move: one command, one Undo | pass — undo and redo both exact |
+| Trim end: start fixed | pass — `+0:03.000 → +0:04.203`, start unmoved |
+| Trim start: end fixed | pass — `0:03.000 +0:03.000 → 0:03.927 +0:02.072` |
+| Clamp in force dispatches nothing | pass — see below |
+| Duplicate: new overlay, identical span | pass |
+| Delete, Undo, Redo | pass |
+| Project duration untouched | pass — `0:22.000` throughout |
+
+The clamp case needed a control to be readable at all. With `Opening` already at
+zero, dragging it further left changed nothing — but "nothing changed" and "a
+no-op command was dispatched" look identical from outside. So a **known** edit
+was made first:
+
+```
+known edit       Middle A  +0:04.212
+clamped drag     Opening   0:00.000 +0:02.000   (unchanged)
+one Undo         Middle A  +0:03.000            ← reverted the KNOWN edit
+```
+
+If the clamped drag had dispatched, that Undo would have reverted it and left
+`Middle A` long. It reverted the edit before it, so the clamp made no history
+entry.
+
+Selection deliberately does **not** return when a delete is undone. Selection is
+screen state and not in history, so undo cannot restore it. What is guaranteed,
+and was checked, is the pair that matters: it never points at an overlay that no
+longer exists, and it never silently moves to a different one.
+
+### The example had become part of the library
+
+`pnpm verify` failed on a workspace invariant, not on anything 2c was testing:
+
+```
+the example app is a host, not part of the library
+  › acquires media but never constructs, places or records it
+    expected [ …(4) ] to deeply equal []
+```
+
+Four offences, all mine, two from 2b and two from 2c:
+
+| file | term |
+|---|---|
+| `media/TextSelectionLayer.tsx` | `Gesture.` |
+| `media/TextSelectionLayer.tsx` | `transform:` |
+| `screens/ReelsEditor.tsx` | `transform:` |
+| `media/textTrackFixture.ts` | `transform:` |
+
+The rule is that a host owns the picker, its permissions and any transcoding,
+while the library owns layer construction, placement, history batching and
+gestures. `TextSelectionLayer` was a gesture-bearing component that computed
+placement, sitting in the example — the editor's most subtle behaviour,
+implemented in the one place that is supposed to be replaceable.
+
+Fixed by moving rather than by narrowing the test:
+
+- `TextSelectionLayer` and `textSelection.ts` moved into `@pictor/video-ui` as
+  `VideoTextSelectionLayer`. It depends only on `@pictor/video-core`, so this
+  adds no dependency and does not touch the rule that `video-ui` must never
+  import `video-text`.
+- Commands are now built by the library. `overlayTransformCommand` and
+  `overlaySpanCommand` return the command; the host dispatches it into the store
+  it owns. That is a real change, not a rename — deciding that a retime is
+  `overlay/move` rather than `overlay/trim` is placement logic, and it had been
+  written out in the screen.
+- Both fixtures build overlays through `createTextOverlay` instead of assembling
+  literals, so the default span, the identity transform and the minimum duration
+  are decided in one place.
+- `OverlayTransformDraft` is now a named type in `@pictor/video-core`, used by
+  the resolver, the composition and the host. Three inline copies of one shape
+  is how one of them grows a field the others lack.
+
+The fixture's arrangement tables were split into `textTrackSpans.ts` so they can
+still be asserted in Node: reaching `createTextOverlay` pulls `video-text`'s
+entry point, which loads native Skia at import time. Several attempts to alias
+Skia to a stub in vitest failed, and the reason is worth recording — pnpm
+symlinks `node_modules/@pictor/*` into `packages/*`, and Vite resolves the link
+**before** matching `server.deps.inline`, so a rule written against `@pictor/`
+matches nothing. Splitting the data was simpler and better than winning that
+argument. The arrangement is checked in Node; that the builder carries it into a
+document is settled on the device, where every bar reports its own start and
+duration.
+
+### The gate rail items had been escaping a UI rule by accident
+
+The same verify run flagged four rail entries with no icon, where only the
+`fixtures` entry is a documented exception. An icon-less item renders as a bare
+rounded rectangle — the thing a reference-image comparison originally caught.
+
+`tg-release` and `tg-dump` had existed for two milestones without being flagged.
+They were not compliant; they were **invisible to the check**. Its regex matches
+`{ id: '…', label: … }` with `[^}]*?`, which cannot cross a `}` — and both
+handlers contain a brace inside a string (`console.log('TGRELEASE {}')`), so the
+match terminated early and the block was never tested. Adding two short,
+brace-free gate entries made all four visible at once.
+
+Both were fixed by giving every gate entry an icon, which is what the rule
+actually asks for. Worth recording because the failure mode is the interesting
+one: a source-scanning assertion can silently stop covering a case, and the
+symptom is a test that keeps passing.
+
+### The last two gates, and a false alarm worth keeping
+
+**Same-id retime must not rebuild text resources.** First run said it did —
+every one of seven prepared entries was replaced by a drag on one bar, and the
+renderer's font generation had moved:
+
+```
+at rest             layouts=14  fontGen=2
+after one retime    layouts=21  fontGen=3      +7 layouts
+```
+
+That was **the harness, not the product**. `TEXT_GATE` injects a deferred face
+that resolves 45 s after launch; the release makes the font store notify, which
+bumps the catalog revision, which correctly calls `setFonts` and invalidates
+every paragraph. The measurement straddled that timer.
+
+Two controls separated the causes before anything was concluded. Two dumps with
+no action between them returned identical entry identities, so entries do not
+churn on their own. Interning the overlays' own `data` references showed the
+document was handing the renderer the *same* objects:
+
+```
+overlay      overlayRef      dataRef      entry
+first          3 -> 3         2 -> 2      1 -> 22
+mid-a          6 -> 24        5 -> 5      4 -> 23     (the retimed one)
+mid-b          9 -> 9         8 -> 8      7 -> 25
+```
+
+`dataRef` unchanged everywhere and `overlayRef` changed only for the dragged
+overlay is exactly what the reducer promises, and it ruled out the document as
+the cause — leaving the font generation, which the new `fontGeneration`
+diagnostic then named outright.
+
+Re-run with the font state settled first, so no font event lands during the
+measurement:
+
+```
+settled, before retime   layouts=21  fontGen=3  prepared=7
+after one retime         layouts=21  fontGen=3  prepared=7
+
+layouts added by the retime : 0
+font generation changed     : False
+prepared entries reused     : 7 / 7
+retimed overlay             : ['mid-a']
+```
+
+**Zero layouts for a retime.** The gate passes.
+
+**Track operations leave the clips alone.** Per-clip timing, not project
+duration — a trim that shortened one clip and lengthened another would keep the
+total and still be a defect:
+
+```
+before   [(2x78lb, 0, 10000000, 1), (hv5ofz, 0, 6000000, 1), (2shza6, 0, 6000000, 1)]
+after    identical
+```
+
+The false alarm is recorded because of what nearly happened: a real-looking
+regression, reproducible, with a plausible mechanism already written down in the
+commit message — and it was the diagnostics build's own injected face. Two
+diagnostics were added to the renderer to settle it (`layoutCount`,
+`fontGeneration`) and both are worth keeping: without them, "everything was
+rebuilt" and "the fonts changed" are indistinguishable from outside.

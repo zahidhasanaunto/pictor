@@ -669,13 +669,13 @@ describe('a pending face draws nothing and is never substituted', () => {
     const renderer = createTextOverlayRenderer()
     const o = overlay(textData(), 'pending-1')
     // Nothing prepared: the font has not arrived, so there is no resource.
-    const measurement = renderer.measure('pending-1', undefined, { projectSize: PROJECT })
+    const measurement = renderer.measure('pending-1', undefined, context())
     expect(measurement.status).toBe('pending')
     // A pending overlay has no measured size, so nothing can select it either.
     expect(renderer.measuredSize('pending-1')).toBeUndefined()
 
     const canvas = { save: vi.fn(), restoreToCount: vi.fn(), scale: vi.fn(), translate: vi.fn(), concat: vi.fn(), drawRRect: vi.fn() }
-    renderer.draw(canvas as never, 'pending-1', undefined, { width: 10, height: 10 })
+    renderer.draw(canvas as never, 'pending-1', undefined, { width: 10, height: 10 }, context())
     // Not a fallback face, not a substituted family: nothing at all.
     expect(canvas.drawRRect).not.toHaveBeenCalled()
     expect(layouts).toHaveLength(0)
@@ -686,7 +686,7 @@ describe('a pending face draws nothing and is never substituted', () => {
     const renderer = createTextOverlayRenderer()
     // Authoritative data the renderer cannot honour.
     renderer.prepare([overlay({ spans: [], maxWidth: 0.8, align: 'left' }, 'bad')], PROJECT)
-    const measurement = renderer.measure('bad', undefined, { projectSize: PROJECT })
+    const measurement = renderer.measure('bad', undefined, context())
     expect(measurement.status).toBe('invalid')
     expect(typeof (measurement as { reason?: string }).reason).toBe('string')
     expect((measurement as { reason: string }).reason.length).toBeGreaterThan(0)
@@ -738,7 +738,7 @@ describe('a face arriving replaces the prepared entry for the same overlay', () 
     renderer.prepare([o], PROJECT)
 
     const measurement = renderer.measure('sized', renderer.resources()['sized'], {
-      projectSize: PROJECT,
+      ...context(),
     })
     expect(measurement.status).toBe('ready')
     // One number, read two ways. A hit test using `measuredSize` and a
@@ -770,7 +770,7 @@ describe('preview and export resolve the same prepared resource', () => {
     const entry = renderer.resources()['shared']
     expect(entry).toBeDefined()
 
-    const measured = renderer.measure('shared', entry, { projectSize: PROJECT })
+    const measured = renderer.measure('shared', entry, context())
     const exported = renderer.prepareExport!('shared', entry, {
       projectSize: PROJECT,
       rasterScale: 1,
@@ -835,7 +835,7 @@ describe('an authoritative fontId is honoured or refused, never substituted', ()
     expect(layouts).toHaveLength(0)
     expect(renderer.preparedCount).toBe(0)
     expect(renderer.measuredSize('o')).toBeUndefined()
-    expect(renderer.measure('o', renderer.resources()['o'], { projectSize: PROJECT }).status).toBe(
+    expect(renderer.measure('o', renderer.resources()['o'], context()).status).toBe(
       'pending',
     )
   })
@@ -846,7 +846,7 @@ describe('an authoritative fontId is honoured or refused, never substituted', ()
     renderer.prepare([overlay(spanWith('f1', 'fam-f1'), 'o')], PROJECT)
 
     expect(layouts).toHaveLength(0)
-    const m = renderer.measure('o', renderer.resources()['o'], { projectSize: PROJECT })
+    const m = renderer.measure('o', renderer.resources()['o'], context())
     expect(m.status).toBe('invalid')
     // Named, so the reason can be shown rather than guessed at.
     expect((m as { reason: string }).reason).toContain('f1')
@@ -863,7 +863,7 @@ describe('an authoritative fontId is honoured or refused, never substituted', ()
       ],
     } as never)
     renderer.prepare([overlay(data, 'o')], PROJECT)
-    expect(renderer.measure('o', undefined, { projectSize: PROJECT }).status).toBe('invalid')
+    expect(renderer.measure('o', undefined, context()).status).toBe('invalid')
   })
 
   it('refuses a span whose stored family contradicts its face', () => {
@@ -872,7 +872,7 @@ describe('an authoritative fontId is honoured or refused, never substituted', ()
     const c = catalogOf({ f1: 'ready' })
     const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
     renderer.prepare([overlay(spanWith('f1', 'something-else'), 'o')], PROJECT)
-    const m = renderer.measure('o', undefined, { projectSize: PROJECT })
+    const m = renderer.measure('o', undefined, context())
     expect(m.status).toBe('invalid')
     expect(layouts).toHaveLength(0)
   })
@@ -894,7 +894,7 @@ describe('an authoritative fontId is honoured or refused, never substituted', ()
     expect(layouts).toHaveLength(1)
     expect(renderer.preparedCount).toBe(1)
     expect(renderer.measuredSize('o')).toBeDefined()
-    expect(renderer.measure('o', renderer.resources()['o'], { projectSize: PROJECT }).status).toBe(
+    expect(renderer.measure('o', renderer.resources()['o'], context()).status).toBe(
       'ready',
     )
   })
@@ -912,5 +912,77 @@ describe('an authoritative fontId is honoured or refused, never substituted', ()
     const renderer = createTextOverlayRenderer()
     renderer.prepare([overlay(spanWith('f1', 'fam-f1'), 'o')], PROJECT)
     expect(renderer.preparedCount).toBe(1)
+  })
+})
+
+/**
+ * Retiming must not rebuild what it did not change.
+ *
+ * A move or a trim produces a new overlay object with the *same* `data`. Keying
+ * layout reuse on object identity re-laid out every paragraph on every commit
+ * of a timeline drag — correct output, and work proportional to how much
+ * someone dragged.
+ */
+describe('a same-id retime reuses the prepared layout', () => {
+  beforeEach(() => {
+    layouts.length = 0
+  })
+
+  const retimed = (o: VideoOverlay, start: number, duration: number): VideoOverlay =>
+    ({ ...o, start, duration }) as VideoOverlay
+
+  it('does not re-lay out when only the timing changed', () => {
+    const renderer = createTextOverlayRenderer()
+    const first = overlay(textData(), 'o')
+    renderer.prepare([first], PROJECT)
+    expect(layouts).toHaveLength(1)
+    const entry = renderer.resources()['o']
+
+    // The reducer preserves `data` by reference through `overlay/move` and
+    // `overlay/trim`; only `start` and `duration` differ.
+    renderer.prepare([retimed(first, 9_000_000, 3_000_000)], PROJECT)
+
+    expect(layouts).toHaveLength(1)
+    // Same prepared entry, so the measurement cache is not invalidated either.
+    expect(renderer.resources()['o']).toBe(entry)
+  })
+
+  it('still re-lays out when the text itself changed', () => {
+    // The case object identity was there to catch: same id, different words.
+    const renderer = createTextOverlayRenderer()
+    renderer.prepare([overlay(textData(), 'o')], PROJECT)
+    expect(layouts).toHaveLength(1)
+
+    renderer.prepare(
+      [overlay(textData({ spans: [{ text: 'different words', color: '#fff', fontFamily: 'System', fontSize: 0.06 }] } as never), 'o')],
+      PROJECT,
+    )
+    expect(layouts).toHaveLength(2)
+  })
+
+  it('still re-lays out when the project width changed', () => {
+    const renderer = createTextOverlayRenderer()
+    const o = overlay(textData(), 'o')
+    renderer.prepare([o], PROJECT)
+    renderer.prepare([o], { width: 720, height: 1280 })
+    expect(layouts).toHaveLength(2)
+  })
+
+  it('still re-lays out when the fonts changed', () => {
+    const renderer = createTextOverlayRenderer()
+    const o = overlay(textData(), 'o')
+    renderer.prepare([o], PROJECT)
+    renderer.setFonts({} as never)
+    renderer.prepare([o], PROJECT)
+    expect(layouts).toHaveLength(2)
+  })
+
+  it('keeps the measured size across a retime', () => {
+    const renderer = createTextOverlayRenderer()
+    const first = overlay(textData(), 'o')
+    renderer.prepare([first], PROJECT)
+    const size = renderer.measuredSize('o')
+    renderer.prepare([retimed(first, 1_000_000, 500_000)], PROJECT)
+    expect(renderer.measuredSize('o')).toEqual(size)
   })
 })

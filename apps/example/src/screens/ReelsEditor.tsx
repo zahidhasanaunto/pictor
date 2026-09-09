@@ -24,6 +24,11 @@ import {
   useVideoSelection,
   type VideoOverlay,
   type VideoTransform,
+  type OverlayTransformDraft,
+  commitOverlaySpan,
+  moveOverlaySpan,
+  trimOverlayEnd,
+  trimOverlayStart,
   type VideoProject,
 } from '@pictor/video-core'
 import {
@@ -59,6 +64,14 @@ import {
   VideoTopBar,
   VideoExportSheet,
   VideoTextSheet,
+  VideoTextTrack,
+  VideoTextSelectionLayer,
+  overlayLabel,
+  overlaySpanCommand,
+  overlayTransformCommand,
+  TEXT_NUDGE_US,
+  type TextBarAction,
+  type TextTrackDraft,
   useExportSession,
   IconAudio,
   IconChevronRight,
@@ -121,10 +134,14 @@ import {
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 import { createTextEditing, releaseDeferredFace, type TextEditing } from '../media/textEditing'
-import { TextSelectionLayer } from '../media/TextSelectionLayer'
 import { GATE_DEFERRED, GATE_REJECTING } from '../media/textFaces'
 import { createResourceOwner } from '../media/disposableGraph'
-import { createTextDraft, type TextDraft } from '@pictor/video-text'
+import {
+  createTextDraft,
+  createTextOverlay,
+  duplicateTextOverlay,
+  type TextDraft,
+} from '@pictor/video-text'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
 const THEME: TimelineTheme = {
@@ -661,7 +678,15 @@ function Editor() {
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null)
   /** Which overlay the sheet is editing, or `null` when it is creating one. */
   const [textDraftSubject, setTextDraftSubject] = useState<string | null>(null)
-  const [textDraftTick, bumpTextDraft] = useReducer((n: number) => n + 1, 0)
+  /*
+    A counter whose value nothing reads.
+
+    The draft is the truth and it is mutable, so React has no way to notice a
+    keystroke or a font arriving on its own. Bumping this is what asks for a
+    render; the number itself is never used, and naming it `_` says so rather
+    than leaving a reader hunting for the consumer.
+  */
+  const [, bumpTextDraft] = useReducer((n: number) => n + 1, 0)
   const textRailRef = useRef<View | null>(null)
 
   /**
@@ -730,7 +755,7 @@ function Editor() {
     `null` whenever nothing is being dragged, so the committed document is what
     gets drawn the rest of the time — including every frame of an export.
   */
-  const overlayDraft = useSharedValue<{ id: string; transform: VideoTransform } | null>(null)
+  const overlayDraft = useSharedValue<OverlayTransformDraft | null>(null)
   /**
    * One patch, on release, only when the gesture changed something.
    *
@@ -739,9 +764,91 @@ function Editor() {
    * all was already made on the UI runtime by `commitOverlayTransform`; a
    * cancellation, a reversal to the anchor and a no-op never reach here.
    */
+  const textOverlays = useMemo(
+    () => project.overlays.filter((o) => o.type === 'text'),
+    [project.overlays],
+  )
+  /** A live retime, drawn on the dragged bar only. */
+  const textTrackDraft = useSharedValue<TextTrackDraft | null>(null)
+
+  /**
+   * The deterministic timing actions, so a drag is not the only path.
+   *
+   * Each one is a whole command through the existing reducer branches —
+   * `overlay/move` for a move, `overlay/trim` for an edge, `overlay/add` for a
+   * duplicate, `overlay/remove` for a delete. The clamps come from
+   * `@pictor/video-core`, which is also what the gestures use, so a nudge and a
+   * drag cannot disagree about where a boundary is.
+   */
+  const nudgeTextOverlay = useCallback(
+    (overlayId: string, action: TextBarAction) => {
+      const overlay = project.overlays.find((o) => o.id === overlayId)
+      if (!overlay) return
+      const span = { start: overlay.start, duration: overlay.duration }
+
+      if (action === 'duplicate') {
+        // The established rule: a new id, everything else identical.
+        const copy = duplicateTextOverlay(overlay)
+        editor.dispatch({ type: 'overlay/add', overlay: copy })
+        setSelectedOverlayId(copy.id)
+        return
+      }
+      if (action === 'delete') {
+        editor.dispatch({ type: 'overlay/remove', id: overlayId })
+        // Selection must not survive the thing it pointed at.
+        setSelectedOverlayId(null)
+        return
+      }
+
+      const next =
+        action === 'move-earlier'
+          ? moveOverlaySpan(span, span.start - TEXT_NUDGE_US)
+          : action === 'move-later'
+            ? moveOverlaySpan(span, span.start + TEXT_NUDGE_US)
+            : action === 'start-earlier'
+              ? trimOverlayStart(span, span.start - TEXT_NUDGE_US)
+              : action === 'start-later'
+                ? trimOverlayStart(span, span.start + TEXT_NUDGE_US)
+                : action === 'end-earlier'
+                  ? trimOverlayEnd(span, span.start + span.duration - TEXT_NUDGE_US)
+                  : trimOverlayEnd(span, span.start + span.duration + TEXT_NUDGE_US)
+
+      // Nothing to say when the clamp already held.
+      const settled = commitOverlaySpan({ anchor: span, draft: next })
+      if (settled === null) return
+      editor.dispatch(overlaySpanCommand(overlayId, span, settled) as never)
+    },
+    [project.overlays, editor],
+  )
+
+  /**
+   * One command per released retime, chosen by what actually changed.
+   *
+   * `overlay/move` when only the start moved, `overlay/trim` when the duration
+   * did — the existing branches, not a new one. The decision about whether to
+   * dispatch at all was already made on the UI runtime; a cancellation, a
+   * reversal and a clamp that was already in force never reach here.
+   */
+  const commitTextSpan = useCallback(
+    (overlayId: string, span: { start: number; duration: number }) => {
+      const overlay = project.overlays.find((o) => o.id === overlayId)
+      if (!overlay) return
+      editor.dispatch(
+        overlaySpanCommand(
+          overlayId,
+          { start: overlay.start, duration: overlay.duration },
+          span,
+        ) as never,
+      )
+    },
+    [project.overlays, editor],
+  )
+
   const commitOverlayTransformPatch = useCallback(
-    (overlayId: string, transform: VideoTransform) => {
-      editor.dispatch({ type: 'overlay/patch', id: overlayId, patch: { transform } })
+    (overlayId: string, next: VideoTransform) => {
+      // The command is built by the library; the host only owns the store it
+      // is dispatched into.
+      editor.dispatch(overlayTransformCommand(overlayId, next) as never)
     },
     [editor],
   )
@@ -793,7 +900,9 @@ function Editor() {
       }))
     },
     // The revision is the dependency: a face changing state is exactly when
-    // this list means something different.
+    // this list means something different. It is deliberately not read in the
+    // body — it is the signal that the body's answer has changed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [textEditing, catalogRevision],
   )
 
@@ -1106,50 +1215,49 @@ function Editor() {
     going through the editor.
   */
   const authorGateOverlay = (face: { id: string; family: string }) => {
-    editor.dispatch({
-      type: 'overlay/add',
-      overlay: {
-        id: `gate_${face.id}_${project.overlays.length}`,
-        type: 'text',
+    // Through the library's constructor, like any other overlay: a diagnostics
+    // path that assembled one by hand would be a second implementation of what
+    // `createTextOverlay` decides, and would drift from it silently.
+    const overlay = {
+      ...createTextOverlay({
+        text: `via ${face.family}`,
         start: 0,
-        duration: 5_000_000,
-        transform: { x: 0.5, y: 0.3, scale: 1, rotation: 0 },
-        opacity: 1,
-        data: {
-          spans: [
-            {
-              text: `via ${face.family}`,
-              color: '#ffffff',
-              // Authoritative: the renderer must honour this id or refuse, and
-              // must never quietly resolve it to a face that happens to work.
-              fontId: face.id,
-              fontFamily: face.family,
-              fontSize: 0.08,
-              fontWeight: 700,
-            },
-          ],
-          align: 'center',
-          maxWidth: 0.8,
+        durationUs: 5_000_000,
+        span: {
+          // Authoritative: the renderer must honour this id or refuse, and must
+          // never quietly resolve it to a face that happens to work.
+          fontId: face.id,
+          fontFamily: face.family,
+          fontSize: 0.08,
+          fontWeight: 700,
         },
-      } as never,
-    })
+      }),
+      id: `gate_${face.id}_${project.overlays.length}`,
+    }
+    editor.dispatch({ type: 'overlay/add', overlay: overlay as never })
   }
 
   const textGateTools: VideoToolItem[] = TEXT_GATE
     ? [
+        // Diagnostics, but still rail items: an entry with no icon renders as
+        // a bare rounded rectangle, which is what the reference comparison
+        // flagged. They borrow the text glyph rather than inventing artwork.
         {
           id: 'tg-pending',
           label: '·pend',
+          icon: icon(<IconText size={20} color={THEME.text} />),
           onPress: () => authorGateOverlay(GATE_DEFERRED),
         },
         {
           id: 'tg-missing',
           label: '·miss',
+          icon: icon(<IconText size={20} color={THEME.text} />),
           onPress: () => authorGateOverlay(GATE_REJECTING),
         },
         {
           id: 'tg-release',
           label: '·rel',
+          icon: icon(<IconText size={20} color={THEME.text} />),
           onPress: () => {
             releaseDeferredFace()
             console.log('TGRELEASE {}')
@@ -1158,6 +1266,7 @@ function Editor() {
         {
           id: 'tg-dump',
           label: '·tg',
+          icon: icon(<IconText size={20} color={THEME.text} />),
           onPress: () => {
             const snapshot = textEditing?.catalog.snapshot()
             console.log(
@@ -1188,12 +1297,42 @@ function Editor() {
                   */
                   rendererRevision,
                   preparedCount: textEditing?.renderer.preparedCount ?? null,
+                  layoutCount: textEditing?.renderer.layoutCount ?? null,
+                  fontGeneration: textEditing?.renderer.fontGeneration ?? null,
                   prepared: project.overlays.map((o) => ({
                     id: o.id,
                     size: textEditing?.renderer.measuredSize(o.id) ?? null,
                     entry: entryIdentity(textEditing?.renderer.resources()[o.id]),
+                    /*
+                      The overlay's own `data` reference, interned the same way.
+
+                      Separates two very different faults that look identical
+                      from outside: a prepared entry replaced because the
+                      document handed the renderer a new `data` object, versus
+                      one replaced by the renderer despite being given the same.
+                    */
+                    dataRef: entryIdentity(o.data),
+                    overlayRef: entryIdentity(o),
                   })),
                   selectedOverlayId,
+                  /*
+                    The clips' own timing, so a text operation can be shown to
+                    leave them alone. Project duration staying put is weaker
+                    evidence: a trim that shortened one clip and lengthened
+                    another would keep the total and still be a defect.
+                  */
+                  clips: project.clips.map((c) => ({
+                    id: c.id,
+                    sourceIn: c.sourceIn,
+                    sourceOut: c.sourceOut,
+                    speed: c.speed,
+                  })),
+                  /* Overlay timing, for the retime gates. */
+                  spans: project.overlays.map((o) => ({
+                    id: o.id,
+                    start: o.start,
+                    duration: o.duration,
+                  })),
                   draftOpen: textDraft !== null,
                   draftText: textDraft?.text() ?? null,
                   draftFace: textDraft?.face().id ?? null,
@@ -1252,6 +1391,30 @@ function Editor() {
       disabled: textEditing === null,
       onPress: () => openTextSheet(selectedTextOverlay ?? null),
     },
+    /*
+      Duplicate and delete, reachable by touch.
+
+      They existed only as accessibility actions on a bar, which is a path a
+      screen-reader user has and a sighted one does not — the inverse of the
+      usual omission, and just as much a missing affordance. They appear only
+      with a selection, because both act on one.
+    */
+    ...(selectedTextOverlay
+      ? [
+          {
+            id: 'text-duplicate',
+            label: 'Duplicate',
+            icon: icon(<IconText size={20} color={THEME.text} />),
+            onPress: () => nudgeTextOverlay(selectedTextOverlay.id, 'duplicate'),
+          },
+          {
+            id: 'text-delete',
+            label: 'Delete text',
+            icon: icon(<IconDelete size={20} color={THEME.text} />),
+            onPress: () => nudgeTextOverlay(selectedTextOverlay.id, 'delete'),
+          },
+        ]
+      : []),
     /*
       One dial per rate, at three needle angles.
       They shared a single gauge glyph before, which made the three
@@ -1377,7 +1540,7 @@ function Editor() {
                 onCounters={DIAGNOSTICS ? setConsumer : undefined}
               />
               {textEditing ? (
-                <TextSelectionLayer
+                <VideoTextSelectionLayer
                   project={project}
                   playheadUs={playheadForSelection}
                   fitted={fitted}
@@ -1499,6 +1662,47 @@ function Editor() {
             icon={<IconAudio size={18} color={THEME.text} />}
             disabledHint="Audio tools are not available yet"
           />
+        ) : textOverlays.length > 0 ? (
+          /*
+            The track replaces the placeholder once there is something to show.
+
+            An empty track would be a row of nothing where the `Add text`
+            affordance used to be — worse than the placeholder, which at least
+            says what the row is for.
+          */
+          /*
+            No positioning here: the shell already wraps every utility row in
+            its measured rect. Placing it again put the track at twice the row's
+            offset — off the bottom of the screen, still in the accessibility
+            tree, and reported by the dumper as an invisible child.
+          */
+          <VideoTextTrack
+              project={project}
+              theme={THEME}
+              /*
+                The live scale, not the constant it starts from.
+
+                `pxPerSecond` is state and zooms; the constant is only its
+                initial value. A track given the constant would stay at the
+                default scale while the clip track zoomed away from it — bars
+                still self-consistent, still wrong against the video, which is
+                the third time that shape has appeared in this component.
+              */
+              pxPerSecond={pxPerSecond}
+              playheadUs={clock.value}
+              selectedId={selectedOverlayId}
+              draft={textTrackDraft}
+              height={rect.height}
+              viewportWidth={rect.width}
+              labelOf={(id) => overlayLabel(project, id)}
+              onSelect={setSelectedOverlayId}
+              onEdit={(id) => {
+                const overlay = project.overlays.find((o) => o.id === id)
+                if (overlay) openTextSheet(overlay)
+              }}
+              onNudge={nudgeTextOverlay}
+              onCommitSpan={commitTextSpan}
+            />
         ) : (
           <VideoUtilityRow
             rect={rect}
@@ -1724,7 +1928,7 @@ function Preview(props: {
    */
   rendererRevision: number
   /** The live gesture placement, handed to the resolver. */
-  overlayDraft: SharedValue<{ id: string; transform: VideoTransform } | null>
+  overlayDraft: SharedValue<OverlayTransformDraft | null>
   onCounters?: (counters: ConsumerCounters) => void
 }) {
   const { fitted } = props
@@ -1770,9 +1974,12 @@ function Preview(props: {
     `useComposedVideoFrame`. An exporter calls the same function against its own
     canvas. The target differs; the drawing does not.
   */
-  // Re-read whenever the renderer says it prepared something new.
+  // Re-read whenever the renderer says it prepared something new. The revision
+  // is not read in the body for the same reason as above: it is the signal, not
+  // the value.
   const overlayResources = useMemo(
     () => props.textEditing?.renderer.resources() ?? {},
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [props.textEditing, props.rendererRevision],
   )
   const { picture, recordings, reuses, holds } = useComposedVideoFrame({

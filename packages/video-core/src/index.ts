@@ -146,12 +146,32 @@ export {
 } from './playlist'
 
 export {
+  assignOverlayLanes,
+  overlayEndUs,
+  overlayLaneCount,
+  spanContains,
+  spansOverlap,
+  type OverlayLane,
+} from './overlayLanes'
+
+export {
+  commitOverlaySpan,
+  moveOverlaySpan,
+  sameSpan,
+  trimOverlayEnd,
+  trimOverlayStart,
+  type OverlaySpan,
+} from './overlayTiming'
+
+export {
   hitTestOverlays,
   overlayLocalPoint,
   withinSize,
   type OverlayHit,
   type ProjectPoint,
 } from './overlayHitTest'
+
+export type { OverlayTransformDraft } from './scene'
 
 export {
   resolveVideoScene,

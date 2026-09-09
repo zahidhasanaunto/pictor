@@ -7,7 +7,7 @@ import {
   commitOverlayTransform,
   draftOverlayTransform,
   type OverlayTransform,
-} from '@pictor/video-ui'
+} from './overlayTransformSession'
 import {
   overlayLabel,
   overlayScreenBoxes,
@@ -38,6 +38,13 @@ import {
  * painted box, which is right for a focus outline and wrong for a hit test,
  * which is exactly why they do not perform one.
  *
+ * ## Why this is in the library, not the example
+ *
+ * It carries gestures and computes placement, and both belong to the library
+ * rather than to a host: an example that owned them would be a second
+ * implementation of the editor's most subtle behaviour, agreeing with the real
+ * one until a transform convention changed.
+ *
  * ## Selection is screen state
  *
  * Selecting and deselecting change what is highlighted and what the tool rail
@@ -53,7 +60,7 @@ import {
  * anything actually changed; a cancellation, a return to the anchor and a
  * zero-distance pan all dispatch nothing.
  */
-export function TextSelectionLayer(props: {
+export function VideoTextSelectionLayer(props: {
   project: VideoProject
   /** The instant the preview is showing, in project time. */
   playheadUs: number

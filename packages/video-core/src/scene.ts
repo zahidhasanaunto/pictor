@@ -169,7 +169,21 @@ export interface ResolveSceneOptions {
    * An exporter never supplies it, so an export is always the committed
    * document.
    */
-  overlayTransformDraft?: { id: string; transform: VideoTransform }
+  overlayTransformDraft?: OverlayTransformDraft
+}
+
+/**
+ * A live gesture's placement for one overlay.
+ *
+ * Named rather than written inline wherever it is needed: the resolver, the
+ * composition and the host all pass the same shape, and three inline copies is
+ * how one of them quietly grows a field the others do not have.
+ *
+ * @experimental
+ */
+export interface OverlayTransformDraft {
+  id: string
+  transform: VideoTransform
 }
 
 /**

@@ -4,7 +4,7 @@ import {
   overlayScreenBoxes,
   previewPointToProject,
   selectionForTap,
-} from '../src/media/textSelection'
+} from '../src/textSelection'
 import { createVideoProject, type VideoProject } from '@pictor/video-core'
 
 /**

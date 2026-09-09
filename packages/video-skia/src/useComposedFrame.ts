@@ -6,7 +6,11 @@ import {
 } from '@shopify/react-native-skia'
 import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
-import { resolveVideoScene, type VideoProject, type VideoTransform } from '@pictor/video-core'
+import {
+  resolveVideoScene,
+  type OverlayTransformDraft,
+  type VideoProject,
+} from '@pictor/video-core'
 import { createOverlayMeasurementCache, revisionOf, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
@@ -141,7 +145,7 @@ export interface ComposedFrameOptions {
    * A shared value because the finger is on the UI runtime and React never sees
    * the intermediate positions.
    */
-  overlayDraft?: SharedValue<{ id: string; transform: VideoTransform } | null>
+  overlayDraft?: SharedValue<OverlayTransformDraft | null>
   /**
    * What the stage is, behind the picture.
    *
