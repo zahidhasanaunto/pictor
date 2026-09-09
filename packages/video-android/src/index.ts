@@ -158,3 +158,5 @@ export {
   type OverlayStagingSink,
   type StagedRaster,
 } from './overlayStaging'
+export { probeAudioSource } from './audioProbe'
+export type { AudioProbeFailure, AudioProbeResult } from './audioProbe'

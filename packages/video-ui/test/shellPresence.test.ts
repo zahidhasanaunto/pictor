@@ -135,12 +135,27 @@ describe('the elements the screenshot comparison found absent', () => {
 })
 
 describe('what is not built yet says so', () => {
-  it('marks the audio and text rows disabled rather than dead', () => {
+  it('marks a row that is not built yet disabled rather than dead', () => {
     // A control that looks live and does nothing is worse than one plainly off.
     const text = screenSource()
     expect(text).toContain('disabledHint')
-    expect(text).toMatch(/Audio tools are not available yet/)
     expect(text).toMatch(/Text tools are not available yet/)
+  })
+
+  it('wires Add audio to a real picker rather than leaving it a placeholder', () => {
+    /*
+      This used to assert "Audio tools are not available yet", for the same
+      reason the Next test below used to assert the opposite of what it now
+      does: an honest dead control beats a live one that does nothing. There is
+      an audio picker now, so the honest thing changed.
+
+      The two disabled states it keeps are the ones that are still true — a
+      picker already open, and a timeline with nothing to add music to.
+    */
+    const source = screenSource()
+    expect(source).toMatch(/onPress=\{audioPicker\.onPress\}/)
+    expect(source).toMatch(/Add a clip before adding music/)
+    expect(source).not.toMatch(/Audio tools are not available yet/)
   })
 
   it('wires Next to a real export rather than faking completion', () => {

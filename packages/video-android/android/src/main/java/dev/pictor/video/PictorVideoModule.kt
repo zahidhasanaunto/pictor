@@ -432,6 +432,16 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * bar that sits at 97 for a moment, and the encoder finishing is not the
      * same event as the container being closed and parseable.
      */
+    /**
+     * What a picked audio file contains, before it may enter a project.
+     *
+     * See [AudioProbe]: the mix compiler has no decoder and takes the
+     * document's word for whether a source has audio, so this is the only
+     * thing that can establish it.
+     */
+    override fun probeAudioSource(uri: String): String =
+        AudioProbe.probe(reactApplicationContext, uri).toString()
+
     @androidx.media3.common.util.UnstableApi
     override fun exportProbeOutput(uri: String): String =
         GateDestination.probe(uri).toString()

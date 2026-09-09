@@ -295,6 +295,18 @@ export interface Spec extends TurboModule {
   exportSweepStagingOrphans(directory: string): string
   /** Counted work plus the beat total, for the progress pump. @experimental */
   exportProgressSnapshot(): string
+  /**
+   * What a picked audio file actually contains.
+   *
+   * Duration, audio-track presence, seekability and MIME, read by opening the
+   * file. The host asks this before a sound may enter a project: the mix
+   * compiler has no decoder and believes whatever the document declares, and a
+   * document that claimed audio a file lacked cost a whole export. Returns
+   * `{ok, durationUs, hasAudioTrack, seekable, mimeType}` or `{ok:false,
+   * reason}` — never throws, because an unreadable pick is an answer.
+   * @experimental
+   */
+  probeAudioSource(uri: string): string
   /** Confirm the destination is closed and parseable. @experimental */
   exportProbeOutput(uri: string): string
   /** Gate-only: hold inside the media copy, so a kill can land there. @experimental */

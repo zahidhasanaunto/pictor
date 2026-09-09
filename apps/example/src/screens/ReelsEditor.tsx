@@ -12,6 +12,7 @@
  * screen shows no counters, and reads none.
  */
 import {
+  acceptAudioSource,
   availablePreviewRates,
   clipDuration,
   createVideoClip,
@@ -133,6 +134,7 @@ import {
   sweepPendingMediaSaves,
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
+import { useAudioPicker } from '../media/useAudioPicker'
 import { createTextEditing, releaseDeferredFace, type TextEditing } from '../media/textEditing'
 import { createOverlayStagingSink, sweepOverlayStaging } from '@pictor/video-android'
 import { prepareProgramOverlayExports } from '@pictor/video-skia'
@@ -1230,6 +1232,36 @@ function Editor() {
     onError: setPickerError,
   })
 
+  /**
+   * Adding music, at the playhead.
+   *
+   * The host acquires and probes; `acceptAudioSource` decides. That split is
+   * the same one drawn everywhere else here — a screen does not get its own
+   * copy of what counts as a usable sound, and the refusals it shows are the
+   * library's words rather than this file's.
+   *
+   * One transaction, so one successful pick is one Undo step. A refusal
+   * dispatches nothing at all, which is why the check happens before the
+   * transaction rather than inside it: an empty transact would still be a step
+   * for Undo to walk back over.
+   */
+  const audioPicker = useAudioPicker({
+    onProbed: ({ source, probe }) => {
+      const outcome = acceptAudioSource(project, source, probe, {
+        atUs: Math.round(clock.value.value),
+      })
+      if (outcome.status === 'rejected') {
+        setPickerError(outcome.reason)
+        return
+      }
+      setPickerError(null)
+      editor.transact(() => {
+        editor.dispatch({ type: 'audio/add', item: outcome.item })
+      })
+    },
+    onError: setPickerError,
+  })
+
   const selectedId = selection[0]
   const selectedClip = project.clips.find((clip) => clip.id === selectedId)
 
@@ -1772,9 +1804,15 @@ function Editor() {
           <VideoUtilityRow
             rect={rect}
             theme={THEME}
-            label="Add audio"
+            label={audioPicker.pending ? 'Opening…' : 'Add audio'}
             icon={<IconAudio size={18} color={THEME.text} />}
-            disabledHint="Audio tools are not available yet"
+            disabled={audioPicker.pending || project.clips.length === 0}
+            disabledHint={
+              project.clips.length === 0
+                ? 'Add a clip before adding music'
+                : 'A picker is already open'
+            }
+            onPress={audioPicker.onPress}
           />
         ) : textOverlays.length > 0 ? (
           /*

@@ -296,3 +296,13 @@ export {
   type VideoExportSpec,
   type VideoRuntime,
 } from './contracts'
+export {
+  acceptAudioSource,
+  isSupportedAudioMime,
+  SUPPORTED_AUDIO_MIME_TYPES,
+} from './audioAcquisition'
+export type {
+  AcceptAudioOptions,
+  AudioAcceptance,
+  AudioProbe,
+} from './audioAcquisition'

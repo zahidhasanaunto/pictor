@@ -431,21 +431,25 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-219 exported names.
+225 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `AbortLike` | interface | yes | experimental |
+| `AcceptAudioOptions` | interface | yes | experimental |
+| `acceptAudioSource` | function | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
 | `assignOverlayLanes` | function | yes | experimental |
 | `AUDIO_DECLICK_US` | const | yes | experimental |
 | `AUDIO_MIX_RULE` | const | yes | experimental |
+| `AudioAcceptance` | type | yes | experimental |
 | `audioDuration` | function | yes | pre-1.0 |
 | `AudioGainRamp` | interface | yes | experimental |
 | `AudioItem` | interface | yes | pre-1.0 |
 | `AudioMixProgram` | interface | yes | experimental |
 | `AudioMixSpan` | interface | yes | experimental |
+| `AudioProbe` | interface | yes | experimental |
 | `autoscrollVelocity` | function | yes | pre-1.0 |
 | `availablePreviewRates` | function | yes | experimental |
 | `canHoldClip` | function | yes | pre-1.0 |
@@ -495,6 +499,7 @@ only when someone deliberately marks it.
 | `isJsonValue` | function | yes | pre-1.0 |
 | `isMicros` | function | yes | pre-1.0 |
 | `isPlayableWindow` | function | yes | pre-1.0 |
+| `isSupportedAudioMime` | function | yes | experimental |
 | `isValidProject` | function | yes | pre-1.0 |
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
@@ -576,6 +581,7 @@ only when someone deliberately marks it.
 | `spanContains` | function | yes | experimental |
 | `spansOverlap` | function | yes | experimental |
 | `splitPoint` | function | yes | pre-1.0 |
+| `SUPPORTED_AUDIO_MIME_TYPES` | const | yes | experimental |
 | `Thumbnail` | interface | yes | experimental |
 | `thumbnailKey` | function | yes | pre-1.0 |
 | `ThumbnailLookup` | type | yes | pre-1.0 |
@@ -657,13 +663,15 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-97 exported names.
+100 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `afterPrepare` | function | yes | experimental |
 | `AndroidThumbnailOptions` | interface | yes | experimental |
 | `AndroidVideoPlayer` | const | yes | experimental |
+| `AudioProbeFailure` | interface | yes | experimental |
+| `AudioProbeResult` | type | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
 | `classifyStall` | function | yes | experimental |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
@@ -718,6 +726,7 @@ only when someone deliberately marks it.
 | `PlaybackStopReason` | type | yes | experimental |
 | `PlaylistIntent` | interface | yes | experimental |
 | `PlaylistSession` | interface | yes | experimental |
+| `probeAudioSource` | function | yes | experimental |
 | `ProgressPlan` | interface | yes | experimental |
 | `ProgressPlanInput` | interface | yes | experimental |
 | `ProgressReporter` | interface | yes | experimental |
@@ -1128,4 +1137,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1049 | 1032 | 0 | 481 | 565 | 3 |
+| 1058 | 1041 | 0 | 481 | 574 | 3 |
