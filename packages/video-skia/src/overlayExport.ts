@@ -1,5 +1,8 @@
 import type { SceneCommand, Size, VideoScene } from '@pictor/video-core'
-import { rendererForType, type OverlayExportResource, type OverlayRegistry } from './overlays'
+import {
+  revisionOf,
+  type OverlayRenderer, rendererForType, type OverlayExportResource, type OverlayRegistry,
+} from './overlays'
 
 /**
  * Collecting the overlay rasters an export needs, or refusing to start.
@@ -38,6 +41,14 @@ export function prepareOverlayExports(
   registry: OverlayRegistry,
   resources: Readonly<Record<string, unknown>>,
   rasterScale: number,
+  /**
+   * Discard a sidecar this call staged. Supplied by whoever owns the sink.
+   *
+   * Only used to roll back an attempt that cannot complete. Without it a
+   * failure partway through staging leaves the files written before it, and
+   * the run that failed is the one nobody comes back to tidy.
+   */
+  release?: (file: string) => void,
 ): OverlayExportPlan {
   const plan: OverlayExportPlan = { resources: [], pending: [], invalid: [] }
   const seen: Record<string, string> = {}
@@ -135,6 +146,14 @@ export function prepareProgramOverlayExports(
   registry: OverlayRegistry,
   resources: Readonly<Record<string, unknown>>,
   rasterScale: number,
+  /**
+   * Discard a sidecar this call staged. Supplied by whoever owns the sink.
+   *
+   * Only used to roll back an attempt that cannot complete. Without it a
+   * failure partway through staging leaves the files written before it, and
+   * the run that failed is the one nobody comes back to tidy.
+   */
+  release?: (file: string) => void,
 ): OverlayExportPlan {
   /*
     Every distinct overlay first, then one preparation each.
@@ -189,6 +208,34 @@ export function prepareProgramOverlayExports(
     }
   }
 
+  /*
+    Preflight, then staging — two passes, and the second only runs if the first
+    found nothing wrong.
+
+    One pass that stages as it goes writes sidecars for the overlays it reaches
+    before the one that refuses. Those files are released afterwards, so nothing
+    leaks, but they were rasterised, encoded and written for an export that was
+    never going to happen — and whether any were written depended on which order
+    the segments happened to name the overlays in.
+
+    `measure` is the right question to ask first: it answers ready, pending or
+    invalid from what the renderer already knows, without producing bytes.
+  */
+  const context = {
+    projectSize,
+    // Deliberately zero. One static raster per overlay: which segment it was
+    // prepared from must not be able to change it.
+    timeUs: 0,
+    rasterScale,
+  }
+
+  /** The renderers this batch depends on, and the revision each was read at. */
+  const revisions = new Map<OverlayRenderer, number>()
+  const preflighted: {
+    entry: { overlayId: string; resourceId: string; kind: string }
+    renderer: OverlayRenderer
+  }[] = []
+
   for (let i = 0; i < order.length; i += 1) {
     const entry = order[i]!
     const renderer = rendererForType(registry, entry.kind)
@@ -208,27 +255,73 @@ export function prepareProgramOverlayExports(
       })
       continue
     }
-    const prepared = renderer.prepareExport(entry.overlayId, resources[entry.resourceId], {
-      projectSize,
-      // Deliberately zero. One static raster per overlay: which segment it was
-      // prepared from must not be able to change it.
-      timeUs: 0,
-      rasterScale,
-    })
-    if (prepared.status === 'pending') {
+    if (!revisions.has(renderer)) revisions.set(renderer, revisionOf(renderer))
+    const measured = renderer.measure(entry.overlayId, resources[entry.resourceId], context)
+    if (measured.status === 'invalid') {
+      // Terminal. Never reported as pending, however it arrived: waiting for
+      // something that cannot resolve is advice that never comes good.
+      plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: measured.reason })
+      continue
+    }
+    if (measured.status === 'pending') {
       plan.pending.push(entry.overlayId)
       continue
     }
+    preflighted.push({ entry, renderer })
+  }
+
+  // Nothing is staged while anything is unresolved or refused. Every name the
+  // caller needs is already collected.
+  if (plan.pending.length > 0 || plan.invalid.length > 0) return plan
+
+  /** Roll the attempt back, so a partial batch never survives. */
+  const unwind = () => {
+    for (const resource of plan.resources) {
+      if (resource.file) release?.(resource.file)
+    }
+    plan.resources.length = 0
+  }
+
+  for (let i = 0; i < preflighted.length; i += 1) {
+    const { entry, renderer } = preflighted[i]!
+    const prepared = renderer.prepareExport!(entry.overlayId, resources[entry.resourceId], context)
+    if (prepared.status === 'pending') {
+      unwind()
+      plan.pending.push(entry.overlayId)
+      return plan
+    }
     if (prepared.status === 'invalid') {
+      unwind()
       plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: prepared.reason })
-      continue
+      return plan
     }
     const problem = describeResourceProblem(prepared.resource)
     if (problem) {
+      unwind()
       plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: problem })
-      continue
+      return plan
     }
     plan.resources.push(prepared.resource)
+  }
+
+  /*
+    One batch, one revision.
+
+    A font arriving mid-staging replaces prepared entries, so an export could
+    otherwise carry one overlay rasterised before the change and another after
+    it — each individually valid and the pair inconsistent. Refused and named,
+    rather than mixed.
+  */
+  for (const [renderer, at] of revisions) {
+    if (revisionOf(renderer) !== at) {
+      unwind()
+      plan.invalid.push({
+        overlayId: '*',
+        kind: 'overlay',
+        reason: 'the overlays changed while the export was preparing; nothing was kept',
+      })
+      return plan
+    }
   }
 
   return plan

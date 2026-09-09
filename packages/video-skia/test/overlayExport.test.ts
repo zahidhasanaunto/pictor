@@ -357,7 +357,15 @@ describe('collecting across a whole program', () => {
       {},
       2,
     )
-    expect(plan.resources).toHaveLength(1)
+    /*
+      Nothing is staged, not even the overlay that was fine.
+
+      This used to assert one staged resource beside the refusal, which was the
+      stage-as-you-go behaviour: the valid overlay's sidecar had already been
+      written by the time the collision was found. Preflight settles the whole
+      batch before any bytes exist, so a refused export writes none.
+    */
+    expect(plan.resources).toHaveLength(0)
     expect(plan.invalid[0]!.reason).toMatch(/already used by overlay 'a'/)
   })
 
@@ -426,5 +434,163 @@ describe('collecting across a whole program', () => {
       1,
     )
     expect(plan.pending).toEqual(['a'])
+  })
+})
+
+/**
+ * Nothing is staged until the whole batch is known to be exportable.
+ *
+ * One pass that stages as it goes writes sidecars for the overlays it reaches
+ * before the one that refuses. They are released afterwards, so nothing leaks —
+ * but they were rasterised, encoded and written for an export that was never
+ * going to happen, and *whether any were written* depended on the order the
+ * segments happened to name the overlays in.
+ */
+describe('preflight before staging', () => {
+  /** A renderer that records every stage, so the count is the assertion. */
+  const renderer = (
+    answers: Record<string, 'ready' | 'pending' | { reason: string }>,
+  ) => {
+    const staged: string[] = []
+    let revision = 1
+    const r: OverlayRenderer & { staged: string[]; bump(): void } = {
+      types: ['text'],
+      revision,
+      staged,
+      bump() {
+        revision += 1
+        ;(r as { revision: number }).revision = revision
+      },
+      measure(overlayId: string) {
+        const a = answers[overlayId]
+        if (a === 'pending') return { status: 'pending' } as never
+        if (a && a !== 'ready') return { status: 'invalid', reason: a.reason } as never
+        return { status: 'ready', size: { width: 300, height: 120 } } as never
+      },
+      draw() {},
+      prepareExport(overlayId: string): OverlayExportPreparation {
+        staged.push(overlayId)
+        return { status: 'ready', resource: resource({ overlayId, resourceId: overlayId }) }
+      },
+    } as never
+    return r
+  }
+
+  const program = (ids: string[]) => ({
+    segments: ids.map((id) => ({
+      commands: [{ op: 'overlay', overlayId: id, resourceId: id, kind: 'text', matrix: [1, 0, 0, 1, 0, 0], opacity: 1, z: 0 }],
+    })),
+  })
+
+  const SIZE = { width: 1080, height: 1920 }
+
+  it('stages nothing when a later overlay is pending', () => {
+    // The ready sibling comes first, so a stage-as-you-go pass would have
+    // written its sidecar before discovering the refusal.
+    const r = renderer({ ready1: 'ready', late: 'pending' })
+    const plan = prepareProgramOverlayExports(
+      program(['ready1', 'late']) as never,
+      SIZE,
+      createOverlayRegistry([r]),
+      { ready1: {}, late: {} },
+      1,
+    )
+    expect(r.staged).toEqual([])
+    expect(plan.resources).toEqual([])
+    expect(plan.pending).toEqual(['late'])
+  })
+
+  it('stages nothing when a later overlay is invalid', () => {
+    const r = renderer({ ready1: 'ready', bad: { reason: "font 'x' is unavailable" } })
+    const plan = prepareProgramOverlayExports(
+      program(['ready1', 'bad']) as never,
+      SIZE,
+      createOverlayRegistry([r]),
+      { ready1: {}, bad: {} },
+      1,
+    )
+    expect(r.staged).toEqual([])
+    expect(plan.invalid.map((i) => i.reason)).toEqual(["font 'x' is unavailable"])
+  })
+
+  it('gives the same answer whichever end the refusal is at', () => {
+    // Order dependence is the specific defect: it decided how many files were
+    // written for an export that could not happen.
+    const first = renderer({ bad: { reason: 'r' }, ready1: 'ready' })
+    const last = renderer({ ready1: 'ready', bad: { reason: 'r' } })
+    const planFirst = prepareProgramOverlayExports(
+      program(['bad', 'ready1']) as never, SIZE, createOverlayRegistry([first]), {}, 1,
+    )
+    const planLast = prepareProgramOverlayExports(
+      program(['ready1', 'bad']) as never, SIZE, createOverlayRegistry([last]), {}, 1,
+    )
+    expect(first.staged).toEqual([])
+    expect(last.staged).toEqual([])
+    expect(planFirst.invalid.map((i) => i.overlayId)).toEqual(planLast.invalid.map((i) => i.overlayId))
+  })
+
+  it('names every invalid overlay, deterministically', () => {
+    const r = renderer({ a: { reason: 'ra' }, b: { reason: 'rb' }, c: 'ready' })
+    const plan = prepareProgramOverlayExports(
+      program(['a', 'b', 'c']) as never, SIZE, createOverlayRegistry([r]), {}, 1,
+    )
+    expect(plan.invalid.map((i) => `${i.overlayId}:${i.reason}`)).toEqual(['a:ra', 'b:rb'])
+    expect(r.staged).toEqual([])
+  })
+
+  it('reports a terminal refusal as invalid even beside a pending one', () => {
+    // Waiting for something that cannot resolve is advice that never comes good.
+    const r = renderer({ slow: 'pending', gone: { reason: 'unavailable' } })
+    const plan = prepareProgramOverlayExports(
+      program(['slow', 'gone']) as never, SIZE, createOverlayRegistry([r]), {}, 1,
+    )
+    expect(plan.pending).toEqual(['slow'])
+    expect(plan.invalid.map((i) => i.overlayId)).toEqual(['gone'])
+  })
+
+  it('stages each distinct overlay once across many segments', () => {
+    const r = renderer({ a: 'ready', b: 'ready' })
+    const many = {
+      segments: [
+        ...program(['a']).segments,
+        ...program(['a']).segments,
+        ...program(['b']).segments,
+        ...program(['a']).segments,
+      ],
+    }
+    const plan = prepareProgramOverlayExports(
+      many as never, SIZE, createOverlayRegistry([r]), {}, 1,
+    )
+    expect(r.staged).toEqual(['a', 'b'])
+    expect(plan.resources).toHaveLength(2)
+  })
+
+  it('releases the batch and refuses if the overlays change while staging', () => {
+    /*
+      A font arriving mid-staging replaces prepared entries, so a batch could
+      carry one overlay rasterised before the change and another after it —
+      each valid, the pair inconsistent.
+    */
+    const released: string[] = []
+    const r = renderer({ a: 'ready', b: 'ready' })
+    const bumpOnFirst = r.prepareExport!.bind(r)
+    ;(r as { prepareExport: unknown }).prepareExport = (id: string, res: unknown, ctx: unknown) => {
+      const out = bumpOnFirst(id as never, res as never, ctx as never)
+      if (id === 'a') r.bump()
+      return out
+    }
+    const plan = prepareProgramOverlayExports(
+      program(['a', 'b']) as never,
+      SIZE,
+      createOverlayRegistry([r]),
+      {},
+      1,
+      (file) => released.push(file),
+    )
+    expect(plan.resources).toEqual([])
+    expect(plan.invalid.map((i) => i.reason)).toEqual([
+      'the overlays changed while the export was preparing; nothing was kept',
+    ])
+    expect(released).toHaveLength(2)
   })
 })

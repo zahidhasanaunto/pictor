@@ -5007,3 +5007,47 @@ and no native export work begins. Its ready siblings *are* staged first and then
 released, so the ledger shows `created 2` on a refused run and settles at
 `live 0`. That is the honest description: nothing leaks, but the refusal is not
 detected before every sidecar is written.
+
+### Qualification 1 closed: preflight before staging
+
+The refusal was correct but late. A single pass that staged as it went wrote
+sidecars for every overlay it reached before the one that refused — released
+afterwards, so nothing leaked, but rasterised, encoded and written for an export
+that was never going to happen. Worse, *whether* any were written depended on
+the order the segments happened to name the overlays in.
+
+Preparation is now two passes. Preflight collects every distinct overlay,
+captures each renderer's revision, and asks `measure` — which answers ready,
+pending or invalid from what the renderer already knows, without producing
+bytes. Staging runs only if the whole batch preflights clean, and the captured
+revisions are rechecked afterwards: a font arriving mid-staging would otherwise
+give a batch with one overlay rasterised before the change and another after it,
+each valid and the pair inconsistent. That case releases everything staged and
+refuses by name rather than mixing revisions.
+
+On device, with two ready overlays and one refusing:
+
+```
+ready siblings + PENDING   staged 0   pending ['gate_gate-deferred_2']   invalid []
+                           ledger created 0, released 0, live 0
+ready siblings + MISSING   staged 0   pending []
+                           invalid ["font 'gate-rejecting' is unavailable"]
+                           ledger created 0, released 0, live 0
+```
+
+`created 0`, not "created then released". A terminal refusal is still reported
+as invalid and a genuinely loading face still as pending.
+
+The fully ready export is unchanged — the same two sidecars across seven
+segments with identical CRCs:
+
+```
+text_sunrise 426008 3571640166
+text_hills   305976 1750166857
+ledger created 2, released 2, live 0
+```
+
+One existing test had to change with the contract. It asserted that a
+duplicate-resource-id collision still left one staged resource, which was the
+stage-as-you-go behaviour showing through; the program path now stages none. The
+scene-level `prepareOverlayExports` is untouched and keeps its old assertion.

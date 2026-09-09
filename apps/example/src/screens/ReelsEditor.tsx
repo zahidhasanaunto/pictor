@@ -383,6 +383,9 @@ function Editor() {
             graph.overlays,
             graph.renderer.resources(),
             rasterScale,
+            // Rolls back an attempt that cannot complete, so a refused or
+            // changed batch never leaves sidecars behind it.
+            (file) => rasterSink?.remove(file),
           )
           /*
             What the export actually staged, by overlay.
