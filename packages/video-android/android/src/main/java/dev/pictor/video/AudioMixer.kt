@@ -82,6 +82,64 @@ internal object AudioMixer {
      */
     private val mixLock = Any()
 
+    /**
+     * Where a preparation's time went.
+     *
+     * One object rather than a parameter threaded through eight signatures,
+     * which is safe precisely because mixing is serialised under [mixLock] —
+     * there is never a second mix to confuse it.
+     *
+     * It exists because a 22-second preparation is a product problem and the
+     * first thing anyone will want to do about it is guess. Attribution first:
+     * a stage that is 3% of the total is not worth caching however slow it
+     * feels.
+     */
+    class Profile {
+        private val ns = LinkedHashMap<String, Long>()
+        private val counts = LinkedHashMap<String, Long>()
+        private val perSource = LinkedHashMap<String, JSONObject>()
+
+        fun <T> time(stage: String, block: () -> T): T {
+            val at = System.nanoTime()
+            try {
+                return block()
+            } finally {
+                ns[stage] = (ns[stage] ?: 0L) + (System.nanoTime() - at)
+            }
+        }
+
+        fun count(key: String, value: Long) {
+            counts[key] = (counts[key] ?: 0L) + value
+        }
+
+        fun source(id: String, detail: JSONObject) {
+            perSource[id] = detail
+        }
+
+        fun reset() {
+            ns.clear()
+            counts.clear()
+            perSource.clear()
+        }
+
+        fun json(): JSONObject {
+            val stages = JSONObject()
+            for ((k, v) in ns) stages.put(k, v / 1_000_000)
+            val totals = JSONObject()
+            for ((k, v) in counts) totals.put(k, v)
+            val sources = JSONObject()
+            for ((k, v) in perSource) sources.put(k, v)
+            return JSONObject()
+                .put("stageMs", stages)
+                .put("counts", totals)
+                .put("sources", sources)
+        }
+    }
+
+    /** The profile of the mix currently running. */
+    @Volatile var profile = Profile()
+        private set
+
     /** Raised to unwind the loops without inventing a failure. */
     internal class Cancelled : RuntimeException("cancelled")
 
@@ -163,6 +221,7 @@ internal object AudioMixer {
         maxInputSize: Int,
     ): String {
         val out = JSONObject()
+        profile = Profile()
         try {
             val program = JSONObject(programJson)
             if (program.optInt("version", -1) != 1) {
@@ -224,11 +283,28 @@ internal object AudioMixer {
                     contributed.put(span.id, 0)
                     continue
                 }
-                val decoded = decodeToOutputFormat(
-                    context, span.uri!!, span.sourceInUs, span.sourceOutUs, span.speed,
+                val decoded = profile.time("decode.total") {
+                    decodeToOutputFormat(
+                        context, span.uri!!, span.sourceInUs, span.sourceOutUs, span.speed,
+                    )
+                }
+                profile.source(
+                    span.id,
+                    JSONObject()
+                        .put("decodedFrames", decoded.decodedFrames)
+                        .put("croppedFrames", decoded.croppedFrames)
+                        .put("stretchedFrames", decoded.stretchedFrames)
+                        .put("outputFrames", decoded.outputFrames)
+                        .put("sourceRate", decoded.sourceRate)
+                        .put("sourceChannels", decoded.sourceChannels)
+                        .put("speed", span.speed.toDouble())
+                        .put("windowUs", span.sourceOutUs - span.sourceInUs),
                 )
+                profile.count("decodedFrames", decoded.decodedFrames.toLong())
+                profile.count("outputFrames", decoded.outputFrames.toLong())
                 val pcm = decoded.pcm
                 var written = 0L
+                val mixAt = System.nanoTime()
                 val wanted = span.endSample - span.startSample
                 var i = 0L
                 while (i < wanted) {
@@ -254,6 +330,7 @@ internal object AudioMixer {
                   same failure mode this pipeline refuses everywhere else. It is
                   raised here rather than left to a listener to notice.
                 */
+                profile.count("mixNs", System.nanoTime() - mixAt)
                 if (written == 0L) {
                     return out.put("ok", false)
                         .put(
@@ -280,11 +357,13 @@ internal object AudioMixer {
             }
 
             // Saturated once, after every contribution.
-            for (i in mixed.indices) {
-                mixed[i] = max(-1f, min(1f, mixed[i]))
+            profile.time("saturate") {
+                for (i in mixed.indices) {
+                    mixed[i] = max(-1f, min(1f, mixed[i]))
+                }
             }
 
-            val encoded = encode(mixed, output, maxInputSize)
+            val encoded = profile.time("encode") { encode(mixed, output, maxInputSize) }
             if (!encoded.optBoolean("ok", false)) return encoded.toString()
 
             out.put("ok", true)
@@ -294,6 +373,7 @@ internal object AudioMixer {
                 .put("totalSamples", totalSamples)
                 .put("contributed", contributed)
                 .put("encodedSamples", encoded.optInt("samples"))
+                .put("profile", profile.json())
         } catch (e: Exception) {
             out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
         }
@@ -540,9 +620,13 @@ internal object AudioMixer {
             ShortArray(pad + attempt.raw.size).also { attempt.raw.copyInto(it, pad) }
         } else attempt.raw
         val stretched =
-            if (speed != 1f) stretch(raw, attempt.rate, attempt.channels, speed) else raw
+            if (speed != 1f) {
+                profile.time("stretch") { stretch(raw, attempt.rate, attempt.channels, speed) }
+            } else raw
         val stretchedFrames = if (attempt.channels > 0) stretched.size / attempt.channels else 0
-        val out = toOutputFormat(stretched, attempt.rate, attempt.channels)
+        val out = profile.time("resample") {
+            toOutputFormat(stretched, attempt.rate, attempt.channels)
+        }
         return Decoded(
             out, attempt.decodedFrames, if (attempt.channels > 0) raw.size / attempt.channels else 0,
             stretchedFrames, out.size / CHANNELS,
@@ -574,8 +658,10 @@ internal object AudioMixer {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
-            if (uri.startsWith("/")) extractor.setDataSource(uri)
-            else extractor.setDataSource(context, Uri.parse(uri), null)
+            profile.time("open") {
+                if (uri.startsWith("/")) extractor.setDataSource(uri)
+                else extractor.setDataSource(context, Uri.parse(uri), null)
+            }
             var track = -1
             var inputFormat: MediaFormat? = null
             for (i in 0 until extractor.trackCount) {

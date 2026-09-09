@@ -169,6 +169,7 @@ object PreviewMix {
             return out.put("ok", false).put("superseded", true).put("key", key).toString()
         }
 
+        val profile = AudioMixer.profile.json()
         val target = File(dir(context), key + SUFFIX)
         if (!part.renameTo(target)) {
             runCatching { part.delete() }
@@ -181,6 +182,9 @@ object PreviewMix {
             .put("key", key)
             .put("cached", false)
             .put("byteLength", target.length())
+            // Where the time went. A multi-second preparation is a product
+            // problem, and the first thing anyone will do about it is guess.
+            .put("profile", profile)
             .toString()
     }
 

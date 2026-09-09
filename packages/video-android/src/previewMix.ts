@@ -39,6 +39,17 @@ export interface PreparedMix {
   /** True when nothing had to be encoded — the file was already there. */
   cached: boolean
   byteLength: number
+  /**
+   * Where the time went, when it was actually prepared.
+   *
+   * Milliseconds per stage and frames per source. Absent for a cached mix,
+   * which did no work to attribute.
+   */
+  profile?: {
+    stageMs: Record<string, number>
+    counts: Record<string, number>
+    sources: Record<string, Record<string, number>>
+  }
 }
 
 /** @experimental */
@@ -87,6 +98,7 @@ export async function preparePreviewMix(
       key: String(value.key ?? ''),
       cached: value.cached === true,
       byteLength: Number(value.byteLength ?? 0),
+      ...(value.profile ? { profile: value.profile as PreparedMix['profile'] } : {}),
     }
   }
   if (value.superseded === true) {

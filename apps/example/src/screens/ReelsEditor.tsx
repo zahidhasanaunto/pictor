@@ -1336,9 +1336,15 @@ function Editor() {
           status: previewAudio.status,
           error: previewAudio.error,
           prepareMs: previewAudio.lastPrepareMs,
+          profile: previewAudio.lastProfile,
         }),
     )
-  }, [previewAudio.status, previewAudio.error, previewAudio.lastPrepareMs])
+  }, [
+    previewAudio.status,
+    previewAudio.error,
+    previewAudio.lastPrepareMs,
+    previewAudio.lastProfile,
+  ])
 
   /*
     Editing while playing stops playback.

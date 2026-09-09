@@ -61,6 +61,8 @@ export interface PreviewAudioBinding {
   ready: boolean
   /** How long the last preparation took, in ms. Null when it was cached. */
   lastPrepareMs: number | null
+  /** Where that time went. Null for a cached mix. */
+  lastProfile: unknown
   play(atUs: number): void
   pause(): void
   seek(toUs: number): void
@@ -86,6 +88,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
   const [error, setError] = useState<string | null>(null)
   const [readyKey, setReadyKey] = useState<string | null>(null)
   const [lastPrepareMs, setLastPrepareMs] = useState<number | null>(null)
+  const [lastProfile, setLastProfile] = useState<unknown>(null)
 
   const preparingKey = useRef<string | null>(null)
   const failedKey = useRef<string | null>(null)
@@ -181,6 +184,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
       failedKey.current = null
       epoch.current += 1
       setLastPrepareMs(result.cached ? null : Date.now() - startedAt)
+      setLastProfile(result.cached ? null : (result.profile ?? null))
       try {
         requireNative().previewAudioLoad(result.uri, epoch.current)
       } catch {
@@ -289,6 +293,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     canPlay: !unresolved && decision.canPlay,
     ready: decision.status === 'ready',
     lastPrepareMs,
+    lastProfile,
     play,
     pause,
     seek,
