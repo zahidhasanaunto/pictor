@@ -431,7 +431,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-225 exported names.
+237 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -440,16 +440,21 @@ only when someone deliberately marks it.
 | `acceptAudioSource` | function | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
+| `assignAudioLanes` | function | yes | experimental |
 | `assignOverlayLanes` | function | yes | experimental |
 | `AUDIO_DECLICK_US` | const | yes | experimental |
 | `AUDIO_MIX_RULE` | const | yes | experimental |
 | `AudioAcceptance` | type | yes | experimental |
 | `audioDuration` | function | yes | pre-1.0 |
 | `AudioGainRamp` | interface | yes | experimental |
+| `audioGainToPercent` | function | yes | experimental |
 | `AudioItem` | interface | yes | pre-1.0 |
 | `AudioMixProgram` | interface | yes | experimental |
 | `AudioMixSpan` | interface | yes | experimental |
+| `audioPercentToGain` | function | yes | experimental |
 | `AudioProbe` | interface | yes | experimental |
+| `AudioSpan` | interface | yes | experimental |
+| `audioSpanLength` | function | yes | experimental |
 | `autoscrollVelocity` | function | yes | pre-1.0 |
 | `availablePreviewRates` | function | yes | experimental |
 | `canHoldClip` | function | yes | pre-1.0 |
@@ -458,6 +463,8 @@ only when someone deliberately marks it.
 | `centeredPlayheadX` | function | yes | pre-1.0 |
 | `centeredScrollPx` | function | yes | pre-1.0 |
 | `centeredTimeAtX` | function | yes | pre-1.0 |
+| `clampAudioFades` | function | yes | experimental |
+| `clampAudioGain` | function | yes | experimental |
 | `clampMicros` | function | yes | pre-1.0 |
 | `clampTrim` | function | yes | pre-1.0 |
 | `clampZoom` | function | yes | pre-1.0 |
@@ -467,6 +474,7 @@ only when someone deliberately marks it.
 | `ClipPlacement` | interface | yes | pre-1.0 |
 | `clipRect` | function | yes | pre-1.0 |
 | `ClipShard` | interface | yes | experimental |
+| `commitAudioSpan` | function | yes | experimental |
 | `commitOverlaySpan` | function | yes | experimental |
 | `compileAudioMixProgram` | function | yes | experimental |
 | `compileVideoSceneProgram` | function | yes | experimental |
@@ -520,6 +528,7 @@ only when someone deliberately marks it.
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
 | `MIN_PLAYBACK_RATE` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
+| `moveAudioSpan` | function | yes | experimental |
 | `moveOverlaySpan` | function | yes | experimental |
 | `overlayEndUs` | function | yes | experimental |
 | `OverlayHit` | interface | yes | experimental |
@@ -555,6 +564,7 @@ only when someone deliberately marks it.
 | `ResolveSceneOptions` | interface | yes | experimental |
 | `resolveVideoScene` | function | yes | experimental |
 | `runVideoMigrations` | function | yes | pre-1.0 |
+| `sameAudioSpan` | function | yes | experimental |
 | `sameSpan` | function | yes | experimental |
 | `SavedMedia` | interface | yes | experimental |
 | `SCENE_IDENTITY` | const | yes | experimental |
@@ -593,6 +603,8 @@ only when someone deliberately marks it.
 | `ThumbnailWindow` | interface | yes | experimental |
 | `timelineToSource` | function | yes | pre-1.0 |
 | `TimelineViewport` | interface | yes | experimental |
+| `trimAudioEnd` | function | yes | experimental |
+| `trimAudioStart` | function | yes | experimental |
 | `trimHandleRects` | function | yes | pre-1.0 |
 | `trimOverlayEnd` | function | yes | experimental |
 | `trimOverlayStart` | function | yes | experimental |
@@ -860,7 +872,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-279 exported names.
+296 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -875,6 +887,20 @@ only when someone deliberately marks it.
 | `announceTrim` | function | yes | experimental |
 | `applyAutoscroll` | function | yes | experimental |
 | `ArenaState` | interface | yes | experimental |
+| `AUDIO_FADE_PRESETS_US` | const | yes | experimental |
+| `AUDIO_FADE_STEP_US` | const | yes | experimental |
+| `AUDIO_NUDGE_US` | const | yes | experimental |
+| `AUDIO_VOLUME_STEP` | const | yes | experimental |
+| `audioActionCommand` | function | yes | experimental |
+| `AudioBarAction` | type | yes | experimental |
+| `AudioDragKind` | type | yes | experimental |
+| `audioDragTo` | function | yes | experimental |
+| `audioFadeCommand` | function | yes | experimental |
+| `audioFadeCycleCommand` | function | yes | experimental |
+| `audioGainCommand` | function | yes | experimental |
+| `audioSpanCommand` | function | yes | experimental |
+| `audioSpanOf` | function | yes | experimental |
+| `AudioTrackDraft` | interface | yes | experimental |
 | `badgeText` | function | yes | experimental |
 | `barDraftShift` | function | yes | experimental |
 | `canonicalRowX` | function | yes | experimental |
@@ -913,6 +939,7 @@ only when someone deliberately marks it.
 | `draggedCardCentre` | function | yes | experimental |
 | `dragToMicros` | function | yes | experimental |
 | `DrawnHandle` | interface | yes | experimental |
+| `duplicateAudioItem` | function | yes | experimental |
 | `durationAtSpeed` | function | yes | experimental |
 | `EditorInsets` | interface | yes | experimental |
 | `editorLayout` | function | yes | experimental |
@@ -1093,6 +1120,8 @@ only when someone deliberately marks it.
 | `UTILITY_ROW` | const | yes | experimental |
 | `VideoAddMediaButton` | function | yes | experimental |
 | `VideoAddMediaButtonProps` | interface | yes | experimental |
+| `VideoAudioTrack` | function | yes | experimental |
+| `VideoAudioTrackProps` | interface | yes | experimental |
 | `VideoBarAction` | function | yes | experimental |
 | `VideoBarActionProps` | interface | yes | experimental |
 | `VideoCenteredTimeline` | function | yes | experimental |
@@ -1148,4 +1177,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1069 | 1052 | 0 | 481 | 585 | 3 |
+| 1098 | 1081 | 0 | 481 | 614 | 3 |

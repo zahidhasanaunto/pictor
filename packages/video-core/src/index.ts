@@ -146,6 +146,7 @@ export {
 } from './playlist'
 
 export {
+  assignAudioLanes,
   assignOverlayLanes,
   overlayEndUs,
   overlayLaneCount,
@@ -306,3 +307,16 @@ export type {
   AudioAcceptance,
   AudioProbe,
 } from './audioAcquisition'
+export {
+  audioGainToPercent,
+  audioPercentToGain,
+  audioSpanLength,
+  clampAudioFades,
+  clampAudioGain,
+  commitAudioSpan,
+  moveAudioSpan,
+  sameAudioSpan,
+  trimAudioEnd,
+  trimAudioStart,
+} from './audioTiming'
+export type { AudioSpan } from './audioTiming'

@@ -402,3 +402,22 @@ export {
   type TextSheetFace,
   type VideoTextSheetProps,
 } from './VideoTextSheet'
+export {
+  AUDIO_FADE_STEP_US,
+  AUDIO_NUDGE_US,
+  AUDIO_VOLUME_STEP,
+  VideoAudioTrack,
+} from './VideoAudioTrack'
+export type { AudioTrackDraft, VideoAudioTrackProps } from './VideoAudioTrack'
+export {
+  AUDIO_FADE_PRESETS_US,
+  audioActionCommand,
+  audioFadeCycleCommand,
+  audioDragTo,
+  audioFadeCommand,
+  audioGainCommand,
+  audioSpanCommand,
+  audioSpanOf,
+  duplicateAudioItem,
+} from './audioTrackSession'
+export type { AudioBarAction, AudioDragKind } from './audioTrackSession'

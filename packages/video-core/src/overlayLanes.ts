@@ -1,8 +1,11 @@
 import type { Micros } from './time'
-import type { VideoOverlay } from './types'
+import type { AudioItem, VideoOverlay } from './types'
 
 /**
- * Stacking overlapping overlays into lanes, deterministically.
+ * Stacking overlapping spans into lanes, deterministically.
+ *
+ * Used by the text track and the audio track, through one rule — see
+ * {@link assignOverlayLanes} and {@link assignAudioLanes}.
  *
  * ## Why lanes, and why not paint order
  *
@@ -94,11 +97,49 @@ export function assignOverlayLanes(
     })
   }
 
-  // Start, then project position. Never the array's own order alone: two
-  // overlays starting together must land the same way however they were built.
+  return placeInLanes(entries)
+}
+
+/**
+ * The same rule, for the sounds on the audio track.
+ *
+ * Shared rather than reimplemented. Two music items that overlap need two rows
+ * a person can tell apart and tap separately, which is the identical problem —
+ * and a second copy of the rule is how one track would start disagreeing with
+ * the other about which of two things starting together sits on top.
+ *
+ * A sound's span comes from its window into the source: it occupies
+ * `[start, start + (sourceOut - sourceIn))`.
+ *
+ * @experimental
+ */
+export function assignAudioLanes(audio: readonly AudioItem[]): OverlayLane[] {
+  const entries: OverlayLane[] = []
+  for (let i = 0; i < audio.length; i += 1) {
+    const item = audio[i]!
+    const length = Math.max(0, item.sourceOut - item.sourceIn)
+    entries.push({
+      overlayId: item.id,
+      lane: 0,
+      startUs: item.start,
+      endUs: (item.start + length) as Micros,
+      index: i,
+    })
+  }
+  return placeInLanes(entries)
+}
+
+/**
+ * Sort, then fill the lowest free lane.
+ *
+ * Sorted by start and then by project position — never by the array's own order
+ * alone, because two spans starting together must land the same way however the
+ * array happened to be built.
+ */
+function placeInLanes(entries: OverlayLane[]): OverlayLane[] {
   entries.sort((a, b) => (a.startUs === b.startUs ? a.index - b.index : a.startUs - b.startUs))
 
-  /** The end of the last overlay placed in each lane. */
+  /** The end of the last span placed in each lane. */
   const laneEnds: number[] = []
   for (const entry of entries) {
     let lane = 0

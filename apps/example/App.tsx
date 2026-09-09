@@ -13,6 +13,7 @@ import { ReelsEditor } from './src/screens/ReelsEditor'
 import { ShellStatesEmpty } from './src/screens/ShellStates'
 import { TextTrackFixture } from './src/screens/TextTrackFixture'
 import { TextAcceptance } from './src/screens/TextAcceptance'
+import { MusicAcceptance } from './src/screens/MusicAcceptance'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
 
@@ -23,6 +24,7 @@ const SCREENS = {
   reelsEmpty: { title: 'Reels Editor (empty state)', component: ShellStatesEmpty },
   textFixture: { title: 'Text track fixture', component: TextTrackFixture },
   textAcceptance: { title: 'Text acceptance', component: TextAcceptance },
+  musicAcceptance: { title: 'Music acceptance', component: MusicAcceptance },
   postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
   storyEditor: { title: 'Story Editor', component: StoryEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },

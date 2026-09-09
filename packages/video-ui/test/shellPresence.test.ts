@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { railItemsWithoutIcon } from './railItemScan'
 import { describe, expect, it } from 'vitest'
 import { editorLayout } from '../src/editorLayout'
 
@@ -125,11 +126,16 @@ describe('the elements the screenshot comparison found absent', () => {
     const text = source()
     const items = [...text.matchAll(/id: '([a-z-]+)'/g)].map((m) => m[1])
     expect(items.length).toBeGreaterThan(6)
-    // Every `label:` in the rail sets is followed by an `icon:` within a few
-    // lines; the diagnostics-only Fixtures entry is the documented exception.
-    const withoutIcon = [...text.matchAll(/\{\s*id: '([a-z-]+)',\s*label: [^}]*?\}/g)]
-      .filter((m) => !m[0].includes('icon:'))
-      .map((m) => m[1])
+    /*
+      Scanned by counting braces, not by a regex. The obvious pattern stops at
+      the first `}` — which lands inside `${...}` the moment a label
+      interpolates a value, matching a fragment that cannot contain the `icon:`
+      that follows. It reported three good items as iconless; see
+      `railItemScan.ts`.
+
+      The diagnostics-only Fixtures entry is the documented exception.
+    */
+    const withoutIcon = railItemsWithoutIcon(text)
     expect(withoutIcon).toEqual(['fixtures'])
   })
 })

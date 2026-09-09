@@ -1,4 +1,5 @@
 import { availablePreviewRates, composeRate } from '@pictor/video-core'
+import { railItemsWithoutIcon } from './railItemScan'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -91,9 +92,7 @@ describe('the screen picks the icon from the rate, not a fixed list', () => {
 
   it('gives every rail item an icon', () => {
     const text = screen()
-    const withoutIcon = [...text.matchAll(/\{\s*id: '([a-z-]+)',\s*label: [^}]*?\}/g)]
-      .filter((m) => !m[0].includes('icon:'))
-      .map((m) => m[1])
+    const withoutIcon = railItemsWithoutIcon(text)
     expect(withoutIcon).toEqual(['fixtures'])
   })
 })

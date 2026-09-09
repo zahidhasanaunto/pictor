@@ -12,6 +12,8 @@
  * screen shows no counters, and reads none.
  */
 import {
+  audioGainToPercent,
+  type VideoCommand,
   acceptAudioSource,
   availablePreviewRates,
   clipDuration,
@@ -45,6 +47,14 @@ import {
   type ExternalTextureSurface,
 } from '@pictor/video-skia'
 import {
+  audioFadeCycleCommand,
+  AUDIO_FADE_STEP_US,
+  AUDIO_NUDGE_US,
+  AUDIO_VOLUME_STEP,
+  VideoAudioTrack,
+  audioActionCommand,
+  type AudioBarAction,
+  type AudioTrackDraft,
   useAnimatedPlayhead,
   useTimelineGestures,
   reorderTarget,
@@ -1245,6 +1255,62 @@ function Editor() {
    * transaction rather than inside it: an empty transact would still be a step
    * for Undo to walk back over.
    */
+  /**
+   * The selected sound, and its live retime.
+   *
+   * Separate from the overlay selection: a person can have a caption and a song
+   * in mind at once, and one shared slot would make selecting a bar on one
+   * track silently deselect the other.
+   */
+  const [selectedAudioId, setSelectedAudioId] = useState<string | null>(null)
+  const audioTrackDraft = useSharedValue<AudioTrackDraft | null>(null)
+
+  /**
+   * One command, one history entry.
+   *
+   * The track has already decided there is something to say — a drag that
+   * changed nothing, reversed itself or spent its length against a clamp comes
+   * back `null` and never reaches here.
+   */
+  const applyAudioCommand = useCallback(
+    (command: VideoCommand) => {
+      editor.transact(() => {
+        editor.dispatch(command)
+      })
+    },
+    [editor],
+  )
+
+  /** An adjustment action, through the same rules a drag goes through. */
+  const adjustAudio = useCallback(
+    (audioId: string, action: AudioBarAction) => {
+      const item = project.audio.find((a) => a.id === audioId)
+      if (!item) return
+      const command = audioActionCommand(item, action, {
+        nudgeUs: AUDIO_NUDGE_US,
+        volumePercent: AUDIO_VOLUME_STEP,
+        fadeUs: AUDIO_FADE_STEP_US,
+      })
+      if (command === null) return
+      // Deleting the selected sound leaves nothing selected, rather than a
+      // selection pointing at an item that is gone.
+      if (command.type === 'audio/remove') setSelectedAudioId(null)
+      applyAudioCommand(command)
+    },
+    [project.audio, applyAudioCommand],
+  )
+
+  /** Step one fade to the next preset, through the same clamp a drag uses. */
+  const cycleAudioFade = useCallback(
+    (audioId: string, side: 'in' | 'out') => {
+      const item = project.audio.find((a) => a.id === audioId)
+      if (!item) return
+      const command = audioFadeCycleCommand(item, side)
+      if (command !== null) applyAudioCommand(command)
+    },
+    [project.audio, applyAudioCommand],
+  )
+
   const audioPicker = useAudioPicker({
     onProbed: ({ source, probe, managed }) => {
       const outcome = acceptAudioSource(project, source, probe, {
@@ -1583,6 +1649,83 @@ function Editor() {
     })),
   ]
 
+  /**
+   * The rail for a selected sound.
+   *
+   * Volume and fades need somewhere visible: a bar at 20% looks exactly like
+   * one at 100%, and a fade is not something a bar can show at any useful size.
+   * Each control reads its current value, so the rail is also where a person
+   * checks what a sound is set to without turning on a screen reader.
+   *
+   * Every item routes through `adjustAudio`, so these and the accessibility
+   * actions and a drag all settle through the same rules.
+   */
+  const selectedAudio = project.audio.find((a) => a.id === selectedAudioId)
+  const audioTools: VideoToolItem[] = selectedAudio
+    ? [
+        {
+          id: 'audio-done',
+          label: 'Done',
+          icon: icon(<IconClose size={20} color={THEME.text} />),
+          onPress: () => setSelectedAudioId(null),
+        },
+        {
+          id: 'volume-down',
+          // Short labels: the rail fits about six, and a long one costs a slot.
+          label: `${audioGainToPercent(selectedAudio.gain)}%`,
+          icon: icon(<IconAudio size={20} color={THEME.text} />),
+          onPress: () => adjustAudio(selectedAudio.id, 'volume-down'),
+        },
+        {
+          id: 'volume-up',
+          label: 'Louder',
+          icon: icon(<IconAudio size={20} color={THEME.text} />),
+          onPress: () => adjustAudio(selectedAudio.id, 'volume-up'),
+        },
+        /*
+          One control per fade, cycling through explicit presets.
+
+          A longer/shorter pair was tried first. It put nine items in a rail
+          that fits six and pushed Duplicate and Delete off the right-hand edge,
+          reachable only by discovering that the rail scrolls — measured on the
+          device. The finer steps are still there as accessibility actions,
+          where they cost no space.
+        */
+        {
+          id: 'fade-in',
+          label: `In ${formatMicros((selectedAudio.fadeIn ?? 0) as never)}`,
+          icon: icon(<IconAudio size={20} color={THEME.text} />),
+          onPress: () => cycleAudioFade(selectedAudio.id, 'in'),
+        },
+        {
+          id: 'fade-out',
+          label: `Out ${formatMicros((selectedAudio.fadeOut ?? 0) as never)}`,
+          icon: icon(<IconAudio size={20} color={THEME.text} />),
+          onPress: () => cycleAudioFade(selectedAudio.id, 'out'),
+        },
+        /*
+          Delete before Duplicate, deliberately.
+
+          The rail fits six items on the reference device and this is the
+          seventh; whichever is last needs a scroll to reach. Losing a sound you
+          meant to remove is the worse of the two to hide, and Duplicate remains
+          on the bar's accessibility actions either way.
+        */
+        {
+          id: 'audio-delete',
+          label: 'Delete',
+          icon: icon(<IconClose size={20} color={THEME.text} />),
+          onPress: () => adjustAudio(selectedAudio.id, 'delete'),
+        },
+        {
+          id: 'audio-duplicate',
+          label: 'Duplicate',
+          icon: icon(<IconDuplicate size={20} color={THEME.text} />),
+          onPress: () => adjustAudio(selectedAudio.id, 'duplicate'),
+        },
+      ]
+    : []
+
   const clipTools: VideoToolItem[] = selectedId
     ? [
         {
@@ -1807,19 +1950,46 @@ function Editor() {
       )}
       utilityRow={(rect, index) =>
         index === 0 ? (
-          <VideoUtilityRow
-            rect={rect}
-            theme={THEME}
-            label={audioPicker.pending ? 'Opening…' : 'Add audio'}
-            icon={<IconAudio size={18} color={THEME.text} />}
-            disabled={audioPicker.pending || project.clips.length === 0}
-            disabledHint={
-              project.clips.length === 0
-                ? 'Add a clip before adding music'
-                : 'A picker is already open'
-            }
-            onPress={audioPicker.onPress}
-          />
+          project.audio.length > 0 ? (
+            /*
+              The track replaces the placeholder once there is a sound, exactly
+              as the text row does. An empty track would be a row of nothing
+              where the `Add audio` affordance used to be.
+
+              Adding more music stays reachable from the selected bar's actions
+              and from the tool rail, so the affordance is not lost with the
+              placeholder.
+            */
+            <VideoAudioTrack
+              project={project}
+              theme={THEME}
+              // The live scale, not the constant it starts from — the mistake
+              // that has now appeared three times in this component.
+              pxPerSecond={pxPerSecond}
+              playheadUs={clock.value}
+              selectedId={selectedAudioId}
+              draft={audioTrackDraft}
+              height={rect.height}
+              viewportWidth={rect.width}
+              onSelect={setSelectedAudioId}
+              onCommand={applyAudioCommand}
+              onAdjust={adjustAudio}
+            />
+          ) : (
+            <VideoUtilityRow
+              rect={rect}
+              theme={THEME}
+              label={audioPicker.pending ? 'Opening…' : 'Add audio'}
+              icon={<IconAudio size={18} color={THEME.text} />}
+              disabled={audioPicker.pending || project.clips.length === 0}
+              disabledHint={
+                project.clips.length === 0
+                  ? 'Add a clip before adding music'
+                  : 'A picker is already open'
+              }
+              onPress={audioPicker.onPress}
+            />
+          )
         ) : textOverlays.length > 0 ? (
           /*
             The track replaces the placeholder once there is something to show.
@@ -1910,7 +2080,15 @@ function Editor() {
           <VideoToolRail
             rect={rect}
             theme={THEME}
-            items={selectedId ? clipTools : globalTools}
+            /*
+              A selected sound takes the rail. Clip selection and audio
+              selection are separate slots, so the order here is the tie-break:
+              the thing most recently chosen on the audio track wins, and
+              `Done` returns to whatever the clip selection was.
+            */
+            items={
+              selectedAudio ? audioTools : selectedId ? clipTools : globalTools
+            }
           />
         )
       }
