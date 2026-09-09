@@ -377,13 +377,34 @@ function Editor() {
               invalid: [{ overlayId: '*', kind: 'text', reason: 'the text renderer is not ready' }],
             }
           }
-          return prepareProgramOverlayExports(
+          const plan = prepareProgramOverlayExports(
             program as never,
             projectSize,
             graph.overlays,
             graph.renderer.resources(),
             rasterScale,
           )
+          /*
+            What the export actually staged, by overlay.
+
+            One line per run, naming each resource once: "prepared twice" and
+            "prepared once and drawn twice" are otherwise indistinguishable from
+            outside, and the first is a defect while the second is the point.
+          */
+          console.log(
+            'OVERLAYPLAN ' +
+              JSON.stringify({
+                resources: plan.resources.map((r) => ({
+                  overlayId: (r as { overlayId?: string }).overlayId,
+                  bytes: (r as { byteLength?: number }).byteLength,
+                  checksum: (r as { checksum?: number }).checksum,
+                })),
+                pending: plan.pending,
+                invalid: plan.invalid,
+                segments: (program as { segments: readonly unknown[] }).segments.length,
+              }),
+          )
+          return plan
         },
         /*
           Sidecars are export-working files, not part of the result.

@@ -105,7 +105,15 @@ export const ACCEPTANCE_SPANS: AcceptanceSpan[] = [
     align: 'center',
     maxWidth: 0.6,
     fontSize: 0.055,
-    color: '#ffffff',
+    /*
+      Magenta, not white.
+
+      White text was unmeasurable: the count in its region sat at 87 pixels
+      against a source noise floor of the same order, so "absent" and "present
+      but small" were indistinguishable. A saturated colour the footage does not
+      contain makes the measurement a signal rather than a threshold argument.
+    */
+    color: '#ff00ff',
     fontWeight: 400,
     place: { x: 0.58, y: 0.72, scale: 0.9, rotation: -0.08 },
     decoration: 'fill-and-shadow',

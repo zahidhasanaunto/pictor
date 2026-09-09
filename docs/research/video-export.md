@@ -4646,3 +4646,107 @@ caption placed at `y = 0.72` of a portrait canvas landing outside a landscape
 frame — is not yet established, and the two must be separated before either is
 called a defect. Problem 1 is the one to resolve first, because it can produce
 Problem 2 on its own.
+
+## Orientation attribution, and what it actually was
+
+The question was whether 1920×1080 was a coded surface with a 90° display
+transform. It was not — but it is now, and the difference was a real defect.
+
+**Before the fix.** Read independently for input and output:
+
+| | coded | rotation | SAR | display |
+|---|---|---|---|---|
+| `clipa` | 1080×1920 | none | 1:1 | 1080×1920 |
+| `clipb` | 1080×1920 | none | 1:1 | 1080×1920 |
+| `provasnd` | 540×960 | none | 1:1 | 540×960 |
+| export | 1920×1080 | **none** | 1:1 | 1920×1080 |
+
+`side_data_list` was empty and there were no rotation tags, so coded and display
+space were the same and the file was genuinely landscape. The content was not
+merely squashed into it: comparing a decoded export frame against the source
+transformed three ways settled which had been applied —
+
+```
+squashed (no rotation)   meanAbsDiff = 12.49
+rotated 90 CW            meanAbsDiff = 12.64
+rotated 90 CCW           meanAbsDiff =  2.30
+```
+
+— and there was no pillarbox or letterbox (column and row means uniform across
+the frame), so the whole landscape frame was rotated portrait content.
+
+**The cause.** Transformer rotates a portrait composition into a landscape coded
+frame when the encoder prefers one, and records the correction as an orientation
+hint. The production path then re-muxes video and audio into a *fresh*
+`MediaMuxer` in `GateMux`, which starts from nothing — so the hint was dropped
+and the file said it was landscape.
+
+**The fix** is one call: carry the intermediate's `KEY_ROTATION` onto the output
+muxer. After it:
+
+```
+coded      1920×1080
+rotation   -90  (Display Matrix side data)
+→ display  1080×1920
+```
+
+which is exactly the coded-with-display-transform arrangement, and correct.
+
+**The probe was also wrong, and this is why the distinction mattered.** The
+earlier "hills is missing" reading sampled the *lower region of the coded
+frame*. In a rotated frame that is not the bottom of the picture, so the probe
+was looking at the wrong edge. Every overlay measurement is now taken in display
+space, after rotation is applied.
+
+## Overlay conformance in display space
+
+`hills` was white, and white is not measurable here: its count sat at 87 pixels
+against a source noise floor of the same order, so "absent" and "present but
+small" were the same reading. It is now `#ff00ff`, a colour the footage does not
+contain. With both overlays keyed on saturated colours:
+
+```
+t=7.0    amber=0     -    magenta=0     -
+t=9.0    amber=1465  S    magenta=0     -
+t=10.5   amber=1481  S    magenta=0     -      (past the 10 s seam)
+t=11.5   amber=1484  S    magenta=85    H      (overlap)
+t=12.5   amber=0     -    magenta=84    H
+t=13.5   amber=0     -    magenta=0     H      (past the 13 s seam)
+t=14.5   amber=0     -    magenta=0     H
+t=14.9   amber=0     -    magenta=0     H
+t=15.5   amber=0     -    magenta=0     -
+```
+
+`sunrise` is drawn on exactly `[8s, 12s)` and survives the first seam. `hills`
+is drawn from its entry through the second clip and then **stops at the 13 s
+seam**, absent for the whole second half of its span.
+
+### One sidecar per overlay, across seven segments
+
+The export's own plan, logged once per run:
+
+```
+resources: text_sunrise (426008 B, crc 3571640166)
+           text_hills   (305976 B, crc 1750166857)
+pending: []   invalid: []   segments: 7
+```
+
+Two resources for two overlays across seven segments — each distinct overlay is
+prepared exactly once per export. That gate passes, and it also localises the
+`hills` fault: both sidecars exist and are valid, so the failure is in
+compositing, not preparation.
+
+### What distinguishes the segment where it stops
+
+`sunrise` crosses the 10 s seam and continues; `hills` crosses the 13 s seam and
+does not. The clips either side differ in two ways:
+
+| | source | speed | resolution |
+|---|---|---|---|
+| clip 2 (`hills` drawn) | clipb | 2 | 1080×1920 |
+| clip 3 (`hills` absent) | provasnd | 0.5 | **540×960** |
+
+Speed alone does not explain it — clip 2 is also off-speed and draws correctly.
+The remaining difference is that clip 3's source resolution differs from the
+project size, which is the hypothesis to test next. It is recorded as a
+hypothesis and not as a conclusion.

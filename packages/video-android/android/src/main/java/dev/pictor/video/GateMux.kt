@@ -78,6 +78,33 @@ internal object GateMux {
             val audioFormat = audio.getTrackFormat(audioTrack)
 
             muxer = MediaMuxer(output.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            /*
+              Carry the rotation across, or the video comes out sideways.
+
+              Transformer rotates a portrait composition into a landscape coded
+              frame when the encoder prefers one, and records the correction as
+              an orientation hint on *its* container. Re-muxing into a fresh
+              `MediaMuxer` starts from nothing, so the hint is lost and the file
+              is coded landscape with no instruction to turn it back.
+
+              Measured on a 1080x1920 project: the output was coded 1920x1080
+              with no rotation metadata and no side data, and its pixels matched
+              the source rotated 90 degrees counter-clockwise — mean absolute
+              difference 2.30, against 12.49 for the unrotated source. Nothing
+              downstream could have known: the frame is landscape and says so.
+
+              `KEY_ROTATION` is what the extractor reports for the intermediate;
+              it is absent when there is nothing to correct, and a hint of zero
+              is the same as no hint.
+            */
+            val rotation =
+                if (videoFormat.containsKey(MediaFormat.KEY_ROTATION)) {
+                    videoFormat.getInteger(MediaFormat.KEY_ROTATION)
+                } else {
+                    0
+                }
+            if (rotation != 0) muxer.setOrientationHint(rotation)
+            out.put("orientationHint", rotation)
             val outVideo = muxer.addTrack(videoFormat)
             val outAudio = muxer.addTrack(audioFormat)
             muxer.start()
