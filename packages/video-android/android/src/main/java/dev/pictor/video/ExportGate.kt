@@ -672,6 +672,127 @@ internal class ExportGate(private val context: Context) {
     }
 
     /**
+     * The first shard whose encoded format cannot be concatenated with shard 0.
+     *
+     * Compares the fields a sample copy silently reinterprets. `null` when every
+     * part agrees and the copy is safe.
+     */
+    private fun firstFormatMismatch(files: List<java.io.File>, shards: List<Shard>): String? {
+        if (files.size < 2) return null
+        val head = videoFormatOf(files[0]) ?: return "clip 1 produced no video track"
+        for (i in 1 until files.size) {
+            val f = videoFormatOf(files[i]) ?: return "clip " + (i + 1) + " produced no video track"
+            val name = "clip " + (i + 1)
+            fun i32(fmt: android.media.MediaFormat, key: String) =
+                if (fmt.containsKey(key)) fmt.getInteger(key) else -1
+            val keys = listOf(
+                android.media.MediaFormat.KEY_WIDTH to "width",
+                android.media.MediaFormat.KEY_HEIGHT to "height",
+                android.media.MediaFormat.KEY_ROTATION to "rotation",
+                android.media.MediaFormat.KEY_PROFILE to "profile",
+                android.media.MediaFormat.KEY_LEVEL to "level",
+                android.media.MediaFormat.KEY_COLOR_RANGE to "colour range",
+                android.media.MediaFormat.KEY_COLOR_STANDARD to "colour standard",
+                android.media.MediaFormat.KEY_COLOR_TRANSFER to "colour transfer",
+            )
+            for ((key, label) in keys) {
+                val a = i32(head, key)
+                val b = i32(f, key)
+                if (a != b) {
+                    return name + " encoded a different " + label + " (" + b + ") than clip 1 (" + a + ")"
+                }
+            }
+            val am = head.getString(android.media.MediaFormat.KEY_MIME)
+            val bm = f.getString(android.media.MediaFormat.KEY_MIME)
+            if (am != bm) return name + " encoded " + bm + " where clip 1 encoded " + am
+            for (key in listOf("csd-0", "csd-1")) {
+                if (!sameCsd(head, f, key)) {
+                    return name + " has codec-specific data (" + key +
+                        ") a decoder configured for clip 1 cannot use"
+                }
+            }
+            if (i < shards.size) Unit
+        }
+        return null
+    }
+
+    /** Byte-identical codec-specific data, or neither side has it. */
+    private fun sameCsd(a: android.media.MediaFormat, b: android.media.MediaFormat, key: String): Boolean {
+        val ba = runCatching { a.getByteBuffer(key) }.getOrNull()
+        val bb = runCatching { b.getByteBuffer(key) }.getOrNull()
+        if (ba == null && bb == null) return true
+        if (ba == null || bb == null) return false
+        val xa = ByteArray(ba.remaining()); ba.duplicate().get(xa)
+        val xb = ByteArray(bb.remaining()); bb.duplicate().get(xb)
+        return xa.contentEquals(xb)
+    }
+
+    /** The video track's format, or `null`. */
+    private fun videoFormatOf(file: java.io.File): android.media.MediaFormat? {
+        val extractor = android.media.MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            var found: android.media.MediaFormat? = null
+            for (t in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(t)
+                val mime = f.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("video/")) { found = f; break }
+            }
+            found
+        } catch (e: Exception) {
+            null
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    /**
+     * One video track's format, as the muxer would see it.
+     *
+     * Diagnostics: the fields a sample copy silently reinterprets — size,
+     * rotation, MIME, profile, level, colour and the codec-specific data every
+     * decoder configures itself from.
+     */
+    private fun describeVideoFormat(file: java.io.File): String {
+        val extractor = android.media.MediaExtractor()
+        return try {
+            extractor.setDataSource(file.absolutePath)
+            var out = "no video track"
+            for (t in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(t)
+                val mime = f.getString(android.media.MediaFormat.KEY_MIME) ?: continue
+                if (!mime.startsWith("video/")) continue
+                fun i(key: String) = if (f.containsKey(key)) f.getInteger(key).toString() else "-"
+                fun csd(key: String): String {
+                    val b = runCatching { f.getByteBuffer(key) }.getOrNull() ?: return "-"
+                    val a = ByteArray(b.remaining())
+                    b.duplicate().get(a)
+                    var h = 0
+                    for (v in a) h = h * 31 + v
+                    return a.size.toString() + ":" + Integer.toHexString(h)
+                }
+                out = "mime=" + mime +
+                    " " + i(android.media.MediaFormat.KEY_WIDTH) + "x" +
+                    i(android.media.MediaFormat.KEY_HEIGHT) +
+                    " rot=" + i(android.media.MediaFormat.KEY_ROTATION) +
+                    " fps=" + i(android.media.MediaFormat.KEY_FRAME_RATE) +
+                    " profile=" + i(android.media.MediaFormat.KEY_PROFILE) +
+                    " level=" + i(android.media.MediaFormat.KEY_LEVEL) +
+                    " range=" + i(android.media.MediaFormat.KEY_COLOR_RANGE) +
+                    " standard=" + i(android.media.MediaFormat.KEY_COLOR_STANDARD) +
+                    " transfer=" + i(android.media.MediaFormat.KEY_COLOR_TRANSFER) +
+                    " csd0=" + csd("csd-0") + " csd1=" + csd("csd-1")
+                break
+            }
+            out
+        } catch (e: Exception) {
+            "unreadable: " + e.message
+        } finally {
+            runCatching { extractor.release() }
+        }
+    }
+
+    /**
      * Export each clip alone, then concatenate the intermediates by transmux.
      *
      * Intermediates are deleted on every path — success, failure, refusal — in a
@@ -813,6 +934,38 @@ internal class ExportGate(private val context: Context) {
                 // A real failure, not a synthetic one: the concatenation is left
                 // to discover a source it cannot read, so the same cleanup runs.
                 runCatching { intermediates[0].delete() }
+            }
+            /*
+              What each shard actually encoded, before anything copies it.
+
+              Sample-copy concatenation writes every part's samples under the
+              *first* part's track format, so a shard that encoded a different
+              size, profile or codec-specific data produces a file whose
+              declared format is a lie about most of its payload. That is a
+              container correctness problem, not a cosmetic one, and it is
+              invisible from the finished file — which reports one format for
+              everything inside it.
+            */
+            for ((i, file) in intermediates.withIndex()) {
+                android.util.Log.i("PictorShardFmt", "shard=" + i + " " + describeVideoFormat(file))
+            }
+            /*
+              Refuse rather than copy samples under another shard's format.
+
+              Concatenation moves encoded bytes and writes them under the first
+              part's track metadata. If a later part encoded a different size,
+              profile, level or codec-specific data, the result declares one
+              format and contains several — and no decoder can be right about
+              all of them. The failure is silent in the file and shows up as
+              corrupt or missing picture, which is how it was found.
+
+              Named by clip, because "the export failed" is not something anyone
+              can act on and "clip 3 encoded 960x540 where the first encoded
+              1920x1080" is.
+            */
+            val mismatch = firstFormatMismatch(intermediates, shards)
+            if (mismatch != null) {
+                return failed(mismatch, 0, Thread.currentThread().name)
             }
             // Concatenate. No effects, no speed, and transmux: the parts are
             // already normalised, so the final pass must move bytes rather than

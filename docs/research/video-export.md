@@ -4815,3 +4815,84 @@ The fix must be a shared rule — native receives project-space commands and has
 to apply them consistently for every decoded source resolution. Special-casing
 540×960, or scaling raster coordinates in the host, would leave the same defect
 waiting for the next resolution.
+
+## The larger defect: shards did not share one output format
+
+Measuring each intermediate before concatenation, rather than inferring from the
+finished file:
+
+```
+shard=0  video/avc 1920x1080 rot=90 fps=30 profile=8 level=2048  csd0=23:814431d8 csd1=8:3d1ba5
+shard=1  video/avc 1920x1080 rot=90 fps=30 profile=8 level=2048  csd0=23:814431d8 csd1=8:3d1ba5
+shard=2  video/avc  960x540  rot=90 fps=30 profile=8 level=512   csd0=22:fc6f52f4 csd1=8:3d1ba5
+```
+
+The 540×960 clip was encoded as a **distinct elementary stream** — different
+size, different level, different codec-specific data — and its samples were then
+copied under shard 0's track format. The finished file declares 1920×1080 with
+shard 0's SPS/PPS for payload that is largely 960×540 encoded with different
+SPS. A decoder configured from the declared csd-0 cannot decode those samples.
+
+This is a container and decoder correctness defect. The missing overlay was its
+mildest symptom; the same file also carries video frames that no decoder is
+configured for.
+
+### The invariant
+
+`SkiaPassThroughEffect.configure` returned `Size(inputWidth, inputHeight)`, so
+each shard adopted its own source's size. It now returns the project's output
+size, which the compiled export request supplies:
+
+- output dimensions come from the project, independent of the source;
+- source sampling is unchanged — the video quad spans the output and reads the
+  input texture across its whole extent, so a smaller source is scaled up here
+  rather than encoded small and reinterpreted later;
+- scene matrices and overlay quads stay in project space, untouched;
+- the encoder-orientation convention and the final `setOrientationHint` are
+  preserved.
+
+After it, every intermediate agrees:
+
+```
+shard=0  1920x1080 rot=90 level=2048 csd0=23:814431d8 csd1=8:3d1ba5
+shard=1  1920x1080 rot=90 level=2048 csd0=23:814431d8 csd1=8:3d1ba5
+shard=2  1920x1080 rot=90 level=2048 csd0=23:814431d8 csd1=8:3d1ba5
+```
+
+byte-identical codec-specific data included, so the sample copy is now a copy of
+compatible streams rather than a reinterpretation.
+
+### A guard, so it cannot silently return
+
+Concatenation now compares every part against the first — dimensions, rotation,
+MIME, profile, level, colour range/standard/transfer, and codec-specific data
+byte for byte — and refuses by clip name rather than copying samples under
+another shard's metadata. "clip 3 encoded a different width (960) than clip 1
+(1920)" is actionable; a corrupt picture halfway through a video is not.
+
+### Both overlays, both seams
+
+```
+t=7.0    amber=   0 .   magenta=  0 .
+t=8.5    amber=1465 S   magenta=  0 .
+t=9.5    amber=1465 S   magenta=  0 .
+t=10.5   amber=1481 S   magenta=  6 .     (past the first seam)
+t=11.5   amber=1484 S   magenta=505 H     (overlap)
+t=12.5   amber=   0 .   magenta=501 H
+t=13.5   amber=   0 .   magenta=445 H     (past the second seam — was 0)
+t=14.5   amber=   0 .   magenta=443 H     (was 0)
+t=14.9   amber=   0 .   magenta=443 H
+t=15.5   amber=   0 .   magenta=  0 .
+```
+
+Both overlays are drawn through their complete half-open spans, across both
+seams. Coded dimensions and rotation are unchanged: 1920×1080 with rotation −90,
+displaying as the project's 1080×1920.
+
+The six magenta-ish pixels at 10.5 s are noise from a deliberately permissive
+threshold — 6 against 129,600, where a present overlay reads 443 or more. It is
+recorded rather than tuned away, because a threshold adjusted until the answer
+looks right is not a measurement.
+
+The output grew from 5.6 MB to 8.2 MB, which is what encoding the third clip at
+full resolution instead of quarter area costs.

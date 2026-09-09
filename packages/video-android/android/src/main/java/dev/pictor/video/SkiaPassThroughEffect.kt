@@ -188,23 +188,45 @@ internal class SkiaPassThroughEffect(
         private var overlayProgram: GlProgram? = null
 
         override fun configure(inputWidth: Int, inputHeight: Int): Size {
-            // GL initialisation, eagerly, so "after init and before the first
-            // frame" is a window that actually exists to fail in.
-            outputWidth = inputWidth
-            outputHeight = inputHeight
             // Project size, from the scene. The conversion below needs the space
             // the matrix was written in, not the one it is rendered into.
             projectWidth = sceneProgram?.projectWidth ?: program?.projectWidth ?: inputWidth
             projectHeight = sceneProgram?.projectHeight ?: program?.projectHeight ?: inputHeight
+            /*
+              The output is the **project's** size, not this input's.
+
+              Each clip is encoded in its own pass and the parts are then
+              concatenated by copying samples, which writes every part's payload
+              under the *first* part's track format. A shard that sized its
+              output to its own source therefore produced a different
+              elementary stream — measured on a 540x960 clip beside two
+              1080x1920 ones: `960x540, level 512, csd-0 22 bytes` copied under
+              `1920x1080, level 2048, csd-0 23 bytes`. A decoder configured from
+              the declared codec-specific data cannot correctly decode those
+              samples, and the finished file reports one format for everything
+              inside it, so nothing downstream can notice.
+
+              Every shard must therefore agree on one output format, and the
+              project is the only thing that defines it. Sampling still uses the
+              input texture at whatever size it arrived — the video quad spans
+              the output and reads the texture across its whole extent, so a
+              smaller source is scaled up here rather than encoded small and
+              reinterpreted later.
+
+              Scene matrices and overlay quads are unaffected: both are in
+              project space and converted to clip space, which is what makes
+              this change a format decision rather than a geometry one.
+            */
+            outputWidth = projectWidth
+            outputHeight = projectHeight
+            // GL initialisation, eagerly, so "after init and before the first
+            // frame" is a window that actually exists to fail in.
             if (glProgram == null) {
                 glProgram = makeProgram()
                 glCreated.incrementAndGet()
                 createThread = Thread.currentThread().id
             }
-            // Pass-through: the output is the input's size, so dimensions and
-            // orientation cannot change here and any difference downstream is
-            // not this effect's doing.
-            return Size(inputWidth, inputHeight)
+            return Size(outputWidth, outputHeight)
         }
 
         override fun drawFrame(inputTexId: Int, presentationTimeUs: Long) {
