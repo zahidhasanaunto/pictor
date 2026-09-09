@@ -410,3 +410,107 @@ describe('de-click ramps', () => {
     expect(validateAudioMixProgram(program)).toEqual([])
   })
 })
+
+/**
+ * Sources that carry no audio track.
+ *
+ * A three-clip export where one source was video-only failed at the encoding
+ * stage with nothing on screen but "something went wrong". The video side was
+ * blameless — all three shards encoded and their formats were byte-identical.
+ * The document had asked for audio that did not exist: `hasAudio` was left
+ * undeclared, and the line below reads only `hasAudio === false`, so the clip
+ * compiled as an audible span, resolved to a URI, and the backend was told to
+ * decode a track the file does not contain.
+ *
+ * The strictness is deliberate and stays. Treating an *undeclared* field as
+ * "no audio" would silence every host that simply does not populate it, which
+ * is a far worse failure than the one it would prevent — silent output nobody
+ * asked for, with no error to explain it. Declaring is the host's job.
+ *
+ * These cases are the reproduction matrix, kept as data rather than as device
+ * runs: position, speed and count are all decided by that one line, so a table
+ * covers them where nine release builds would only have confirmed it slowly.
+ */
+describe('a source with no audio track', () => {
+  const silent = (id: string, over: Partial<VideoClip> = {}): VideoClip =>
+    createVideoClip(
+      'video',
+      { id },
+      { duration: 10_000_000, size: { width: 100, height: 100 }, fps: 30, hasAudio: false },
+      { id, sourceIn: 0, sourceOut: 2_000_000, ...over },
+    )
+
+  /** What a backend has to resolve: the spans it is expected to decode. */
+  const decodable = (project: VideoProject) =>
+    compileAudioMixProgram(project)
+      .spans.filter((s) => !s.silent)
+      .map((s) => s.id)
+
+  it('compiles to a silent span with no source to resolve', () => {
+    const program = compileAudioMixProgram(projectOf([silent('quiet')]))
+    expect(program.spans).toHaveLength(1)
+    const span = program.spans[0]!
+    expect(span.silent).toBe(true)
+    expect(span.source).toBeNull()
+    expect(span.ramps).toEqual([])
+    // Zeroed, not carried: a window into audio that is not there.
+    expect(span.sourceInUs).toBe(0)
+    expect(span.sourceOutUs).toBe(0)
+  })
+
+  it('still occupies its span, so nothing after it moves', () => {
+    /*
+      The whole point of a silent span rather than an omitted one. If a silent
+      clip contributed no span, every later span would slide earlier by its
+      length and the audio would drift out of sync with the picture.
+    */
+    const withAudio = compileAudioMixProgram(projectOf([clip('a'), clip('b'), clip('c')]))
+    const withSilent = compileAudioMixProgram(projectOf([clip('a'), silent('b'), clip('c')]))
+    expect(withSilent.durationUs).toBe(withAudio.durationUs)
+    expect(withSilent.spans.map((s) => [s.startUs, s.endUs])).toEqual(
+      withAudio.spans.map((s) => [s.startUs, s.endUs]),
+    )
+  })
+
+  for (const speed of [0.5, 1, 2]) {
+    it(`needs no audio track at ${speed}×`, () => {
+      // Speed re-times the picture through a generated track on the video side;
+      // it must never turn a silent span back into one that wants decoding.
+      const program = compileAudioMixProgram(projectOf([silent('quiet', { speed })]))
+      expect(program.spans[0]!.silent).toBe(true)
+      expect(program.spans[0]!.speed).toBe(speed)
+      expect(validateAudioMixProgram(program)).toEqual([])
+    })
+  }
+
+  for (const [where, clips] of [
+    ['first', [silent('s'), clip('a'), clip('b')]],
+    ['in the middle', [clip('a'), silent('s'), clip('b')]],
+    ['last', [clip('a'), clip('b'), silent('s')]],
+  ] as const) {
+    it(`leaves the audible clips decodable when it is ${where}`, () => {
+      expect(decodable(projectOf([...clips]))).toEqual(['a', 'b'])
+    })
+  }
+
+  it('is indistinguishable from a muted clip that does have audio', () => {
+    const muted = compileAudioMixProgram(projectOf([clip('x', { muted: true })])).spans[0]!
+    const none = compileAudioMixProgram(projectOf([silent('x')])).spans[0]!
+    expect({ ...muted }).toEqual({ ...none })
+  })
+
+  it('asks for nothing at all when every clip is silent', () => {
+    // The declared policy for an all-silent project: a valid program of silent
+    // spans, not an empty one and not a refusal.
+    const program = compileAudioMixProgram(projectOf([silent('a'), silent('b'), silent('c')]))
+    expect(program.spans).toHaveLength(3)
+    expect(program.spans.every((s) => s.silent && s.source === null)).toBe(true)
+    expect(validateAudioMixProgram(program)).toEqual([])
+    expect(decodable(projectOf([silent('a'), silent('b')]))).toEqual([])
+  })
+
+  it('does not silence music laid over it', () => {
+    const p = projectOf([silent('a')], [audio('song')])
+    expect(decodable(p)).toEqual(['song'])
+  })
+})

@@ -18,7 +18,7 @@
  * |-------|--------|-------|---------------|
  * | clipa | 10 s   | 1     | `[0, 10s)`    |
  * | clipb | 6 s    | 2     | `[10s, 13s)`  |
- * | provasnd | 10 s | 0.5   | `[13s, 33s)`  |
+ * | prova | 10 s   | 0.5   | `[13s, 33s)`  |
  *
  * Seams at **10 s** and **13 s**; the project runs to **33 s**.
  *
@@ -40,17 +40,23 @@
 
 /** Durations measured with `ffprobe`, never assumed. */
 export const ACCEPTANCE_CLIPS = [
-  { key: 'clipa', uri: 'android.resource://dev.pictor.example/raw/clipa', durationUs: 10_000_000, speed: 1 },
-  { key: 'clipb', uri: 'android.resource://dev.pictor.example/raw/clipb', durationUs: 6_000_000, speed: 2 },
+  { key: 'clipa', uri: 'android.resource://dev.pictor.example/raw/clipa', durationUs: 10_000_000, speed: 1, hasAudio: true },
+  { key: 'clipb', uri: 'android.resource://dev.pictor.example/raw/clipb', durationUs: 6_000_000, speed: 2, hasAudio: true },
   /*
-    `provasnd`, not `prova`: same 10 s source, but it carries an audio track.
+    `prova`, which carries no audio track — and says so.
 
-    Mixing silent and audio-bearing clips in one playlist is its own encoding
-    hazard, and it is not what this gate is about — an export that failed for
-    that reason would be reported as a text failure. Every clip here has audio
-    so the only variable is the overlays.
+    This clip was briefly swapped for `provasnd`, an audio-bearing copy, because
+    mixing a silent source into the playlist failed the whole export at the
+    encoding stage. That was never a mixing hazard: `hasAudio` had been left
+    undeclared, and `compileAudioMixProgram` reads only `hasAudio === false`, so
+    the clip compiled as an audible span and the backend was asked to decode a
+    track the file does not have. Declared, it compiles to silence and exports.
+
+    The original source is back because the workaround hid the case rather than
+    covering it. A document where every clip has audio cannot tell anyone
+    whether a silent one still works.
   */
-  { key: 'provasnd', uri: 'android.resource://dev.pictor.example/raw/provasnd', durationUs: 10_000_000, speed: 0.5 },
+  { key: 'prova', uri: 'android.resource://dev.pictor.example/raw/prova', durationUs: 10_000_000, speed: 0.5, hasAudio: false },
 ] as const
 
 /** Where each clip lands on the timeline, given its speed. */

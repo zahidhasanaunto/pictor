@@ -118,3 +118,19 @@ describe('the overlays', () => {
     }
   })
 })
+
+describe('the audio the clips declare', () => {
+  it('declares hasAudio on every clip, rather than leaving it to a default', () => {
+    // Undeclared means "audible" to `compileAudioMixProgram`, so an omission
+    // here is not a missing annotation — it is a claim, and a wrong one for
+    // any source without a track.
+    for (const c of ACCEPTANCE_CLIPS) expect(typeof c.hasAudio).toBe('boolean')
+  })
+
+  it('includes one source with no audio track, so the silent path is covered', () => {
+    const silent = ACCEPTANCE_CLIPS.filter((c) => !c.hasAudio)
+    expect(silent).toHaveLength(1)
+    // `prova`, not the audio-bearing `provasnd` copy that once stood in for it.
+    expect(silent[0]!.uri).toMatch(/\/prova$/)
+  })
+})

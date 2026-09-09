@@ -25,7 +25,12 @@ export function createTextAcceptanceProject(): VideoProject {
     createVideoClip(
       'video',
       { kind: 'uri', uri: c.uri },
-      { duration: c.durationUs as never, size: { width: 1080, height: 1920 } },
+      /*
+        `hasAudio` declared, never omitted. An undeclared field means "audible"
+        to the mix compiler, and a video-only source declared audible fails the
+        export at encoding with nothing to point at.
+      */
+      { duration: c.durationUs as never, size: { width: 1080, height: 1920 }, hasAudio: c.hasAudio },
       // Mixed speeds: a clip's timeline length is its source length over its
       // speed, and every seam in this document depends on that being applied.
       { speed: c.speed },
