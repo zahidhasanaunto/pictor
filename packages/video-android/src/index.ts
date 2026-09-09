@@ -180,3 +180,19 @@ export {
   sweepPreviewMixes,
 } from './previewMix'
 export type { PreparedMix, PreviewMixResult } from './previewMix'
+export {
+  PREVIEW_DRIFT_TOLERANCE_US,
+  decidePreviewAudio,
+  driftCorrection,
+  previewAudioNeeded,
+  previewProgramJson,
+} from './previewAudioSession'
+export type {
+  PreviewAudioDecision,
+  PreviewAudioInputs,
+  PreviewAudioStatus,
+} from './previewAudioSession'
+export { usePreviewAudio } from './usePreviewAudio'
+export type { PreviewAudioBinding, UsePreviewAudioOptions } from './usePreviewAudio'
+export { mixSpanContext, resolveMixSources } from './mixSources'
+export type { ResolvedMixSources } from './mixSources'

@@ -36,7 +36,17 @@ export function createMusicAcceptanceProject(): VideoProject {
         // Declared, never omitted: absent reads as "audible" to the mix.
         hasAudio: c.hasAudio,
       },
-      { speed: c.speed },
+      /*
+        A stable id, like a persisted project has.
+
+        `createVideoClip` generates one when none is given, so a fixture rebuilt
+        on every mount produced fresh clip ids each launch — and clip ids are
+        span ids in the compiled mix program, so the preview cache key changed
+        every time and the mix was re-encoded from scratch. A real project is
+        loaded from storage with its ids intact; the fixture has to model that
+        or it measures a case that cannot happen.
+      */
+      { id: `clip_${c.key}`, speed: c.speed },
     ),
   )
 

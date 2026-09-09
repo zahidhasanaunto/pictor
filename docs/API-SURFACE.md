@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-119 exported names.
+133 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -699,12 +699,14 @@ only when someone deliberately marks it.
 | `createStallWatchdog` | function | yes | experimental |
 | `createSurfaceOwner` | function | yes | experimental |
 | `createSyncTrace` | function | — | pre-1.0 |
+| `decidePreviewAudio` | function | yes | experimental |
 | `DEFAULT_CEILING_BYTES` | const | yes | pre-1.0 |
 | `DEFAULT_RISE_BYTES` | const | yes | pre-1.0 |
 | `DEFAULT_WINDOW_SAMPLES` | const | yes | pre-1.0 |
 | `describeTrip` | function | yes | pre-1.0 |
 | `distribution` | function | — | pre-1.0 |
 | `Distribution` | interface | — | pre-1.0 |
+| `driftCorrection` | function | yes | experimental |
 | `expectedPtsAt` | function | yes | pre-1.0 |
 | `EXPORT_STAGES` | const | yes | experimental |
 | `ExportJob` | interface | yes | experimental |
@@ -731,6 +733,7 @@ only when someone deliberately marks it.
 | `MediaSaveCancelled` | class | yes | experimental |
 | `MediaSaveFailed` | class | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
+| `mixSpanContext` | function | yes | pre-1.0 |
 | `nextOwnerToken` | function | yes | experimental |
 | `NO_SURFACE` | const | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
@@ -748,9 +751,16 @@ only when someone deliberately marks it.
 | `PlaylistSession` | interface | yes | experimental |
 | `PreparedMix` | interface | yes | experimental |
 | `preparePreviewMix` | function | yes | experimental |
+| `PREVIEW_DRIFT_TOLERANCE_US` | const | yes | experimental |
+| `PreviewAudioBinding` | interface | yes | experimental |
+| `PreviewAudioDecision` | interface | yes | experimental |
+| `PreviewAudioInputs` | interface | yes | experimental |
+| `previewAudioNeeded` | function | yes | experimental |
+| `PreviewAudioStatus` | type | yes | experimental |
 | `previewMixKey` | function | yes | experimental |
 | `previewMixLedger` | function | yes | experimental |
 | `PreviewMixResult` | type | yes | experimental |
+| `previewProgramJson` | function | yes | experimental |
 | `probeAudioSource` | function | yes | experimental |
 | `ProgressPlan` | interface | yes | experimental |
 | `ProgressPlanInput` | interface | yes | experimental |
@@ -763,6 +773,8 @@ only when someone deliberately marks it.
 | `releaseManagedSource` | function | yes | experimental |
 | `releasePreviewMix` | function | yes | experimental |
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
+| `ResolvedMixSources` | interface | yes | experimental |
+| `resolveMixSources` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `seedManagedSourceForGate` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
@@ -792,6 +804,8 @@ only when someone deliberately marks it.
 | `TickSample` | interface | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
+| `usePreviewAudio` | function | yes | experimental |
+| `UsePreviewAudioOptions` | interface | yes | experimental |
 | `useVideoSurface` | function | yes | experimental |
 | `VideoExportRejected` | class | yes | experimental |
 | `VideoSurface` | interface | yes | experimental |
@@ -1185,4 +1199,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1106 | 1089 | 0 | 481 | 622 | 3 |
+| 1120 | 1103 | 0 | 482 | 635 | 3 |

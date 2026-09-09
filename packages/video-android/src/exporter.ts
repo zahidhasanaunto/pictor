@@ -1,4 +1,5 @@
 import { createExportJobs } from './exportJob'
+import { resolveMixSources } from './mixSources'
 import { describeTarget, resolveDestination } from './exportDestination'
 import { planProgressWeights } from './exportProgress'
 import { createProgressPump } from './exportProgressPump'
@@ -397,33 +398,15 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const mixProgram = compileAudioMixProgram(project)
       const mixProblems = validateAudioMixProgram(mixProgram)
       if (mixProblems.length > 0) throw new VideoExportRejected(mixProblems)
-      const mixUris: Record<string, string> = {}
-      const unresolvedAudio: string[] = []
-      for (const span of mixProgram.spans) {
-        if (span.silent || span.source === null) continue
-        /*
-          Resolved as what it actually is, not as whichever clip came first.
-
-          A span carved from a clip's own audio resolves as that clip — the same
-          context the video pass used, so the same media resolves the same way.
-          A span from a music item resolves as that item. The compiler records
-          which, because the id alone cannot say.
-        */
-        const context = contextFor(project, span.id)
-        if (context === null) {
-          unresolvedAudio.push(
-            `audio span '${span.id}' matches no clip or audio item, so it has no owner to resolve against`,
-          )
-          continue
-        }
-        const uri = options.resolveSource(span.source, context)
-        if (typeof uri !== 'string' || uri.length === 0) {
-          unresolvedAudio.push(`audio span '${span.id}' could not be resolved to a readable source`)
-          continue
-        }
-        mixUris[span.id] = uri
-      }
-      if (unresolvedAudio.length > 0) throw new VideoExportRejected(unresolvedAudio)
+      /*
+        Resolved as what each span actually is, not as whichever clip came
+        first — and by the same function preview preparation calls, so the two
+        cannot disagree about which file a span means. A disagreement there
+        would be audible only in the finished video.
+      */
+      const resolved = resolveMixSources(project, mixProgram, options.resolveSource)
+      const mixUris = resolved.uris
+      if (resolved.unresolved.length > 0) throw new VideoExportRejected(resolved.unresolved)
       job.checkpoint('resolving')
 
       job.checkpoint('overlays')
@@ -648,25 +631,6 @@ function isRefusal(error: string): boolean {
   return REFUSAL_PATTERNS.some((pattern) => pattern.test(error))
 }
 
-/**
- * Whose source this is, looked up rather than assumed.
- *
- * The mix program carries a span id and deliberately not what kind of thing it
- * names — "clip" and "audio item" are project concepts, and that program crosses
- * to a backend. The adapter still has the project, so it can answer the question
- * the backend must not be asked.
- *
- * Returns `null` when the id matches neither, or both. Both is not a hypothetical
- * tidiness: a clip and a music item sharing an id would make every span
- * ambiguous, and picking one would resolve half the timeline against the wrong
- * collection. Refusing says so.
- */
-function contextFor(project: VideoProject, spanId: string): ExportSourceContext | null {
-  const isClip = project.clips.some((clip) => clip.id === spanId)
-  const isAudio = project.audio.some((item) => item.id === spanId)
-  if (isClip === isAudio) return null
-  return isClip ? { kind: 'clip', clipId: spanId } : { kind: 'audio', audioId: spanId }
-}
 
 /**
  * The cadence transport: copies owed per arriving input, and their timestamps.

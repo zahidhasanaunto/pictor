@@ -157,6 +157,7 @@ internal class Media3Player private constructor(
                         // the seam is tagged with the window it belongs to.
                         FrameClock.windowIndex = currentWindow
                         applyWindowSpeed(currentWindow)
+                        applyWindowMute(currentWindow)
                         transitions += 1
                     }
 
@@ -213,7 +214,10 @@ internal class Media3Player private constructor(
      */
     fun setRate(rate: Float) {
         userRate = if (rate > 0f) rate else 1f
-        onPlayer { applyWindowSpeed(currentMediaItemIndex) }
+        onPlayer {
+            applyWindowSpeed(currentMediaItemIndex)
+            applyWindowMute(currentMediaItemIndex)
+        }
     }
 
     /**
@@ -365,6 +369,36 @@ internal class Media3Player private constructor(
     private val mutedWindows = java.util.Collections.synchronizedSet(HashSet<Int>())
 
     /**
+     * Silence every window, whatever the document says.
+     *
+     * Set while a mixed-audio preview is playing. The mix already contains the
+     * clips' own audio — it is compiled from the same program an export uses —
+     * so leaving the player audible would play the whole timeline twice, once
+     * mixed and once raw.
+     */
+    @Volatile private var sourceAudioMuted = false
+
+    /**
+     * Apply the mute for a window.
+     *
+     * `mutedWindows` was populated by [setPlaylist] and read by nothing, which
+     * meant a muted clip was silent in an export and audible in preview — the
+     * two disagreeing about the document, quietly. Applied here beside the
+     * speed, at the same three moments a window becomes current.
+     */
+    private fun applyWindowMute(windowIndex: Int) {
+        val silent = sourceAudioMuted || mutedWindows.contains(windowIndex)
+        val wanted = if (silent) 0f else 1f
+        if (player.volume != wanted) player.volume = wanted
+    }
+
+    /** Silence, or restore, the player's own audio. */
+    fun setSourceAudioMuted(muted: Boolean) {
+        sourceAudioMuted = muted
+        onPlayer { applyWindowMute(currentMediaItemIndex) }
+    }
+
+    /**
      * Point the existing player at another source, without rebuilding it.
      *
      * `stop` + `clearMediaItems` + `setMediaItem` + `prepare` is the documented
@@ -449,6 +483,7 @@ internal class Media3Player private constructor(
                 windowSpeeds = speeds.toFloatArray()
                 player.setMediaItems(media, startWindow, startPositionUs / 1000)
                 applyWindowSpeed(startWindow)
+                applyWindowMute(startWindow)
                 player.prepare()
             }
             done.countDown()

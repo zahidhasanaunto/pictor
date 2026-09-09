@@ -465,6 +465,59 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
+    /**
+     * The mixed-audio player.
+     *
+     * A second, deliberately small player: one item, no surface, no playlist.
+     * Its position is the global timeline position, because the mix already
+     * covers the whole timeline with every clip speed compiled in.
+     */
+    override fun previewAudioLoad(uri: String, epoch: Double): String {
+        PreviewAudioPlayer.require(reactApplicationContext).load(uri, epoch.toLong())
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    override fun previewAudioPlay(epoch: Double): String {
+        PreviewAudioPlayer.current()?.play(epoch.toLong())
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    override fun previewAudioPause(): String {
+        PreviewAudioPlayer.current()?.pause()
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    override fun previewAudioSeek(positionUs: Double, epoch: Double): String {
+        PreviewAudioPlayer.current()?.seekTo(positionUs.toLong(), epoch.toLong())
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    override fun previewAudioSetRate(rate: Double): String {
+        PreviewAudioPlayer.current()?.setRate(rate.toFloat())
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    override fun previewAudioState(): String =
+        PreviewAudioPlayer.current()?.state()
+            ?: org.json.JSONObject().put("ok", false).put("error", "no player").toString()
+
+    /**
+     * Silence the video player's own audio while a mixed preview plays.
+     *
+     * The mix already contains the clips' audio, so both being audible plays
+     * the timeline twice.
+     */
+    override fun previewMuteSourceAudio(muted: Boolean): String {
+        media3?.setSourceAudioMuted(muted)
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    override fun previewAudioRelease(): String {
+        PreviewAudioPlayer.releaseAll()
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+
     override fun previewMixKey(programJson: String, urisJson: String): String =
         PreviewMix.keyFor(programJson, urisJson)
 

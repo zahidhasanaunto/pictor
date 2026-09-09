@@ -702,7 +702,25 @@ internal object AudioMixer {
                 rate, channels, encoding, firstCovered,
                 if (firstCovered == Long.MAX_VALUE) Math.floorDiv(fromUs * rate, 1_000_000L)
                 else observedWindowStart,
-                if (declaredDelay > 0) declaredDelay else 2048L,
+                /*
+                    Never stricter for declaring than for saying nothing.
+
+                    This was `declaredDelay` when one was present and 2048
+                    otherwise, which made an honest file harder to decode than a
+                    silent one. Measured: a LAME MP3 declares 576 frames of
+                    encoder delay and its first covered frame arrives 622 in, so
+                    the window failed — while the same file with no tag would
+                    have been accepted comfortably.
+
+                    A declared delay is a lower bound on what the decoder
+                    withholds, not the whole of it: output is emitted in whole
+                    frames and this path also resamples to 48 kHz, so the first
+                    sample that actually covers the window can land later than
+                    the tag alone predicts. Taking the larger of the two keeps
+                    the tag useful for files that declare more than the fallback
+                    and stops it being a penalty for the rest.
+                */
+                maxOf(declaredDelay, 2048L),
             )
         } finally {
             runCatching { codec?.stop() }

@@ -35,6 +35,7 @@ import {
   type VideoProject,
 } from '@pictor/video-core'
 import {
+  usePreviewAudio,
   Media3,
   createAndroidThumbnailProvider,
   useMedia3Playback,
@@ -1300,6 +1301,61 @@ function Editor() {
     [project.audio, applyAudioCommand],
   )
 
+  /**
+   * Preview audio, when the project has music.
+   *
+   * The mix is produced by the same code an export runs, from the same compiled
+   * program — so what a person hears while editing is what they will get. It is
+   * prepared, not streamed: see `usePreviewAudio`, and the transport below,
+   * which says "Preparing audio" rather than pretending otherwise.
+   *
+   * The same resolver the exporter is given, so both agree about which file a
+   * span means.
+   */
+  const previewAudio = usePreviewAudio({
+    project,
+    resolveSource: (source) => {
+      const descriptor = source as { kind?: string; uri?: string } | null
+      return descriptor?.kind === 'uri' && typeof descriptor.uri === 'string'
+        ? descriptor.uri
+        : null
+    },
+  })
+
+  /*
+    The preview mix's own words, in the log.
+
+    The transport says "Music unavailable"; the reason underneath — which sound,
+    which file — is what a developer needs and does not belong on screen. A host
+    logging its own failures is not a diagnostics flag.
+  */
+  useEffect(() => {
+    console.log(
+      'PREVIEWAUDIO ' +
+        JSON.stringify({
+          status: previewAudio.status,
+          error: previewAudio.error,
+          prepareMs: previewAudio.lastPrepareMs,
+        }),
+    )
+  }, [previewAudio.status, previewAudio.error, previewAudio.lastPrepareMs])
+
+  /*
+    Editing while playing stops playback.
+
+    An edit that changes the sound invalidates the mix, and there is no mix for
+    the new document yet. Carrying on would play the previous edit's audio over
+    the current picture — the most convincing kind of wrong, because nothing
+    looks broken.
+  */
+  const previewCanPlay = previewAudio.canPlay
+  useEffect(() => {
+    if (!previewCanPlay && playback.playing) {
+      playback.pause()
+      previewAudio.pause()
+    }
+  }, [previewCanPlay, playback, previewAudio])
+
   /** Step one fade to the next preset, through the same clamp a drag uses. */
   const cycleAudioFade = useCallback(
     (audioId: string, side: 'in' | 'out') => {
@@ -1893,7 +1949,23 @@ function Editor() {
             </View>
 
             <Glyph
-              label={playback.playing ? 'Pause' : 'Play'}
+              /*
+                The label says why it cannot start.
+
+                There is no `disabledHint` on this control, and a disabled play
+                button with no explanation is indistinguishable from a broken
+                one. A screen reader reads this; the state is otherwise
+                invisible.
+              */
+              label={
+                playback.playing
+                  ? 'Pause'
+                  : previewAudio.status === 'preparing'
+                    ? 'Preparing audio'
+                    : previewAudio.status === 'failed'
+                      ? 'Music unavailable'
+                      : 'Play'
+              }
               style={rectStyle(t.play)}
               icon={
                 playback.playing ? (
@@ -1902,17 +1974,26 @@ function Editor() {
                   <IconPlay size={24} color={THEME.text} />
                 )
               }
+              disabled={!previewAudio.canPlay && !playback.playing}
               onPress={() => {
                 if (playback.playing) {
                   playback.pause()
+                  previewAudio.pause()
                   return
                 }
+                // Refused rather than played without its music. An old or
+                // partial mix is never what starts here.
+                if (!previewAudio.canPlay) return
                 // Replaying from the end is the adapter's decision, not this
                 // screen's: `play()` seeks to zero itself when there is nothing
                 // left. The playhead is told so the line goes back with it —
                 // otherwise it sits at the end until the first poll catches up.
                 const intent = playback.play()
                 if (intent.seekToUs !== null) clock.set(intent.seekToUs)
+                // Both players, one position. `play` seeks before starting, so
+                // the mix begins where the picture is rather than where it
+                // last stopped.
+                previewAudio.play(intent.seekToUs ?? playheadUs)
               }}
             />
             <Glyph

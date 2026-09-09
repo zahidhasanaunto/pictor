@@ -319,6 +319,32 @@ export interface Spec extends TurboModule {
     programJson: string,
     urisJson: string,
   ): Promise<string>
+  /**
+   * Load a prepared mix into the mixed-audio player, stamped with an epoch.
+   *
+   * The epoch is how a start or a seek proves it belongs to the mix currently
+   * playing; one carrying an older epoch is dropped. @experimental
+   */
+  previewAudioLoad(uri: string, epoch: number): string
+  /** Start, if the epoch still matches. @experimental */
+  previewAudioPlay(epoch: number): string
+  /** @experimental */
+  previewAudioPause(): string
+  /** Seek to a global timeline position, if the epoch still matches. @experimental */
+  previewAudioSeek(positionUs: number, epoch: number): string
+  /** Preview rate. Clip speed is already compiled into the mix. @experimental */
+  previewAudioSetRate(rate: number): string
+  /** Position and the wall clock it was sampled at, for drift. @experimental */
+  previewAudioState(): string
+  /**
+   * Silence the video player's own audio while a mixed preview plays.
+   *
+   * The mix contains the clips' audio too, so both audible plays the timeline
+   * twice. @experimental
+   */
+  previewMuteSourceAudio(muted: boolean): string
+  /** @experimental */
+  previewAudioRelease(): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */
