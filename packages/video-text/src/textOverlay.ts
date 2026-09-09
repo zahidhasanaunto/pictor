@@ -3,6 +3,7 @@ import { snapRasterBounds } from '@pictor/video-core'
 import { layoutTextParagraph, textMetricsFor, type TextFillBox } from '@pictor/skia'
 import { textVisualBounds } from './exportRaster'
 import { validateTextOverlayData } from './textData'
+import { faceIdentityMismatch, type FontCatalog } from './fontCatalog'
 
 // Re-exported from its old home so a caller that had it here still does. The
 // definition moved to keep the data path free of the drawing path.
@@ -129,6 +130,20 @@ export interface TextOverlayRenderer extends OverlayRenderer {
   setFonts(fonts: SkTypefaceFontProvider | undefined): void
   /** Overlays laid out and ready. Diagnostics. */
   readonly preparedCount: number
+  /**
+   * The measured project-space box of a prepared overlay, or `undefined`.
+   *
+   * The same entry `draw` paints from, which is the point: a caller that
+   * derives a box any other way — re-measuring, or reading the document — has
+   * built a second measurement that agrees with the painted one until a font
+   * changes, and then silently does not. Hit testing and selection outlines
+   * read it from here so "what was painted" and "what can be tapped" cannot
+   * come apart.
+   *
+   * `undefined` means nothing was prepared: pending, invalid, or an id this
+   * renderer has never seen. All three painted nothing.
+   */
+  measuredSize(overlayId: string): Size | undefined
 }
 
 
@@ -161,6 +176,25 @@ export interface TextOverlayRendererOptions {
   fonts?: SkTypefaceFontProvider
   /** The overlay type to claim. Defaults to `'text'`. */
   type?: string
+  /**
+   * What the host knows about fonts, so an unavailable face is refused.
+   *
+   * **Without this the renderer silently substitutes.** Skia's paragraph
+   * builder falls back to a default typeface when the family it is asked for is
+   * not in the provider, and it does so without erroring — so an overlay naming
+   * a font that is still loading, or one this device does not have, lays out
+   * cleanly at the wrong metrics and draws in the wrong face. It looks like it
+   * worked. Measured on the device: an overlay whose face was `pending`
+   * prepared, measured `ready`, drew, and was selectable.
+   *
+   * `fontId` is authoritative. When a span carries one this is consulted, and
+   * the overlay is held `pending` or refused `invalid` — never resolved to
+   * whatever happens to be available.
+   *
+   * Optional only so a host with no font contract still works; such a host has
+   * no `fontId`s to be authoritative about.
+   */
+  catalog?: FontCatalog
   /**
    * Where export rasters are stored. Supplied by the host.
    *
@@ -232,6 +266,38 @@ export function createTextOverlayRenderer(
   let resources = 0
   let fonts = options.fonts
 
+  /**
+   * Whether every authoritative face this overlay names can be drawn.
+   *
+   * Spans without a `fontId` are not checked: they name a family and get
+   * whatever the platform resolves, which is the legacy path and is already
+   * what they asked for. A `fontId` is a promise that *this* face was chosen,
+   * and the only honest answers are "yes", "not yet" and "no".
+   */
+  const fontGate = (
+    data: { spans: ReadonlyArray<{ fontId?: string; fontFamily?: string }> },
+  ): { status: 'ready' } | { status: 'pending' } | { status: 'invalid'; reason: string } => {
+    const catalog = options.catalog
+    if (!catalog) return { status: 'ready' }
+    const snapshot = catalog.snapshot()
+    let pending = false
+    for (const span of data.spans) {
+      if (span.fontId === undefined) continue
+      // A span naming face x while storing family y renders differently
+      // depending on which field is trusted. Refused, never reconciled.
+      const mismatch = faceIdentityMismatch(snapshot, span)
+      if (mismatch !== null) return { status: 'invalid', reason: mismatch }
+      const status = snapshot.status(span.fontId)
+      if (status === 'missing') {
+        return { status: 'invalid', reason: `font '${span.fontId}' is unavailable` }
+      }
+      // Not returned immediately: a later span may be missing, which is a
+      // stronger answer than "wait".
+      if (status === 'pending') pending = true
+    }
+    return pending ? { status: 'pending' } : { status: 'ready' }
+  }
+
   const renderer: TextOverlayRenderer = {
     types: [type],
     revision,
@@ -263,6 +329,26 @@ export function createTextOverlayRenderer(
         if (!check.ok) {
           nextRejected[overlay.id] = check.reason
           if (current.rejected[overlay.id] !== check.reason) changed = true
+          continue
+        }
+        /*
+          Before laying anything out, not after.
+
+          Laying out first and discarding the result would still have built the
+          paragraph against a fallback, and the cost of a wrong answer here is
+          not a wasted layout — it is text that draws in the wrong typeface and
+          exports that way.
+        */
+        const gate = fontGate(check.data)
+        if (gate.status === 'invalid') {
+          nextRejected[overlay.id] = gate.reason
+          if (current.rejected[overlay.id] !== gate.reason) changed = true
+          continue
+        }
+        if (gate.status === 'pending') {
+          // Absent from both records: `measure` reads that as pending, which is
+          // what makes preview hold its last frame and an exporter wait.
+          if (current.prepared[overlay.id] !== undefined) changed = true
           continue
         }
         // The one layout formula, at project width. Line breaks are decided
@@ -314,6 +400,13 @@ export function createTextOverlayRenderer(
     resources() {
       // JS runtime, so the mirror — see the note where `local` is declared.
       return local.prepared
+    },
+
+    measuredSize(overlayId: string) {
+      // The mirror again, for the same reason: this is asked on the JS runtime,
+      // by a hit test responding to a touch.
+      const entry = local.prepared[overlayId]
+      return entry ? entry.size : undefined
     },
 
     setFonts(next: SkTypefaceFontProvider | undefined) {

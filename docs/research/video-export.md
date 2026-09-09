@@ -3660,3 +3660,288 @@ the text field. One such tap silently corrupted a draft to `Mi,,ssing`, and a
 "pressing disabled Save does nothing" step actually pressed the text field and
 proved nothing. Both were re-run against bounds read live from the accessibility
 tree rather than remembered, which is now how the harness taps anything.
+
+## Text 2b — renderer wiring and selection
+
+2a closed with three checks transferred here, all blocked on the same thing:
+nothing rendered an overlay, so nothing could select one. This is that step.
+
+### Nothing new was written to draw text
+
+`createTextOverlayRenderer` already existed, with `prepare` / `measure` / `draw`
+/ `prepareExport`, `pending` and `invalid` statuses, and a shared revision. The
+work was wiring it to the host's font graph rather than authoring a renderer —
+which is the point of invariant 1, and the reason there was no temptation to
+write a second one.
+
+The graph now builds the renderer against **the same provider the font store
+registers into**, so `ready` in the picker and "drawable" in the renderer are
+one fact:
+
+```
+createSkiaFontStore({ provider, loadTypeface })     // registers faces here
+createTextOverlayRenderer({ fonts: provider })      // lays out against here
+```
+
+A font arriving discards every prepared paragraph (`setFonts`) and re-lays out.
+That is heavier than re-preparing only the affected overlays and is deliberate:
+a paragraph built while a face was missing keeps the *fallback's* metrics, and
+nothing about the overlay, the project size or the font id changes when the real
+face arrives. There is no cheaper key that can see the difference.
+
+### Painted bounds and hit bounds are the same numbers
+
+Selection resolves the scene through **the same resolver the compositor uses**,
+at the same instant, and inverts the same matrix against the same measured size:
+
+- `hitTestOverlays` (new, in `@pictor/video-core`, pure — no Skia, no RN) takes
+  `SceneOverlay[]` and a size lookup, and inverts `translate → 2×2 → centre`.
+- the size lookup is `renderer.measuredSize(id)`, which reads the prepared entry
+  `draw` paints from.
+
+A hit test derived from the document would have been a second interpreter of
+placement, agreeing everywhere except at a seam, a fade or an overlap. 16 unit
+tests cover it; the one that matters most asserts a quarter-turn maps the box's
+long axis onto the vertical, which is what a transposed 2×2 gets wrong and
+nothing else does.
+
+Per-overlay `View`s exist for the accessibility tree only and are
+`pointerEvents="none"`. React Native's hierarchy would test axis-aligned
+rectangles in mount order, so a rotated caption would take taps from a corner
+where nothing is drawn. One full-area `Pressable` receives every touch and asks
+the hit test instead.
+
+### On the device
+
+Ready overlay, System face, empty-state project:
+
+```
+overlays=1  rendererRevision=3  preparedCount=1
+  text_mttcg3nv3m73ulr  size={width:864,height:101}  entry=1
+selectable node: "Text: Hello" at (254,760)-(826,827)
+```
+
+| Check | Result |
+|---|---|
+| Preview uses the host-owned font/renderer graph | pass — `preparedCount=1` against the injected provider |
+| One selectable node, overlay id and useful label | pass — `Text: Hello`, `testID=text-overlay-<id>` |
+| Tap text selects it | pass — node `selected=true`, rail becomes `Edit text`, no draft opened |
+| Tap outside deselects, project untouched | pass — `selected=None`, overlay data byte-identical |
+| Tap selected text opens the sheet on that overlay | pass — titled `Edit text`, prefilled `Hello` |
+| Edit several properties → one patch, one Undo | **pass** — transferred gate, below |
+
+The transferred edit gate, five properties changed in a single draft:
+
+```
+before      text='Hello'     size=0.08 colour=#ffffff align=center width=0.8
+after save  text='Hello_v2'  size=0.12 colour=#ffcc00 align=left   width=0.5
+after undo  text='Hello'     size=0.08 colour=#ffffff align=center width=0.8
+after redo  text='Hello_v2'  size=0.12 colour=#ffcc00 align=left   width=0.5
+```
+
+One undo reverts all five together and one redo returns all five — exactly one
+patch, exactly one history entry.
+
+### A harness correction
+
+The first attempt at that edit produced `Hello_Editedr` with none of the four
+chip changes applied. The chip rows sit below the keyboard, and `uiautomator`
+reports their bounds whether or not anything is covering them — so four taps
+landed on the keyboard, and one of them hit the `r` key. The stray character is
+what made it obvious; had the taps landed on dead space the run would have
+looked like four silently ignored chips. The keyboard is now dismissed before
+any chip is touched, and this is the second time in two gates that trusting a
+remembered or unoccluded coordinate produced a confident wrong reading.
+
+### The diagnostics boundary is now enforced, not remembered
+
+`DIAGNOSTICS` and `TEXT_GATE` were documented as "flipped by hand and reverted
+before committing" — a note asking someone to remember something at the moment
+they are thinking about something else, with a silent failure mode: the app
+still works, so nothing prompts a second look, and the shipped example grows a
+4 Hz overlay, two `·` rail controls and two font faces that exist only to fail.
+
+`apps/example/test/diagnosticsBoundary.test.ts` reads the screen's source and
+fails if either flag is committed `true`, so `pnpm verify` — which CI runs — is
+what refuses the commit. It also asserts both constants still exist, so a rename
+cannot make the guard vacuously pass.
+
+### The renderer was substituting fonts, and nothing above could see it
+
+The pending gate failed on its first device run, and the failure is the reason
+this gate was worth running rather than reasoning about:
+
+```
+faces:          system=ready  gate-deferred=pending  gate-rejecting=missing
+overlays:       ['gate_gate-deferred_0']
+prepared:       gate_gate-deferred_0  size={width:864,height:101}  entry=1
+preparedCount:  1
+selectable:     ['Text: via GateDeferred']
+```
+
+The face was `pending`. The renderer laid the overlay out anyway, measured it
+`ready`, drew it, and exposed it as selectable — at a plausible size, in a
+plausible place, with no error anywhere.
+
+The cause is that `layoutTextParagraph` never consulted font status. Skia's
+paragraph builder **substitutes a default typeface for a family it does not
+have and reports no error**, so a document naming a font that is still loading —
+or one this device has never had — lays out cleanly at the fallback's metrics
+and draws in the fallback's face. "It laid out" was never evidence that the
+right font was used, and every test above it supplied fonts that worked, so
+nothing could catch it.
+
+This is precisely the failure the injected-catalog contract was written to
+prevent, arriving through the one path that bypassed the catalog: the renderer
+had the *provider* but not the *catalog*, so it could register faces without
+being able to ask whether any of them were real.
+
+The fix gives the renderer the same `FontCatalog` the sheet consults, and gates
+layout on it **before** building a paragraph — laying out first and discarding
+would still have built against the fallback. `fontId` is treated as
+authoritative:
+
+- `pending` → not prepared at all, so `measure` answers `pending`; preview holds
+  its last verified frame and an exporter waits.
+- `missing` → recorded with a named reason, so `measure` answers `invalid`.
+- a span whose stored `fontFamily` contradicts its `fontId` → `invalid`, refused
+  rather than reconciled.
+- `missing` outranks `pending` across spans: waiting for a slow face is
+  pointless when another can never be drawn.
+- spans carrying no `fontId` are untouched — that is the legacy family path, and
+  whatever the platform resolves is what they asked for.
+
+Seven tests cover it, including the one that would have caught the original:
+with a `pending` face, `layouts` must be empty. The renderer had recorded one.
+
+### Move, scale and rotate
+
+The interesting decision is where a live gesture's placement lives.
+
+A drag has to show the text under the finger while the document learns nothing
+until release — sixty dispatches a second would put sixty entries in history and
+make undo step backwards through a drag one frame at a time. The obvious
+implementation is to resolve the scene and then move the overlay's command
+before drawing. That is exactly what invariant 1 forbids: placement would be
+decided outside the resolver, and preview and export would have two ideas of
+where an overlay sits.
+
+So the draft is passed **into** the resolver instead:
+
+```ts
+resolveVideoScene(project, timeUs, {
+  overlayTransformDraft: { id, transform },   // absent for every export
+})
+```
+
+One implementation, one formula, one more input. An exporter never supplies it,
+so an export is always the committed document — asserted by a test that resolves
+with `{}` and with nothing and compares the commands.
+
+The draft also had to enter the composition's cache key. A drag happens on a
+paused preview, so the latched frame's timestamp does not move and every other
+term is unchanged: the picture would have been reused and the overlay would have
+sat still under the finger until release.
+
+`commitOverlayTransform` decides what reaches the document, on the UI runtime,
+before anything is dispatched:
+
+| Gesture outcome | Dispatched |
+|---|---|
+| Moved, scaled or rotated | one `overlay/patch` |
+| Cancelled by the platform | nothing |
+| Dragged and returned to the anchor | nothing |
+| Zero-distance pan, or sub-epsilon jitter | nothing |
+| Ended non-finite (degenerate pinch) | nothing |
+
+The reversal case is the one a naive implementation gets wrong. Something *did*
+happen — the overlay moved across the screen and came back — but the transform
+is identical, and `overlay/patch` builds a new object whatever it is handed. It
+would have made a history entry whose undo appears to do nothing.
+
+Clamping is to the rules `checkTransform` already enforces and no others:
+placement within ±3 of the normalised canvas, scale positive and finite,
+rotation finite. There is deliberately no upper scale bound and no clamp of
+placement to 0..1 — text half off the frame is a composition the format allows,
+and a gesture that clamped it would make that unreachable. Non-finite values
+fall back to the anchor rather than being clamped, because `NaN` from a
+degenerate pinch would otherwise park the overlay on a bound, which looks like
+the app throwing the text across the screen for no reason.
+
+No reducer branch was added: a transform gesture is an `overlay/patch`, per
+invariant 3.
+
+### The gesture, on the device
+
+| Check | Result |
+|---|---|
+| Drag moves the selected overlay | pass — 188/282 px for a 200/300 swipe |
+| One patch, one Undo | pass — undo returns `254,760` exactly; redo restores `442,1042` |
+| Cancelled gesture dispatches nothing | pass |
+| Nothing selected → drag moves nothing | pass |
+| Reversal-to-anchor dispatches nothing | contract only — see below |
+
+The cancellation case is the strong one, because it does not depend on the
+injector's precision:
+
+```
+committed position   183,653
+after a long drag then CANCEL   183,653      ← draft discarded
+one Undo             183,683                 ← the PREVIOUS real edit
+```
+
+If the cancelled gesture had committed, that Undo would have reverted the cancel
+and left the overlay where it already was. It reverted the edit before it, so
+the cancelled gesture made no history entry.
+
+**Reversal-to-anchor could not be settled on the device, and is recorded as
+contract-only.** It needs one continuous gesture that returns to *exactly* its
+origin, and injected gestures do not deliver exactly: `input swipe` is a whole
+gesture per invocation, so an out-and-back is two drags, each of which correctly
+committed. A scripted `motionevent` DOWN/MOVE…/UP that returned to its start
+point still left the overlay 30 px up, one step of the injected path. This is
+the same class of limit already recorded for synthetic multitouch — injection is
+sound for orderings and useless for gain. The behaviour is covered by five unit
+tests (cancellation, reversal, zero-distance pan, sub-epsilon jitter, non-finite
+end), and the device evidence for the sibling case, cancellation, passes.
+
+**Gesture ownership is weak device evidence and strong structural evidence.**
+Dragging with nothing selected moved no overlay and left the playhead at
+`0:00.000`. But the gate project is the empty state, so there is no clip to
+scrub and that readout would not have moved either way. The real separation is
+structural: the timeline's gestures live on a track below the preview, the
+preview's detector is the only gesture attached to it, and the transform
+gestures are `.enabled(selected)`. A project with clips would make this a real
+measurement; the empty-state project cannot.
+
+Two other harness notes. The rail scrolls, and adding two gate controls pushed
+`Text` off-screen — `uiautomator` then reported it missing, which reads exactly
+like the control having been removed. And an accessibility node's bounds are
+clipped to its parent, so a dragged overlay's reported box narrows as it reaches
+the preview edge; only its left and top edges are usable as evidence.
+
+### The clean release
+
+Flags reverted, `pnpm verify` green, release rebuilt and installed:
+
+```
+gate controls present : NONE
+rail                  : ['Add clip', 'Clips', 'Audio', 'Text']
+faces offered         : ['Font System, ready']
+```
+
+Text still works in the shipped configuration — the sheet opens and focuses, the
+only face on offer is the guaranteed System one, the overlay renders, and the
+tap sequence is correct:
+
+```
+before tap    Text: Ship  selected=false  rail=Text
+1st tap       Text: Ship  selected=true   rail=Edit text
+2nd tap       sheet open                  (the modal covers the tree)
+```
+
+One reading during this check was mine rather than the app's: a dump taken
+during the modal's transition enumerated neither the sheet nor the screen
+beneath it, which looked exactly like the overlay having vanished from a
+release build. Re-run deliberately, nothing was wrong. Third occurrence in this
+gate of an accessibility dump being trusted at the wrong instant.

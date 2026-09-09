@@ -23,6 +23,7 @@ import {
   useVideoProject,
   useVideoSelection,
   type VideoOverlay,
+  type VideoTransform,
   type VideoProject,
 } from '@pictor/video-core'
 import {
@@ -120,6 +121,8 @@ import {
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 import { createTextEditing, releaseDeferredFace, type TextEditing } from '../media/textEditing'
+import { TextSelectionLayer } from '../media/TextSelectionLayer'
+import { GATE_DEFERRED, GATE_REJECTING } from '../media/textFaces'
 import { createResourceOwner } from '../media/disposableGraph'
 import { createTextDraft, type TextDraft } from '@pictor/video-text'
 
@@ -182,7 +185,7 @@ const DIAGNOSTICS = false
  *
  * Flipped by hand for the text gate and reverted before committing.
  */
-const TEXT_GATE = true
+const TEXT_GATE = false
 
 /**
  * Bundled clips, so the editor can be exercised without personal media.
@@ -407,6 +410,43 @@ function Editor() {
     read()
     return textEditing.catalog.subscribe(read)
   }, [textEditing])
+  /*
+    A face moved, so everything laid out before it is suspect.
+
+    `setFonts` discards every prepared paragraph and bumps the renderer's
+    resource generation. That is heavier than re-laying out only the overlays
+    using the face that changed, and it is deliberate: a paragraph built while a
+    face was missing keeps the *fallback's* metrics, and nothing about the
+    overlay, the project size or the font id changes when the real face arrives.
+    There is no cheaper key that can see the difference.
+  */
+  useEffect(() => {
+    if (!textEditing) return
+    textEditing.renderer.setFonts(textEditing.provider)
+  }, [textEditing, catalogRevision])
+  /*
+    Lay out on the JS runtime, whenever anything that decides a layout moves.
+
+    Runs after the effect above, so a font arrival discards first and re-lays
+    out second — which is what makes the catalog revision, the renderer revision
+    and the prepared entry's identity all advance together for the same overlay
+    object.
+  */
+  const [rendererRevision, setRendererRevision] = useState(0)
+  useEffect(() => {
+    if (!textEditing) return
+    textEditing.renderer.prepare(project.overlays, project.size)
+    /*
+      Published as state, not read back off the renderer's own revision.
+
+      That revision is a shared value, and a shared value written from the JS
+      runtime does not read back on the JS runtime in the same tick — the UI
+      runtime sees it, which is what `measure` needs, but a React render here
+      would keep observing the previous number. This counter advances exactly
+      once per prepare on the runtime that renders.
+    */
+    setRendererRevision((r) => r + 1)
+  }, [textEditing, catalogRevision, project.overlays, project.size])
   useEffect(
     () =>
       createResourceOwner(
@@ -610,6 +650,14 @@ function Editor() {
     The sheet is presentational so that closing it cannot commit anything; the
     draft outlives a re-render and dies only when Save or Cancel says so.
   */
+  /*
+    Which text overlay is selected, if any.
+
+    Screen state, deliberately: selecting is not an edit, so it dispatches
+    nothing, makes no history entry and cannot be undone. The document does not
+    record what someone is looking at.
+  */
+  const [selectedOverlayId, setSelectedOverlayId] = useState<string | null>(null)
   const [textDraft, setTextDraft] = useState<TextDraft | null>(null)
   /** Which overlay the sheet is editing, or `null` when it is creating one. */
   const [textDraftSubject, setTextDraftSubject] = useState<string | null>(null)
@@ -639,6 +687,63 @@ function Editor() {
       setTextDraftSubject(overlay?.id ?? null)
     },
     [textEditing, clock],
+  )
+
+  /*
+    The selected overlay, or null.
+
+    Looked up from the project rather than stored, so a selection that outlives
+    its overlay — deleted from the timeline, or scrolled out of its own time
+    range — resolves to nothing instead of naming an id that is gone.
+  */
+  const selectedTextOverlay = useMemo(
+    () => project.overlays.find((o) => o.id === selectedOverlayId && o.type === 'text') ?? null,
+    [project.overlays, selectedOverlayId],
+  )
+
+  /*
+    The measured box of a prepared overlay, straight from the renderer.
+
+    Recreated when the renderer prepares, because that is when the answer can
+    change; the identity of this function is what tells the selection layer to
+    re-measure its boxes.
+  */
+  const preparedSizeOf = useMemo(
+    () => (overlayId: string) => textEditing?.renderer.measuredSize(overlayId),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [textEditing, rendererRevision],
+  )
+  /*
+    A JS-runtime playhead for selection geometry.
+
+    The compositor follows `clock.value` on the UI runtime at the display rate,
+    which React cannot read. Selection needs a number on this side to resolve a
+    scene against, and it only has to be right when someone is looking at a
+    still frame and reaching for an overlay — so it is sampled on a seek and on
+    a pause rather than every frame, which would re-render the tree at 60 Hz to
+    move outlines nobody can tap mid-playback.
+  */
+  const [playheadForSelection, setPlayheadForSelection] = useState(0)
+  /*
+    The live gesture's placement, read by the resolver on the UI runtime.
+
+    `null` whenever nothing is being dragged, so the committed document is what
+    gets drawn the rest of the time — including every frame of an export.
+  */
+  const overlayDraft = useSharedValue<{ id: string; transform: VideoTransform } | null>(null)
+  /**
+   * One patch, on release, only when the gesture changed something.
+   *
+   * `overlay/patch` is the existing command — a transform gesture adds no
+   * reducer branch, per invariant 3. The decision about whether to dispatch at
+   * all was already made on the UI runtime by `commitOverlayTransform`; a
+   * cancellation, a reversal to the anchor and a no-op never reach here.
+   */
+  const commitOverlayTransformPatch = useCallback(
+    (overlayId: string, transform: VideoTransform) => {
+      editor.dispatch({ type: 'overlay/patch', id: overlayId, patch: { transform } })
+    },
+    [editor],
   )
 
   const closeTextSheet = useCallback(
@@ -809,6 +914,27 @@ function Editor() {
     [],
   )
 
+  /*
+    The clock, sampled coarsely onto the JS runtime for selection geometry.
+
+    The store's playhead is not usable for this: it parks during playback while
+    the canvas follows the animated clock, so outlines derived from it would sit
+    where the video no longer is. Both the outlines and the hit test have to
+    resolve their scene at the instant the compositor drew.
+
+    Quantised to 100 ms because the alternative is a React render per display
+    tick to move a rectangle nobody can tap mid-playback, which would undo the
+    reason the playhead lives on the UI thread. Selection happens on a still
+    frame, and after a seek settles this is exact.
+  */
+  useAnimatedReaction(
+    () => Math.round(clock.value.value / 100_000),
+    (quantum, previous) => {
+      if (quantum !== previous) runOnJS(setPlayheadForSelection)(quantum * 100_000)
+    },
+    [],
+  )
+
   /**
    * Acquisition, through the one shared host helper.
    *
@@ -949,8 +1075,78 @@ function Editor() {
     return <IconRateNormal size={20} color={THEME.text} />
   }
 
+  /*
+    A stable number for "is this the same prepared object as last time".
+
+    Diagnostics only. Object identity is the fact the gate needs — a font
+    arriving must produce a *new* entry for the same overlay id, not a mutated
+    one — and identity cannot cross the logcat boundary, so it is interned here
+    into something that can.
+  */
+  const entryIds = useRef(new WeakMap<object, number>())
+  const entryNext = useRef(1)
+  const entryIdentity = (entry: unknown): number | null => {
+    if (entry === null || entry === undefined || typeof entry !== 'object') return null
+    const seen = entryIds.current.get(entry as object)
+    if (seen !== undefined) return seen
+    const assigned = entryNext.current
+    entryNext.current += 1
+    entryIds.current.set(entry as object, assigned)
+    return assigned
+  }
+
+  /*
+    Overlays naming a face that is pending or missing.
+
+    The sheet cannot author these — it refuses to save exactly this state, which
+    is the 2a behaviour — but a document can still arrive holding one: written
+    on a device where the font existed, opened on one where it does not, or
+    opened before a slow face has finished loading. That is the case the
+    renderer has to answer for, so the gate imports it directly rather than
+    going through the editor.
+  */
+  const authorGateOverlay = (face: { id: string; family: string }) => {
+    editor.dispatch({
+      type: 'overlay/add',
+      overlay: {
+        id: `gate_${face.id}_${project.overlays.length}`,
+        type: 'text',
+        start: 0,
+        duration: 5_000_000,
+        transform: { x: 0.5, y: 0.3, scale: 1, rotation: 0 },
+        opacity: 1,
+        data: {
+          spans: [
+            {
+              text: `via ${face.family}`,
+              color: '#ffffff',
+              // Authoritative: the renderer must honour this id or refuse, and
+              // must never quietly resolve it to a face that happens to work.
+              fontId: face.id,
+              fontFamily: face.family,
+              fontSize: 0.08,
+              fontWeight: 700,
+            },
+          ],
+          align: 'center',
+          maxWidth: 0.8,
+        },
+      } as never,
+    })
+  }
+
   const textGateTools: VideoToolItem[] = TEXT_GATE
     ? [
+        {
+          id: 'tg-pending',
+          label: '·pend',
+          onPress: () => authorGateOverlay(GATE_DEFERRED),
+        },
+        {
+          id: 'tg-missing',
+          label: '·miss',
+          onPress: () => authorGateOverlay(GATE_REJECTING),
+        },
         {
           id: 'tg-release',
           label: '·rel',
@@ -981,6 +1177,23 @@ function Editor() {
                     : [],
                   overlayIds: project.overlays.map((o) => o.id),
                   overlayData: project.overlays.map((o) => o.data),
+                  /*
+                    What the renderer actually prepared, per overlay.
+
+                    `prepared` is the identity of the entry itself — a counter
+                    the host assigns each distinct object it observes — so the
+                    gate can assert that a face arriving *replaces* the entry for
+                    the same overlay id rather than merely bumping a number
+                    beside it.
+                  */
+                  rendererRevision,
+                  preparedCount: textEditing?.renderer.preparedCount ?? null,
+                  prepared: project.overlays.map((o) => ({
+                    id: o.id,
+                    size: textEditing?.renderer.measuredSize(o.id) ?? null,
+                    entry: entryIdentity(textEditing?.renderer.resources()[o.id]),
+                  })),
+                  selectedOverlayId,
                   draftOpen: textDraft !== null,
                   draftText: textDraft?.text() ?? null,
                   draftFace: textDraft?.face().id ?? null,
@@ -1027,11 +1240,17 @@ function Editor() {
     },
     {
       id: 'text',
-      label: 'Text',
+      /*
+        Context-sensitive, so a selected overlay has a reachable edit action.
+
+        Tapping selected text opens it too, but that gesture is awkward under a
+        screen reader — this is the same operation as a labelled control.
+      */
+      label: selectedTextOverlay ? 'Edit text' : 'Text',
       icon: <IconText size={20} color={THEME.text} />,
       // Waits for the font graph rather than opening an empty picker.
       disabled: textEditing === null,
-      onPress: () => openTextSheet(null),
+      onPress: () => openTextSheet(selectedTextOverlay ?? null),
     },
     /*
       One dial per rate, at three needle angles.
@@ -1143,16 +1362,39 @@ function Editor() {
       preview={(rect) => (
         <VideoPreviewStage rect={rect} theme={THEME} sourceAspect={sourceAspect}>
           {(fitted: Rect) => (
-            <Preview
-              surface={surface as ExternalTextureSurface | undefined}
-              frameWidth={frameWidth}
-              frameHeight={frameHeight}
-              fitted={fitted}
-              surfaceGeneration={surfaceGeneration}
-              project={project}
-              playheadUs={clock.value}
-              onCounters={DIAGNOSTICS ? setConsumer : undefined}
-            />
+            <>
+              <Preview
+                surface={surface as ExternalTextureSurface | undefined}
+                frameWidth={frameWidth}
+                frameHeight={frameHeight}
+                fitted={fitted}
+                surfaceGeneration={surfaceGeneration}
+                project={project}
+                playheadUs={clock.value}
+                textEditing={textEditing}
+                rendererRevision={rendererRevision}
+                overlayDraft={overlayDraft}
+                onCounters={DIAGNOSTICS ? setConsumer : undefined}
+              />
+              {textEditing ? (
+                <TextSelectionLayer
+                  project={project}
+                  playheadUs={playheadForSelection}
+                  fitted={fitted}
+                  sizeOf={preparedSizeOf}
+                  rendererRevision={rendererRevision}
+                  selectedId={selectedOverlayId}
+                  draft={overlayDraft}
+                  onCommitTransform={commitOverlayTransformPatch}
+                  onSelect={setSelectedOverlayId}
+                  onDeselect={() => setSelectedOverlayId(null)}
+                  onEdit={(id) => {
+                    const overlay = project.overlays.find((o) => o.id === id)
+                    if (overlay) openTextSheet(overlay)
+                  }}
+                />
+              ) : null}
+            </>
           )}
         </VideoPreviewStage>
       )}
@@ -1472,6 +1714,17 @@ function Preview(props: {
   project: VideoProject
   /** Project time on the UI runtime. */
   playheadUs: SharedValue<number>
+  /** The host's text graph, or `null` while it is being built. */
+  textEditing: TextEditing | null
+  /**
+   * The renderer's own revision, so a font arrival re-reads `resources()`.
+   *
+   * `resources()` returns a new record each time `prepare` changes anything,
+   * but nothing about React's render would otherwise know that happened.
+   */
+  rendererRevision: number
+  /** The live gesture placement, handed to the resolver. */
+  overlayDraft: SharedValue<{ id: string; transform: VideoTransform } | null>
   onCounters?: (counters: ConsumerCounters) => void
 }) {
   const { fitted } = props
@@ -1517,6 +1770,11 @@ function Preview(props: {
     `useComposedVideoFrame`. An exporter calls the same function against its own
     canvas. The target differs; the drawing does not.
   */
+  // Re-read whenever the renderer says it prepared something new.
+  const overlayResources = useMemo(
+    () => props.textEditing?.renderer.resources() ?? {},
+    [props.textEditing, props.rendererRevision],
+  )
   const { picture, recordings, reuses, holds } = useComposedVideoFrame({
     width: fitted.width,
     height: fitted.height,
@@ -1528,6 +1786,16 @@ function Preview(props: {
     playheadUs: props.playheadUs,
     background: THEME.background ?? '#000000',
     surfaceGeneration: props.surfaceGeneration,
+    /*
+      The host's own renderer and the resources it prepared.
+
+      `@pictor/video-skia` never looks inside either: it finds the renderer that
+      claims `'text'` and hands back the resource the scene named. That is what
+      keeps the text renderer opt-in and this screen's choice.
+    */
+    overlayRenderers: props.textEditing?.overlays,
+    overlayResources: overlayResources,
+    overlayDraft: props.overlayDraft,
   })
   // Published in an effect, not during render. Calling a parent's setState while
   // rendering is a side effect in render: React recovers by re-rendering the

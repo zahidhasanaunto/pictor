@@ -652,3 +652,265 @@ describe('rasterising for export', () => {
     }
   })
 })
+
+/**
+ * The gates transferred out of Text 2a.
+ *
+ * These could not be device-tested in 2a because nothing rendered an overlay,
+ * so nothing could select one. They are asserted here at the contract, and on
+ * the device against the wired preview.
+ */
+describe('a pending face draws nothing and is never substituted', () => {
+  beforeEach(() => {
+    layouts.length = 0
+  })
+
+  it('measures pending before anything is prepared, and does not draw', () => {
+    const renderer = createTextOverlayRenderer()
+    const o = overlay(textData(), 'pending-1')
+    // Nothing prepared: the font has not arrived, so there is no resource.
+    const measurement = renderer.measure('pending-1', undefined, { projectSize: PROJECT })
+    expect(measurement.status).toBe('pending')
+    // A pending overlay has no measured size, so nothing can select it either.
+    expect(renderer.measuredSize('pending-1')).toBeUndefined()
+
+    const canvas = { save: vi.fn(), restoreToCount: vi.fn(), scale: vi.fn(), translate: vi.fn(), concat: vi.fn(), drawRRect: vi.fn() }
+    renderer.draw(canvas as never, 'pending-1', undefined, { width: 10, height: 10 })
+    // Not a fallback face, not a substituted family: nothing at all.
+    expect(canvas.drawRRect).not.toHaveBeenCalled()
+    expect(layouts).toHaveLength(0)
+    void o
+  })
+
+  it('names the reason for an invalid overlay and still draws nothing', () => {
+    const renderer = createTextOverlayRenderer()
+    // Authoritative data the renderer cannot honour.
+    renderer.prepare([overlay({ spans: [], maxWidth: 0.8, align: 'left' }, 'bad')], PROJECT)
+    const measurement = renderer.measure('bad', undefined, { projectSize: PROJECT })
+    expect(measurement.status).toBe('invalid')
+    expect(typeof (measurement as { reason?: string }).reason).toBe('string')
+    expect((measurement as { reason: string }).reason.length).toBeGreaterThan(0)
+    expect(renderer.measuredSize('bad')).toBeUndefined()
+  })
+})
+
+describe('a face arriving replaces the prepared entry for the same overlay', () => {
+  beforeEach(() => {
+    layouts.length = 0
+  })
+
+  it('advances the revision and swaps entry identity, for one unchanged object', () => {
+    const renderer = createTextOverlayRenderer()
+    // The same overlay object throughout: nothing about the document changes,
+    // only the fonts underneath it.
+    const o = overlay(textData(), 'stable')
+
+    renderer.prepare([o], PROJECT)
+    const firstRevision = rev(renderer)
+    const firstEntry = renderer.resources()['stable']
+    const firstSize = renderer.measuredSize('stable')
+    expect(firstEntry).toBeDefined()
+    expect(firstSize).toBeDefined()
+
+    // Re-preparing with nothing changed must reuse, or every frame would
+    // relayout and the identity check below would prove nothing.
+    renderer.prepare([o], PROJECT)
+    expect(renderer.resources()['stable']).toBe(firstEntry)
+    expect(rev(renderer)).toBe(firstRevision)
+
+    // The font arrives.
+    renderer.setFonts({} as never)
+    renderer.prepare([o], PROJECT)
+
+    const secondEntry = renderer.resources()['stable']
+    expect(secondEntry).toBeDefined()
+    // The identity is what matters: a mutated entry would keep the metrics the
+    // fallback gave it while looking, to every cache, exactly the same.
+    expect(secondEntry).not.toBe(firstEntry)
+    expect(rev(renderer)).toBeGreaterThan(firstRevision)
+    // And it genuinely re-laid it out rather than reusing a cached box.
+    expect(layouts.length).toBeGreaterThanOrEqual(2)
+  })
+
+  it('exposes the same measured box to selection that it drew', () => {
+    const renderer = createTextOverlayRenderer()
+    const o = overlay(textData(), 'sized')
+    renderer.prepare([o], PROJECT)
+
+    const measurement = renderer.measure('sized', renderer.resources()['sized'], {
+      projectSize: PROJECT,
+    })
+    expect(measurement.status).toBe('ready')
+    // One number, read two ways. A hit test using `measuredSize` and a
+    // compositor using `measure` cannot disagree about how big the text is.
+    expect(renderer.measuredSize('sized')).toEqual((measurement as { size: unknown }).size)
+  })
+
+  it('forgets the measured size when the overlay leaves the project', () => {
+    const renderer = createTextOverlayRenderer()
+    renderer.prepare([overlay(textData(), 'gone')], PROJECT)
+    expect(renderer.measuredSize('gone')).toBeDefined()
+    renderer.prepare([], PROJECT)
+    // Selection must not keep offering a box for something no longer drawn.
+    expect(renderer.measuredSize('gone')).toBeUndefined()
+  })
+})
+
+describe('preview and export resolve the same prepared resource', () => {
+  it('hands both the identical entry object', () => {
+    const renderer = createTextOverlayRenderer({
+      rasterSink: { stage: () => ({ file: 'f', byteLength: 4, checksum: 1 }), remove: vi.fn() } as never,
+    })
+    const o = overlay(textData(), 'shared')
+    renderer.prepare([o], PROJECT)
+
+    // The resource table the compositor reads is the same table an exporter is
+    // given, keyed the same way — so there is no path where preview draws one
+    // layout and the export rasterises another.
+    const entry = renderer.resources()['shared']
+    expect(entry).toBeDefined()
+
+    const measured = renderer.measure('shared', entry, { projectSize: PROJECT })
+    const exported = renderer.prepareExport!('shared', entry, {
+      projectSize: PROJECT,
+      rasterScale: 1,
+      timeUs: 0,
+    } as never)
+    expect(measured.status).toBe('ready')
+    expect(exported.status).toBe('ready')
+    // The exported raster's size is the measured box, not a re-measurement.
+    expect((exported as { resource: { size: unknown } }).resource.size).toEqual(
+      (measured as { size: unknown }).size,
+    )
+  })
+})
+
+/**
+ * The authoritative-font refusal.
+ *
+ * The device found this: an overlay naming a face that was still loading
+ * prepared, measured `ready`, drew, and was selectable. Skia's paragraph
+ * builder substitutes a default typeface for a family it does not have and
+ * reports no error, so "it laid out" is not evidence that the right font was
+ * used. Nothing above catches it, because everything above supplies fonts that
+ * work.
+ */
+describe('an authoritative fontId is honoured or refused, never substituted', () => {
+  const catalogOf = (statuses: Record<string, 'ready' | 'pending' | 'missing'>) => {
+    let revision = 1
+    return {
+      bump: () => {
+        revision += 1
+      },
+      set: (id: string, status: 'ready' | 'pending' | 'missing') => {
+        statuses[id] = status
+        revision += 1
+      },
+      catalog: {
+        snapshot: () => ({
+          revision,
+          faces: Object.keys(statuses).map((id) => ({ id, family: `fam-${id}`, label: id })),
+          status: (id: string) => statuses[id] ?? 'missing',
+        }),
+        subscribe: () => () => {},
+      },
+    }
+  }
+
+  const spanWith = (fontId: string, fontFamily: string) =>
+    textData({
+      spans: [{ text: 'hello world', color: '#fff', fontFamily, fontSize: 0.06, fontId }],
+    } as never)
+
+  beforeEach(() => {
+    layouts.length = 0
+  })
+
+  it('does not lay out at all while the face is pending', () => {
+    const c = catalogOf({ f1: 'pending' })
+    const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
+    renderer.prepare([overlay(spanWith('f1', 'fam-f1'), 'o')], PROJECT)
+
+    // The bug was here: layout ran, against Skia's fallback.
+    expect(layouts).toHaveLength(0)
+    expect(renderer.preparedCount).toBe(0)
+    expect(renderer.measuredSize('o')).toBeUndefined()
+    expect(renderer.measure('o', renderer.resources()['o'], { projectSize: PROJECT }).status).toBe(
+      'pending',
+    )
+  })
+
+  it('names the reason and refuses when the face is missing', () => {
+    const c = catalogOf({ f1: 'missing' })
+    const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
+    renderer.prepare([overlay(spanWith('f1', 'fam-f1'), 'o')], PROJECT)
+
+    expect(layouts).toHaveLength(0)
+    const m = renderer.measure('o', renderer.resources()['o'], { projectSize: PROJECT })
+    expect(m.status).toBe('invalid')
+    // Named, so the reason can be shown rather than guessed at.
+    expect((m as { reason: string }).reason).toContain('f1')
+  })
+
+  it('prefers "missing" over "pending" when spans disagree', () => {
+    // One span can never be drawn, so waiting for the other is pointless.
+    const c = catalogOf({ slow: 'pending', gone: 'missing' })
+    const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
+    const data = textData({
+      spans: [
+        { text: 'a', color: '#fff', fontFamily: 'fam-slow', fontSize: 0.06, fontId: 'slow' },
+        { text: 'b', color: '#fff', fontFamily: 'fam-gone', fontSize: 0.06, fontId: 'gone' },
+      ],
+    } as never)
+    renderer.prepare([overlay(data, 'o')], PROJECT)
+    expect(renderer.measure('o', undefined, { projectSize: PROJECT }).status).toBe('invalid')
+  })
+
+  it('refuses a span whose stored family contradicts its face', () => {
+    // Renders differently depending on which field a reader trusts. Refused
+    // rather than reconciled, so the two cannot drift apart permanently.
+    const c = catalogOf({ f1: 'ready' })
+    const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
+    renderer.prepare([overlay(spanWith('f1', 'something-else'), 'o')], PROJECT)
+    const m = renderer.measure('o', undefined, { projectSize: PROJECT })
+    expect(m.status).toBe('invalid')
+    expect(layouts).toHaveLength(0)
+  })
+
+  it('lays out once the face is ready, and only then', () => {
+    const c = catalogOf({ f1: 'pending' })
+    const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
+    const o = overlay(spanWith('f1', 'fam-f1'), 'o')
+
+    renderer.prepare([o], PROJECT)
+    expect(renderer.preparedCount).toBe(0)
+
+    // The face arrives. The host discards and re-prepares, exactly as the
+    // screen does on a catalog revision.
+    c.set('f1', 'ready')
+    renderer.setFonts({} as never)
+    renderer.prepare([o], PROJECT)
+
+    expect(layouts).toHaveLength(1)
+    expect(renderer.preparedCount).toBe(1)
+    expect(renderer.measuredSize('o')).toBeDefined()
+    expect(renderer.measure('o', renderer.resources()['o'], { projectSize: PROJECT }).status).toBe(
+      'ready',
+    )
+  })
+
+  it('leaves spans without a fontId alone', () => {
+    // The legacy path: a family and whatever the platform resolves, which is
+    // what that span asked for.
+    const c = catalogOf({})
+    const renderer = createTextOverlayRenderer({ catalog: c.catalog as never })
+    renderer.prepare([overlay(textData(), 'o')], PROJECT)
+    expect(renderer.preparedCount).toBe(1)
+  })
+
+  it('a host with no catalog still works', () => {
+    const renderer = createTextOverlayRenderer()
+    renderer.prepare([overlay(spanWith('f1', 'fam-f1'), 'o')], PROJECT)
+    expect(renderer.preparedCount).toBe(1)
+  })
+})

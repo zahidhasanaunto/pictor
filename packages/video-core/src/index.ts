@@ -146,6 +146,14 @@ export {
 } from './playlist'
 
 export {
+  hitTestOverlays,
+  overlayLocalPoint,
+  withinSize,
+  type OverlayHit,
+  type ProjectPoint,
+} from './overlayHitTest'
+
+export {
   resolveVideoScene,
   sceneClipIdForWindow,
   sceneMatrixFor,

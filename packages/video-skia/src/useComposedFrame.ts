@@ -6,7 +6,7 @@ import {
 } from '@shopify/react-native-skia'
 import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
-import { resolveVideoScene, type VideoProject } from '@pictor/video-core'
+import { resolveVideoScene, type VideoProject, type VideoTransform } from '@pictor/video-core'
 import { createOverlayMeasurementCache, revisionOf, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
@@ -131,6 +131,18 @@ export interface ComposedFrameOptions {
   /** Prepared overlay resources, by id. Opaque to this package. */
   overlayResources?: Readonly<Record<string, unknown>>
   /**
+   * A live gesture's placement for one overlay, or `null`.
+   *
+   * Handed straight to the resolver, never applied to the resolved scene: an
+   * editor dragging an overlay must show it under the finger without the
+   * document learning about it, and placement may only be decided in one place.
+   * See `ResolveSceneOptions.overlayTransformDraft`.
+   *
+   * A shared value because the finger is on the UI runtime and React never sees
+   * the intermediate positions.
+   */
+  overlayDraft?: SharedValue<{ id: string; transform: VideoTransform } | null>
+  /**
    * What the stage is, behind the picture.
    *
    * Painted whenever the clip might not cover it — a fade, or a transform that
@@ -188,6 +200,7 @@ export interface ComposedFrame {
 export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFrame {
   const { width, height, image, transform, timestampUs, windowIndex } = options
   const clipId = options.clipId
+  const draft = options.overlayDraft
   const project = options.project
   const playheadUs = options.playheadUs
   const background = options.background
@@ -261,6 +274,8 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     laid out in the font that was replaced.
   */
   const forRevision = useSharedValue(-1)
+  /** The draft signature the current picture was recorded at. */
+  const forDraft = useSharedValue(0)
   // Hoisted so the worklet captures a value, not a member access.
   const renderers = options.overlayRenderers
 
@@ -286,6 +301,21 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     const drawable = source.image !== null && source.transform.length > 0
     const stamp = drawable ? timestampUs.value : -1
 
+    /*
+      The draft belongs in the cache key.
+
+      A drag happens on a paused preview, so the latched frame's timestamp does
+      not move and every other term is unchanged — the picture would be reused
+      and the overlay would sit still under the finger until release. Reduced to
+      one number so the comparison stays a scalar.
+    */
+    const live = draft === undefined ? null : draft.value
+    let draftKey = 0
+    if (live !== null) {
+      const t = live.transform
+      draftKey = t.x * 7919 + t.y * 104729 + t.scale * 1299709 + t.rotation * 15485863 + 1
+    }
+
     if (
       picture.value !== null &&
       stamp === forStamp.value &&
@@ -293,6 +323,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       source.windowIndex === forWindow.value &&
       project === forProject.value &&
       overlayRevision === forRevision.value &&
+      draftKey === forDraft.value &&
       width === forWidth.value &&
       height === forHeight.value
     ) {
@@ -307,7 +338,12 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     // Resolved here, once per recorded frame: the interpreter is handed a
     // scene and never a project.
     const outcome = composeVideoFrame(canvas, {
-      scene: resolveVideoScene(project, playheadUs.value, { background }),
+      scene: resolveVideoScene(project, playheadUs.value, {
+        background,
+        // `undefined` when nothing is being dragged, which is every frame of an
+        // ordinary preview and every frame of an export.
+        overlayTransformDraft: live === null ? undefined : live,
+      }),
       resources: { video: source, overlays: overlayResources },
       width,
       height,
@@ -354,6 +390,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     forWindow.value = source.windowIndex
     forProject.value = project
     forRevision.value = overlayRevision
+    forDraft.value = draftKey
     forWidth.value = width
     forHeight.value = height
     recordings.value += 1

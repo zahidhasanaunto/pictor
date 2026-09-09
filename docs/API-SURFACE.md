@@ -431,7 +431,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-201 exported names.
+206 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -488,6 +488,7 @@ only when someone deliberately marks it.
 | `formatMicros` | function | yes | pre-1.0 |
 | `frameToMicros` | function | yes | pre-1.0 |
 | `gainAt` | function | yes | experimental |
+| `hitTestOverlays` | function | yes | experimental |
 | `isDuration` | function | yes | pre-1.0 |
 | `isJsonValue` | function | yes | pre-1.0 |
 | `isMicros` | function | yes | pre-1.0 |
@@ -512,6 +513,8 @@ only when someone deliberately marks it.
 | `MIN_CLIP_MICROS` | const | yes | pre-1.0 |
 | `MIN_PLAYBACK_RATE` | const | yes | pre-1.0 |
 | `MIN_PX_PER_SECOND` | const | yes | experimental |
+| `OverlayHit` | interface | yes | experimental |
+| `overlayLocalPoint` | function | yes | experimental |
 | `panToTime` | function | yes | pre-1.0 |
 | `planClipShards` | function | yes | experimental |
 | `playableDuration` | function | yes | pre-1.0 |
@@ -527,6 +530,7 @@ only when someone deliberately marks it.
 | `PlaylistResult` | interface | yes | pre-1.0 |
 | `prioritise` | function | yes | pre-1.0 |
 | `projectDuration` | function | yes | pre-1.0 |
+| `ProjectPoint` | interface | yes | experimental |
 | `projectTimeToWindow` | function | yes | pre-1.0 |
 | `pxToUs` | function | yes | experimental |
 | `Rect` | interface | yes | experimental |
@@ -635,6 +639,7 @@ only when someone deliberately marks it.
 | `VisibleRange` | interface | yes | experimental |
 | `WindowPosition` | interface | yes | pre-1.0 |
 | `windowToProjectTime` | function | yes | pre-1.0 |
+| `withinSize` | function | yes | experimental |
 | `zoomAbout` | function | yes | pre-1.0 |
 
 ## @pictor/video-android
@@ -816,7 +821,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-ui
 
-251 exported names.
+257 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -836,6 +841,7 @@ only when someone deliberately marks it.
 | `canonicalViewportX` | function | yes | experimental |
 | `cardUnderRowX` | function | yes | experimental |
 | `centeredContentX` | function | yes | experimental |
+| `clampOverlayTransform` | function | yes | experimental |
 | `clearTrimDraft` | function | yes | experimental |
 | `clipAtX` | function | yes | experimental |
 | `ClipExtent` | interface | yes | experimental |
@@ -848,6 +854,7 @@ only when someone deliberately marks it.
 | `clipWindow` | function | yes | experimental |
 | `ClipWindow` | interface | yes | experimental |
 | `ClipWindowInput` | interface | yes | experimental |
+| `commitOverlayTransform` | function | yes | experimental |
 | `countEvent` | function | yes | experimental |
 | `countLevel` | function | yes | experimental |
 | `createAnnouncer` | function | yes | experimental |
@@ -861,6 +868,7 @@ only when someone deliberately marks it.
 | `DEFAULT_SPACING` | const | yes | experimental |
 | `describeClips` | function | yes | experimental |
 | `describeTrimHandle` | function | yes | experimental |
+| `draftOverlayTransform` | function | yes | experimental |
 | `dragAutoscroll` | function | yes | experimental |
 | `draggedCardCentre` | function | yes | experimental |
 | `DrawnHandle` | interface | yes | experimental |
@@ -930,7 +938,10 @@ only when someone deliberately marks it.
 | `MIN_TOUCH_TARGET_DP` | const | yes | experimental |
 | `monotonicNow` | function | yes | experimental |
 | `NO_INSETS` | const | yes | experimental |
+| `OverlayTransform` | interface | yes | experimental |
+| `overlayTransformChanged` | function | yes | experimental |
 | `PendingReveal` | interface | yes | experimental |
+| `PLACEMENT_BOUND` | const | yes | pre-1.0 |
 | `PlayheadAnchor` | interface | yes | experimental |
 | `playheadPosition` | function | yes | experimental |
 | `PREVIEW_ASPECT` | const | yes | experimental |
@@ -1076,4 +1087,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 997 | 980 | 0 | 469 | 525 | 3 |
+| 1008 | 991 | 0 | 470 | 535 | 3 |

@@ -350,6 +350,15 @@ export {
 } from './revealSession'
 
 export {
+  PLACEMENT_BOUND,
+  clampOverlayTransform,
+  commitOverlayTransform,
+  draftOverlayTransform,
+  overlayTransformChanged,
+  type OverlayTransform,
+} from './overlayTransformSession'
+
+export {
   clearTrimDraft,
   injectTrimDraft,
   type TrimDraftInjection,

@@ -1,7 +1,13 @@
 import { Skia } from '@shopify/react-native-skia'
 import { GATE_DEFERRED, GATE_REJECTING, composeFaces } from './textFaces'
 import { createSkiaFontStore, type FontStore } from '@pictor/skia'
-import { createFontCatalog, type FontCatalogAdapter } from '@pictor/video-text'
+import {
+  createFontCatalog,
+  createTextOverlayRenderer,
+  type FontCatalogAdapter,
+  type TextOverlayRenderer,
+} from '@pictor/video-text'
+import { createOverlayRegistry, type OverlayRegistry } from '@pictor/video-skia'
 
 /**
  * The host's font graph, constructed once.
@@ -62,6 +68,16 @@ export interface TextEditing {
   catalog: FontCatalogAdapter
   /** The provider paragraph layout and rasterisation consult. */
   provider: ReturnType<typeof Skia.TypefaceFontProvider.Make>
+  /**
+   * The one text renderer, laying out against the provider above.
+   *
+   * Preview and export both resolve their prepared resources from this, which
+   * is what makes "the sheet says ready" and "the export can draw it" the same
+   * fact rather than two that usually agree.
+   */
+  renderer: TextOverlayRenderer
+  /** The registry the compositor looks renderers up in. */
+  overlays: OverlayRegistry
   dispose(): void
 }
 
@@ -110,10 +126,31 @@ export function createTextEditing(options: { diagnosticsFaces?: boolean } = {}):
 
   const catalog = createFontCatalog(fonts)
 
+  /*
+    Built against the same provider the store registers into.
+
+    A renderer given its own provider would lay out against fonts the catalog
+    knows nothing about, and the sheet's `ready` would stop meaning the renderer
+    can draw it — the exact divergence the injected-catalog contract exists to
+    prevent.
+  */
+  const renderer = createTextOverlayRenderer({
+    fonts: provider,
+    /*
+      The same catalog the sheet asks. Without it the renderer would lay a
+      pending or missing face out against Skia's fallback and draw it as though
+      it had worked — measured on the device before this was wired.
+    */
+    catalog,
+    })
+  const overlays = createOverlayRegistry([renderer])
+
   return {
     fonts,
     catalog,
     provider,
+    renderer,
+    overlays,
     dispose() {
       // The catalog stops listening; the store is this module's to end.
       catalog.dispose()

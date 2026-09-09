@@ -152,6 +152,24 @@ export interface ResolveSceneOptions {
    * eagerly.
    */
   preparedOverlayIds?: readonly string[]
+  /**
+   * A live gesture's placement for one overlay, in place of the document's.
+   *
+   * An editor dragging text has to show it under the finger, and the document
+   * must not learn about that until the finger lifts — sixty commands a second
+   * would put sixty entries in history. So the draft is supplied *here*, to the
+   * resolver, rather than applied to the scene afterwards.
+   *
+   * That distinction is the whole point. Placement, transforms and ordering may
+   * exist only in this function; a backend that took a resolved scene and moved
+   * a command would be deciding placement, and preview and export would then
+   * have two different ideas of where an overlay sits. Passing the override in
+   * keeps one implementation with one input more.
+   *
+   * An exporter never supplies it, so an export is always the committed
+   * document.
+   */
+  overlayTransformDraft?: { id: string; transform: VideoTransform }
 }
 
 /**
@@ -304,6 +322,7 @@ export function resolveVideoScene(
   }
 
   const prepared = options.preparedOverlayIds
+  const draft = options.overlayTransformDraft
   let z = 0
   for (let i = 0; i < scene.overlays.length; i += 1) {
     const overlay: VideoOverlay = scene.overlays[i]!
@@ -318,8 +337,10 @@ export function resolveVideoScene(
       // Overlay extent is not known to the resolver — a text block sizes to its
       // content — so placement carries the centre and the backend applies its
       // measured half-extent. The rotation and scale are settled here.
+      // The live gesture's placement when this is the overlay being dragged,
+      // and the document's otherwise. Still resolved here, by the same formula.
       matrix: sceneMatrixFor(
-        overlay.transform,
+        draft !== undefined && draft.id === overlay.id ? draft.transform : overlay.transform,
         project.size.width,
         project.size.height,
         0,
