@@ -4750,3 +4750,68 @@ Speed alone does not explain it — clip 2 is also off-speed and draws correctly
 The remaining difference is that clip 3's source resolution differs from the
 project size, which is the hypothesis to test next. It is recorded as a
 hypothesis and not as a conclusion.
+
+## The seam failure is resolution-dependent, not timing
+
+The most separating question was whether native selects and attempts the second
+overlay after 13 s. Instrumenting the interpreter answered it immediately, and
+ruled out every hypothesis on the list:
+
+```
+segment=0 offsetUs=0        resources=true commands=0
+segment=1 offsetUs=0        resources=true commands=1
+  draw segment=1 id=text_sunrise quad=[-1.334,0.587  1.014,0.293] project=1080x1920
+segment=2 offsetUs=10000000 resources=true commands=1
+segment=3 offsetUs=10000000 resources=true commands=2
+  draw segment=3 id=text_sunrise …
+  draw segment=3 id=text_hills   quad=[-0.397,-0.412  0.732,-0.468] logical=648x70
+segment=4 offsetUs=10000000 resources=true commands=1
+segment=5 offsetUs=13000000 resources=true commands=1
+  draw segment=5 id=text_hills   quad=[-0.397,-0.412  0.732,-0.468] logical=648x70
+segment=6 offsetUs=13000000 resources=true commands=0
+```
+
+Segment 5 is the third shard. The command **is** selected, the resource **is**
+found, and the draw **is** issued — with a quad identical to segments 3 and 4,
+where the same overlay is visible. So this is not program selection, not
+timeline offset, not resource collection or ownership, and not a degenerate
+quad.
+
+It is also not a measurement threshold. Relaxing the magenta test from "strongly
+saturated" to "red and blue both clearly above green" gives 501 pixels at
+12.5 s and **exactly zero** at 13.5 s and 14.5 s. Absent, not faint.
+
+### The control
+
+Clip 3 replaced with a 1080×1920 source, holding everything else — third
+position, 0.5 speed, an overlay whose span crosses the seam:
+
+| | 540×960 clip 3 | 1080×1920 clip 3 |
+|---|---|---|
+| t=11.5 | 501 | 505 |
+| t=12.5 | 501 | 501 |
+| t=13.5 | **0** | 499 |
+| t=14.5 | **0** | 501 |
+
+The overlay draws through its whole span once the third clip is full resolution.
+Position, speed and seam-crossing were constant across both runs, so the
+differentiator is the decoded source resolution.
+
+### Where it comes from
+
+`SkiaPassThroughEffect.configure` returns `Size(inputWidth, inputHeight)` — the
+effect's surface is the *decoded source's* resolution, not the project's. A
+540×960 clip therefore renders its shard into a 540×960 surface while the
+overlay quad is computed in project space (1080×1920) and converted to clip
+space.
+
+Clip space is resolution-independent, so the quad alone does not explain a total
+absence; the next step is to record the viewport and the shard's encoded
+intermediate dimensions, since a shard whose intermediate is 960×540 and is then
+concatenated into a 1920×1080 stream is a second, larger problem than a
+misplaced overlay.
+
+The fix must be a shared rule — native receives project-space commands and has
+to apply them consistently for every decoded source resolution. Special-casing
+540×960, or scaling raster coordinates in the host, would leave the same defect
+waiting for the next resolution.

@@ -436,12 +436,35 @@ internal class SkiaPassThroughEffect(
          * matrix conversion, and deriving one would be a second place for the
          * aspect terms to disagree.
          */
+        /** Deduplicates the trace above: one line per fact, not per frame. */
+        private val overlayTrace = java.util.Collections.synchronizedSet(HashSet<String>())
+
         private fun drawOverlays() {
             val compiled = sceneProgram ?: return
-            val resources = overlayResources ?: return
+            val resources = overlayResources
             if (segmentIndex < 0) return
-            val draws = compiled.overlaysAt(segmentIndex)
+            /*
+              One line per distinct segment, and per segment-and-overlay.
+
+              An overlay that does not appear has three possible explanations —
+              the segment carried no command, the command was carried but the
+              resource was absent, or it was drawn to a quad nobody can see —
+              and from outside the encoder they are indistinguishable. This
+              separates them at the only place that knows.
+            */
+            val draws = if (resources == null) emptyList() else compiled.overlaysAt(segmentIndex)
+            if (overlayTrace.add("seg$segmentIndex")) {
+                android.util.Log.i(
+                    "PictorOverlay",
+                    "segment=" + segmentIndex + " offsetUs=" + timelineOffsetUs +
+                        " resources=" + (resources != null) +
+                        " commands=" + (if (resources == null) -1 else compiled.overlaysAt(segmentIndex).size),
+                )
+            }
             if (draws.isEmpty()) return
+            // Narrowed after the trace above, which is the only thing that
+            // needed to observe the null case.
+            val res = resources ?: return
 
             val program = overlayProgram ?: GlProgram(VERTEX_SHADER, FRAGMENT_SHADER).also {
                 overlayProgram = it
@@ -450,7 +473,7 @@ internal class SkiaPassThroughEffect(
             val ph = projectHeight.toFloat()
             GLES20.glEnable(GLES20.GL_BLEND)
             for (draw in draws) {
-                val entry = resources.entries[draw.resourceId] ?: throw VideoFrameProcessingException(
+                val entry = res.entries[draw.resourceId] ?: throw VideoFrameProcessingException(
                     RuntimeException("overlay resource '" + draw.resourceId + "' was not preloaded"),
                 )
                 val texId = overlayTextures.getOrPut(draw.resourceId) { upload(entry) }
@@ -490,6 +513,17 @@ internal class SkiaPassThroughEffect(
                     val py = m[1] * lx + m[3] * ly + m[5]
                     quad[k * 2] = 2f * px / pw - 1f
                     quad[k * 2 + 1] = 1f - 2f * py / ph
+                }
+                if (overlayTrace.add("seg" + segmentIndex + ":" + draw.resourceId)) {
+                    android.util.Log.i(
+                        "PictorOverlay",
+                        "draw segment=" + segmentIndex + " id=" + draw.overlayId +
+                            " quad=[" + quad[0] + "," + quad[1] + " " + quad[6] + "," + quad[7] + "]" +
+                            " logical=" + entry.projectWidth + "x" + entry.projectHeight +
+                            " bounds=" + entry.boundsX + "," + entry.boundsY + "," +
+                            entry.boundsWidth + "x" + entry.boundsHeight +
+                            " project=" + pw + "x" + ph,
+                    )
                 }
                 program.use()
                 program.setBufferAttribute("aFramePosition", quad, 2)
