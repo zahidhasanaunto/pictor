@@ -1246,11 +1246,17 @@ function Editor() {
    * for Undo to walk back over.
    */
   const audioPicker = useAudioPicker({
-    onProbed: ({ source, probe }) => {
+    onProbed: ({ source, probe, managed }) => {
       const outcome = acceptAudioSource(project, source, probe, {
         atUs: Math.round(clock.value.value),
       })
       if (outcome.status === 'rejected') {
+        // The copy was made before the decision could be taken — the probe has
+        // to read the durable file, not the pick. A refusal therefore has to
+        // take its own copy back, and `unwind` releases only what this pick
+        // created, so a duplicate of a song already in the project leaves the
+        // original alone.
+        managed.unwind()
         setPickerError(outcome.reason)
         return
       }

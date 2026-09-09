@@ -1,15 +1,19 @@
 import type { AudioProbe, MediaSource } from '@pictor/video-core'
-import { probeAudioSource } from '@pictor/video-android'
+import {
+  ingestManagedSource,
+  probeAudioSource,
+  releaseManagedSource,
+} from '@pictor/video-android'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioPickerUnavailable, launchAudioLibrary } from './audioPicker'
 import {
   createAudioPicker,
   describeAudioOutcome,
-  describeAudioPick,
   type AudioPickOutcome,
   type AudioPickerLaunch,
 } from './pickAudio'
 import { HOST_LOG_TAG } from './useVideoPicker'
+import { ingestPickedAudio, unwindManagedAudio } from './ingestAudio'
 
 /**
  * Pick a sound and find out what it is, bound to a component's lifetime.
@@ -32,13 +36,28 @@ export interface UseAudioPickerOptions {
    * Receiving this is not permission to add it — pass both to
    * `acceptAudioSource`, which may still refuse.
    */
-  onProbed: (picked: { source: MediaSource; probe: AudioProbe }) => void
+  onProbed: (picked: {
+    /** The durable copy's URI. Safe to persist; the pick's URI is not. */
+    source: MediaSource
+    probe: AudioProbe
+    /**
+     * The managed source behind it.
+     *
+     * `unwind` releases it, and only if this call created it. A caller that
+     * refuses the item must call it; a caller that accepts must not.
+     */
+    managed: { token: string; byteLength: number; unwind: () => void }
+  }) => void
   /** Called with a message worth showing. Cancelling does not call this. */
   onError?: (message: string) => void
   /** Injected in tests. Defaults to the host's statically bound picker. */
   launch?: AudioPickerLaunch
   /** Injected in tests. Defaults to the adapter's native probe. */
   probe?: typeof probeAudioSource
+  /** Injected in tests. Defaults to the adapter's durable copy. */
+  ingest?: typeof ingestManagedSource
+  /** Injected in tests. Defaults to the adapter's release. */
+  release?: typeof releaseManagedSource
 }
 
 export interface AudioPickerBinding {
@@ -59,6 +78,8 @@ export function useAudioPicker(options: UseAudioPickerOptions): AudioPickerBindi
   const onError = useRef(options.onError)
   onError.current = options.onError
   const probeFn = options.probe ?? probeAudioSource
+  const ingestFn = options.ingest ?? ingestManagedSource
+  const releaseFn = options.release ?? releaseManagedSource
 
   const picker = useMemo(
     () =>
@@ -104,45 +125,40 @@ export function useAudioPicker(options: UseAudioPickerOptions): AudioPickerBindi
     }
 
     /*
-      Probed before it is offered, always.
-
-      The picker's MIME comes from the file's name as often as from its
-      contents, and a container holding only cover art is reported exactly like
-      an album track. `acceptAudioSource` refuses to build an item without a
-      probe precisely so this step cannot be skipped by a host in a hurry.
+      Copied, probed, and only then offered. See `ingestAudio.ts` — the order is
+      the content, and it lives there so it can be tested without a renderer.
     */
-    const result = probeFn(outcome.audio.uri)
-    if (!mounted.current) return { status: 'stale' }
+    const ingested = ingestPickedAudio(outcome.audio, {
+      ingest: ingestFn,
+      probe: probeFn,
+      log: (message) => console.log(`${HOST_LOG_TAG} ${message}`),
+    })
+    if (!mounted.current) {
+      // Unmounted mid-ingest. Nothing will ever hold this copy, so it goes now
+      // rather than waiting for a sweep that may be a session away.
+      if (ingested.status === 'failed') unwindManagedAudio(ingested.managed ?? null, releaseFn)
+      else unwindManagedAudio(ingested.managed, releaseFn)
+      return { status: 'stale' }
+    }
     setPending(false)
 
-    if (!result.ok) {
-      console.log(
-        `${HOST_LOG_TAG} audio probe failed for ${describeAudioPick(outcome.audio)}: ${result.reason}`,
-      )
-      // The reason is diagnostic; what a person sees names their file and says
-      // it could not be read. The path never reaches them.
-      onError.current?.(`“${outcome.audio.displayName}” could not be read.`)
-      return { status: 'failed', message: result.reason }
+    if (ingested.status === 'failed') {
+      unwindManagedAudio(ingested.managed ?? null, releaseFn)
+      onError.current?.(ingested.userMessage)
+      return { status: 'failed', message: ingested.message }
     }
 
-    console.log(
-      `${HOST_LOG_TAG} audio probe: ${describeAudioPick(outcome.audio)} · ` +
-        `${Math.round(result.durationUs / 1000)}ms track=${result.hasAudioTrack} seek=${result.seekable}`,
-    )
     onProbed.current({
-      source: { kind: 'uri', uri: outcome.audio.uri },
-      probe: {
-        displayName: outcome.audio.displayName,
-        // The probe's MIME, not the picker's: one was read from the file and
-        // the other from its name.
-        mimeType: result.mimeType || outcome.audio.mimeType,
-        durationUs: result.durationUs,
-        hasAudioTrack: result.hasAudioTrack,
-        seekable: result.seekable,
+      source: ingested.source,
+      probe: ingested.probe,
+      managed: {
+        token: ingested.managed.token,
+        byteLength: ingested.managed.byteLength,
+        unwind: () => unwindManagedAudio(ingested.managed, releaseFn),
       },
     })
     return outcome
-  }, [picker, probeFn])
+  }, [picker, probeFn, ingestFn, releaseFn])
 
   const onPress = useCallback(() => {
     press().catch((error: unknown) => {

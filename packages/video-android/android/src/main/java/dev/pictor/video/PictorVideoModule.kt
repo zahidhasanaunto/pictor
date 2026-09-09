@@ -439,6 +439,27 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * document's word for whether a source has audio, so this is the only
      * thing that can establish it.
      */
+    /** Copy a picked source into durable, app-owned storage. @see ManagedSources */
+    override fun ingestManagedSource(uri: String): String =
+        ManagedSources.ingest(reactApplicationContext, uri).toString()
+
+    override fun releaseManagedSource(token: String): String =
+        org.json.JSONObject()
+            .put("ok", true)
+            .put("removed", ManagedSources.release(reactApplicationContext, token))
+            .toString()
+
+    override fun sweepManagedSources(keepTokensJson: String): String =
+        try {
+            ManagedSources.sweep(reactApplicationContext, org.json.JSONArray(keepTokensJson)).toString()
+        } catch (e: Exception) {
+            // An unparseable keep list must never be read as "keep nothing".
+            org.json.JSONObject().put("ok", false).put("reason", "unparseable keep list").toString()
+        }
+
+    override fun managedSourceLedger(): String =
+        ManagedSources.ledger(reactApplicationContext).toString()
+
     override fun probeAudioSource(uri: String): String =
         AudioProbe.probe(reactApplicationContext, uri).toString()
 

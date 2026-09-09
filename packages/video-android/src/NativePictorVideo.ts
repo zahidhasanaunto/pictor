@@ -306,6 +306,27 @@ export interface Spec extends TurboModule {
    * reason}` — never throws, because an unreadable pick is an answer.
    * @experimental
    */
+  /**
+   * Copy a picked source into app-owned durable storage.
+   *
+   * A picker returns a reference, not a file: a `content://` grant dies with
+   * the activity result and a cache copy dies whenever Android wants storage
+   * back. The project persists what this returns, never what a picker did.
+   * Content-addressed, so the same song added twice is stored once. Returns
+   * `{ok, uri, token, byteLength, sha256, created}` or `{ok:false, reason}`.
+   * @experimental
+   */
+  ingestManagedSource(uri: string): string
+  /** Drop one managed source by token. @experimental */
+  releaseManagedSource(token: string): string
+  /**
+   * Remove every managed source not named in `keepTokensJson`, and every
+   * partial a killed process left. The only thing that deletes media.
+   * @experimental
+   */
+  sweepManagedSources(keepTokensJson: string): string
+  /** Tokens and sizes of what is stored, for assertions. @experimental */
+  managedSourceLedger(): string
   probeAudioSource(uri: string): string
   /** Confirm the destination is closed and parseable. @experimental */
   exportProbeOutput(uri: string): string

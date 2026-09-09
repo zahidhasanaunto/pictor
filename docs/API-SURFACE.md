@@ -663,7 +663,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-100 exported names.
+108 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -699,8 +699,14 @@ only when someone deliberately marks it.
 | `ExportJobsOptions` | interface | yes | experimental |
 | `ExportStage` | type | yes | experimental |
 | `idlePlaylistSession` | function | yes | experimental |
+| `ingestManagedSource` | function | yes | experimental |
+| `IngestResult` | type | yes | experimental |
 | `installOverlayStaging` | function | yes | pre-1.0 |
 | `isCurrentGeneration` | function | yes | experimental |
+| `ManagedSource` | interface | yes | experimental |
+| `ManagedSourceFailure` | interface | yes | experimental |
+| `managedSourceLedger` | function | yes | experimental |
+| `managedSourceToken` | function | yes | experimental |
 | `MAX_OBSERVED_HEARTBEAT_GAP_MS` | const | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `measureStagingStall` | function | yes | experimental |
@@ -735,6 +741,7 @@ only when someone deliberately marks it.
 | `RECOVERY_GRACE_MS` | const | yes | experimental |
 | `recoveryFrames` | function | yes | pre-1.0 |
 | `RecoverySample` | interface | yes | experimental |
+| `releaseManagedSource` | function | yes | experimental |
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
@@ -752,6 +759,7 @@ only when someone deliberately marks it.
 | `SurfaceOwner` | interface | yes | experimental |
 | `SurfaceOwnerEffects` | interface | yes | experimental |
 | `SurfaceReadiness` | interface | yes | experimental |
+| `sweepManagedSources` | function | yes | experimental |
 | `sweepOverlayStaging` | function | yes | experimental |
 | `sweepPendingMediaSaves` | function | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
@@ -1137,4 +1145,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1058 | 1041 | 0 | 481 | 574 | 3 |
+| 1066 | 1049 | 0 | 481 | 582 | 3 |

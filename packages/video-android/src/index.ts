@@ -160,3 +160,11 @@ export {
 } from './overlayStaging'
 export { probeAudioSource } from './audioProbe'
 export type { AudioProbeFailure, AudioProbeResult } from './audioProbe'
+export {
+  ingestManagedSource,
+  managedSourceLedger,
+  managedSourceToken,
+  releaseManagedSource,
+  sweepManagedSources,
+} from './managedSources'
+export type { IngestResult, ManagedSource, ManagedSourceFailure } from './managedSources'
