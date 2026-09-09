@@ -134,6 +134,8 @@ import {
 } from '@pictor/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 import { createTextEditing, releaseDeferredFace, type TextEditing } from '../media/textEditing'
+import { createOverlayStagingSink, sweepOverlayStaging } from '@pictor/video-android'
+import { prepareProgramOverlayExports } from '@pictor/video-skia'
 import { GATE_DEFERRED, GATE_REJECTING } from '../media/textFaces'
 import { createResourceOwner } from '../media/disposableGraph'
 import {
@@ -321,6 +323,33 @@ function Editor() {
     nothing about Media3, and the adapter learns nothing about the host's media
     library beyond what this returns.
   */
+  /*
+    The export raster sink, from the adapter that reads the sidecars back.
+
+    Created once and swept on mount: a previous process that died mid-export
+    leaves orphans, and the run that failed is exactly the one nobody comes back
+    to tidy. The sweep is scoped by native to its own directory and suffix.
+  */
+  const rasterSink = useMemo(() => {
+    try {
+      sweepOverlayStaging()
+      return createOverlayStagingSink()
+    } catch {
+      // A host without the adapter installed still edits text; it just cannot
+      // export it, and the exporter says so by name.
+      return undefined
+    }
+  }, [])
+
+  /*
+    The renderer graph the exporter rasterises through.
+
+    Read from a ref rather than captured: the exporter is built once, and the
+    text graph is published by an effect a moment later. Capturing it would bind
+    the exporter to `null` for the life of the screen.
+  */
+  const textEditingRef = useRef<TextEditing | null>(null)
+
   const exporter = useMemo(
     () =>
       createMedia3VideoExporter({
@@ -330,8 +359,43 @@ function Editor() {
             ? descriptor.uri
             : null
         },
+        /*
+          Rasterise every overlay the compiled program names.
+
+          `prepareProgramOverlayExports` walks the program, collects each
+          distinct overlay once and prepares it once — a caption spanning three
+          segments produces one sidecar, not three. Pending and missing faces
+          come back as `pending` and `invalid`, so a font that has not resolved
+          refuses the export before a single raster is written.
+        */
+        prepareOverlays: (program, projectSize, rasterScale) => {
+          const graph = textEditingRef.current
+          if (!graph) {
+            return {
+              resources: [],
+              pending: [],
+              invalid: [{ overlayId: '*', kind: 'text', reason: 'the text renderer is not ready' }],
+            }
+          }
+          return prepareProgramOverlayExports(
+            program as never,
+            projectSize,
+            graph.overlays,
+            graph.renderer.resources(),
+            rasterScale,
+          )
+        },
+        /*
+          Sidecars are export-working files, not part of the result.
+
+          Called on every outcome — refusal, cancellation, failure and success —
+          so a finished video never leaves rasters behind it.
+        */
+        releaseResources: (files) => {
+          for (const file of files) rasterSink?.remove(file)
+        },
       }),
-    [],
+    [rasterSink],
   )
   const [playheadUs, seek] = useVideoPlayhead()
   const [selection, select] = useVideoSelection()
@@ -420,6 +484,7 @@ function Editor() {
     The revision is the contract's own answer to "has anything about the faces
     changed", so it is what the list depends on.
   */
+  textEditingRef.current = textEditing
   const [catalogRevision, setCatalogRevision] = useState(0)
   useEffect(() => {
     if (!textEditing) return
@@ -467,10 +532,13 @@ function Editor() {
   useEffect(
     () =>
       createResourceOwner(
-        () => createTextEditing({ diagnosticsFaces: TEXT_GATE }),
+        () => createTextEditing({ diagnosticsFaces: TEXT_GATE, rasterSink }),
         setTextEditing,
       ).setup(),
-    [],
+    // The sink is memoised for the screen's life, so this rebuilds the graph
+    // only if it ever became recreatable — which is the behaviour that would be
+    // wanted, since a new sink means the old one's tokens are gone.
+    [rasterSink],
   )
 
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
@@ -588,6 +656,19 @@ function Editor() {
     },
     [project, editor, select, reveal],
   )
+
+  /*
+    The failure's own words, in the log.
+
+    The sheet shows one sentence a person can act on; the reason underneath it —
+    which overlay, which font, which file — is what a developer needs and does
+    not belong on screen. A host logging its own failures is not a diagnostics
+    flag.
+  */
+  useEffect(() => {
+    const failure = exportState.failure
+    if (failure) console.log('EXPORTFAIL ' + JSON.stringify(failure))
+  }, [exportState.failure])
 
   const exportBusy = exportState.busy
   const startExport = useCallback(() => {

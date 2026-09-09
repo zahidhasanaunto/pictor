@@ -181,6 +181,17 @@ export function VideoTextTrack(props: VideoTextTrackProps) {
   const laneHeight = props.height / Math.max(1, laneCount)
   // The same leading pad the clip track uses, from the same rule.
   const leadingPad = props.viewportWidth / 2
+  /*
+    The slider's own width: the whole timeline, plus the pad at each end.
+
+    Every bar must lie inside its parent or the track's `overflow: hidden`
+    culls it once it scrolls — see `TrackSlider`.
+  */
+  const contentWidth = useMemo(() => {
+    let end = 0
+    for (const l of lanes) if (l.endUs > end) end = l.endUs
+    return leadingPad * 2 + (end * pxPerSecond) / 1_000_000
+  }, [lanes, leadingPad, pxPerSecond])
 
   const overlayById = useMemo(() => {
     const map = new Map<string, VideoOverlay>()
@@ -302,7 +313,11 @@ export function VideoTextTrack(props: VideoTextTrackProps) {
       accessibilityLabel="Text track"
       collapsable={false}
     >
-      <TrackSlider playheadUs={props.playheadUs} pxPerSecond={pxPerSecond}>
+      <TrackSlider
+        playheadUs={props.playheadUs}
+        pxPerSecond={pxPerSecond}
+        contentWidth={contentWidth}
+      >
         {bars.map((bar) => {
           const overlay = overlayById.get(bar.overlayId)
           if (!overlay) return null
@@ -340,6 +355,21 @@ export function VideoTextTrack(props: VideoTextTrackProps) {
 function TrackSlider(props: {
   playheadUs?: SharedValue<number>
   pxPerSecond: number
+  /**
+   * How wide the slider's own content is.
+   *
+   * **Not `absoluteFill`.** A slider sized to the viewport lays its bars out at
+   * `left` values well beyond its own width — an overlay eight seconds in sits
+   * past the right edge of a one-screen-wide box — and the track clips to its
+   * bounds, so those bars are culled the moment scrolling would have brought
+   * them into view. Measured: the two acceptance overlays drew at a playhead of
+   * 9.7 s and vanished at 11.5 s, with no error and nothing in the
+   * accessibility tree to explain it.
+   *
+   * Sizing the slider to the whole timeline keeps every bar inside its parent,
+   * and the transform then moves the content rather than deciding what exists.
+   */
+  contentWidth: number
   children: React.ReactNode
 }) {
   const { playheadUs, pxPerSecond } = props
@@ -348,15 +378,17 @@ function TrackSlider(props: {
     return { transform: [{ translateX: -trackTranslateX(playheadUs.value as never, pxPerSecond) }] }
   }, [pxPerSecond])
 
+  const box = { position: 'absolute' as const, left: 0, top: 0, bottom: 0, width: props.contentWidth }
+
   if (!playheadUs) {
     return (
-      <View style={StyleSheet.absoluteFill} pointerEvents="box-none">
+      <View style={box} pointerEvents="box-none">
         {props.children}
       </View>
     )
   }
   return (
-    <Animated.View style={[StyleSheet.absoluteFill, style]} pointerEvents="box-none">
+    <Animated.View style={[box, style]} pointerEvents="box-none">
       {props.children}
     </Animated.View>
   )

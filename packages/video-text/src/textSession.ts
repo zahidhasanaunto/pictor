@@ -1,6 +1,6 @@
 import type { TextLayerData, TextSpan } from '@pictor/core'
 import { MIN_CLIP_MICROS, VIDEO_IDENTITY, createVideoId } from '@pictor/video-core'
-import type { Micros, VideoOverlay } from '@pictor/video-core'
+import type { Micros, VideoOverlay, VideoTransform } from '@pictor/video-core'
 import { validateTextOverlayData } from './textData'
 
 /**
@@ -179,6 +179,59 @@ export function withAlign(overlay: VideoOverlay, align: TextLayerData['align']):
 export function withMaxWidth(overlay: VideoOverlay, maxWidth: number): OverlayPatch {
   const clamped = Math.min(1, Math.max(0.05, maxWidth))
   return asPatch({ ...requireData(overlay), maxWidth: clamped })
+}
+
+/** @experimental */
+/**
+ * Where an overlay sits, as a patch.
+ *
+ * The sibling of {@link withAlign}, {@link withMaxWidth} and
+ * {@link withDecoration}, and it was missing: every other facet of a text
+ * overlay could be changed through this module, but placement could only be
+ * changed by writing `transform` onto the object. That left a host assembling
+ * the one field the library is supposed to own — and a host that assembles
+ * placement is a host that has become a second implementation of it.
+ *
+ * Values are clamped to what `checkTransform` accepts, so a patch produced here
+ * cannot make a document fail its own validation: placement within ±3 of the
+ * normalised canvas, a positive finite scale, and a finite rotation. Nothing
+ * narrower is imposed — text half off the frame is a composition the format
+ * allows.
+ *
+ * @experimental
+ */
+export interface OverlayPlacement {
+  /** Centre, 0..1 of the canvas. */
+  x: number
+  y: number
+  /** Multiplier on the item's natural size. */
+  scale: number
+  /** Radians. */
+  rotation: number
+  flipX?: boolean
+  flipY?: boolean
+}
+
+const PLACEMENT_BOUND = 3
+const MIN_PLACEMENT_SCALE = 1e-4
+
+const finiteOr = (value: number, fallback: number) =>
+  Number.isFinite(value) ? value : fallback
+const clampPlacement = (value: number) =>
+  value < -PLACEMENT_BOUND ? -PLACEMENT_BOUND : value > PLACEMENT_BOUND ? PLACEMENT_BOUND : value
+
+/** @experimental */
+export function placeOverlay(overlay: VideoOverlay, placement: OverlayPlacement): OverlayPatch {
+  const current = overlay.transform
+  const next: VideoTransform = {
+    x: clampPlacement(finiteOr(placement.x, current.x)),
+    y: clampPlacement(finiteOr(placement.y, current.y)),
+    scale: Math.max(MIN_PLACEMENT_SCALE, finiteOr(placement.scale, current.scale)),
+    rotation: finiteOr(placement.rotation, current.rotation),
+  }
+  if (placement.flipX !== undefined) next.flipX = placement.flipX
+  if (placement.flipY !== undefined) next.flipY = placement.flipY
+  return { transform: next }
 }
 
 /** @experimental */

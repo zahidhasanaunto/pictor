@@ -4407,3 +4407,242 @@ commit message — and it was the diagnostics build's own injected face. Two
 diagnostics were added to the renderer to settle it (`layoutCount`,
 `fontGeneration`) and both are worth keeping: without them, "everything was
 rebuilt" and "the fonts changed" are indistinguishable from outside.
+
+### 2c passed, at this commit
+
+```
+263f9c6f94e7a4409921e88e11af65f0c7071f69
+feat(video-ui): a text overlay timeline track
+```
+
+Recorded in full rather than abbreviated: the acceptance gate that follows is
+only meaningful against a named tree, and a seven-character prefix is a
+convenience for reading, not an identifier for evidence.
+
+`pnpm verify` 10/10 at that commit; clean release verified on device with no
+gate controls present, the track rendering, and the ordinary tool rail intact.
+Every 2c gate passed except move/trim reversal-to-anchor, which is carried to
+the human/device acceptance gate because injected gestures cannot return to an
+exact origin.
+
+## Text acceptance — the run, and what it found first
+
+The acceptance document is three sources at three speeds (10 s @1, 6 s @2,
+10 s @0.5), giving seams at **10 s and 13 s** and a **33 s** project. Two
+overlays differ in alignment, wrap width, size, colour, weight and decoration,
+both carry an off-centre rotated scaled transform, each crosses a *different*
+seam, and they overlap for one second — an overlap window whose middle is
+seam-free, so ordering can be isolated from seam handling.
+
+Ten tests assert the arrangement rather than trusting it. The seam assertion is
+the one that matters: `clipDuration` is `sourceDuration / speed`, so reading
+source durations alone would put the seams at 10 s and 16 s, and a document that
+agreed with that would be testing the bug.
+
+### Bars vanished as the timeline scrolled
+
+The first pre-export pass found a defect in the track committed at `263f9c6`:
+
+```
+playhead   9.761  bars=2
+playhead  11.472  bars=0
+playhead  12.779  bars=0
+```
+
+The `Text track` container was present and empty. Nothing errored, and — unlike
+the earlier off-screen case — there were no `Skipping invisible child` entries
+to explain it, because the bars were not laid out at all.
+
+`TrackSlider` was `StyleSheet.absoluteFill`, so it was one viewport wide. Bars
+are positioned in content space, so an overlay eight seconds in sits at a `left`
+well past that width; the track clips to its bounds, and Android culls children
+laid out outside a clipping parent regardless of the parent's transform. Bars
+survived only while their content position happened to fall inside one screen.
+
+The slider is now sized to the whole timeline — `leadingPad * 2 + end ×
+pxPerSecond` — so every bar lies inside its parent and the transform moves
+content rather than deciding what exists:
+
+```
+playhead   9.161  bars=2
+playhead  11.474  bars=2
+playhead  13.256  bars=2
+playhead  14.578  bars=2
+```
+
+This is the fourth "the track disagreed with the timeline about a number it
+should not have owned" in this component, and the first where the consequence
+was silent absence rather than visible misplacement.
+
+### Half-open visibility, on the acceptance document
+
+Nine probes, each recorded against the playhead the transport reported:
+
+```
+ 7.701  drawn []                          sunrise [8,12)  hills [11,15)
+ 8.077  drawn [Sunrise]                   entry
+10.248  drawn [Sunrise]                   past the 10 s seam
+11.165  drawn [Sunrise, hills]            overlap
+11.583  drawn [Sunrise, hills]            overlap, seam-free
+12.164  drawn [hills]                     sunrise exited
+13.269  drawn [hills]                     past the 13 s seam
+14.367  drawn [hills]
+15.163  drawn []                          both exited
+```
+
+Every probe matched the half-open prediction. Microsecond-exact boundaries are
+verified in Node against the real resolver; the device confirms the wiring at
+the resolution injected scrubbing can reach.
+
+### Pre-export operations
+
+Diagnostics off, and the sheet offered exactly `Font System, ready` — production
+faces only, confirmed rather than assumed.
+
+| Operation | Result |
+|---|---|
+| Edit (text + alignment in one sheet) | one command, one Undo reverts both |
+| Move in the preview | committed; undo/redo exact (`424 → 285 → 424`) |
+| Retime via the track | see below |
+| Duplicate / delete / undo / redo | see below |
+
+Scale and rotate are **not** injectable: they need two-finger pinch and rotation,
+which synthetic multitouch under-delivers, and the same limit already carried
+move/trim reversal to the human gate. Both overlays nevertheless carry a
+non-identity scale and rotation in the document, so the export parity checks
+exercise the transform path end to end even though the gesture that would author
+it is human-verified.
+
+### The acceptance gate is blocked: overlay export was never wired
+
+The export half of the gate cannot run. `Next` is enabled and pressing it
+produces no visible change, and the reason is not a UI fault:
+
+```
+apps/example — prepareOverlays : NOT WIRED
+apps/example — rasterSink      : NOT SUPPLIED to the text renderer
+```
+
+`createMedia3VideoExporter` takes a `prepareOverlays` step and the example does
+not pass one. Its documented fallback is a refusal, not a silent omission:
+
+```ts
+invalid: [...named].map((overlayId) => ({
+  overlayId, kind: 'unknown',
+  reason: 'no prepareOverlays was supplied, so this overlay has no portable form',
+}))
+```
+
+So a project containing text is **rejected before any encoding starts**, naming
+each overlay. That is the correct behaviour and it is why the export appeared to
+do nothing — but it means every export-parity requirement in this gate is
+currently unreachable, along with the two 2b checks that were deferred to it
+(preview/export sharing a prepared resource, and ready/pending/missing during
+export).
+
+**What exists already.** The native side is done: `OverlayResources.kt` reads a
+raw byte sidecar per overlay, validates its length and CRC32, and composites it.
+`prepareProgramOverlayExports` in `@pictor/video-skia` already walks the compiled
+program, deduplicates by overlay, and prepares each exactly once across
+segments — which is one of this gate's own requirements, satisfied in advance.
+The text renderer's `prepareExport` already rasterises to premultiplied RGBA and
+computes the bleed-inclusive bounds.
+
+**What is missing is the host's raster sink**, and it is not a small omission by
+accident. `OverlayRasterSink.stage` is **synchronous** — it must return
+`{ file, byteLength, checksum }` before `prepareExport` continues — and React
+Native has no synchronous filesystem. The example has no filesystem dependency
+at all.
+
+Two ways to close it, and they are not equivalent:
+
+1. **A filesystem module in the example.** Smallest diff, but it is a new
+   runtime dependency, which this repo requires be agreed before it is added.
+   It also needs a genuinely synchronous write; most React Native filesystem
+   APIs are promise-based, so this may not be satisfiable at all without the
+   newer synchronous file APIs.
+2. **A sink in `@pictor/video-android`.** The natural home: the adapter that
+   *reads* these sidecars natively is the one that should write them, it needs
+   no new npm dependency, and native code in a separately installable adapter is
+   exactly what invariant 4 permits. It is real native work — a JSI synchronous
+   byte write — rather than wiring.
+
+This is a missing implementation slice, not a gate step, so it is recorded here
+rather than worked around.
+
+## Text exports — the sink works, and two problems remain
+
+### The sink, wired
+
+`@pictor/video-android` now owns an `OverlayRasterSink` backed by a JSI
+synchronous staging primitive (committed separately). The host passes it to the
+text renderer and wires `prepareOverlays`/`releaseResources` into the exporter.
+
+The first export attempt with it still failed, but the failure moved:
+
+```
+EXPORTFAIL {"kind":"failed","message":"…","stage":"encoding"}
+```
+
+`stage: "encoding"`, not `"overlays"` — so staging and preparation succeeded and
+native accepted the plan. The cause was unrelated to text: `prova.mp4` has **no
+audio stream** while `clipa` and `clipb` carry AAC, and a playlist mixing silent
+and audio-bearing sources is its own encoding hazard. Swapping the third clip
+for `provasnd.mp4` — the same 10 s source with an audio track, so every seam and
+span is unchanged — and the export completes.
+
+That substitution is deliberate rather than convenient: an export failing on an
+audio-stream mix would have been reported as a text failure.
+
+### Text is in the exported file
+
+Saved to MediaStore and pulled back: `Pictor-20260909-221303.mp4`,
+5,640,393 bytes, **duration 33.003 s**, h264 + aac, 990 video frames.
+
+The `Sunrise` overlay is `#ffcc00`, a colour the source footage does not carry,
+so counting amber pixels is a clean detector. Sampled from the decoded export:
+
+```
+t=6.0, 7.0    amber=0        before entry
+t=8.5, 9.5    amber≈1462     visible
+t=11.5        amber=1469     still visible, past the 10 s seam
+t=12.5+       amber=0        after exit
+```
+
+The overlay is present exactly on `[8s, 12s)` **in the encoded video**, it
+survives the clip seam at 10 s, and its pixel count barely moves across that
+seam — consistent with one raster composited from one sidecar rather than
+re-prepared per segment.
+
+### Problem 1: the export is landscape, the project is portrait
+
+The project is 1080×1920. The exported file is **1920×1080**. At `t=11.5` the
+amber overlay occupies `x 330–648, y 120–1078` — 318 px wide and nearly the full
+frame height, which is what a portrait composition looks like when it is mapped
+onto a landscape output.
+
+So text is being placed into a space whose aspect does not match the document it
+was laid out for. This is not obviously a text defect — the exporter appears to
+take the source's dimensions rather than the project's — but it makes every
+placement assertion in the acceptance gate meaningless until it is resolved.
+
+### Problem 2: the second overlay is not detectable after the second seam
+
+`hills` spans `[11s, 15s)` and is white text on a dark fill. Counting near-white
+pixels in the lower region:
+
+```
+t=9.5, 10.5   white≈245     baseline; hills not yet due
+t=11.5, 12.5  white≈263     within noise of the baseline
+t=13.5, 14.5  white=0       hills is due and nothing is there
+```
+
+At full resolution `t=13.5` has 26 near-white pixels in a thin strip at the top
+of the frame, which is source content rather than a caption. The 20-pixel lift
+at 11.5/12.5 is not a signal that can be relied on either.
+
+Whether this is a missing second overlay or a consequence of Problem 1 — a
+caption placed at `y = 0.72` of a portrait canvas landing outside a landscape
+frame — is not yet established, and the two must be separated before either is
+called a defect. Problem 1 is the one to resolve first, because it can produce
+Problem 2 on its own.

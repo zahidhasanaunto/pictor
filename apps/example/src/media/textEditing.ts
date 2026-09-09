@@ -1,6 +1,7 @@
 import { Skia } from '@shopify/react-native-skia'
 import { GATE_DEFERRED, GATE_REJECTING, composeFaces } from './textFaces'
 import { createSkiaFontStore, type FontStore } from '@pictor/skia'
+import type { OverlayRasterSink } from '@pictor/video-skia'
 import {
   createFontCatalog,
   createTextOverlayRenderer,
@@ -82,7 +83,10 @@ export interface TextEditing {
 }
 
 /** Build the graph. */
-export function createTextEditing(options: { diagnosticsFaces?: boolean } = {}): TextEditing {
+export function createTextEditing(
+  options: { diagnosticsFaces?: boolean; rasterSink?: OverlayRasterSink } = {},
+): TextEditing {
+  const rasterSink = options.rasterSink
   const faces = composeFaces(options.diagnosticsFaces === true)
   const provider = Skia.TypefaceFontProvider.Make()
 
@@ -136,6 +140,15 @@ export function createTextEditing(options: { diagnosticsFaces?: boolean } = {}):
   */
   const renderer = createTextOverlayRenderer({
     fonts: provider,
+    /*
+      Where export rasters go.
+
+      Owned by `@pictor/video-android`, the same package whose native reader
+      consumes them: this app supplies bytes, never a destination, and acquires
+      no filesystem dependency for it. Without a sink the renderer refuses to
+      rasterise at all, which is what an export of a text project used to hit.
+    */
+    rasterSink,
     /*
       The same catalog the sheet asks. Without it the renderer would lay a
       pending or missing face out against Skia's fallback and draw it as though

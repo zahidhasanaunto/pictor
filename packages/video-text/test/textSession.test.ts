@@ -1,6 +1,7 @@
 import { VIDEO_IDENTITY, createVideoStore, type VideoProject } from '@pictor/video-core'
 import { describe, expect, it } from 'vitest'
 import {
+  placeOverlay,
   DEFAULT_TEXT_DURATION_US,
   createTextOverlay,
   isBlankText,
@@ -192,5 +193,57 @@ describe('through the store, so undo covers all of it', () => {
     const back = JSON.parse(JSON.stringify(decorated))
     expect(back).toEqual(decorated)
     expect(readTextData(back)!.stroke?.width).toBe(3)
+  })
+})
+
+describe('placing an overlay', () => {
+  const base = () =>
+    createTextOverlay({ text: 'hello', start: 0 as never })
+
+  it('sets every field of the transform', () => {
+    const patch = placeOverlay(base(), { x: 0.2, y: 0.8, scale: 1.5, rotation: 0.3 })
+    expect(patch.transform).toEqual({ x: 0.2, y: 0.8, scale: 1.5, rotation: 0.3 })
+  })
+
+  it('allows placement outside the frame', () => {
+    // Text half off the canvas is a composition the format permits; a helper
+    // that clamped to 0..1 would make it unreachable.
+    const patch = placeOverlay(base(), { x: -0.4, y: 1.6, scale: 1, rotation: 0 })
+    expect(patch.transform).toMatchObject({ x: -0.4, y: 1.6 })
+  })
+
+  it('clamps to what the document validator accepts', () => {
+    // Not narrower than `checkTransform`, and not wider: a patch from here must
+    // never produce a document that fails its own validation.
+    const patch = placeOverlay(base(), { x: 99, y: -99, scale: 1, rotation: 0 })
+    expect(patch.transform).toMatchObject({ x: 3, y: -3 })
+  })
+
+  it('keeps scale positive', () => {
+    expect((placeOverlay(base(), { x: 0.5, y: 0.5, scale: 0, rotation: 0 })
+      .transform as { scale: number }).scale).toBeGreaterThan(0)
+    expect((placeOverlay(base(), { x: 0.5, y: 0.5, scale: -2, rotation: 0 })
+      .transform as { scale: number }).scale).toBeGreaterThan(0)
+  })
+
+  it('falls back to the overlay’s own value for a non-finite field', () => {
+    // NaN reaches here from a degenerate pinch. Clamping it would park the
+    // overlay on a bound rather than leaving it where it was.
+    const overlay = base()
+    const patch = placeOverlay(overlay, { x: NaN, y: 0.4, scale: NaN, rotation: NaN })
+    expect(patch.transform).toMatchObject({
+      x: overlay.transform.x,
+      scale: overlay.transform.scale,
+      rotation: overlay.transform.rotation,
+      y: 0.4,
+    })
+  })
+
+  it('carries flips only when asked', () => {
+    expect(placeOverlay(base(), { x: 0.5, y: 0.5, scale: 1, rotation: 0 }).transform)
+      .not.toHaveProperty('flipX')
+    expect(
+      placeOverlay(base(), { x: 0.5, y: 0.5, scale: 1, rotation: 0, flipX: true }).transform,
+    ).toMatchObject({ flipX: true })
   })
 })

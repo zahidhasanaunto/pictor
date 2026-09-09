@@ -25,6 +25,7 @@ export {
   DEFAULT_TEXT_DURATION_US,
   DEFAULT_TEXT_SPAN,
   createTextOverlay,
+  placeOverlay,
   duplicateTextOverlay,
   isBlankText,
   readTextData,
@@ -36,6 +37,7 @@ export {
   withText,
   type CreateTextOverlayInput,
   type DecorationInput,
+  type OverlayPlacement,
 } from './textSession'
 
 export {
