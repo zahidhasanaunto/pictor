@@ -23,9 +23,27 @@ import { requireNative } from './player'
  * calling thread and returns a value like any other function — no bridge round
  * trip, no second event loop, no waiting on a promise that cannot be awaited.
  *
- * That is a real cost: the JS thread is blocked for the write. See
- * `measureStagingStall` for what it actually costs, and the note there about
- * when this contract should become asynchronous instead.
+ * That is a real cost: the JS thread is blocked for the write. Measured on a
+ * Pixel 7, release build, at roughly 5 ms per megabyte:
+ *
+ * | raster        | bytes  | stall    |
+ * |---------------|--------|----------|
+ * | 671 x 114     | 299 KB | 2 ms     |
+ * | 1080 x 400    | 1.7 MB | 7 ms     |
+ * | 1080 x 1920   | 8.1 MB | 36–48 ms |
+ * | 3240 x 5760   | 71 MB  | 357 ms   |
+ *
+ * The first three are the operating point: a raster covers the overlay's own
+ * bounds at export scale, not the project, and the two overlays in the Text
+ * acceptance document staged 426 KB and 306 KB. A full-bleed overlay in a
+ * 1080x1920 export is the realistic worst case at ~40 ms. The last row is the
+ * pessimistic bound — a project-sized raster at 3x — and it is what the note
+ * below is about.
+ *
+ * All of it is paid once per overlay during preparation, before the export
+ * begins and before there is a progress bar to stutter. It is not a per-frame
+ * cost. So the synchronous contract stands at these sizes; see
+ * `measureStagingStall` for when it should not.
  *
  * @experimental
  */
