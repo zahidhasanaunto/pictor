@@ -325,6 +325,17 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   sweepManagedSources(keepTokensJson: string): string
+  /**
+   * Every filename in the managed directory, including partials and strays.
+   *
+   * Read-only accounting. `managedSourceLedger` reports only well-formed
+   * sources, which cannot show what a sweep left behind. @experimental
+   */
+  managedSourceList(): string
+  /** Gate-only: sweep with an unparsed keep list. @experimental */
+  managedSourceGateSweepRaw(rawKeep: string): string
+  /** Gate-only: seed a file with an exact name, to exercise the sweep. @experimental */
+  managedSourceGateSeed(name: string, bytes: number): string
   /** Tokens and sizes of what is stored, for assertions. @experimental */
   managedSourceLedger(): string
   probeAudioSource(uri: string): string

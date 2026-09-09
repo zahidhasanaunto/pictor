@@ -97,21 +97,100 @@ export function sweepManagedSources(keepTokens: readonly string[]): {
   removed: number
   kept: number
   partials: number
+  /** Files that are not ours, counted so the accounting matches a listing. */
+  skipped: number
 } {
   try {
     const value = JSON.parse(
       requireNative().sweepManagedSources(JSON.stringify([...keepTokens])),
-    ) as { ok?: boolean; removed?: number; kept?: number; partials?: number }
-    if (value.ok !== true) return { removed: 0, kept: 0, partials: 0 }
+    ) as { ok?: boolean; removed?: number; kept?: number; partials?: number; skipped?: number }
+    if (value.ok !== true) return { removed: 0, kept: 0, partials: 0, skipped: 0 }
     return {
       removed: Number(value.removed ?? 0),
       kept: Number(value.kept ?? 0),
       partials: Number(value.partials ?? 0),
+      skipped: Number(value.skipped ?? 0),
     }
   } catch {
     // A sweep that cannot be understood removes nothing. The opposite default
     // would delete a project's media on a parse error.
-    return { removed: 0, kept: 0, partials: 0 }
+    return { removed: 0, kept: 0, partials: 0, skipped: 0 }
+  }
+}
+
+/**
+ * Every filename in the managed directory, including partials and strays.
+ *
+ * Read-only accounting, so it is available in release for the same reason the
+ * ledgers are: it is how a sweep is proven rather than asserted.
+ * {@link managedSourceLedger} reports only well-formed sources, which cannot
+ * show what a sweep left behind.
+ *
+ * @experimental
+ */
+export function managedSourceList(): { name: string; byteLength: number }[] {
+  try {
+    const value = JSON.parse(requireNative().managedSourceList()) as {
+      items?: { name: string; byteLength: number }[]
+    }
+    return value.items ?? []
+  } catch {
+    return []
+  }
+}
+
+/**
+ * Gate-only: put a file in the managed directory with an exact name.
+ *
+ * Ingestion only ever produces well-formed, referenced sources, so the cases a
+ * sweep exists to handle — an orphan, a stale partial, a file that is not ours
+ * — cannot be reached through the normal API. Refused in a release build built
+ * without diagnostics.
+ *
+ * @experimental
+ */
+export function seedManagedSourceForGate(name: string, bytes: number): boolean {
+  try {
+    const value = JSON.parse(requireNative().managedSourceGateSeed(name, bytes)) as { ok?: boolean }
+    return value.ok === true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * Gate-only: sweep with a keep list handed over exactly as written.
+ *
+ * The production path serialises its own list, so an unparseable one can never
+ * reach native — which makes "an unreadable keep list deletes nothing"
+ * unprovable through it. Returns what native reported.
+ *
+ * @experimental
+ */
+export function sweepManagedSourcesRawForGate(rawKeep: string): {
+  ok: boolean
+  removed: number
+  kept: number
+  partials: number
+  skipped: number
+} {
+  try {
+    const value = JSON.parse(requireNative().managedSourceGateSweepRaw(rawKeep)) as {
+      ok?: boolean
+      removed?: number
+      kept?: number
+      partials?: number
+      skipped?: number
+    }
+    return {
+      ok: value.ok === true,
+      removed: Number(value.removed ?? 0),
+      kept: Number(value.kept ?? 0),
+      partials: Number(value.partials ?? 0),
+      skipped: Number(value.skipped ?? 0),
+    }
+  } catch {
+    return { ok: false, removed: 0, kept: 0, partials: 0, skipped: 0 }
   }
 }
 

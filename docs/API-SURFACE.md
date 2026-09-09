@@ -663,7 +663,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-108 exported names.
+111 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -706,6 +706,7 @@ only when someone deliberately marks it.
 | `ManagedSource` | interface | yes | experimental |
 | `ManagedSourceFailure` | interface | yes | experimental |
 | `managedSourceLedger` | function | yes | experimental |
+| `managedSourceList` | function | yes | experimental |
 | `managedSourceToken` | function | yes | experimental |
 | `MAX_OBSERVED_HEARTBEAT_GAP_MS` | const | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
@@ -744,6 +745,7 @@ only when someone deliberately marks it.
 | `releaseManagedSource` | function | yes | experimental |
 | `resetSurfaceOwnerForTests` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
+| `seedManagedSourceForGate` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
 | `shareSavedMedia` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
@@ -760,6 +762,7 @@ only when someone deliberately marks it.
 | `SurfaceOwnerEffects` | interface | yes | experimental |
 | `SurfaceReadiness` | interface | yes | experimental |
 | `sweepManagedSources` | function | yes | experimental |
+| `sweepManagedSourcesRawForGate` | function | yes | experimental |
 | `sweepOverlayStaging` | function | yes | experimental |
 | `sweepPendingMediaSaves` | function | yes | experimental |
 | `syncReport` | function | — | pre-1.0 |
@@ -1145,4 +1148,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1066 | 1049 | 0 | 481 | 582 | 3 |
+| 1069 | 1052 | 0 | 481 | 585 | 3 |

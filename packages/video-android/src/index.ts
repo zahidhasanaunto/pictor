@@ -163,6 +163,9 @@ export type { AudioProbeFailure, AudioProbeResult } from './audioProbe'
 export {
   ingestManagedSource,
   managedSourceLedger,
+  managedSourceList,
+  seedManagedSourceForGate,
+  sweepManagedSourcesRawForGate,
   managedSourceToken,
   releaseManagedSource,
   sweepManagedSources,

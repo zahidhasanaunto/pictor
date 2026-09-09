@@ -41,7 +41,7 @@ const URI = `file:///data/user/0/dev.pictor.example/files/pictor-sources/${TOKEN
 beforeEach(() => {
   sweptWith.length = 0
   ingestResult = { ok: true, uri: URI, token: TOKEN, byteLength: 486052, sha256: TOKEN, created: true }
-  sweepResult = { ok: true, removed: 0, kept: 1, partials: 0 }
+  sweepResult = { ok: true, removed: 0, kept: 1, partials: 0, skipped: 0 }
   releaseResult = { ok: true, removed: true }
   ledgerResult = { ok: true, count: 1, bytes: 486052, items: [] }
 })
@@ -109,15 +109,15 @@ describe('sweeping', () => {
       opposite default deletes a project's media on a parse error.
     */
     sweepResult = 'not json at all'
-    expect(sweepManagedSources([TOKEN])).toEqual({ removed: 0, kept: 0, partials: 0 })
+    expect(sweepManagedSources([TOKEN])).toEqual({ removed: 0, kept: 0, partials: 0, skipped: 0 })
 
     sweepResult = { ok: false, reason: 'unparseable keep list' }
-    expect(sweepManagedSources([TOKEN])).toEqual({ removed: 0, kept: 0, partials: 0 })
+    expect(sweepManagedSources([TOKEN])).toEqual({ removed: 0, kept: 0, partials: 0, skipped: 0 })
   })
 
   it('reports what native did when it could answer', () => {
-    sweepResult = { ok: true, removed: 2, kept: 3, partials: 1 }
-    expect(sweepManagedSources([TOKEN])).toEqual({ removed: 2, kept: 3, partials: 1 })
+    sweepResult = { ok: true, removed: 2, kept: 3, partials: 1, skipped: 4 }
+    expect(sweepManagedSources([TOKEN])).toEqual({ removed: 2, kept: 3, partials: 1, skipped: 4 })
   })
 })
 

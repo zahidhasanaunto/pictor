@@ -187,6 +187,7 @@ object ManagedSources {
         var removed = 0
         var kept = 0
         var partials = 0
+        var skipped = 0
         val files = dir(context).listFiles() ?: emptyArray()
         for (file in files) {
             val name = file.name
@@ -196,9 +197,32 @@ object ManagedSources {
                     // after the last byte is written.
                     if (file.delete()) partials += 1
                 }
-                name.endsWith(SUFFIX) -> {
+                name.endsWith(SUFFIX) && safeToken(name.removeSuffix(SUFFIX)) -> {
+                    /*
+                        Ours only if the stem is a real token.
+
+                        The suffix alone is not identification. A gate seeded
+                        `zzz-not-a-hash.bin` and this deleted it, because the
+                        rule was "ends in .bin and is not in the keep list" —
+                        which is every `.bin` anyone else ever puts here. The
+                        directory being ours is not a licence to delete files we
+                        did not write; a managed source is one whose name we
+                        could have produced, and nothing else.
+                    */
                     val token = name.removeSuffix(SUFFIX)
                     if (keepSet.contains(token)) kept += 1 else if (file.delete()) removed += 1
+                }
+                else -> {
+                    /*
+                        Not ours, and therefore not ours to delete.
+
+                        Counted rather than ignored so the accounting adds up to
+                        what the directory actually holds: a sweep that reported
+                        only what it touched could not be checked against a
+                        listing, and "I deleted nothing unexpected" is precisely
+                        the claim worth checking.
+                    */
+                    skipped += 1
                 }
             }
         }
@@ -207,6 +231,7 @@ object ManagedSources {
             .put("removed", removed)
             .put("kept", kept)
             .put("partials", partials)
+            .put("skipped", skipped)
     }
 
     /** What is stored, for assertions. Tokens and sizes, never names. */
@@ -224,6 +249,77 @@ object ManagedSources {
             )
         }
         return JSONObject().put("ok", true).put("count", items.length()).put("bytes", bytes).put("items", items)
+    }
+
+    /**
+     * What is actually in the directory, name by name.
+     *
+     * Read-only accounting, so it stays available in release for the same
+     * reason the ledgers do: it is how a sweep is *proven* rather than
+     * asserted. [ledger] reports only well-formed sources, which is exactly the
+     * wrong instrument for checking what a sweep left behind — a partial or a
+     * stray file is invisible to it.
+     */
+    fun list(context: Context): JSONObject {
+        val items = JSONArray()
+        val files = dir(context).listFiles() ?: emptyArray()
+        for (file in files.sortedBy { it.name }) {
+            items.put(JSONObject().put("name", file.name).put("byteLength", file.length()))
+        }
+        return JSONObject().put("ok", true).put("count", items.length()).put("items", items)
+    }
+
+    /**
+     * Gate-only: sweep with a keep list exactly as given, unparsed.
+     *
+     * [sweep] takes a `JSONArray`, so the module builds one and an unparseable
+     * keep list never reaches it. That is the right shape for production and
+     * the wrong one for proving the claim that matters — that a keep list which
+     * cannot be read deletes nothing. This lets a gate hand over the raw text.
+     */
+    fun gateSweepRaw(context: Context, raw: String): JSONObject {
+        if (!Diagnostics.ENABLED) return JSONObject(Diagnostics.unavailable())
+        return try {
+            sweep(context, JSONArray(raw))
+        } catch (e: Exception) {
+            // The production path returns exactly this, and returns it *before*
+            // reaching `sweep`, so nothing is enumerated and nothing deleted.
+            JSONObject().put("ok", false).put("reason", "unparseable keep list")
+        }
+    }
+
+    /**
+     * Gate-only: put a file in the directory with an exact name.
+     *
+     * The sweep's enumeration and matching cannot be exercised through the
+     * normal API — ingestion only ever produces well-formed, referenced
+     * sources, so the cases that matter (an orphan, a stale `.part`, a file
+     * that is not ours at all) are unreachable without this.
+     *
+     * Mutating, so [Diagnostics.ENABLED] guards it and a release build refuses
+     * at the first line. The name is rejected if it contains a separator or a
+     * traversal segment: a seeding helper that could write outside its own
+     * directory would be a worse hole than the one it exists to test.
+     */
+    fun gateSeed(context: Context, name: String, bytes: Int): JSONObject {
+        if (!Diagnostics.ENABLED) return JSONObject(Diagnostics.unavailable())
+        if (name.isEmpty() || name.contains('/') || name.contains('\\') || name == "." || name == "..") {
+            return JSONObject().put("ok", false).put("reason", "unsafe name")
+        }
+        return try {
+            val file = File(dir(context), name)
+            // Deterministic content, so a later read can prove the bytes are the
+            // ones written rather than merely the right length.
+            val payload = ByteArray(bytes.coerceIn(0, 1 shl 20)) { (it % 251).toByte() }
+            FileOutputStream(file).use {
+                it.write(payload)
+                it.flush()
+                it.fd.sync()
+            }
+            JSONObject().put("ok", true).put("name", name).put("byteLength", file.length())
+        } catch (e: Exception) {
+            JSONObject().put("ok", false).put("reason", e.javaClass.simpleName)
+        }
     }
 
     /**

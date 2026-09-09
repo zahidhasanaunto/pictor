@@ -457,6 +457,17 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             org.json.JSONObject().put("ok", false).put("reason", "unparseable keep list").toString()
         }
 
+    override fun managedSourceList(): String =
+        ManagedSources.list(reactApplicationContext).toString()
+
+    /** Gate-only: sweep with an unparsed keep list, to prove refusal deletes nothing. */
+    override fun managedSourceGateSweepRaw(rawKeep: String): String =
+        ManagedSources.gateSweepRaw(reactApplicationContext, rawKeep).toString()
+
+    /** Gate-only: seed a file so the sweep's enumeration can be exercised. */
+    override fun managedSourceGateSeed(name: String, bytes: Double): String =
+        ManagedSources.gateSeed(reactApplicationContext, name, bytes.toInt()).toString()
+
     override fun managedSourceLedger(): String =
         ManagedSources.ledger(reactApplicationContext).toString()
 
