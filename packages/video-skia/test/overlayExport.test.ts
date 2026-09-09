@@ -230,10 +230,67 @@ describe('preparing a scene', () => {
       {},
       1,
     )
-    // The first wins; the second is a collision, because ids address bytes on
-    // the far side of a boundary and the backend would draw one under both.
-    expect(plan.resources).toHaveLength(1)
+    /*
+      The second is a collision — ids address bytes on the far side of a
+      boundary and the backend would draw one under both — and the refusal takes
+      the whole plan with it, including the first overlay's resource. The plan
+      is not usable, so keeping a resource in it would only be an invitation to
+      export half a scene, and its sidecar has been released.
+    */
+    expect(plan.resources).toHaveLength(0)
     expect(plan.invalid[0]!.reason).toMatch(/already used by overlay 'a'/)
+  })
+
+  it('releases the sidecars it already staged when a later overlay refuses', () => {
+    /*
+      This path stages as it goes: asking a renderer for a resource produces
+      bytes on disk. So a refusal partway through has already written files for
+      an export that will not happen, and the caller who owns the sink is the
+      only one who can take them back.
+    */
+    const released: string[] = []
+    const registry = createOverlayRegistry([
+      renderer(['sticker'], (id) =>
+        id === 'b'
+          ? { status: 'invalid', reason: 'no' }
+          : { status: 'ready', resource: resource({ overlayId: id, file: `/tmp/${id}.rgba` }) },
+      ),
+    ])
+    const plan = prepareOverlayExports(
+      scene([
+        { overlayId: 'a', resourceId: 'ra', kind: 'sticker' },
+        { overlayId: 'b', resourceId: 'rb', kind: 'sticker' },
+      ]),
+      registry,
+      {},
+      1,
+      (file) => released.push(file),
+    )
+    expect(plan.invalid).toHaveLength(1)
+    expect(released).toEqual(['/tmp/a.rgba'])
+    expect(plan.resources).toHaveLength(0)
+  })
+
+  it('releases nothing when every overlay is ready', () => {
+    const released: string[] = []
+    const registry = createOverlayRegistry([
+      renderer(['sticker'], (id) => ({
+        status: 'ready',
+        resource: resource({ overlayId: id, resourceId: id, file: `/tmp/${id}.rgba` }),
+      })),
+    ])
+    const plan = prepareOverlayExports(
+      scene([
+        { overlayId: 'a', resourceId: 'ra', kind: 'sticker' },
+        { overlayId: 'b', resourceId: 'rb', kind: 'sticker' },
+      ]),
+      registry,
+      {},
+      1,
+      (file) => released.push(file),
+    )
+    expect(plan.resources).toHaveLength(2)
+    expect(released).toEqual([])
   })
 
   it('rejects a malformed descriptor even when the renderer says ready', () => {

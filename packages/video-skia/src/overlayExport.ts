@@ -121,6 +121,23 @@ export function prepareOverlayExports(
     plan.resources.push(resource)
   }
 
+  /*
+    A refused plan keeps none of its sidecars.
+
+    Unlike the program path below, this one stages as it goes — it asks each
+    renderer for a resource directly, and a resource is bytes on disk. So an
+    overlay that refuses partway through leaves behind everything prepared
+    before it, for an export the caller is about to abandon. Pending counts too:
+    the caller comes back and prepares again, and the files from the attempt
+    that waited are never named a second time.
+  */
+  if (plan.invalid.length > 0 || plan.pending.length > 0) {
+    for (const resource of plan.resources) {
+      if (resource.file) release?.(resource.file)
+    }
+    plan.resources.length = 0
+  }
+
   return plan
 }
 
