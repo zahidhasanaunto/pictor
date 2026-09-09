@@ -986,3 +986,64 @@ describe('a same-id retime reuses the prepared layout', () => {
     expect(renderer.measuredSize('o')).toEqual(size)
   })
 })
+
+describe('an export tells a refusal apart from a wait', () => {
+  beforeEach(() => {
+    layouts.length = 0
+  })
+
+  const catalogOf = (statuses: Record<string, 'ready' | 'pending' | 'missing'>) => ({
+    snapshot: () => ({
+      revision: 1,
+      faces: Object.keys(statuses).map((id) => ({ id, family: `fam-${id}`, label: id })),
+      status: (id: string) => statuses[id] ?? 'missing',
+    }),
+    subscribe: () => () => {},
+  })
+  const spanWith = (fontId: string) =>
+    textData({
+      spans: [{ text: 'hello', color: '#fff', fontFamily: `fam-${fontId}`, fontSize: 0.06, fontId }],
+    } as never)
+  const sink = { stage: () => ({ file: 'f', byteLength: 4, checksum: 1 }), remove: vi.fn() }
+
+  it('reports a missing face as invalid, not pending', () => {
+    /*
+      The two are indistinguishable by "has no prepared entry", and calling both
+      pending tells an exporter to wait for something that will never arrive.
+    */
+    const renderer = createTextOverlayRenderer({
+      catalog: catalogOf({ f1: 'missing' }) as never,
+      rasterSink: sink as never,
+    })
+    renderer.prepare([overlay(spanWith('f1'), 'o')], PROJECT)
+    const out = renderer.prepareExport!('o', undefined, {
+      ...context(),
+      rasterScale: 1,
+    } as never)
+    expect(out.status).toBe('invalid')
+    expect((out as { reason: string }).reason).toContain('f1')
+  })
+
+  it('still reports a loading face as pending', () => {
+    const renderer = createTextOverlayRenderer({
+      catalog: catalogOf({ f1: 'pending' }) as never,
+      rasterSink: sink as never,
+    })
+    renderer.prepare([overlay(spanWith('f1'), 'o')], PROJECT)
+    expect(
+      renderer.prepareExport!('o', undefined, { ...context(), rasterScale: 1 } as never).status,
+    ).toBe('pending')
+  })
+
+  it('stages nothing for either', () => {
+    // A refusal must not leave a sidecar behind, and neither must a wait.
+    const renderer = createTextOverlayRenderer({
+      catalog: catalogOf({ f1: 'missing' }) as never,
+      rasterSink: sink as never,
+    })
+    renderer.prepare([overlay(spanWith('f1'), 'o')], PROJECT)
+    renderer.prepareExport!('o', undefined, { ...context(), rasterScale: 1 } as never)
+    expect(sink.remove).not.toHaveBeenCalled()
+    expect(layouts).toHaveLength(0)
+  })
+})

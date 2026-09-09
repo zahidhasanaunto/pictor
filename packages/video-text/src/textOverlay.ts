@@ -464,9 +464,25 @@ export function createTextOverlayRenderer(
       if (!sink) {
         return { status: 'invalid', reason: 'no rasterSink was supplied to the text renderer' }
       }
+      /*
+        A refusal is not a wait.
+
+        Both a face that is still loading and a face that will never load leave
+        the overlay with no prepared entry, and reporting either as `pending`
+        tells an exporter to try again — which for the second is advice that can
+        never come good. Measured: an overlay naming an unavailable face
+        rejected the export with "is still preparing", so the only honest action
+        left to a person was to retry indefinitely.
+
+        The rejected record already holds the reason the gate produced, so the
+        distinction costs a lookup.
+      */
+      const refused = local.rejected[overlayId]
+      if (refused !== undefined) return { status: 'invalid', reason: refused }
       const entry = resource as Prepared | undefined
       if (!entry) {
-        // Not prepared yet: a font may still be resolving. An exporter waits.
+        // Genuinely not prepared yet: a face may still be resolving, and an
+        // exporter waits rather than encoding text that is not there.
         return { status: 'pending' }
       }
       const scale = context.rasterScale

@@ -414,6 +414,15 @@ function Editor() {
         */
         releaseResources: (files) => {
           for (const file of files) rasterSink?.remove(file)
+          /*
+            The sink's own accounting, after every outcome.
+
+            `created = released + live` is the whole invariant, and `live` after
+            a settled export is the number that says whether a refusal, a
+            cancellation or a failure left anything behind.
+          */
+          const ledger = rasterSink?.ledger()
+          if (ledger) console.log('SINKLEDGER ' + JSON.stringify({ releasedNow: files.length, ...ledger }))
         },
       }),
     [rasterSink],

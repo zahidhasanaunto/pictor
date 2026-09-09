@@ -4896,3 +4896,114 @@ looks right is not a measurement.
 
 The output grew from 5.6 MB to 8.2 MB, which is what encoding the third clip at
 full resolution instead of quarter area costs.
+
+### The CSD check is deliberately conservative
+
+Concatenation compares codec-specific data **byte for byte**. Two encoders can
+emit semantically equivalent SPS/PPS that differ in bytes — VUI ordering,
+optional fields, trailing bits — so this can refuse a concatenation that would
+in fact have decoded correctly.
+
+That is the intended trade for now: a false refusal is a named error a person
+can act on, while a false accept is a file that declares one format and contains
+several, which is silent and reaches the user. The measured failure was of the
+second kind.
+
+It should be verified on a second encoder and a second device before being
+relaxed, and any relaxation must compare parsed SPS/PPS semantics rather than
+widening the byte comparison. Not weakened during this gate.
+
+## Text acceptance — the run
+
+Diagnostics off except for the two refusal cases, which need the injected faces.
+
+### Boundary frames, with accurate seeking
+
+The first attempt read both overlays one frame early at each edge. That was the
+probe: `ffmpeg -ss` **before** `-i` seeks to a keyframe, so the decoded frame is
+not the one asked for. Seeking after `-i` decodes to the exact frame:
+
+```
+sunrise [8.000, 12.000)              hills [11.000, 15.000)
+  7.966  amber=   0   not due          10.966  magenta=  6   noise floor
+  8.000  amber=1465   entry            11.000  magenta=516   entry
+  8.033  amber=1465                    11.033  magenta=512
+ 11.933  amber=1484                    14.933  magenta=443
+ 11.966  amber=1484   last visible     14.966  magenta=443   last visible
+ 12.000  amber=   0   exit             15.000  magenta=  0   exit
+```
+
+Entry inclusive, exit exclusive, at frame precision, for both overlays across
+both seams. The apparent offset was entirely a seek artefact — the same trap
+already recorded once in these notes for a different measurement.
+
+### Placement parity, display space against the document
+
+```
+                measured centroid      document
+sunrise   y     0.2848                 0.28
+hills     y     0.7208                 0.72
+hills     x     0.560                  0.58
+```
+
+Both overlays land where the project places them, carrying a non-identity
+scale and rotation through the export. `sunrise` is left-aligned inside a 0.95
+box, so its glyph centroid is not its placement centre and is not compared.
+
+At `t=11.500` — inside the overlap, away from both seams — both are drawn, and
+the native trace shows them issued in z order, `sunrise` then `hills`.
+
+### Resource invalidation
+
+Using the export plan's own checksums rather than a diagnostics counter:
+
+```
+baseline            text_sunrise 426008 3571640166   text_hills 305976 1750166857
+after a retime      text_sunrise 426008 3571640166   text_hills 305976 1750166857
+after a text edit   text_sunrise 426008   95156724   text_hills 305976 1750166857
+```
+
+A retime reuses the prepared resource exactly; a same-id content edit changes it,
+and changes only the overlay that was edited.
+
+### One sidecar per overlay
+
+`resources: 2, pending: [], invalid: [], segments: 8` — two overlays, eight
+scene segments, two sidecars.
+
+### Lifecycle
+
+| | result |
+|---|---|
+| Cancel during export | `Export cancelled`; ledger `created 2, released 2, live 0` |
+| Retry in the same process | completes; ledger `created 4, released 4, live 0` |
+| Save | `Pictor-20260910-004411.mp4` in `Movies/Pictor` |
+| Share | chooser opened on the saved item |
+
+### A defect found by the refusal gate
+
+The **missing**-font case reported `pending` with the message *"is still
+preparing"*, for a face that will never arrive. `prepareExport` treated "no
+prepared entry" as a wait without consulting the rejected record, so the only
+action left to a person was to retry indefinitely.
+
+Both states leave an overlay with no prepared entry, which is why they were
+indistinguishable. The rejected record already held the gate's reason, so the
+fix is a lookup before the pending branch:
+
+```
+invalid: [{ overlayId: 'gate_gate-rejecting_2', kind: 'text',
+            reason: "font 'gate-rejecting' is unavailable" }]
+pending: []
+failure: rejected — "overlay 'gate_gate-rejecting_2' (text): font 'gate-rejecting' is unavailable"
+ledger : created 2, released 2, live 0
+```
+
+The still-loading face continues to report `pending`, which is correct — that
+one *is* worth waiting for.
+
+**One qualification on "before staging".** The refused overlay is never staged
+and no native export work begins. Its ready siblings *are* staged first and then
+released, so the ledger shows `created 2` on a refused run and settles at
+`live 0`. That is the honest description: nothing leaks, but the refusal is not
+detected before every sidecar is written.
