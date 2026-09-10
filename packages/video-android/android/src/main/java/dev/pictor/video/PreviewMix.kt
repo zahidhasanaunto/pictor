@@ -137,6 +137,7 @@ object PreviewMix {
         }
 
         val part = File(dir(context), "$key$SUFFIX$PART_SUFFIX")
+        CodecLedger.currentJob = jobId
         try {
             val result = JSONObject(
                 AudioMixer.mix(
@@ -186,6 +187,18 @@ object PreviewMix {
             return out.put("ok", false).put("superseded", true).put("key", key).toString()
         }
 
+        /*
+          Preparation gives its codecs back before anything adopts the file.
+
+          Every codec a job creates is its own to release, and a hardware
+          instance that outlives the job is one the video decoder cannot have.
+          Reported rather than enforced with a wait: a publication that blocked
+          on a stuck codec would turn a resource leak into a hang, and the
+          count is what identifies the defect either way.
+        */
+        CodecLedger.trimCompleted()
+        val codecs = CodecLedger.snapshot()
+        val liveAfterMix = codecs.optInt("live", -1)
         val profile = AudioMixer.profile.json()
 
         /*
@@ -254,6 +267,8 @@ object PreviewMix {
             // problem, and the first thing anyone will do about it is guess.
             .put("profile", profile)
             .put("trimMs", trimMs)
+            .put("codecsLiveAfterMix", liveAfterMix)
+            .put("codecsPeakLive", codecs.optInt("peakLive", -1))
             .put("priming", trimmed)
             .toString()
     }

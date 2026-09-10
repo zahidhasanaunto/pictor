@@ -748,6 +748,16 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
+    /**
+     * Every codec mix preparation owns, and what became of it.
+     *
+     * Read-only accounting. The preview video decoder is deliberately absent:
+     * it belongs to the player and lives as long as the screen, so counting it
+     * would make "live after publication" always true.
+     */
+    override fun previewCodecLedger(): String = CodecLedger.snapshot().toString()
+
+
     /** Gate-only: which parts of the music preview exist. @see PreviewConfig */
     override fun previewConfigSet(json: String): String = PreviewConfig.apply(json).toString()
 
@@ -776,6 +786,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("stale", c[5])
             .put("coalesced", c[6])
             .put("generation", c[7])
+            // Entries to `take`, counted before the lock: a consumer that has
+            // stopped ticking and one blocked inside the latch are otherwise
+            // identical from the outside.
+            .put("takeCalls", c[8])
             .toString()
     }
 

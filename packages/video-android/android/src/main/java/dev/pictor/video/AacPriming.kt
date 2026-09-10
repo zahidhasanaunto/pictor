@@ -118,6 +118,7 @@ internal object AacPriming {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
         }
+        val ledgerEntry = CodecLedger.open("priming.encoder")
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         codec.start()
@@ -172,7 +173,10 @@ internal object AacPriming {
             }
         } finally {
             runCatching { codec.stop() }
+            ledgerEntry.releaseCalledNs = System.nanoTime()
             runCatching { codec.release() }
+                .onFailure { ledgerEntry.failure = "release: " + it.javaClass.simpleName }
+            ledgerEntry.releasedNs = System.nanoTime()
         }
         val shift =
             if (firstInputPts != Long.MIN_VALUE && firstOutputPts != Long.MIN_VALUE &&
@@ -187,6 +191,7 @@ internal object AacPriming {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             if (csd.remaining() > 0) setByteBuffer("csd-0", csd.duplicate())
         }
+        val ledgerEntry = CodecLedger.open("priming.decoder")
         val codec = MediaCodec.createDecoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
         codec.configure(format, null, null, 0)
         codec.start()
@@ -232,7 +237,10 @@ internal object AacPriming {
             }
         } finally {
             runCatching { codec.stop() }
+            ledgerEntry.releaseCalledNs = System.nanoTime()
             runCatching { codec.release() }
+                .onFailure { ledgerEntry.failure = "release: " + it.javaClass.simpleName }
+            ledgerEntry.releasedNs = System.nanoTime()
         }
         return ShortArray(out.size) { out[it] }
     }

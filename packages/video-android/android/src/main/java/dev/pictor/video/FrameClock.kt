@@ -220,8 +220,20 @@ internal object FrameClock {
      * generation is pending — the honest answer after a seek, and better than
      * a stale pairing.
      */
+    /**
+     * Every entry to [take], counted before the lock is attempted.
+     *
+     * The one measurement that separates a consumer which has stopped ticking
+     * from one blocked inside the latch. `taken` and `unpaired` are both
+     * recorded *after* the lock is held, so a consumer waiting on it looks
+     * exactly like a consumer that never arrived — and a frozen picture with
+     * `unpaired` at zero could mean either.
+     */
+    @Volatile var takeCalls: Long = 0; private set
+
     @JvmStatic
     fun take(consumedNs: Long): LongArray? {
+        takeCalls += 1
         synchronized(lock) {
             val sample = pending
             if (sample == null) {
@@ -269,7 +281,7 @@ internal object FrameClock {
     @JvmStatic
     fun pipeline(): LongArray = longArrayOf(
         offered, available, taken, orphaned, unpaired, stale, coalesced,
-        generation.toLong(),
+        generation.toLong(), takeCalls,
     )
 
     @JvmStatic

@@ -1,5 +1,10 @@
 import { VideoProvider } from '@pictor/video-core'
-import { muteSourceAudio, previewFramePipeline, setPreviewParts } from '@pictor/video-android'
+import {
+  muteSourceAudio,
+  previewCodecLedger,
+  previewFramePipeline,
+  setPreviewParts,
+} from '@pictor/video-android'
 import React, { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'
@@ -89,8 +94,22 @@ function ProbeStrip(props: { probe: MusicProbe | null }) {
         accessibilityLabel="Count"
         onPress={() => {
           const c = previewFramePipeline()
+          const l = previewCodecLedger()
           console.log('FRAMES ' + JSON.stringify(c))
-          setNote(`off=${c.offered} avail=${c.available} taken=${c.taken}`)
+          console.log(
+            'CODECS ' +
+              JSON.stringify({
+                live: l.live,
+                peakLive: l.peakLive,
+                total: l.total,
+                // Only the ones that matter for the question: what is still
+                // holding a hardware instance, and anything that failed.
+                stuck: l.entries.filter((e) => e.live === true || e.failure !== undefined),
+              }),
+          )
+          setNote(
+            `taken=${c.taken} calls=${c.takeCalls} live=${l.live} peak=${l.peakLive}`,
+          )
         }}
       >
         <Text style={styles.buttonText}>Count</Text>

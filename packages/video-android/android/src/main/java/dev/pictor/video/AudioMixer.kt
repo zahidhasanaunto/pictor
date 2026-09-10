@@ -666,6 +666,10 @@ internal object AudioMixer {
         val beatEpoch = ExportHeartbeat.currentEpoch()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
+        // Declared out here because the `finally` below records the other end
+        // of this codec's life, and a value scoped to the `try` is not visible
+        // from the block that has to prove it was released.
+        var ledgerEntry: CodecLedger.Entry? = null
         try {
             profile.time("open") {
                 if (uri.startsWith("/")) extractor.setDataSource(uri)
@@ -687,6 +691,7 @@ internal object AudioMixer {
             extractor.seekTo(seekUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val warmUntilUs = if (warmupSimUs > 0) seekUs + warmupSimUs else Long.MIN_VALUE
 
+            ledgerEntry = CodecLedger.open("mix.decoder")
             codec = MediaCodec.createDecoderByType(inputFormat.getString(MediaFormat.KEY_MIME)!!)
             codec.configure(inputFormat, null, null, 0)
             codec.start()
@@ -818,8 +823,21 @@ internal object AudioMixer {
                 maxOf(declaredDelay, 2048L),
             )
         } finally {
+            /*
+              Both ends recorded, not just the call.
+
+              `release()` returning is what frees the hardware instance; a
+              `runCatching` that swallowed a throw would otherwise look
+              identical to a clean teardown, and the whole question here is
+              whether these give the resource back.
+            */
+            ledgerEntry?.stoppedNs = System.nanoTime()
             runCatching { codec?.stop() }
+                .onFailure { ledgerEntry?.failure = "stop: " + it.javaClass.simpleName }
+            ledgerEntry?.releaseCalledNs = System.nanoTime()
             runCatching { codec?.release() }
+                .onFailure { ledgerEntry?.failure = "release: " + it.javaClass.simpleName }
+            ledgerEntry?.releasedNs = System.nanoTime()
             runCatching { extractor.release() }
         }
     }
@@ -930,11 +948,13 @@ internal object AudioMixer {
         val result = JSONObject()
         var codec: MediaCodec? = null
         var muxer: MediaMuxer? = null
+        var encoderEntry: CodecLedger.Entry? = null
         try {
             val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, SAMPLE_RATE, CHANNELS)
             format.setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
             format.setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
             format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, maxInputSize)
+            encoderEntry = CodecLedger.open("mix.encoder")
             codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
             codec.start()
@@ -1074,8 +1094,13 @@ internal object AudioMixer {
         } catch (e: Exception) {
             result.put("ok", false).put("error", "encode: " + e.javaClass.simpleName + ": " + e.message)
         } finally {
+            encoderEntry?.stoppedNs = System.nanoTime()
             runCatching { codec?.stop() }
+                .onFailure { encoderEntry?.failure = "stop: " + it.javaClass.simpleName }
+            encoderEntry?.releaseCalledNs = System.nanoTime()
             runCatching { codec?.release() }
+                .onFailure { encoderEntry?.failure = "release: " + it.javaClass.simpleName }
+            encoderEntry?.releasedNs = System.nanoTime()
             runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
         }

@@ -403,6 +403,8 @@ export interface Spec extends TurboModule {
   previewConfigSet(json: string): string
   /** What the configuration currently is. @experimental */
   previewConfigGet(): string
+  /** Every codec mix preparation owns, and what became of it. @experimental */
+  previewCodecLedger(): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */

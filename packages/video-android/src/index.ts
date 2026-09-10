@@ -203,6 +203,7 @@ export {
   drainPreviewTrace,
   markPreviewTrace,
   muteSourceAudio,
+  previewCodecLedger,
   previewFramePipeline,
   previewParts,
   setPreviewParts,

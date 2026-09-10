@@ -316,3 +316,31 @@ export function muteSourceAudio(muted: boolean): void {
     // No adapter. The caller's other work still stands.
   }
 }
+
+/**
+ * Every codec mix preparation owns, and what became of it.
+ *
+ * A `release()` that was called is not a release that finished, so both ends
+ * are recorded along with the exception path. The preview video decoder is not
+ * here: it belongs to the player and outlives any job, and counting it would
+ * make "live after publication" always true.
+ *
+ * @experimental
+ */
+export function previewCodecLedger(): {
+  live: number
+  peakLive: number
+  total: number
+  entries: Record<string, unknown>[]
+} {
+  try {
+    return JSON.parse(requireNative().previewCodecLedger()) as {
+      live: number
+      peakLive: number
+      total: number
+      entries: Record<string, unknown>[]
+    }
+  } catch {
+    return { live: -1, peakLive: -1, total: 0, entries: [] }
+  }
+}

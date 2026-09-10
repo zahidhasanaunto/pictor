@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-149 exported names.
+150 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -763,6 +763,7 @@ only when someone deliberately marks it.
 | `PreviewAudioInputs` | interface | yes | experimental |
 | `previewAudioNeeded` | function | yes | experimental |
 | `PreviewAudioStatus` | type | yes | experimental |
+| `previewCodecLedger` | function | yes | experimental |
 | `previewFramePipeline` | function | yes | experimental |
 | `previewMixKey` | function | yes | experimental |
 | `previewMixLedger` | function | yes | experimental |
@@ -1215,4 +1216,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1136 | 1119 | 0 | 482 | 651 | 3 |
+| 1137 | 1120 | 0 | 482 | 652 | 3 |
