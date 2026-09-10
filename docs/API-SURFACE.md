@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-145 exported names.
+149 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -739,6 +739,7 @@ only when someone deliberately marks it.
 | `MediaSaveFailed` | class | yes | experimental |
 | `MemoryGuard` | interface | yes | experimental |
 | `mixSpanContext` | function | yes | pre-1.0 |
+| `muteSourceAudio` | function | yes | experimental |
 | `nextOwnerToken` | function | yes | experimental |
 | `NO_SURFACE` | const | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
@@ -766,6 +767,8 @@ only when someone deliberately marks it.
 | `previewMixKey` | function | yes | experimental |
 | `previewMixLedger` | function | yes | experimental |
 | `PreviewMixResult` | type | yes | experimental |
+| `previewParts` | function | yes | experimental |
+| `PreviewParts` | interface | yes | experimental |
 | `previewProgramJson` | function | yes | experimental |
 | `previewSyncCounters` | function | yes | experimental |
 | `probeAudioSource` | function | yes | experimental |
@@ -785,6 +788,7 @@ only when someone deliberately marks it.
 | `retireSurface` | function | yes | experimental |
 | `runEncoderGate` | function | yes | experimental |
 | `seedManagedSourceForGate` | function | yes | experimental |
+| `setPreviewParts` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
 | `shareSavedMedia` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
@@ -1211,4 +1215,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1132 | 1115 | 0 | 482 | 647 | 3 |
+| 1136 | 1119 | 0 | 482 | 651 | 3 |

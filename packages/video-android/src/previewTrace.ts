@@ -262,3 +262,57 @@ export function previewFramePipeline(): Record<string, number> {
     return {}
   }
 }
+
+/** Which parts of the music preview exist. All true in production. @experimental */
+export interface PreviewParts {
+  loadPlayer: boolean
+  startMix: boolean
+  positionPump: boolean
+  coordinator: boolean
+}
+
+/**
+ * Turn parts of the music preview off, to bisect a failure.
+ *
+ * Gate-only in native. Guessing between a second player, its position pump, the
+ * stall coordinator and the mix actually playing is how the previous attempts
+ * in this area became tuning; this is how one of them gets ruled out at a time.
+ *
+ * @experimental
+ */
+export function setPreviewParts(parts: Partial<PreviewParts>): PreviewParts | null {
+  try {
+    const v = JSON.parse(requireNative().previewConfigSet(JSON.stringify(parts))) as
+      PreviewParts & { ok?: boolean }
+    return v.ok ? v : null
+  } catch {
+    return null
+  }
+}
+
+/** @experimental */
+export function previewParts(): PreviewParts | null {
+  try {
+    return JSON.parse(requireNative().previewConfigGet()) as PreviewParts
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Silence the video player's own audio.
+ *
+ * Exposed because a bisect control needs the *same* mute in every
+ * configuration: without it, the video-only row would be the only one with
+ * audible clip audio, and any difference against the others would be
+ * confounded by a whole track the rest do not have.
+ *
+ * @experimental
+ */
+export function muteSourceAudio(muted: boolean): void {
+  try {
+    requireNative().previewMuteSourceAudio(muted)
+  } catch {
+    // No adapter. The caller's other work still stands.
+  }
+}

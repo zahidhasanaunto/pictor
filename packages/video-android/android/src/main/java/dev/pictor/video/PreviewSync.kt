@@ -201,6 +201,7 @@ internal object PreviewSync {
      * nothing when it does not. It is no longer the only one: see [STALL_NS].
      */
     fun onVideoBuffering(buffering: Boolean, holdVideo: (Boolean) -> Unit) {
+        if (!PreviewConfig.coordinator) return
         if (buffering && intentPlaying) beginHold(holdVideo, "buffering")
     }
 
@@ -234,6 +235,7 @@ internal object PreviewSync {
      * rather than only while a trace is armed.
      */
     fun tick(holdVideo: (Boolean) -> Unit) {
+        if (!PreviewConfig.coordinator) return
         val nowNs = System.nanoTime()
         val anchor = PlaybackAnchor.latest()
 

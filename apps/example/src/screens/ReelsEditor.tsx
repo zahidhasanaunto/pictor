@@ -305,11 +305,23 @@ interface ConsumerCounters {
  * store here is what lost two clips to a system gesture during the first
  * real-finger gate.
  */
-export function ReelsEditor() {
-  return <Editor />
+/** @see ReelsEditorProps */
+export interface ReelsEditorProps {
+  /**
+   * Whether preview audio runs at all.
+   *
+   * A bisect knob, not a product option: the frozen-picture investigation needs
+   * a configuration with no music preview whatsoever, and the difference has to
+   * be exactly that. Defaults to on, so every other caller is unchanged.
+   */
+  previewAudioEnabled?: boolean
 }
 
-function Editor() {
+export function ReelsEditor(props: ReelsEditorProps = {}) {
+  return <Editor previewAudioEnabled={props.previewAudioEnabled ?? true} />
+}
+
+function Editor(props: { previewAudioEnabled: boolean }) {
   /**
    * How often React re-renders this screen.
    *
@@ -1313,6 +1325,7 @@ function Editor() {
    * span means.
    */
   const previewAudio = usePreviewAudio({
+    enabled: props.previewAudioEnabled,
     project,
     resolveSource: (source) => {
       const descriptor = source as { kind?: string; uri?: string } | null

@@ -748,6 +748,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
 
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
+    /** Gate-only: which parts of the music preview exist. @see PreviewConfig */
+    override fun previewConfigSet(json: String): String = PreviewConfig.apply(json).toString()
+
+    /** What the configuration currently is. Read-only. */
+    override fun previewConfigGet(): String = PreviewConfig.current().put("ok", true).toString()
+
+
     /**
      * How many frames the pipeline has offered, queued and drawn.
      *
@@ -841,6 +848,12 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * covers the whole timeline with every clip speed compiled in.
      */
     override fun previewAudioLoad(uri: String, epoch: Double): String {
+        // The bisect configuration that prepares a mix but creates no player
+        // stops here: `require` is what brings the second ExoPlayer into
+        // existence.
+        if (!PreviewConfig.loadPlayer) {
+            return org.json.JSONObject().put("ok", true).put("skipped", "loadPlayer").toString()
+        }
         PreviewAudioPlayer.require(reactApplicationContext).load(uri, epoch.toLong())
         return org.json.JSONObject().put("ok", true).toString()
     }

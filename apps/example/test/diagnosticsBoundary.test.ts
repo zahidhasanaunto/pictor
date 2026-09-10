@@ -68,6 +68,18 @@ describe('the diagnostics boundary', () => {
     expect(constantValue(strip, 'MUSIC_TRACE')).toBe('false')
   })
 
+  it('finds the music probe flag, and ships with it off', () => {
+    // The bisect strip is kept for the same reason the trace strip is: the
+    // failure is intermittent, and rebuilding the harness per attempt is how
+    // two runs stop being comparable.
+    const screen = readFileSync(
+      fileURLToPath(new URL('../src/screens/MusicAcceptance.tsx', import.meta.url)),
+      'utf8',
+    )
+    expect(constantValue(screen, 'MUSIC_PROBE')).not.toBeNull()
+    expect(constantValue(screen, 'MUSIC_PROBE')).toBe('false')
+  })
+
   it('ships with the text gate faces off', () => {
     /*
       When this fails during a gate run, that is the guard working — the flag is

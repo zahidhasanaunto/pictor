@@ -202,9 +202,12 @@ export {
   drainAllPreviewTrace,
   drainPreviewTrace,
   markPreviewTrace,
+  muteSourceAudio,
   previewFramePipeline,
+  previewParts,
+  setPreviewParts,
   previewSyncCounters,
   stopPreviewForHost,
   summariseOffsets,
 } from './previewTrace'
-export type { TraceEvent, TracePage } from './previewTrace'
+export type { PreviewParts, TraceEvent, TracePage } from './previewTrace'

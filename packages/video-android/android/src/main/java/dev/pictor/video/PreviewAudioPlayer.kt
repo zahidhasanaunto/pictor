@@ -80,7 +80,9 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
             // chosen for resolution and is being tested as a suspect for the
             // renderer stall: two players posting to one looper is twice the
             // main-thread traffic the editor had before music existed.
-            main.postDelayed(this, 50)
+            // Off in the bisect configuration that excludes it. The pump is
+            // one of four things music adds to the main looper.
+            if (PreviewConfig.positionPump) main.postDelayed(this, 50)
         }
     }
 
@@ -116,6 +118,7 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
     }
 
     fun play(epoch: Long) {
+        if (!PreviewConfig.startMix) return
         // A start for an epoch that has already been superseded is dropped
         // rather than played: the alternative is audio from the previous edit.
         PreviewTrace.record("audio.play") {

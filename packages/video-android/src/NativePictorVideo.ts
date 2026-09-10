@@ -394,6 +394,15 @@ export interface Spec extends TurboModule {
    * disturbing the picture?" can be asked without the trace. @experimental
    */
   previewFramePipeline(): string
+  /**
+   * Gate-only: turn parts of the music preview off, to bisect a failure.
+   *
+   * `{loadPlayer, startMix, positionPump, coordinator}`, all true in
+   * production. @experimental
+   */
+  previewConfigSet(json: string): string
+  /** What the configuration currently is. @experimental */
+  previewConfigGet(): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */

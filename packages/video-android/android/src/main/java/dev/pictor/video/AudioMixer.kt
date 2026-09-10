@@ -363,7 +363,15 @@ internal object AudioMixer {
                 }
             }
 
-            if (Diagnostics.ENABLED) lastMixedPcm = mixed.copyOf()
+            /*
+              Retained only while an attribution run asks for it.
+
+              This kept a full copy of the mixed timeline — 12.7 MB for the
+              33-second acceptance project, on top of the working array — for
+              the life of the process, in every diagnostics build. It exists for
+              one experiment and was costing every run that followed.
+            */
+            if (Diagnostics.ENABLED && PreviewConfig.retainMixedPcm) lastMixedPcm = mixed.copyOf()
             val encoded = profile.time("encode") { encode(mixed, output, maxInputSize) }
             if (!encoded.optBoolean("ok", false)) return encoded.toString()
 
