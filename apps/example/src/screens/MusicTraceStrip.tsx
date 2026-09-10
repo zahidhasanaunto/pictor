@@ -2,13 +2,16 @@ import {
   armPreviewTrace,
   drainAllPreviewTrace,
   markPreviewTrace,
+  PHASE_MARK_PREFIX,
+  PREVIEW_DRIFT_TOLERANCE_US,
   previewFramePipeline,
   previewMixLedger,
   previewSyncCounters,
   stopPreviewForHost,
   summariseOffsets,
+  summarisePhases,
 } from '@pictor/video-android'
-import React, { useCallback, useState } from 'react'
+import React, { useCallback, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 
 /**
@@ -46,6 +49,12 @@ const say = (tag: string, value: unknown) => console.log(tag + ' ' + JSON.string
 
 export function MusicTraceStrip() {
   const [note, setNote] = useState('trace off')
+  /*
+    Marks are numbered, not named, because the strip has one button and a gate
+    has many phases. The runner logs the name against the number, and the
+    numbering is what lets a phase be identified without a keyboard on a device.
+  */
+  const phase = useRef(0)
 
   const arm = useCallback(() => {
     // 50 ms, matching the players' own anchors. 25 ms was measured starving the
@@ -125,6 +134,16 @@ export function MusicTraceStrip() {
       ])
     for (let i = 0; i < pipeline.length; i += 18) say('TRACEPIPE', pipeline.slice(i, i + 18))
 
+    /*
+      The gate verdict, localised.
+
+      Reported before the whole-run summary on purpose: a single worst-case
+      number cannot distinguish a settling transient at a seam from a steady
+      error, and reading the summary first is what led to three wrong
+      attributions in this area.
+    */
+    say('TRACEPHASES', summarisePhases(page.events, PREVIEW_DRIFT_TOLERANCE_US))
+
     say('TRACESUM', {
       total: page.total,
       dropped: page.dropped,
@@ -149,7 +168,14 @@ export function MusicTraceStrip() {
         [
           ['Arm', arm],
           ['Frames', frames],
-          ['Mark', () => markPreviewTrace('case')],
+          [
+            'Mark',
+            () => {
+              phase.current += 1
+              markPreviewTrace(`${PHASE_MARK_PREFIX}${phase.current}`)
+              setNote(`phase ${phase.current}`)
+            },
+          ],
           ['Stop', hostStop],
           ['Drain', drain],
         ] as const

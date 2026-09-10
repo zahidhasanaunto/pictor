@@ -191,6 +191,12 @@ export type {
   PreviewAudioInputs,
   PreviewAudioStatus,
 } from './previewAudioSession'
+export {
+  PHASE_MARK_PREFIX,
+  summarisePhases,
+  type PhaseReport,
+  type PhaseSummary,
+} from './tracePhases'
 export { usePreviewAudio } from './usePreviewAudio'
 export { previewAudioDiagnostics } from './previewAudioDiagnostics'
 export type { PreviewAudioDiagnostics } from './previewAudioDiagnostics'

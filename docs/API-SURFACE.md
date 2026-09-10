@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-152 exported names.
+156 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -748,7 +748,10 @@ only when someone deliberately marks it.
 | `OverlayResourceDescriptor` | interface | yes | experimental |
 | `OverlayStagingSink` | interface | yes | experimental |
 | `Phase` | type | yes | pre-1.0 |
+| `PHASE_MARK_PREFIX` | const | yes | experimental |
+| `PhaseReport` | interface | yes | experimental |
 | `PhaseState` | interface | — | pre-1.0 |
+| `PhaseSummary` | interface | yes | experimental |
 | `planProgressWeights` | function | yes | experimental |
 | `PlaybackLifecycle` | interface | yes | experimental |
 | `PlaybackLifecycleEffects` | interface | yes | experimental |
@@ -804,6 +807,7 @@ only when someone deliberately marks it.
 | `StallWatchdogOptions` | interface | yes | experimental |
 | `stopPreviewForHost` | function | yes | experimental |
 | `summariseOffsets` | function | yes | experimental |
+| `summarisePhases` | function | yes | experimental |
 | `SurfaceCreateResult` | interface | yes | experimental |
 | `surfaceOwner` | function | yes | experimental |
 | `SurfaceOwner` | interface | yes | experimental |
@@ -1221,4 +1225,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1142 | 1125 | 0 | 482 | 657 | 3 |
+| 1146 | 1129 | 0 | 482 | 661 | 3 |
