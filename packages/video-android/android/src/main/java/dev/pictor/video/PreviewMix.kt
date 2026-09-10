@@ -54,8 +54,13 @@ object PreviewMix {
      * Bumped when anything about how the samples are produced changes, so a
      * cached file from an older rule is never played. It is not a schema
      * version: the program carries its own.
+     *
+     * `v2` is the priming trim. Everything cached under `v1` was written before
+     * preview corrected for encoder delay and plays about 43 ms behind its
+     * picture — reusing one would be worse than re-encoding, because it would
+     * be silently wrong rather than merely slow.
      */
-    private const val MIXER_CONFIG = "48000/2/sum-then-saturate/v1"
+    private const val MIXER_CONFIG = "48000/2/sum-then-saturate/v2-primingtrimmed"
 
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "pictor-preview-mix").apply { isDaemon = true }
@@ -170,10 +175,43 @@ object PreviewMix {
         }
 
         val profile = AudioMixer.profile.json()
+
+        /*
+          The priming comes off before anything adopts the file.
+
+          `AudioMixer.encode` is left exactly as it was — its output is the
+          frozen baseline the encoder rewrite was checked against, and moving
+          the trim inside it would invalidate that and change what an export
+          mixes from. So the raw mix is written, trimmed once into the name the
+          cache will use, and the raw copy removed. Corrected exactly once, at
+          the point of publication, by the same code the export mux uses.
+        */
+        val trimAt = System.nanoTime()
         val target = File(dir(context), key + SUFFIX)
-        if (!part.renameTo(target)) {
-            runCatching { part.delete() }
-            return out.put("ok", false).put("key", key).put("error", "could not commit the mix").toString()
+        val trimmed = PrimingTrim.trimAudioFile(
+            context, part, target,
+            // Superseding still wins during the trim: it is short, but a rapid
+            // edit must not have to wait out a remux either.
+            keepGoing = { generation.get() == mine },
+        )
+        val trimMs = (System.nanoTime() - trimAt) / 1_000_000
+        runCatching { part.delete() }
+        if (!trimmed.optBoolean("ok", false)) {
+            // Both outputs go: the raw mix above, and whatever the trim managed
+            // to write under the published name.
+            runCatching { target.delete() }
+            if (trimmed.optBoolean("cancelled", false)) {
+                return out.put("ok", false).put("superseded", true).put("key", key).toString()
+            }
+            return out
+                .put("ok", false)
+                .put("key", key)
+                .put("error", trimmed.optString("error", "the mix could not be corrected"))
+                .toString()
+        }
+        if (generation.get() != mine) {
+            runCatching { target.delete() }
+            return out.put("ok", false).put("superseded", true).put("key", key).toString()
         }
 
         return out
@@ -185,6 +223,8 @@ object PreviewMix {
             // Where the time went. A multi-second preparation is a product
             // problem, and the first thing anyone will do about it is guess.
             .put("profile", profile)
+            .put("trimMs", trimMs)
+            .put("priming", trimmed)
             .toString()
     }
 

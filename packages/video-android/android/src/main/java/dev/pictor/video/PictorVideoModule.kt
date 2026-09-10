@@ -475,8 +475,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         return try {
             val dir = reactApplicationContext.cacheDir
-            val source = java.io.File(dir, "pictor-align-source.m4a")
-            val written = EncoderGate.writeFixture(reactApplicationContext, "markers", source)
+            // WAV, not AAC: an uncompressed source has no priming of its own,
+            // so the only delay left to measure is the one under test.
+            val source = java.io.File(dir, "pictor-align-source.wav")
+            val written = EncoderGate.writeWavFixture(reactApplicationContext, "markers", source)
             if (!written.optBoolean("ok", false)) return written.toString()
 
             val durationUs = written.getLong("durationUs")
@@ -503,11 +505,27 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
                 )
             val uris = org.json.JSONObject().put(spanId, written.getString("uri"))
 
-            val mix = java.io.File(dir, "pictor-align-mix.m4a")
+            val raw = java.io.File(dir, "pictor-align-raw.m4a")
             val result = org.json.JSONObject(
-                AudioMixer.mix(reactApplicationContext, program.toString(), uris.toString(), mix),
+                AudioMixer.mix(reactApplicationContext, program.toString(), uris.toString(), raw),
             )
             if (!result.optBoolean("ok", false)) return result.toString()
+
+            /*
+              Through the correction, because that is what preview publishes.
+
+              The first version of this gate measured `raw` and reported the
+              mix's priming as still present — which was true of that file and
+              false of the one a player is given. A gate that measures a
+              different artifact from the product is worse than no gate: it
+              reported a defect that had already been fixed.
+            */
+            val mix = java.io.File(dir, "pictor-align-mix.m4a")
+            val trimmed = org.json.JSONObject(
+                PrimingTrim.trimAudioFile(reactApplicationContext, raw, mix).toString(),
+            )
+            runCatching { raw.delete() }
+            if (!trimmed.optBoolean("ok", false)) return trimmed.toString()
 
             // Expected timeline positions: the source markers, shifted by where
             // the span was placed.
@@ -519,6 +537,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             EncoderGate.alignment(reactApplicationContext, mix, expected)
                 .put("startUs", start)
                 .put("sourceDurationUs", durationUs)
+                .put("priming", trimmed)
                 .toString()
         } catch (e: Throwable) {
             org.json.JSONObject().put("ok", false)

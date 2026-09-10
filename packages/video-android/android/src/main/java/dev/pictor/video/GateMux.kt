@@ -111,32 +111,27 @@ internal object GateMux {
             ExportHeartbeat.beat("muxBatch", beatEpoch)
 
             /*
-              Priming is removed in whole access units, because that is the only
-              granularity available without decoding.
+              Priming removal lives in `PrimingTrim`, shared with preview
+              publication.
 
-              AAC carries 1024 frames per unit and its priming is a whole number
-              of them, so the measured delay is quantised to that grid and the
-              residual reported rather than absorbed. Rounding to the nearest
-              unit is not the same as assuming a value: 2045 measured frames
-              become two units and a residual of -3 frames (-0.06 ms), while a
-              measurement that genuinely disagreed with the grid would show up as
-              a residual worth looking at instead of a silent 21 ms error.
+              It used to live here, and only here, which is exactly why a
+              preview played about 43 ms behind its picture while an export of
+              the same project was aligned: two paths publishing audio and only
+              one of them correcting. See that file for why whole access units
+              are the only granularity available without decoding, and why the
+              residual is reported rather than absorbed.
             */
-            val frameSize = 1024
-            val dropUnits =
-                if (audioPrimingFrames > 0) Math.round(audioPrimingFrames.toDouble() / frameSize).toInt()
-                else 0
             val audioRate =
                 if (audioFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE))
                     audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 else 48_000
-            val shiftUs = dropUnits.toLong() * frameSize * 1_000_000L / audioRate
-            out.put("primingFrames", audioPrimingFrames)
-                .put("primingUnitsDropped", dropUnits)
-                .put("primingResidualFrames", audioPrimingFrames - dropUnits * frameSize)
-                .put("primingShiftUs", shiftUs)
+            val plan = PrimingTrim.plan(audioPrimingFrames, audioRate)
+            plan.into(out)
 
-            val videoSamples = copy(video, muxer, outVideo, 0, 0, 0, beatEpoch, keepGoing)
+            // Video carries no priming: an empty plan, through the same copy.
+            val videoSamples = PrimingTrim.copyTrack(
+                video, muxer, outVideo, 0, PrimingTrim.plan(0, 0), beatEpoch, keepGoing,
+            )
             /*
               The AAC tail is dropped rather than carried.
 
@@ -152,7 +147,9 @@ internal object GateMux {
             // the wait a cancel exists to avoid.
             val audioSamples =
                 if (videoSamples < 0) -1
-                else copy(audio, muxer, outAudio, audioLimitUs, dropUnits, shiftUs, beatEpoch, keepGoing)
+                else PrimingTrim.copyTrack(
+                    audio, muxer, outAudio, audioLimitUs, plan, beatEpoch, keepGoing,
+                )
 
             if (videoSamples < 0 || audioSamples < 0) {
                 out.put("ok", false).put("cancelled", true).put("error", "cancelled during mux")
@@ -184,65 +181,5 @@ internal object GateMux {
             if (mime.startsWith(prefix)) return i
         }
         return -1
-    }
-
-    private fun copy(
-        extractor: MediaExtractor,
-        muxer: MediaMuxer,
-        track: Int,
-        limitUs: Long,
-        dropUnits: Int,
-        shiftUs: Long,
-        beatEpoch: Long,
-        keepGoing: () -> Boolean,
-    ): Int {
-        val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
-        val info = MediaCodec.BufferInfo()
-        var count = 0
-        var skipped = 0
-        while (true) {
-            // Negative is not a count: it tells the caller the copy stopped
-            // because it was asked to, not because it ran out of samples.
-            if (!keepGoing()) return -1
-            buffer.clear()
-            val size = extractor.readSampleData(buffer, 0)
-            if (size < 0) break
-            /*
-              Timestamps are carried across unchanged.
-
-              Clamping a negative one to zero would move AAC's priming samples
-              into the audible timeline and shift everything after them; the
-              muxer is given exactly what the source said.
-            */
-            var pts = extractor.sampleTime
-            if (skipped < dropUnits) {
-                // Priming units are discarded whole; nothing decodable is lost
-                // because nothing in them is content.
-                skipped += 1
-                if (!extractor.advance()) break
-                continue
-            }
-            /*
-              Rebased, then limited.
-
-              The tail limit is a statement about the finished timeline, so it
-              has to be applied to the timestamps the file will actually carry --
-              comparing against the pre-shift value would trim a different
-              amount of audio than the caller asked for.
-            */
-            pts -= shiftUs
-            if (limitUs > 0 && pts >= limitUs) break
-            info.offset = 0
-            info.size = size
-            info.presentationTimeUs = pts
-            info.flags = extractor.sampleFlags
-            muxer.writeSampleData(track, buffer, info)
-            count += 1
-            // A batch rather than every sample: enough to prove the copy is
-            // alive without making the beat itself the work.
-            if (count % 8 == 0) ExportHeartbeat.beat("muxBatch", beatEpoch)
-            if (!extractor.advance()) break
-        }
-        return count
     }
 }

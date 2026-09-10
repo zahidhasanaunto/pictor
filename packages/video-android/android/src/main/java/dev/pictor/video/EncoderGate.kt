@@ -122,6 +122,55 @@ object EncoderGate {
     }
 
     /**
+     * Write a fixture as uncompressed WAV.
+     *
+     * The alignment gate used an AAC source and measured +85 ms, which split
+     * into two equal halves: the mix's own priming, and the priming of the
+     * source the gate had itself encoded. The second half was an artifact of
+     * the measurement — so the source stops being compressed. WAV has no
+     * priming, no delay and no encoder, which makes the marker positions in the
+     * file exactly the marker positions in the formula.
+     */
+    fun writeWavFixture(context: Context, name: String, into: File): JSONObject {
+        if (!Diagnostics.ENABLED) return JSONObject(Diagnostics.unavailable())
+        val pcm = pcmFor(name)
+        if (pcm.isEmpty()) return JSONObject().put("ok", false).put("error", "unknown fixture")
+
+        val frames = pcm.size / CHANNELS
+        val dataBytes = pcm.size * 2
+        val header = java.nio.ByteBuffer.allocate(44).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray())
+        header.putInt(36 + dataBytes)
+        header.put("WAVE".toByteArray())
+        header.put("fmt ".toByteArray())
+        header.putInt(16)
+        header.putShort(1) // PCM
+        header.putShort(CHANNELS.toShort())
+        header.putInt(RATE)
+        header.putInt(RATE * CHANNELS * 2) // byte rate
+        header.putShort((CHANNELS * 2).toShort()) // block align
+        header.putShort(16) // bits per sample
+        header.put("data".toByteArray())
+        header.putInt(dataBytes)
+
+        java.io.FileOutputStream(into).use { file ->
+            file.write(header.array())
+            val body = java.nio.ByteBuffer.allocate(dataBytes).order(java.nio.ByteOrder.LITTLE_ENDIAN)
+            for (v in pcm) body.putShort((v * 32767f).toInt().toShort())
+            file.write(body.array())
+            file.flush()
+            file.fd.sync()
+        }
+
+        return JSONObject()
+            .put("ok", true)
+            .put("uri", android.net.Uri.fromFile(into).toString())
+            .put("frames", frames)
+            .put("durationUs", frames.toLong() * 1_000_000L / RATE)
+            .put("markersMs", JSONArray().also { a -> MARKERS_S.forEach { a.put((it * 1000).toInt()) } })
+    }
+
+    /**
      * Where the markers ended up in a finished mix, against where they belong.
      *
      * This is the question the raw encoder baseline cannot answer. That baseline
@@ -140,6 +189,24 @@ object EncoderGate {
             offsets.put(d)
             if (abs(d.toDouble()) > abs(worst.toDouble())) worst = d
         }
+        /*
+          The head, measured rather than thresholded.
+
+          A transient at timeline zero has no silence in front of it once the
+          priming is removed, and AAC's overlapping transform spreads its energy
+          across the frames either side — including into the priming units that
+          get dropped. So "the onset detector did not fire" and "the sound is
+          gone" are different claims, and only the second one matters. This
+          reports what is actually in the first few milliseconds.
+        */
+        val head = JSONObject()
+        for (ms in intArrayOf(5, 20, 60)) {
+            var peak = 0.0
+            val upto = minOf(decoded.size, ms * RATE / 1000 * CHANNELS)
+            for (i in 0 until upto) peak = maxOf(peak, abs(decoded[i].toDouble()))
+            head.put("peakFirst${ms}ms", Math.round(peak * 1000.0) / 1000.0)
+        }
+
         return JSONObject()
             .put("ok", true)
             .put("decodedFrames", decoded.size / CHANNELS)
@@ -147,6 +214,7 @@ object EncoderGate {
             .put("expectedMs", expectedMs)
             .put("offsetsMs", offsets)
             .put("worstOffsetMs", worst)
+            .put("head", head)
     }
 
     /**
@@ -342,7 +410,16 @@ object EncoderGate {
     private fun markerPositions(pcm: FloatArray): JSONArray {
         val out = JSONArray()
         val frames = pcm.size / CHANNELS
-        var quiet = 0
+        /*
+          Starts "already quiet", so a transient at sample zero is found.
+
+          It started at zero and required a preceding quiet run, which meant a
+          marker at position zero was never reported — and that is precisely the
+          case the priming trim creates. The first corrected run looked like a
+          lost marker and was a blind detector: before the fix there were 42 ms
+          of priming silence in front of it to satisfy the condition.
+        */
+        var quiet = Int.MAX_VALUE / 2
         var i = 0
         while (i < frames) {
             var level = 0.0
