@@ -463,6 +463,69 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /**
+     * Gate-only: prepare a preview mix whose only source is the marker fixture,
+     * then decode the result and report where the markers actually landed.
+     *
+     * The end-to-end alignment question. The encoder baseline proves the encoder
+     * is unchanged; this proves the file a player is handed puts the sound where
+     * the timeline says it is.
+     */
+    override fun previewAlignmentGate(startUs: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return try {
+            val dir = reactApplicationContext.cacheDir
+            val source = java.io.File(dir, "pictor-align-source.m4a")
+            val written = EncoderGate.writeFixture(reactApplicationContext, "markers", source)
+            if (!written.optBoolean("ok", false)) return written.toString()
+
+            val durationUs = written.getLong("durationUs")
+            val start = startUs.toLong()
+            val spanId = "align"
+            val program = org.json.JSONObject()
+                .put("version", 1)
+                .put("rule", "sum-then-saturate")
+                .put("durationUs", start + durationUs)
+                .put(
+                    "spans",
+                    org.json.JSONArray().put(
+                        org.json.JSONObject()
+                            .put("id", spanId)
+                            .put("startUs", start)
+                            .put("endUs", start + durationUs)
+                            .put("sourceInUs", 0)
+                            .put("sourceOutUs", durationUs)
+                            .put("speed", 1.0)
+                            .put("gain", 1.0)
+                            .put("silent", false)
+                            .put("ramps", org.json.JSONArray()),
+                    ),
+                )
+            val uris = org.json.JSONObject().put(spanId, written.getString("uri"))
+
+            val mix = java.io.File(dir, "pictor-align-mix.m4a")
+            val result = org.json.JSONObject(
+                AudioMixer.mix(reactApplicationContext, program.toString(), uris.toString(), mix),
+            )
+            if (!result.optBoolean("ok", false)) return result.toString()
+
+            // Expected timeline positions: the source markers, shifted by where
+            // the span was placed.
+            val expected = org.json.JSONArray()
+            val markers = written.getJSONArray("markersMs")
+            for (i in 0 until markers.length()) {
+                expected.put(markers.getInt(i) + (start / 1000).toInt())
+            }
+            EncoderGate.alignment(reactApplicationContext, mix, expected)
+                .put("startUs", start)
+                .put("sourceDurationUs", durationUs)
+                .toString()
+        } catch (e: Throwable) {
+            org.json.JSONObject().put("ok", false)
+                .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        }
+    }
+
     /** Gate-only: encode a fixed PCM fixture and describe the result completely. */
     override fun encoderGateRun(fixture: String, maxInputSize: Double): String =
         EncoderGate.run(reactApplicationContext, fixture, maxInputSize.toInt()).toString()

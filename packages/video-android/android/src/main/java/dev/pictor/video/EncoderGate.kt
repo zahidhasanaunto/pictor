@@ -101,6 +101,55 @@ object EncoderGate {
     }
 
     /**
+     * Write a fixture out as a real audio file, so a mix can use it as a source.
+     *
+     * The alignment gate needs a source whose content is known to the
+     * microsecond. Generating it here rather than shipping one keeps the
+     * marker positions a property of the code that checks them.
+     */
+    fun writeFixture(context: Context, name: String, into: File): JSONObject {
+        if (!Diagnostics.ENABLED) return JSONObject(Diagnostics.unavailable())
+        val pcm = pcmFor(name)
+        if (pcm.isEmpty()) return JSONObject().put("ok", false).put("error", "unknown fixture")
+        val encoded = AudioMixer.encodeForGate(pcm, into, 65536)
+        if (!encoded.optBoolean("ok", false)) return encoded
+        return JSONObject()
+            .put("ok", true)
+            .put("uri", android.net.Uri.fromFile(into).toString())
+            .put("frames", pcm.size / CHANNELS)
+            .put("durationUs", (pcm.size / CHANNELS).toLong() * 1_000_000L / RATE)
+            .put("markersMs", JSONArray().also { a -> MARKERS_S.forEach { a.put((it * 1000).toInt()) } })
+    }
+
+    /**
+     * Where the markers ended up in a finished mix, against where they belong.
+     *
+     * This is the question the raw encoder baseline cannot answer. That baseline
+     * showed a constant +42 ms in the encoded file, which is AAC priming and is
+     * expected — the export removes it at the mux by dropping whole access
+     * units. What matters for preview is whether the file a player is handed is
+     * aligned, and the only way to know is to decode what was produced and look.
+     */
+    fun alignment(context: Context, mixFile: File, expectedMs: JSONArray): JSONObject {
+        val decoded = decode(mixFile)
+        val found = markerPositions(decoded)
+        val offsets = JSONArray()
+        var worst = 0
+        for (i in 0 until minOf(found.length(), expectedMs.length())) {
+            val d = found.getInt(i) - expectedMs.getInt(i)
+            offsets.put(d)
+            if (abs(d.toDouble()) > abs(worst.toDouble())) worst = d
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("decodedFrames", decoded.size / CHANNELS)
+            .put("foundMs", found)
+            .put("expectedMs", expectedMs)
+            .put("offsetsMs", offsets)
+            .put("worstOffsetMs", worst)
+    }
+
+    /**
      * Encode one fixture and describe the result completely.
      *
      * Gate-only: it writes a temporary file, measures it and removes it.

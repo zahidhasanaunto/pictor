@@ -354,6 +354,12 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   encoderGateRun(fixture: string, maxInputSize: number): string
+  /**
+   * Gate-only: mix the marker fixture at a chosen timeline start, decode the
+   * result and report where the markers actually landed. @experimental
+   */
+  previewAlignmentGate(startUs: number): string
+
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */
