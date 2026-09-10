@@ -76,7 +76,11 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
                 ready = player.playbackState == Player.STATE_READY,
                 epoch = epoch,
             )
-            main.postDelayed(this, 25)
+            // The same cadence the video player's anchor uses. 25 ms was
+            // chosen for resolution and is being tested as a suspect for the
+            // renderer stall: two players posting to one looper is twice the
+            // main-thread traffic the editor had before music existed.
+            main.postDelayed(this, 50)
         }
     }
 

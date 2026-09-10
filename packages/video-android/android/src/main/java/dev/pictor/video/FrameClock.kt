@@ -236,6 +236,7 @@ internal object FrameClock {
                 return null
             }
             pending = null
+            taken += 1
             sample[Field.ID] = nextId++
             sample[Field.CONSUMED_NS] = consumedNs
             sample[Field.POSITION_AT_CONSUMPTION_US] = PlaybackAnchor.positionAt(consumedNs)
@@ -244,9 +245,32 @@ internal object FrameClock {
         }
     }
 
+    /** Samples actually consumed by the renderer. A liveness counter. */
+    @Volatile var taken: Long = 0; private set
+
     /** The most recent canonical sample, for a readout. Never recomputed. */
     @JvmStatic
     fun latestSample(): LongArray? = latest
+
+    /**
+     * Everything needed to say *which stage* stopped, in one read.
+     *
+     * `latest` freezing can mean the picture froze, the renderer stopped
+     * consuming, or metadata stopped arriving — and an offset summary cannot
+     * tell those apart. These are the counters that can.
+     *
+     * **Volatiles only, and deliberately no `depth` or `pendingFrames`.** Those
+     * take [lock], which `offer`, `markAvailable` and `take` all hold on the
+     * paths that decode and draw. A sampler reading them at 40 Hz contended
+     * with the renderer badly enough to stop it consuming frames entirely —
+     * the instrument froze the picture it was measuring. Anything here must be
+     * readable without waiting for a frame.
+     */
+    @JvmStatic
+    fun pipeline(): LongArray = longArrayOf(
+        offered, available, taken, orphaned, unpaired, stale, coalesced,
+        generation.toLong(),
+    )
 
     @JvmStatic
     fun depth(): Int = synchronized(lock) { metadata.size }

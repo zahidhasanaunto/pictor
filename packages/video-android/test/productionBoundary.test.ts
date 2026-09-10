@@ -247,3 +247,62 @@ describe('the media sweep deletes on four conditions, not one', () => {
     expect(body).toMatch(/put\("skipped", skipped\)/)
   })
 })
+
+/**
+ * The preview trace cannot be armed in a shipped build.
+ *
+ * A source test that a JavaScript boolean is currently `false` says only that
+ * nobody flipped it before committing. It says nothing about the binary: the
+ * flag is a module constant, Metro does not fold it away across modules, and
+ * the harness code is in the bundle either way. Someone with a debugger, or a
+ * later edit, could reach it.
+ *
+ * The boundary that actually holds is on the native side, and it is the same
+ * one the export gate uses: every trace entry point returns
+ * `Diagnostics.unavailable()` unless `BuildConfig.PICTOR_DIAGNOSTICS` was true
+ * at compile time. There is no call that sets it and nothing to set.
+ */
+describe('the preview trace is gated at compile time', () => {
+  const module = read(NATIVE, 'PictorVideoModule.kt')
+  const trace = read(NATIVE, 'PreviewTrace.kt')
+
+  /** The methods the harness strip can reach. */
+  const TRACE_ENTRIES = ['previewTraceArm', 'previewTraceDrain']
+
+  it('finds the entry points, so a rename cannot make this vacuous', () => {
+    for (const entry of TRACE_ENTRIES) {
+      expect(module).toContain(`override fun ${entry}`)
+    }
+  })
+
+  it.each(TRACE_ENTRIES)('%s refuses without compile-time diagnostics', (entry) => {
+    // The body between this override and the next `override fun`.
+    const start = module.indexOf(`override fun ${entry}`)
+    const next = module.indexOf('override fun ', start + 10)
+    const body = module.slice(start, next === -1 ? undefined : next)
+    expect(body).toContain('Diagnostics.ENABLED')
+    expect(body).toContain('Diagnostics.unavailable()')
+  })
+
+  it('arms only through that gate, so recording cannot start another way', () => {
+    /*
+      `arm` is the one door. If it returns early without diagnostics then
+      `armed` stays false, and every `record`, `mark` and `put` is a volatile
+      read and a return — including the sampler, which checks it on every tick.
+    */
+    const arm = trace.slice(trace.indexOf('fun arm('), trace.indexOf('fun reset('))
+    expect(arm).toContain('if (!Diagnostics.ENABLED) return')
+
+    const sampling = trace.slice(
+      trace.indexOf('fun startSampling('),
+      trace.indexOf('fun stopSampling('),
+    )
+    expect(sampling).toContain('if (!Diagnostics.ENABLED) return')
+  })
+
+  it('leaves no runtime path that sets the compile-time constant', () => {
+    // The same claim the export gate makes: there is nothing to set.
+    expect(module).not.toMatch(/Diagnostics\.ENABLED\s*=/)
+    expect(trace).not.toMatch(/Diagnostics\.ENABLED\s*=/)
+  })
+})

@@ -167,6 +167,19 @@ internal object PreviewTrace {
                 // stall shows as the two separating, and only one of them is
                 // what a person sees.
                 .put("presentedUs", PreviewSync.presentedUs() ?: -1)
+                // The pipeline behind that number, so a frozen reading can be
+                // attributed rather than guessed at.
+                .also { p ->
+                    val c = FrameClock.pipeline()
+                    p.put("fcOffered", c[0]).put("fcAvailable", c[1]).put("fcTaken", c[2])
+                        .put("fcOrphaned", c[3]).put("fcUnpaired", c[4]).put("fcStale", c[5])
+                        .put("fcGeneration", c[7]).put("fcDepth", c[8]).put("fcPending", c[9])
+                    FrameClock.latestSample()?.let { sample ->
+                        p.put("fcPtsUs", sample[FrameClock.Field.PTS_US])
+                            .put("fcWindow", sample[FrameClock.Field.WINDOW_INDEX])
+                            .put("fcSampleGen", sample[FrameClock.Field.GENERATION])
+                    }
+                }
                 .put("videoLocalUs", localUs)
                 .put("videoWindow", video.windowIndex)
                 .put("videoRawUs", video.positionUs)
@@ -211,7 +224,20 @@ internal object PreviewTrace {
                     JSONObject()
                         .put("audioUs", audio?.positionUs ?: -1)
                         .put("videoUs", videoUs)
-                        .put("presentedUs", PreviewSync.presentedUs() ?: -1),
+                        .put("presentedUs", PreviewSync.presentedUs() ?: -1)
+                // The pipeline behind that number, so a frozen reading can be
+                // attributed rather than guessed at.
+                .also { p ->
+                    val c = FrameClock.pipeline()
+                    p.put("fcOffered", c[0]).put("fcAvailable", c[1]).put("fcTaken", c[2])
+                        .put("fcOrphaned", c[3]).put("fcUnpaired", c[4]).put("fcStale", c[5])
+                        .put("fcGeneration", c[7]).put("fcDepth", c[8]).put("fcPending", c[9])
+                    FrameClock.latestSample()?.let { sample ->
+                        p.put("fcPtsUs", sample[FrameClock.Field.PTS_US])
+                            .put("fcWindow", sample[FrameClock.Field.WINDOW_INDEX])
+                            .put("fcSampleGen", sample[FrameClock.Field.GENERATION])
+                    }
+                },
                 )
             }
 

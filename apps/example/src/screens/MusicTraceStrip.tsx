@@ -22,6 +22,14 @@ import { Pressable, StyleSheet, Text, View } from 'react-native'
  * So it lives in the repository, switched off. {@link MUSIC_TRACE} is flipped
  * by hand for a gate run and reverted before committing, and
  * `diagnosticsBoundary.test.ts` refuses to let it be committed on.
+ *
+ * That flag is convenience, not the boundary. It is a module constant, Metro
+ * does not fold it away across modules, and this code is in the bundle whether
+ * it is true or false. What actually stops a shipped build from recording
+ * anything is native: every trace entry point returns
+ * `Diagnostics.unavailable()` unless `BuildConfig.PICTOR_DIAGNOSTICS` was true
+ * at compile time, so `armed` stays false and every `record` is a volatile read
+ * and a return. `productionBoundary.test.ts` asserts that.
  */
 
 /**
@@ -69,6 +77,23 @@ export function MusicTraceStrip() {
         Number(e.v.videoWindow),
       ])
     for (let i = 0; i < series.length; i += 25) say('TRACESERIES', series.slice(i, i + 25))
+
+    // The frame pipeline across the same interval: which stage stopped.
+    const pipeline = page.events
+      .filter((e) => e.type === 'sample')
+      .filter((_, i) => i % 12 === 0)
+      .map((e) => [
+        Math.round(Number(e.v.videoUs) / 1000),
+        Number(e.v.fcOffered),
+        Number(e.v.fcAvailable),
+        Number(e.v.fcTaken),
+        Number(e.v.fcUnpaired),
+        Number(e.v.fcOrphaned),
+        Number(e.v.fcGeneration),
+        Number(e.v.fcPtsUs ?? -1),
+        Number(e.v.fcWindow ?? -1),
+      ])
+    for (let i = 0; i < pipeline.length; i += 18) say('TRACEPIPE', pipeline.slice(i, i + 18))
 
     say('TRACESUM', {
       total: page.total,
