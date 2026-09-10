@@ -123,6 +123,32 @@ internal object PreviewSync {
         return Media3Player.globalPositionUs(window, ptsUs)
     }
 
+    /**
+     * The presented frame, with everything needed to say whether it is fresh.
+     *
+     * A presented time that stops changing has three possible causes and they
+     * need different fixes: the renderer drew the same frame again, the record
+     * is stale because nothing new was consumed, or the source timestamp is
+     * being mapped to the wrong global time. Reading the position alone cannot
+     * tell them apart — the frame's own identity can.
+     *
+     * `id` is the canonical sample's sequence, `generation` changes with the
+     * media item, `ptsUs` is the source timestamp and `consumedNs` is when the
+     * renderer latched it, on the same clock as everything else here.
+     */
+    fun presentedRecord(): LongArray? {
+        val sample = FrameClock.latestSample() ?: return null
+        val window = sample[FrameClock.Field.WINDOW_INDEX]
+        return longArrayOf(
+            sample[FrameClock.Field.ID],
+            sample[FrameClock.Field.GENERATION],
+            window,
+            sample[FrameClock.Field.PTS_US],
+            Media3Player.globalPositionUs(window.toInt(), sample[FrameClock.Field.PTS_US]),
+            sample[FrameClock.Field.CONSUMED_NS],
+        )
+    }
+
     /** The picture's position as the decoder reports it, extrapolated. */
     fun decodedUs(atNs: Long): Long {
         val anchor = PlaybackAnchor.latest()

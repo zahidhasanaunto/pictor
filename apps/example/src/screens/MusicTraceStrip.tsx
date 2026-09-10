@@ -99,8 +99,12 @@ export function MusicTraceStrip() {
       .map((e) => [
         Math.round(Number(e.v.videoUs) / 1000),
         Math.round(Number(e.v.offsetUs) / 1000),
-        Math.round(Number(e.v.presentedUs) / 1000),
+        Math.round(Number(e.v.pfGlobalUs ?? -1) / 1000),
         Number(e.v.videoWindow),
+        e.v.pfFresh === true ? 1 : 0,
+        Number(e.v.pfId ?? -1),
+        Number(e.v.pfPtsUs ?? -1),
+        Number(e.v.pfGen ?? -1),
       ])
     for (let i = 0; i < series.length; i += 25) say('TRACESERIES', series.slice(i, i + 25))
 
@@ -124,13 +128,18 @@ export function MusicTraceStrip() {
     say('TRACESUM', {
       total: page.total,
       dropped: page.dropped,
+      // First, because a summary from an invalid run is not a measurement.
+      valid: page.valid,
+      fault: page.fault,
       ...offsets,
       sync: previewSyncCounters(),
       ledger: previewMixLedger(),
     })
     setNote(
-      `n=${offsets.playingSamples} worst=${(offsets.worstAbsUs / 1000).toFixed(0)}ms ` +
-        `med=${(offsets.meanUs / 1000).toFixed(0)}ms drop=${page.dropped}`,
+      `${page.valid ? 'valid' : 'INVALID'} n=${offsets.playingSamples} ` +
+        `worst=${(offsets.worstAbsUs / 1000).toFixed(0)}ms ` +
+        `fresh=${offsets.freshFrameSamples} stale=${offsets.staleFrameSamples} ` +
+        `absent=${offsets.absentFrameSamples}/${offsets.samples}`,
     )
   }, [])
 

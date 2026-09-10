@@ -26,6 +26,16 @@ export interface TraceEvent {
 /** @experimental */
 export interface TracePage {
   ok: boolean
+  /**
+   * Whether the *run* is trustworthy.
+   *
+   * False when the sampler threw. The events before the fault are real and the
+   * silence after it is not evidence of anything — a summary computed over a
+   * truncated run reads exactly like one computed over a complete one.
+   */
+  valid: boolean
+  /** Why it stopped being trustworthy, or null. */
+  fault: string | null
   events: TraceEvent[]
   nextSeq: number
   total: number
@@ -33,7 +43,15 @@ export interface TracePage {
   dropped: number
 }
 
-const EMPTY: TracePage = { ok: false, events: [], nextSeq: 0, total: 0, dropped: 0 }
+const EMPTY: TracePage = {
+  ok: false,
+  valid: false,
+  fault: 'trace unavailable',
+  events: [],
+  nextSeq: 0,
+  total: 0,
+  dropped: 0,
+}
 
 /** Arm the trace and start sampling. @experimental */
 export function armPreviewTrace(on: boolean, intervalMs = 25): boolean {
@@ -82,10 +100,18 @@ export function drainAllPreviewTrace(limit = 200): TracePage {
   let seq = 0
   let dropped = 0
   let total = 0
+  let valid = true
+  let fault: string | null = null
   // Bounded: the ring is finite, so this cannot page forever even if the
   // sampler is still running while it drains.
   for (let guard = 0; guard < 200; guard += 1) {
     const page = drainPreviewTrace(seq, limit)
+    // Carried from every page: a fault recorded mid-drain still invalidates
+    // the run, and the last page is not special.
+    if (page.fault) {
+      valid = false
+      fault = page.fault
+    }
     if (!page.ok || page.events.length === 0) {
       total = page.total || total
       break
@@ -96,7 +122,7 @@ export function drainAllPreviewTrace(limit = 200): TracePage {
     if (page.nextSeq === seq) break
     seq = page.nextSeq
   }
-  return { ok: true, events, nextSeq: seq, total, dropped }
+  return { ok: true, valid, fault, events, nextSeq: seq, total, dropped }
 }
 
 /**
@@ -111,12 +137,32 @@ export function drainAllPreviewTrace(limit = 200): TracePage {
 export function summariseOffsets(events: readonly TraceEvent[]): {
   samples: number
   playingSamples: number
+  /** Samples whose presented frame was the same one as the tick before. */
+  staleFrameSamples: number
+  /**
+   * Samples with no presented frame at all.
+   *
+   * `FrameClock.latest` is null until the renderer consumes something, and
+   * again after a generation bump. Counting these as "stale" hid them: a run
+   * reported 56 stale of 506 while every sampled point in the same run had no
+   * record whatsoever, because an absent field is not a false one.
+   */
+  absentFrameSamples: number
+  /** Samples with a frame that had advanced since the previous tick. */
+  freshFrameSamples: number
+  /** The longest run of consecutive stale samples. */
+  longestStaleRun: number
   minUs: number
   maxUs: number
   meanUs: number
   worstAbsUs: number
 } {
   let n = 0
+  let stale = 0
+  let absent = 0
+  let fresh = 0
+  let staleRun = 0
+  let longestStaleRun = 0
   let min = Number.POSITIVE_INFINITY
   let max = Number.NEGATIVE_INFINITY
   let sum = 0
@@ -124,6 +170,26 @@ export function summariseOffsets(events: readonly TraceEvent[]): {
   for (const e of events) {
     if (e.type !== 'sample') continue
     samples += 1
+    /*
+      Stale frames are counted, never filtered.
+
+      A presented time that has not moved since the last tick describes a frame
+      the renderer already showed. Dropping those samples and reporting the
+      percentage that remain would be reporting a pass over the interval where
+      the picture was least trustworthy.
+    */
+    if (e.v.pfFresh === undefined) {
+      absent += 1
+      staleRun += 1
+      if (staleRun > longestStaleRun) longestStaleRun = staleRun
+    } else if (e.v.pfFresh === false) {
+      stale += 1
+      staleRun += 1
+      if (staleRun > longestStaleRun) longestStaleRun = staleRun
+    } else {
+      fresh += 1
+      staleRun = 0
+    }
     if (e.v.videoPlaying !== true || e.v.audioPlaying !== true) continue
     const offset = Number(e.v.offsetUs)
     if (!Number.isFinite(offset)) continue
@@ -135,6 +201,10 @@ export function summariseOffsets(events: readonly TraceEvent[]): {
   return {
     samples,
     playingSamples: n,
+    staleFrameSamples: stale,
+    absentFrameSamples: absent,
+    freshFrameSamples: fresh,
+    longestStaleRun,
     minUs: n > 0 ? min : 0,
     maxUs: n > 0 ? max : 0,
     meanUs: n > 0 ? Math.round(sum / n) : 0,

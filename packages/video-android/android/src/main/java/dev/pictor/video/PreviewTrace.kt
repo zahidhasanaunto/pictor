@@ -51,12 +51,28 @@ internal object PreviewTrace {
     @Volatile var armed = false
         internal set
 
+    /**
+     * Why the run stopped being trustworthy, or null.
+     *
+     * A sampler that threw and quietly disarmed left a trace that looked
+     * complete: the events before the fault were real, the summary computed
+     * happily, and nothing said the recording had stopped early. That is how a
+     * partial run becomes successful evidence. Set before disarming, cleared
+     * only by a fresh arm, and reported by every drain — a caller that ignores
+     * it is reading a truncated trace as a whole one.
+     */
+    @Volatile var faulted: String? = null
+        private set
+
     class Event(val seq: Long, val atNs: Long, val type: String, val payload: JSONObject)
 
     fun arm(on: Boolean) {
         if (!Diagnostics.ENABLED) return
         armed = on
-        if (on) reset()
+        if (on) {
+            faulted = null
+            reset()
+        }
     }
 
     fun reset() {
@@ -116,7 +132,12 @@ internal object PreviewTrace {
             seq += 1
         }
         return JSONObject()
+            // `ok` is about the drain call. `valid` is about the run: a trace
+            // whose sampler threw is complete up to the fault and silent after
+            // it, and the difference is invisible in the events themselves.
             .put("ok", true)
+            .put("valid", faulted == null)
+            .put("fault", faulted ?: JSONObject.NULL)
             .put("events", out)
             .put("nextSeq", seq)
             .put("total", total)
@@ -162,8 +183,11 @@ internal object PreviewTrace {
             try {
                 sample()
             } catch (e: Throwable) {
+                // Marked *before* disarming. A run that stopped recording must
+                // not be readable as one that simply had nothing more to say.
+                faulted = e.javaClass.simpleName + (e.message?.let { ": $it" } ?: "")
                 armed = false
-                android.util.Log.e("PictorTrace", "sampler failed; disarming", e)
+                android.util.Log.e("PictorTrace", "sampler failed; run invalid", e)
                 return
             }
             samplerHandler?.postDelayed(this, intervalMs)
@@ -199,10 +223,22 @@ internal object PreviewTrace {
                     p.put("fcOffered", c[0]).put("fcAvailable", c[1]).put("fcTaken", c[2])
                         .put("fcOrphaned", c[3]).put("fcUnpaired", c[4]).put("fcStale", c[5])
                         .put("fcCoalesced", c[6]).put("fcGeneration", c[7])
-                    FrameClock.latestSample()?.let { sample ->
-                        p.put("fcPtsUs", sample[FrameClock.Field.PTS_US])
-                            .put("fcWindow", sample[FrameClock.Field.WINDOW_INDEX])
-                            .put("fcSampleGen", sample[FrameClock.Field.GENERATION])
+                    /*
+                      The presented frame's identity, not just its time.
+
+                      `id` advancing with an unchanged `pts` is a repeated
+                      picture; `id` unchanged is a stale record; both advancing
+                      with a wrong global value is a mapping fault. The position
+                      alone cannot distinguish them, and a frozen reading was
+                      previously reported without saying which it was.
+                    */
+                    PreviewSync.presentedRecord()?.let { r ->
+                        p.put("pfId", r[0]).put("pfGen", r[1]).put("pfWindow", r[2])
+                            .put("pfPtsUs", r[3]).put("pfGlobalUs", r[4])
+                            .put("pfConsumedNs", r[5])
+                            .put("pfAgeNs", atNs - r[5])
+                            .put("pfFresh", r[0] != lastPresentedId)
+                        lastPresentedId = r[0]
                     }
                 }
                 .put("videoLocalUs", localUs)
@@ -261,6 +297,9 @@ internal object PreviewTrace {
 
     /** For detecting the instant the mix actually stops or starts advancing. */
     @Volatile private var lastAudioPlaying = false
+
+    /** The last presented frame's sequence, so freshness is a comparison. */
+    @Volatile private var lastPresentedId = Long.MIN_VALUE
 
     fun startSampling(everyMs: Long) {
         if (!Diagnostics.ENABLED) return
