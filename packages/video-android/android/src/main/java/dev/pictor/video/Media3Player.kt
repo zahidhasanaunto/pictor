@@ -513,6 +513,11 @@ internal class Media3Player private constructor(
     }
 
     /** Window-local media time to project time, as `windowToProjectTime` does. */
+    internal fun speedFor(windowIndex: Int): Float {
+        val speeds = windowSpeeds ?: return -1f
+        return speeds.getOrNull(windowIndex)?.takeIf { it > 0f } ?: -1f
+    }
+
     private fun globalFor(windowIndex: Int, localUs: Long): Long {
         val starts = windowTimelineStartUs
         val speeds = windowSpeeds
@@ -829,6 +834,16 @@ internal class Media3Player private constructor(
          */
         fun globalPositionUs(windowIndex: Int, localUs: Long): Long =
             live?.globalFor(windowIndex, localUs) ?: localUs
+
+        /**
+         * The speed the local-to-global conversion is dividing by.
+         *
+         * Exposed for the trace: the conversion has two factors — the rate the
+         * player is running at and the speed this window is declared with — and
+         * a project clock advancing at the wrong rate cannot be attributed to
+         * one of them without seeing both.
+         */
+        fun windowSpeedFor(windowIndex: Int): Float = live?.speedFor(windowIndex) ?: -1f
 
         /** The player the module is holding, for read-only diagnostics. */
         @Volatile internal var live: Media3Player? = null

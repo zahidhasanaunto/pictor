@@ -39,6 +39,19 @@ internal object PreviewConfig {
     @Volatile var coordinator = true
 
     /**
+     * Let the drift check act on what it finds.
+     *
+     * The controlled comparison for correction-seek interference. The trace
+     * implicates it directly: at a seam the project clock runs at half rate for
+     * ~450 ms while the player applies a speed change it has already reported,
+     * a correction fires on that wrong reading, and the overshoot it leaves is
+     * larger and longer-lived than the excursion it was answering. Turning the
+     * correction off — while still measuring and recording what it *would* have
+     * done — separates the excursion from the response to it.
+     */
+    @Volatile var driftCorrection = true
+
+    /**
      * Keep a copy of the mixed PCM for the attribution gate.
      *
      * Off by default. A 33-second stereo mix is 12.7 MB and this held one for
@@ -55,6 +68,7 @@ internal object PreviewConfig {
             if (o.has("startMix")) startMix = o.getBoolean("startMix")
             if (o.has("positionPump")) positionPump = o.getBoolean("positionPump")
             if (o.has("coordinator")) coordinator = o.getBoolean("coordinator")
+            if (o.has("driftCorrection")) driftCorrection = o.getBoolean("driftCorrection")
             if (o.has("retainMixedPcm")) retainMixedPcm = o.getBoolean("retainMixedPcm")
             current().put("ok", true)
         } catch (e: Exception) {
@@ -68,6 +82,7 @@ internal object PreviewConfig {
             .put("startMix", startMix)
             .put("positionPump", positionPump)
             .put("coordinator", coordinator)
+            .put("driftCorrection", driftCorrection)
             .put("retainMixedPcm", retainMixedPcm)
 
     fun reset() {
@@ -75,6 +90,7 @@ internal object PreviewConfig {
         startMix = true
         positionPump = true
         coordinator = true
+        driftCorrection = true
         retainMixedPcm = false
     }
 }

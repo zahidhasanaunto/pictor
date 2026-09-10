@@ -755,7 +755,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * it belongs to the player and lives as long as the screen, so counting it
      * would make "live after publication" always true.
      */
-    override fun previewCodecLedger(): String = CodecLedger.snapshot().toString()
+    override fun previewCodecLedger(): String =
+        CodecLedger.snapshot()
+            // What a bounds gate actually asks: not just codecs, but how many
+            // second players and preparation jobs a run left behind.
+            .put("players", PreviewAudioPlayer.instanceCounters())
+            .put("jobs", PreviewMix.jobCounters())
+            .toString()
 
 
     /** Gate-only: which parts of the music preview exist. @see PreviewConfig */

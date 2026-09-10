@@ -249,6 +249,10 @@ internal object PreviewTrace {
                 .put("videoBuffering", video.buffering)
                 .put("videoGeneration", video.generation)
                 .put("videoRate", video.rate.toDouble())
+                // The other factor in the conversion. A project clock running
+                // at the wrong rate is either the player's speed or this one,
+                // and only both together say which.
+                .put("windowSpeed", Media3Player.windowSpeedFor(video.windowIndex).toDouble())
                 .put("sourceVolume", Media3Player.currentVolumeOrNull() ?: -1.0)
 
             if (audio != null) {
@@ -256,8 +260,15 @@ internal object PreviewTrace {
                 // playing: a paused player's position does not advance, so
                 // projecting it forward would invent drift.
                 val projected =
-                    if (audio.playing) audio.positionUs + (atNs - audio.monotonicNs) / 1000
-                    else audio.positionUs
+                    if (audio.playing) {
+                        // At the player's own rate. Extrapolating at 1.0 while
+                        // it runs at anything else puts the error into the
+                        // measurement instead of the thing measured.
+                        audio.positionUs +
+                            ((atNs - audio.monotonicNs) / 1000.0 * audio.rate).toLong()
+                    } else {
+                        audio.positionUs
+                    }
                 payload
                     .put("audioUs", projected)
                     .put("audioRawUs", audio.positionUs)
@@ -265,6 +276,7 @@ internal object PreviewTrace {
                     .put("audioPlaying", audio.playing)
                     .put("audioReady", audio.ready)
                     .put("audioEpoch", audio.epoch)
+                    .put("audioRate", audio.rate.toDouble())
                     .put("offsetUs", projected - videoUs)
             } else {
                 payload.put("audioUs", JSONObject.NULL)
@@ -429,6 +441,19 @@ internal object PreviewTrace {
         }
 
         if (Math.abs(driftUs) <= toleranceUs) return out.put("acted", false)
+        /*
+          Measured either way, acted on only when enabled.
+
+          The comparison needs the excursion recorded identically in both arms;
+          returning before the drift is computed would make the disabled arm
+          look like a run with no drift rather than a run with no correction.
+        */
+        if (!PreviewConfig.driftCorrection) {
+            record("drift.suppressed") {
+                JSONObject().put("driftUs", driftUs).put("toleranceUs", toleranceUs)
+            }
+            return out.put("acted", false).put("reason", "correction disabled")
+        }
 
         // Where the picture will be once the seek lands, not where it is now.
         val target = videoUs + seekLatencyUs

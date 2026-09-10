@@ -41,37 +41,37 @@ export const MUSIC_PROBES: MusicProbe[] = [
     id: 1,
     label: 'video only',
     previewEnabled: false,
-    parts: { loadPlayer: false, startMix: false, positionPump: false, coordinator: false },
+    parts: { driftCorrection: true, loadPlayer: false, startMix: false, positionPump: false, coordinator: false },
   },
   {
     id: 2,
     label: 'mix prepared, no player',
     previewEnabled: true,
-    parts: { loadPlayer: false, startMix: false, positionPump: false, coordinator: false },
+    parts: { driftCorrection: true, loadPlayer: false, startMix: false, positionPump: false, coordinator: false },
   },
   {
     id: 3,
     label: 'player loaded, paused',
     previewEnabled: true,
-    parts: { loadPlayer: true, startMix: false, positionPump: false, coordinator: false },
+    parts: { driftCorrection: true, loadPlayer: true, startMix: false, positionPump: false, coordinator: false },
   },
   {
     id: 4,
     label: 'mix playing',
     previewEnabled: true,
-    parts: { loadPlayer: true, startMix: true, positionPump: false, coordinator: false },
+    parts: { driftCorrection: true, loadPlayer: true, startMix: true, positionPump: false, coordinator: false },
   },
   {
     id: 5,
     label: '+ position pump',
     previewEnabled: true,
-    parts: { loadPlayer: true, startMix: true, positionPump: true, coordinator: false },
+    parts: { driftCorrection: true, loadPlayer: true, startMix: true, positionPump: true, coordinator: false },
   },
   {
     id: 6,
     label: '+ coordinator',
     previewEnabled: true,
-    parts: { loadPlayer: true, startMix: true, positionPump: true, coordinator: true },
+    parts: { driftCorrection: true, loadPlayer: true, startMix: true, positionPump: true, coordinator: true },
   },
   {
     /*
@@ -87,7 +87,7 @@ export const MUSIC_PROBES: MusicProbe[] = [
     label: 'all, publications suppressed',
     previewEnabled: true,
     suppressPublications: true,
-    parts: { loadPlayer: true, startMix: true, positionPump: true, coordinator: true },
+    parts: { driftCorrection: true, loadPlayer: true, startMix: true, positionPump: true, coordinator: true },
   },
 ]
 

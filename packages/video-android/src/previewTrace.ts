@@ -265,6 +265,8 @@ export function previewFramePipeline(): Record<string, number> {
 
 /** Which parts of the music preview exist. All true in production. @experimental */
 export interface PreviewParts {
+  /** Whether the drift check may act. Off measures without correcting. */
+  driftCorrection: boolean
   loadPlayer: boolean
   startMix: boolean
   positionPump: boolean

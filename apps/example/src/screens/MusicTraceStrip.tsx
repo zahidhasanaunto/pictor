@@ -5,8 +5,11 @@ import {
   PHASE_MARK_PREFIX,
   PREVIEW_DRIFT_TOLERANCE_US,
   previewFramePipeline,
+  previewParts,
+  previewCodecLedger,
   previewMixLedger,
   previewSyncCounters,
+  setPreviewParts,
   stopPreviewForHost,
   summariseOffsets,
   summarisePhases,
@@ -85,6 +88,21 @@ export function MusicTraceStrip() {
     setNote('host stop sent')
   }, [])
 
+  /**
+   * The controlled comparison for correction-seek interference.
+   *
+   * Toggled in-process rather than persisted: the excursion it answers happens
+   * at every seam of every run, so both arms are reachable without a restart,
+   * and a restart would change more than the one variable.
+   */
+  const correction = useCallback(() => {
+    const now = previewParts()
+    const next = !(now?.driftCorrection ?? true)
+    setPreviewParts({ driftCorrection: next })
+    say('DRIFTCORRECTION', { enabled: next })
+    setNote(`correction ${next ? 'on' : 'OFF'}`)
+  }, [])
+
   const drain = useCallback(() => {
     const page = drainAllPreviewTrace(150)
     const offsets = summariseOffsets(page.events)
@@ -92,7 +110,9 @@ export function MusicTraceStrip() {
     // Events first: holds, releases, realignments and transport transitions
     // are what attribute an excursion to a cause.
     const marks = page.events.filter((e) => e.type !== 'sample')
-    for (let i = 0; i < marks.length; i += 10) say('TRACEEV', marks.slice(i, i + 10))
+    // Five at a time, with their payloads: "why it fired" lives in the payload,
+    // and ten per line was truncating it.
+    for (let i = 0; i < marks.length; i += 5) say('TRACEEV', marks.slice(i, i + 5))
 
     /*
       Then a downsampled series, so the *shape* is visible.
@@ -116,6 +136,39 @@ export function MusicTraceStrip() {
         Number(e.v.pfGen ?? -1),
       ])
     for (let i = 0; i < series.length; i += 25) say('TRACESERIES', series.slice(i, i + 25))
+
+    /*
+      Full resolution, for attributing one transition.
+
+      The downsampled series above shows the *shape* of a run; a transition
+      lasts a second and a half and every sixth sample throws most of it away.
+      These are the fields a transition is attributed with, as arrays rather
+      than objects so a whole run survives logcat: time, offset, both rates,
+      both anchor ages, the audio epoch and readiness, the window, and whether
+      the presented frame was fresh.
+    */
+    const attribution = page.events
+      .filter((e) => e.type === 'sample' && e.v.audioUs !== null)
+      .map((e) => [
+        Math.round(Number(e.v.videoUs) / 1000),
+        Math.round(Number(e.v.offsetUs) / 1000),
+        Number(e.v.videoRate),
+        Number(e.v.audioRate ?? -1),
+        Number(e.v.windowSpeed ?? -1),
+        Math.round(Number(e.v.videoRawUs) / 1000),
+        Math.round(Number(e.v.videoAnchorAgeNs) / 1_000_000),
+        Math.round(Number(e.v.audioAnchorAgeNs) / 1_000_000),
+        Number(e.v.audioEpoch ?? -1),
+        e.v.audioReady === true ? 1 : 0,
+        e.v.audioPlaying === true ? 1 : 0,
+        e.v.videoPlaying === true ? 1 : 0,
+        Number(e.v.videoWindow),
+        e.v.pfFresh === true ? 1 : 0,
+        e.v.videoBuffering === true ? 1 : 0,
+      ])
+    for (let i = 0; i < attribution.length; i += 20) {
+      say('TRACEATTR', attribution.slice(i, i + 20))
+    }
 
     // The frame pipeline across the same interval: which stage stopped.
     const pipeline = page.events
@@ -142,6 +195,24 @@ export function MusicTraceStrip() {
       error, and reading the summary first is what led to three wrong
       attributions in this area.
     */
+    /*
+      Codecs, second players and preparation jobs — the three things a rebuild
+      can leave behind that a file count would not show.
+
+      Its own line, and without the per-codec entries: the full ledger runs past
+      what a single logcat line survives, and a truncated line reads as a
+      missing measurement rather than a long one.
+    */
+    const resources = previewCodecLedger()
+    say('RESOURCES', {
+      codecsLive: resources.live,
+      codecsPeak: resources.peakLive,
+      codecsTotal: resources.total,
+      stuck: resources.entries.filter((e) => e.live === true || e.failure !== undefined).length,
+      players: (resources as unknown as { players?: unknown }).players,
+      jobs: (resources as unknown as { jobs?: unknown }).jobs,
+    })
+
     say('TRACEPHASES', summarisePhases(page.events, PREVIEW_DRIFT_TOLERANCE_US))
 
     say('TRACESUM', {
@@ -176,6 +247,7 @@ export function MusicTraceStrip() {
               setNote(`phase ${phase.current}`)
             },
           ],
+          ['Corr', correction],
           ['Stop', hostStop],
           ['Drain', drain],
         ] as const

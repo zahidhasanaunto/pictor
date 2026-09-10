@@ -54,7 +54,7 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
      * The video player already solves this by publishing an anchor; the mix
      * publishes one on the same clock so the two can simply be subtracted.
      */
-    @Volatile var anchor: Anchor = Anchor(0, 0, false, false, 0)
+    @Volatile var anchor: Anchor = Anchor(0, 0, false, false, 0, 1f)
         private set
 
     data class Anchor(
@@ -63,6 +63,17 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
         val playing: Boolean,
         val ready: Boolean,
         val epoch: Long,
+        /**
+         * The speed this player is actually running at.
+         *
+         * Published rather than assumed. The mix covers global project time
+         * with every clip's speed already compiled in, so it must run at the
+         * preview rate alone — never at the current clip's 2x or 0.5x. An
+         * anchor extrapolated at 1.0 while the player runs at anything else
+         * reports an offset that is partly its own arithmetic, which is the
+         * one kind of error a synchronisation gate cannot see.
+         */
+        val rate: Float,
     )
 
     /** One re-posted Runnable, never a fresh lambda. */
@@ -75,6 +86,7 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
                 playing = player.isPlaying,
                 ready = player.playbackState == Player.STATE_READY,
                 epoch = epoch,
+                rate = player.playbackParameters.speed,
             )
             // The same cadence the video player's anchor uses. 25 ms was
             // chosen for resolution and is being tested as a suspect for the
@@ -207,16 +219,40 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
         @Volatile private var instance: PreviewAudioPlayer? = null
 
         /** The one preview-audio player, created on demand. */
+        /**
+         * Players ever built, players released, and how many are alive now.
+         *
+         * A rebuild replaces the mix, and the question a bounds gate asks is
+         * whether it also replaces the *player*. One alive at all times is the
+         * design; the counters are what turn that from an argument about a
+         * singleton into a measurement.
+         */
+        @Volatile var created = 0L
+            private set
+
+        @Volatile var releasedCount = 0L
+            private set
+
+        fun liveCount(): Int = if (instance?.released == false) 1 else 0
+
+        fun instanceCounters(): org.json.JSONObject =
+            org.json.JSONObject()
+                .put("created", created)
+                .put("released", releasedCount)
+                .put("live", liveCount())
+
         fun require(context: Context): PreviewAudioPlayer {
             instance?.let { if (!it.released) return it }
-            val created = build(context)
-            instance = created
-            return created
+            val built = build(context)
+            created += 1
+            instance = built
+            return built
         }
 
         fun current(): PreviewAudioPlayer? = instance?.takeIf { !it.released }
 
         fun releaseAll() {
+            if (instance?.released == false) releasedCount += 1
             instance?.release()
             instance = null
         }

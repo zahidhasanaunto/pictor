@@ -72,6 +72,17 @@ object PreviewMix {
     /** Bumped by [cancel] and by every new request. */
     @Volatile private var currentJob: String? = null
 
+    /** Preparations started and finished, so an abandoned one is visible. */
+    @Volatile private var jobsStarted = 0L
+    @Volatile private var jobsFinished = 0L
+
+    fun jobCounters(): JSONObject =
+        JSONObject()
+            .put("started", jobsStarted)
+            .put("finished", jobsFinished)
+            .put("live", jobsStarted - jobsFinished)
+            .put("current", currentJob ?: "")
+
     private fun dir(context: Context): File {
         // `filesDir`: a cached mix that vanished mid-session would silently
         // become "Preparing audio" again with nothing to explain it.
@@ -109,11 +120,33 @@ object PreviewMix {
      * `{ok, uri, key, cached, durationUs, byteLength}`, or `{ok:false, ...}`
      * with `superseded` or `cancelled` set when it stopped rather than failed.
      */
-    fun prepare(context: Context, jobId: String, programJson: String, urisJson: String): String {
+    fun prepare(context: Context, jobId: String, programJson: String, urisJson: String): String =
+        try {
+            prepareInner(context, jobId, programJson, urisJson)
+        } finally {
+            /*
+              Every exit, not just the cancelled one.
+
+              The first version of this counter only closed a job in `cancel`,
+              so a run of sixteen rebuilds reported sixteen live jobs and no
+              finished ones — a measurement artefact that reads exactly like a
+              leak. `finally` is what makes "started" and "finished" answer the
+              same question.
+            */
+            jobsFinished += 1
+        }
+
+    private fun prepareInner(
+        context: Context,
+        jobId: String,
+        programJson: String,
+        urisJson: String,
+    ): String {
         val out = JSONObject()
         val key = keyFor(programJson, urisJson)
         val mine = generation.incrementAndGet()
         currentJob = jobId
+        jobsStarted += 1
         PreviewTrace.record("mix.start") {
             JSONObject().put("job", jobId).put("key", key.take(12)).put("gen", mine)
         }
