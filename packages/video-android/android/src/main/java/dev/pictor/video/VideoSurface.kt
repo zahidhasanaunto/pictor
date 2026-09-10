@@ -200,6 +200,7 @@ internal object VideoSurface {
     /** Explicit, in order, on the thread that owns them. Never from a finalizer. */
     @JvmStatic
     fun release(texture: SurfaceTexture, surface: Surface, generation: Int) {
+        releases += 1
         // Generation-checked. A screen's teardown routinely runs *after* the
         // next screen's setup, so an old surface can be released while a newer
         // one is already live and attached. Clearing unconditionally there
@@ -210,13 +211,22 @@ internal object VideoSurface {
         // belongs to is going away, so latching it would pull from one nobody
         // is drawing. Disarming the consumer must never do this.
         framePending.retire(generation)
-        if (texture === liveTexture) liveTexture = null
+        // Generation-checked like everything above it. A screen's teardown
+        // routinely runs after the next screen's setup, and this thread is
+        // shared by every session — quitting it while retiring an *old* texture
+        // leaves the live listener with a dead looper, which stops
+        // `onFrameAvailable` for good with no exception anywhere.
+        val wasLive = texture === liveTexture
+        if (wasLive) liveTexture = null
         // Listener first: nothing may arrive once the surface is gone.
         runCatching { texture.setOnFrameAvailableListener(null) }
         runCatching { surface.release() }
         runCatching { texture.release() }
-        runCatching { frames?.quitSafely() }
-        frames = null
+        if (wasLive) {
+            runCatching { frames?.quitSafely() }
+            threadQuits += 1
+            frames = null
+        }
     }
 
     /**
@@ -234,11 +244,35 @@ internal object VideoSurface {
     @Volatile
     private var frames: HandlerThread? = null
 
+    /*
+      Delivery bookkeeping.
+
+      `available` says frames stopped arriving; it cannot say whether the
+      listener was cleared, the thread that carries it was quit, or the producer
+      simply stopped. Those need opposite fixes, and the difference is three
+      counters and one liveness read.
+    */
+    @Volatile var watches: Long = 0
+        private set
+    @Volatile var releases: Long = 0
+        private set
+    @Volatile var threadQuits: Long = 0
+        private set
+
+    /** Whether the thread `onFrameAvailable` is delivered on can still run. */
+    @JvmStatic
+    fun deliveryAlive(): Boolean = frames?.isAlive == true
+
+    @JvmStatic
+    fun delivery(): LongArray =
+        longArrayOf(watches, releases, threadQuits, if (deliveryAlive()) 1 else 0)
+
     @JvmStatic
     fun watch(texture: SurfaceTexture, flag: java.util.concurrent.atomic.AtomicBoolean) {
         val thread = frames ?: HandlerThread("pictor-frame-available")
             .also { it.start(); frames = it }
         liveTexture = texture
+        watches += 1
         texture.setOnFrameAvailableListener(
             { arrived ->
                 // Records availability and signals; nothing more. updateTexImage
