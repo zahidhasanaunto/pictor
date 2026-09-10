@@ -25,6 +25,20 @@ import java.util.concurrent.atomic.AtomicLong
  * Incrementing `consumed` by one per latch would leave the difference positive
  * forever and the consumer spinning on frames that no longer exist.
  *
+ * ## A latch accounts for what it saw, never for what arrived meanwhile
+ *
+ * `updateTexImage` takes the newest buffer *as of the call*, so a latch may
+ * legitimately account for many announcements at once. It may not account for
+ * one that arrived while it was running: that frame was not taken, and setting
+ * `consumed` to the count as it stands afterwards would erase its only
+ * announcement — the edge has already been delivered and no second one is
+ * coming for the same buffer.
+ *
+ * So the mark is read *before* the acquisition and consumed *up to* that mark.
+ * Measured on the device, the erasing form left `announced` one ahead of every
+ * successful latch with nothing pending: a frame delivered, dropped, and no
+ * longer recorded as either.
+ *
  * ## A failed latch restores nothing, because it took nothing
  *
  * `consumed` only moves on success. `updateTexImage` returns quietly when the
@@ -121,13 +135,32 @@ internal class FramePending {
     }
 
     /**
-     * A latch succeeded: everything announced so far is now accounted for.
+     * The announcement count right now, for a latch that is about to begin.
      *
-     * Coalesced to the newest deliberately — see the note above.
+     * [SurfaceAttachment.NONE] generations and stale ones get -1, which
+     * [consumeUpTo] refuses — so a mark taken against a surface that is retired
+     * mid-latch cannot be applied to its replacement's counters.
      */
-    fun consumeAll(generation: Int) {
-        if (generation != this.generation) return
-        consumed.set(available.get())
+    fun observe(generation: Int): Long =
+        if (generation != this.generation || generation == SurfaceAttachment.NONE) -1
+        else available.get()
+
+    /**
+     * A latch succeeded: everything announced *as of [mark]* is accounted for.
+     *
+     * Coalesced to the newest the latch could have seen, deliberately — see the
+     * note above. Never past [mark], which is what keeps a frame announced
+     * during the acquisition pending for the next tick instead of vanishing.
+     */
+    fun consumeUpTo(generation: Int, mark: Long) {
+        if (generation != this.generation || mark < 0) return
+        while (true) {
+            val current = consumed.get()
+            // Monotonic: a late mark from an overlapping latch must not move
+            // `consumed` backwards and re-announce frames already shown.
+            if (current >= mark) return
+            if (consumed.compareAndSet(current, mark)) return
+        }
     }
 
     /**

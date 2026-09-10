@@ -29,7 +29,7 @@ class FramePendingTest {
         // Foreground. The frame is taken without a second announcement, which is
         // the whole point: a paused player will not send one.
         assertTrue(pending.pending(1))
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         assertFalse(pending.pending(1))
     }
 
@@ -45,7 +45,7 @@ class FramePendingTest {
         // and drops the rest. Counting each latch as one frame would leave the
         // difference positive forever and the consumer spinning on frames that
         // no longer exist.
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         assertFalse(pending.pending(1))
         assertEquals(0, pending.depth())
     }
@@ -56,7 +56,7 @@ class FramePendingTest {
         assertFalse(pending.pending(1))
         // Whatever the consumer does, an empty level is empty.
         repeat(5) { assertFalse(pending.pending(1)) }
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         assertFalse(pending.pending(1))
     }
 
@@ -71,7 +71,7 @@ class FramePendingTest {
         assertTrue(pending.pending(1))
         assertTrue(pending.pending(1))
 
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         assertFalse(pending.pending(1))
     }
 
@@ -141,7 +141,7 @@ class FramePendingTest {
         assertFalse(pending.pending(1))
         pending.mark(1)
         assertTrue(pending.pending(1))
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         assertFalse(pending.pending(1))
     }
 
@@ -151,7 +151,7 @@ class FramePendingTest {
         val pending = live()
         pending.mark(1)
         assertTrue(pending.pending(1))
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         assertFalse(pending.pending(1))
     }
 
@@ -159,10 +159,10 @@ class FramePendingTest {
     fun `the two orders reach the same state`() {
         val first = live()
         first.mark(1)
-        first.consumeAll(1)
+        first.consumeUpTo(1, first.observe(1))
 
         val second = live()
-        second.consumeAll(1)
+        second.consumeUpTo(1, second.observe(1))
         second.mark(1)
 
         // Consuming before anything arrived must not swallow what comes next.
@@ -171,14 +171,75 @@ class FramePendingTest {
     }
 
     @Test
-    fun `a frame arriving during a latch is not lost`() {
-        // `consumeAll` reads `available` once. A frame announced between the
-        // read and the write would be consumed without ever being shown, so the
-        // read has to happen after the latch — which is what the caller does.
+    fun `a frame arriving between latches is not lost`() {
         val pending = live()
         pending.mark(1)
-        pending.consumeAll(1)
+        pending.consumeUpTo(1, pending.observe(1))
         pending.mark(1)
+        assertTrue(pending.pending(1))
+    }
+
+    @Test
+    fun `a frame arriving during a latch is not lost`() {
+        /*
+          The interleaving the sequential case cannot reach.
+
+          `updateTexImage` is not instantaneous, and `onFrameAvailable` is
+          delivered on another thread. A frame announced after the acquisition
+          began was not taken by it, and its edge has already been spent — so if
+          the latch accounts for it, nothing will ever announce it again.
+
+          Measured on the device, the erasing form left `announced` exactly one
+          ahead of every successful latch with nothing pending, and the picture
+          stopped.
+        */
+        val pending = live()
+        pending.mark(1)
+
+        // The latch reads its mark, then acquires...
+        val mark = pending.observe(1)
+        // ...and a frame lands while it is still running.
+        pending.mark(1)
+        pending.consumeUpTo(1, mark)
+
+        assertTrue(pending.pending(1))
+        assertEquals(1L, pending.depth())
+    }
+
+    @Test
+    fun `a latch coalesces everything announced before it began`() {
+        // Backgrounded for the picker: thirty frames arrived and exactly one of
+        // them can ever be shown. The rest are gone, not pending.
+        val pending = live()
+        repeat(30) { pending.mark(1) }
+        pending.consumeUpTo(1, pending.observe(1))
+        assertFalse(pending.pending(1))
+        assertEquals(0L, pending.depth())
+    }
+
+    @Test
+    fun `a stale mark never moves consumed backwards`() {
+        val pending = live()
+        pending.mark(1)
+        val early = pending.observe(1)
+        pending.mark(1)
+        pending.consumeUpTo(1, pending.observe(1))
+        assertFalse(pending.pending(1))
+        // An overlapping latch finishing late must not re-announce a frame that
+        // has already been shown.
+        pending.consumeUpTo(1, early)
+        assertFalse(pending.pending(1))
+    }
+
+    @Test
+    fun `a mark taken for another generation is refused`() {
+        val pending = live()
+        pending.mark(1)
+        // -1 for a generation that is not live, and `consumeUpTo` refuses it —
+        // so a surface retired mid-latch cannot have its mark applied to the
+        // replacement's counters.
+        assertEquals(-1L, pending.observe(2))
+        pending.consumeUpTo(1, pending.observe(2))
         assertTrue(pending.pending(1))
     }
 

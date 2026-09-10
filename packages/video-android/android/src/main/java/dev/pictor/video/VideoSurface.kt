@@ -145,6 +145,10 @@ internal object VideoSurface {
             return false
         }
         updatesAttempted += 1
+        // Read before the acquisition, not after: `updateTexImage` can run for
+        // long enough that a frame is announced during it, and that frame is
+        // not one this latch took.
+        val mark = framePending.observe(generation)
         val before = texture.timestamp
         return try {
             texture.updateTexImage()
@@ -154,10 +158,10 @@ internal object VideoSurface {
             val latched = texture.timestamp != before
             if (latched) {
                 updatesSucceeded += 1
-                // Coalesced to the newest, after the latch rather than before:
-                // one buffer was taken and everything it skipped is gone, but a
+                // Coalesced to the newest this call could have taken: one
+                // buffer was taken and everything it skipped is gone, but a
                 // frame announced *during* the call is still waiting.
-                framePending.consumeAll(generation)
+                framePending.consumeUpTo(generation, mark)
             } else {
                 // Nothing was taken, so nothing is accounted for. Leaving the
                 // counter alone is the restore.
@@ -265,7 +269,26 @@ internal object VideoSurface {
 
     @JvmStatic
     fun delivery(): LongArray =
-        longArrayOf(watches, releases, threadQuits, if (deliveryAlive()) 1 else 0)
+        longArrayOf(
+            watches,
+            releases,
+            threadQuits,
+            if (deliveryAlive()) 1 else 0,
+            // The acquisition side of the boundary, separated from the
+            // notification side. `announced` counts callbacks the listener
+            // actually received; `attempted`/`succeeded` count what the GL
+            // thread did with them. A gap between announced and attempted is a
+            // bookkeeping fault; a gap between attempted and succeeded is an
+            // acquisition fault; equality with a flat `announced` puts the
+            // fault before the callback.
+            framePending.announced,
+            framePending.rejected,
+            framePending.depth(),
+            updatesAttempted,
+            updatesSucceeded,
+            updatesFailed,
+            updatesSkipped,
+        )
 
     @JvmStatic
     fun watch(texture: SurfaceTexture, flag: java.util.concurrent.atomic.AtomicBoolean) {
