@@ -2,8 +2,10 @@ import {
   armPreviewTrace,
   drainAllPreviewTrace,
   markPreviewTrace,
+  previewFramePipeline,
   previewMixLedger,
   previewSyncCounters,
+  stopPreviewForHost,
   summariseOffsets,
 } from '@pictor/video-android'
 import React, { useCallback, useState } from 'react'
@@ -46,8 +48,32 @@ export function MusicTraceStrip() {
   const [note, setNote] = useState('trace off')
 
   const arm = useCallback(() => {
-    const ok = armPreviewTrace(true, 25)
-    setNote(ok ? 'armed @25ms' : 'unavailable')
+    // 50 ms, matching the players' own anchors. 25 ms was measured starving the
+    // renderer, and an instrument that changes what it measures is worse than
+    // none.
+    const ok = armPreviewTrace(true, 50)
+    setNote(ok ? 'armed @50ms' : 'unavailable')
+  }, [])
+
+  /**
+   * Frames drawn since the last press.
+   *
+   * The disruption check: read it before and after an identical playback
+   * sequence, once with the trace off and once with it on. If the drawn count
+   * advances at the same rate either way, the instrument is not changing the
+   * thing it measures.
+   */
+  const frames = useCallback(() => {
+    const p = previewFramePipeline()
+    say('FRAMES', p)
+    setNote(`offered=${p.offered} avail=${p.available} taken=${p.taken}`)
+  }, [])
+
+  /** Background, picker and unmount all reach the same override. */
+  const hostStop = useCallback(() => {
+    stopPreviewForHost('gate')
+    say('HOSTSTOP', previewSyncCounters())
+    setNote('host stop sent')
   }, [])
 
   const drain = useCallback(() => {
@@ -113,7 +139,9 @@ export function MusicTraceStrip() {
       {(
         [
           ['Arm', arm],
+          ['Frames', frames],
           ['Mark', () => markPreviewTrace('case')],
+          ['Stop', hostStop],
           ['Drain', drain],
         ] as const
       ).map(([label, fn]) => (

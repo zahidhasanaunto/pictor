@@ -749,6 +749,31 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
     /**
+     * How many frames the pipeline has offered, queued and drawn.
+     *
+     * Read-only accounting, so it stays available in release for the same
+     * reason the ledgers do — and specifically so that "is the instrument
+     * disturbing the picture?" can be asked *without* the instrument. Volatile
+     * reads only: the counters that needed the frame lock were what froze the
+     * renderer when sampled at 40 Hz.
+     */
+    override fun previewFramePipeline(): String {
+        val c = FrameClock.pipeline()
+        return org.json.JSONObject()
+            .put("ok", true)
+            .put("offered", c[0])
+            .put("available", c[1])
+            .put("taken", c[2])
+            .put("orphaned", c[3])
+            .put("unpaired", c[4])
+            .put("stale", c[5])
+            .put("coalesced", c[6])
+            .put("generation", c[7])
+            .toString()
+    }
+
+
+    /**
      * The host is stopping playback for a reason of its own.
      *
      * Backgrounding, a picker taking the foreground, an unmount. Any of them

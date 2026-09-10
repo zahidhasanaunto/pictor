@@ -202,6 +202,7 @@ export {
   drainAllPreviewTrace,
   drainPreviewTrace,
   markPreviewTrace,
+  previewFramePipeline,
   previewSyncCounters,
   stopPreviewForHost,
   summariseOffsets,

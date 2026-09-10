@@ -387,6 +387,13 @@ export interface Spec extends TurboModule {
   previewSyncStop(reason: string): string
   /** What the stall coordinator has done, for assertions. @experimental */
   previewSyncCounters(): string
+  /**
+   * Frames offered, queued and drawn.
+   *
+   * Read-only accounting, available in release, so the question "is the trace
+   * disturbing the picture?" can be asked without the trace. @experimental
+   */
+  previewFramePipeline(): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */

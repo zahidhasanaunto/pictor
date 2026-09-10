@@ -174,3 +174,21 @@ export function stopPreviewForHost(reason: string): void {
     // No adapter, or nothing playing. Neither is worth raising in teardown.
   }
 }
+
+/**
+ * Frames offered, queued and drawn.
+ *
+ * The instrument-disruption check reads this with tracing off and again with it
+ * on: if the drawn count advances at the same rate either way, the trace is not
+ * changing what it measures. Three defects in this area were the measurement
+ * rather than the product, so that check comes before the numbers do.
+ *
+ * @experimental
+ */
+export function previewFramePipeline(): Record<string, number> {
+  try {
+    return JSON.parse(requireNative().previewFramePipeline()) as Record<string, number>
+  } catch {
+    return {}
+  }
+}
