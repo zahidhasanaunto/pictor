@@ -345,6 +345,15 @@ export interface Spec extends TurboModule {
   previewMuteSourceAudio(muted: boolean): string
   /** @experimental */
   previewAudioRelease(): string
+  /**
+   * Gate-only: encode a fixed, natively generated PCM fixture and describe the
+   * result — access units, timestamps, CSD, payload hashes and decoded metrics.
+   *
+   * The inputs are formulas rather than files, so a baseline taken before a
+   * change to the encoder loop is comparable with one taken after it.
+   * @experimental
+   */
+  encoderGateRun(fixture: string, maxInputSize: number): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */

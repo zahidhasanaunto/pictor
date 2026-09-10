@@ -463,6 +463,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         }
     }
 
+    /** Gate-only: encode a fixed PCM fixture and describe the result completely. */
+    override fun encoderGateRun(fixture: String, maxInputSize: Double): String =
+        EncoderGate.run(reactApplicationContext, fixture, maxInputSize.toInt()).toString()
+
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
     /**

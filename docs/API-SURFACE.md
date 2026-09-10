@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-133 exported names.
+136 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -707,6 +707,8 @@ only when someone deliberately marks it.
 | `distribution` | function | — | pre-1.0 |
 | `Distribution` | interface | — | pre-1.0 |
 | `driftCorrection` | function | yes | experimental |
+| `ENCODER_GATE_FIXTURES` | const | yes | experimental |
+| `EncoderGateResult` | interface | yes | experimental |
 | `expectedPtsAt` | function | yes | pre-1.0 |
 | `EXPORT_STAGES` | const | yes | experimental |
 | `ExportJob` | interface | yes | experimental |
@@ -776,6 +778,7 @@ only when someone deliberately marks it.
 | `ResolvedMixSources` | interface | yes | experimental |
 | `resolveMixSources` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
+| `runEncoderGate` | function | yes | experimental |
 | `seedManagedSourceForGate` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
 | `shareSavedMedia` | function | yes | experimental |
@@ -1199,4 +1202,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1120 | 1103 | 0 | 482 | 635 | 3 |
+| 1123 | 1106 | 0 | 482 | 638 | 3 |

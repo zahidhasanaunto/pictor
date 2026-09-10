@@ -900,6 +900,10 @@ internal object AudioMixer {
         return out
     }
 
+    /** Gate-only door to [encode], so a baseline runs the production loop. */
+    internal fun encodeForGate(mixed: FloatArray, output: File, maxInputSize: Int): JSONObject =
+        encode(mixed, output, maxInputSize)
+
     /** Encode the finished timeline to AAC, once. */
     private fun encode(mixed: FloatArray, output: File, maxInputSize: Int): JSONObject {
         val encodeEpoch = ExportHeartbeat.currentEpoch()
@@ -922,43 +926,79 @@ internal object AudioMixer {
             var written = 0
             var offset = 0
             var inputDone = false
+            var outputDone = false
             var guard = 0
-            while (guard < 500_000) {
+
+            /*
+              Feed and drain, rather than one of each per turn with a wait
+              between them.
+
+              The previous loop queued at most one input buffer and then called
+              `dequeueOutputBuffer` with a 10 ms timeout, every iteration. An AAC
+              encoder hands back input buffers of about a frame — 2048 samples,
+              not the 32768 `KEY_MAX_INPUT_SIZE` suggests — so a 33-second
+              timeline is around 1550 turns, each of them waiting on an encoder
+              that had nothing to say yet. Measured on a Pixel 7: encode time
+              tracked `units x 10 ms` almost exactly, 20.3 s of a 23.8 s
+              preparation.
+
+              So: take every input buffer that is ready, then take every output
+              buffer that is ready, both without waiting. Only when neither side
+              can move does this block, and then once, briefly — that is the
+              case where the encoder genuinely has work in progress.
+            */
+            var blockedNs = 0L
+            var iterations = 0L
+            var waits = 0L
+
+            while (!outputDone && guard < 5_000_000) {
                 guard += 1
-                if (!inputDone) {
-                    val index = codec.dequeueInputBuffer(10_000)
-                    if (index >= 0) {
-                        val buffer = codec.getInputBuffer(index)!!
-                        buffer.clear()
-                        val capacity = buffer.remaining() / 2
-                        val count = min(capacity, mixed.size - offset)
-                        if (count <= 0) {
-                            codec.queueInputBuffer(index, 0, 0, presentationOf(offset), MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            val shorts = buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
-                            for (i in 0 until count) {
-                                shorts.put((mixed[offset + i] * 32767f).toInt().toShort())
-                            }
-                            codec.queueInputBuffer(index, 0, count * 2, presentationOf(offset), 0)
-                            offset += count
-                            // Interleaved samples handed to the encoder. The
-                            // planned total travels with it, because the mix's
-                            // rate and channel count are settled here and the
-                            // JavaScript plan must not restate them.
-                            ExportProgress.audio(offset.toLong(), mixed.size.toLong(), encodeEpoch)
+                iterations += 1
+                var progressed = false
+
+                // Feed: everything available, without waiting.
+                while (!inputDone) {
+                    val index = codec.dequeueInputBuffer(0)
+                    if (index < 0) break
+                    val buffer = codec.getInputBuffer(index)!!
+                    buffer.clear()
+                    val capacity = buffer.remaining() / 2
+                    val count = min(capacity, mixed.size - offset)
+                    if (count <= 0) {
+                        codec.queueInputBuffer(
+                            index, 0, 0, presentationOf(offset), MediaCodec.BUFFER_FLAG_END_OF_STREAM,
+                        )
+                        inputDone = true
+                    } else {
+                        val shorts = buffer.order(ByteOrder.nativeOrder()).asShortBuffer()
+                        for (i in 0 until count) {
+                            shorts.put((mixed[offset + i] * 32767f).toInt().toShort())
                         }
+                        codec.queueInputBuffer(index, 0, count * 2, presentationOf(offset), 0)
+                        offset += count
+                        // Interleaved samples handed to the encoder. The planned
+                        // total travels with it, because the mix's rate and
+                        // channel count are settled here and the JavaScript plan
+                        // must not restate them.
+                        ExportProgress.audio(offset.toLong(), mixed.size.toLong(), encodeEpoch)
                     }
+                    progressed = true
+                    // Checked inside the feed loop too: this can now run for many
+                    // buffers in a row, and a cancel must not wait out all of them.
+                    checkCancelled()
                 }
-                // The AAC encode of the stretched result: also unbeaten before.
-                checkCancelled()
-                ExportHeartbeat.beat("audioBlock", encodeEpoch)
-                val index = codec.dequeueOutputBuffer(info, 10_000)
-                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
-                    track = muxer.addTrack(codec.outputFormat)
-                    muxer.start()
-                    started = true
-                } else if (index >= 0) {
+
+                // Drain: everything available, without waiting.
+                while (true) {
+                    val index = codec.dequeueOutputBuffer(info, 0)
+                    if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        track = muxer.addTrack(codec.outputFormat)
+                        muxer.start()
+                        started = true
+                        progressed = true
+                        continue
+                    }
+                    if (index < 0) break
                     if (info.size > 0 && started &&
                         (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
                     ) {
@@ -967,9 +1007,49 @@ internal object AudioMixer {
                         written += 1
                     }
                     codec.releaseOutputBuffer(index, false)
-                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) break
+                    progressed = true
+                    if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
+                        outputDone = true
+                        break
+                    }
+                }
+
+                checkCancelled()
+                ExportHeartbeat.beat("audioBlock", encodeEpoch)
+                if (outputDone) break
+
+                if (!progressed) {
+                    /*
+                      Neither side could move, so the encoder is working. One
+                      bounded wait on output — not a spin, and not a wait taken
+                      after every buffer.
+                    */
+                    waits += 1
+                    val at = System.nanoTime()
+                    val index = codec.dequeueOutputBuffer(info, 5_000)
+                    blockedNs += System.nanoTime() - at
+                    if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                        track = muxer.addTrack(codec.outputFormat)
+                        muxer.start()
+                        started = true
+                    } else if (index >= 0) {
+                        if (info.size > 0 && started &&
+                            (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0
+                        ) {
+                            val buffer = codec.getOutputBuffer(index)!!
+                            muxer.writeSampleData(track, buffer, info)
+                            written += 1
+                        }
+                        codec.releaseOutputBuffer(index, false)
+                        if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
+                    }
                 }
             }
+
+            profile.count("encodeIterations", iterations)
+            profile.count("encodeWaits", waits)
+            profile.count("encodeBlockedNs", blockedNs)
+
             result.put("ok", true).put("samples", written)
         } catch (e: Exception) {
             result.put("ok", false).put("error", "encode: " + e.javaClass.simpleName + ": " + e.message)
