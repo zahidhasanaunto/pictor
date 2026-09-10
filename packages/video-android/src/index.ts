@@ -202,6 +202,8 @@ export {
   drainAllPreviewTrace,
   drainPreviewTrace,
   markPreviewTrace,
+  previewSyncCounters,
+  stopPreviewForHost,
   summariseOffsets,
 } from './previewTrace'
 export type { TraceEvent, TracePage } from './previewTrace'

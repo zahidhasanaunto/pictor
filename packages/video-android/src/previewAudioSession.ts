@@ -153,17 +153,16 @@ export function previewProgramJson(project: VideoProject): string {
 /**
  * The default tolerance.
  *
- * Above the cost of the correction itself. A seek into a compressed mix takes
- * 200-340 ms on a Pixel 7, so a monitor set to chase a 60 ms error would
- * introduce a larger one than it removed — measured, it oscillated between
- * +264 ms and -198 ms for as long as playback continued.
+ * The drift this used to chase is prevented rather than corrected: `PreviewSync`
+ * holds both transports through a stall and releases them aligned, which is
+ * where all of it came from. A correcting seek during playback costs 200-340 ms
+ * on a Pixel 7 — the same size as the error it was chasing, so it oscillated
+ * between +264 ms and -198 ms — and realignment now happens while everything is
+ * held, where a seek has nothing to chase.
  *
- * The drift this used to chase is prevented rather than corrected now: the mix
- * pauses with the picture when the video player stalls at a clip seam, which is
- * where all of it came from. What remains is a backstop for something nobody
- * has seen yet, and it should fire rarely enough that its own cost does not
- * matter.
+ * So this is back to the tolerance the gates were written against. It is a
+ * backstop for something nobody has seen, not the mechanism.
  *
  * @experimental
  */
-export const PREVIEW_DRIFT_TOLERANCE_US = 400_000
+export const PREVIEW_DRIFT_TOLERANCE_US = 60_000

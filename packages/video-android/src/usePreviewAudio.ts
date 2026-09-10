@@ -213,7 +213,9 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
 
   const pause = useCallback(() => {
     try {
-      requireNative().previewAudioPause()
+      // Through the coordinator, so a stall hold in flight is abandoned rather
+      // than released into playback the person has just stopped.
+      requireNative().previewSyncStop('pause')
     } catch {
       // Nothing loaded. Pausing what is not playing is not an error.
     }
@@ -260,7 +262,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
   const release = useCallback(() => {
     cancelPreviewMix()
     try {
-      requireNative().previewAudioPause()
+      requireNative().previewSyncStop('release')
       requireNative().previewAudioRelease()
       requireNative().previewMuteSourceAudio(false)
     } catch {

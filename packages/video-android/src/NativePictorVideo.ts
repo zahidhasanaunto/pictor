@@ -378,6 +378,15 @@ export interface Spec extends TurboModule {
    * the bridge would carry the hop's own jitter into the answer. @experimental
    */
   previewDriftCheck(toleranceUs: number): string
+  /**
+   * Stop playback for a host reason — background, picker, unmount.
+   *
+   * Overrides any automatic resume the stall coordinator is holding, so
+   * playback cannot restart at a moment nobody asked for. @experimental
+   */
+  previewSyncStop(reason: string): string
+  /** What the stall coordinator has done, for assertions. @experimental */
+  previewSyncCounters(): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */

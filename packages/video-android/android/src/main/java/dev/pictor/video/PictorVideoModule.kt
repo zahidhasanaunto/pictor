@@ -749,6 +749,24 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
     /**
+     * The host is stopping playback for a reason of its own.
+     *
+     * Backgrounding, a picker taking the foreground, an unmount. Any of them
+     * must override a resume the coordinator is holding, or playback would
+     * start again at a moment nobody asked for.
+     */
+    override fun previewSyncStop(reason: String): String {
+        PreviewSync.onUserStop(reason)
+        PreviewAudioPlayer.current()?.pause()
+        return PreviewSync.counters().put("ok", true).toString()
+    }
+
+    /** What the coordinator has done, for assertions. */
+    override fun previewSyncCounters(): String =
+        PreviewSync.counters().put("ok", true).toString()
+
+
+    /**
      * Compare the players and correct the mix past a tolerance.
      *
      * Native because both anchors are published on one clock here; asking from

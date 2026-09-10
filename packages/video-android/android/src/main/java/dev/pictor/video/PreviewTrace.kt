@@ -163,6 +163,10 @@ internal object PreviewTrace {
 
             val payload = JSONObject()
                 .put("videoUs", videoUs)
+                // The frame on screen, which is not the decoder's position: a
+                // stall shows as the two separating, and only one of them is
+                // what a person sees.
+                .put("presentedUs", PreviewSync.presentedUs() ?: -1)
                 .put("videoLocalUs", localUs)
                 .put("videoWindow", video.windowIndex)
                 .put("videoRawUs", video.positionUs)
@@ -192,12 +196,34 @@ internal object PreviewTrace {
                 payload.put("audioUs", JSONObject.NULL)
             }
 
+            /*
+              Transitions, recorded with positions.
+
+              A summary of offsets cannot say whether an excursion came from a
+              late pause or an early resume. These are the two instants that
+              distinguish them.
+            */
+            val playingNow = audio?.playing ?: false
+            if (playingNow != lastAudioPlaying) {
+                lastAudioPlaying = playingNow
+                put(
+                    if (playingNow) "audio.advancing" else "audio.stopped",
+                    JSONObject()
+                        .put("audioUs", audio?.positionUs ?: -1)
+                        .put("videoUs", videoUs)
+                        .put("presentedUs", PreviewSync.presentedUs() ?: -1),
+                )
+            }
+
             put("sample", payload)
             samplerHandler?.postDelayed(this, intervalMs)
         }
     }
 
     @Volatile private var intervalMs: Long = 25
+
+    /** For detecting the instant the mix actually stops or starts advancing. */
+    @Volatile private var lastAudioPlaying = false
 
     fun startSampling(everyMs: Long) {
         if (!Diagnostics.ENABLED) return
@@ -269,6 +295,12 @@ internal object PreviewTrace {
 
         val video = PlaybackAnchor.latest()
         if (!video.playing) return out.put("ok", true).put("acted", false).put("reason", "video paused")
+        if (PreviewSync.stalled) {
+            // The coordinator owns this. A correction now would aim at a
+            // position the picture is about to leave, which is how the drift
+            // monitor previously turned a stall into an oscillation.
+            return out.put("ok", true).put("acted", false).put("reason", "stall held")
+        }
         if (video.buffering) {
             // The picture is stalled and the sound is not. Correcting now would
             // aim at a position the video is about to leave; this is the

@@ -141,3 +141,36 @@ export function summariseOffsets(events: readonly TraceEvent[]): {
     worstAbsUs: n > 0 ? Math.max(Math.abs(min), Math.abs(max)) : 0,
   }
 }
+
+/**
+ * What the stall coordinator has done.
+ *
+ * Holds, releases and realigning seeks. A gate asserts that seams produced
+ * holds and that every hold resolved — a coordinator that never engaged and one
+ * that engaged and never released look identical in an offset summary.
+ *
+ * @experimental
+ */
+export function previewSyncCounters(): Record<string, unknown> {
+  try {
+    return JSON.parse(requireNative().previewSyncCounters()) as Record<string, unknown>
+  } catch {
+    return { ok: false }
+  }
+}
+
+/**
+ * Stop playback for a host reason — background, picker, unmount.
+ *
+ * Overrides a resume the coordinator is holding, so playback cannot restart at
+ * a moment nobody asked for.
+ *
+ * @experimental
+ */
+export function stopPreviewForHost(reason: string): void {
+  try {
+    requireNative().previewSyncStop(reason)
+  } catch {
+    // No adapter, or nothing playing. Neither is worth raising in teardown.
+  }
+}

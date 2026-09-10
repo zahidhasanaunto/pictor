@@ -66,6 +66,10 @@ internal class Media3Player private constructor(
                     windowIndex = player.currentMediaItemIndex,
                 ),
             )
+            // The coordinator runs from here rather than from a timer of its
+            // own: this pump already exists, already runs on the player's
+            // thread, and is the cadence everything else about position uses.
+            PreviewSync.tick(::holdTransport)
             durationUs = if (player.duration == C.TIME_UNSET) 0L else player.duration * 1000
             ended = player.playbackState == Player.STATE_ENDED
             ready = player.playbackState == Player.STATE_READY
@@ -152,35 +156,25 @@ internal class Media3Player private constructor(
                      * clock drift and is not.
                      */
                     /**
-                     * The mix follows the picture through a stall.
+                     * The picture and the mix are held together through a
+                     * stall, and released together when they agree.
                      *
-                     * A clip transition makes the video player buffer while it
-                     * switches decoder, and the mix — a single continuous file
-                     * — has no reason to stop. Measured, that left the sound
-                     * about 240 ms ahead from the first seam onward, and it
-                     * stayed there.
-                     *
-                     * Correcting it afterwards with a seek does not work well:
-                     * a seek into a compressed file costs 200-340 ms on this
-                     * device, which is the same size as the error, so the
-                     * monitor chases and overshoots. Not letting the drift form
-                     * is both simpler and exact — the mix pauses with the
-                     * picture and resumes with it.
+                     * See [PreviewSync]. Pausing only the mix was tried first
+                     * and left a seam transient of about 200 ms, because the
+                     * picture resumed the moment its decoder was ready while
+                     * the mix was still moving.
                      */
                     override fun onPlaybackStateChanged(state: Int) {
                         val buffering = state == Player.STATE_BUFFERING
-                        if (buffering == audioHeldForBuffering) return
-                        audioHeldForBuffering = buffering
-                        val mix = PreviewAudioPlayer.current() ?: return
-                        // Only while the picture is actually meant to be
-                        // moving: a stall with playback stopped is just a
-                        // stopped player, and pausing the mix there would
-                        // fight whoever stopped it.
-                        if (!player.playWhenReady) return
+                        if (buffering == lastBufferingSeen) return
+                        lastBufferingSeen = buffering
                         PreviewTrace.record("source.buffering") {
-                            org.json.JSONObject().put("buffering", buffering)
+                            org.json.JSONObject()
+                                .put("buffering", buffering)
+                                .put("presentedUs", PreviewSync.presentedUs() ?: -1)
+                                .put("decodedUs", PreviewSync.decodedUs(System.nanoTime()))
                         }
-                        if (buffering) mix.pause() else mix.play(mix.epoch)
+                        PreviewSync.onVideoBuffering(buffering, ::holdTransport)
                     }
 
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
@@ -226,9 +220,20 @@ internal class Media3Player private constructor(
         }
     }
 
-    fun play() = onPlayer { play() }
+    fun play() {
+        PreviewSync.onUserPlay()
+        onPlayer {
+            // A hold may have taken the transport away; starting has to give it
+            // back or the press would do nothing.
+            transportHeld = false
+            play()
+        }
+    }
 
-    fun pause() = onPlayer { pause() }
+    fun pause() {
+        PreviewSync.onUserStop("pause")
+        onPlayer { pause() }
+    }
 
     fun seekTo(positionUs: Long) {
         // Before the seek, not after: frames already queued belong to the
@@ -445,8 +450,23 @@ internal class Media3Player private constructor(
     /** Where each window begins on the project timeline. */
     @Volatile private var windowTimelineStartUs: LongArray = LongArray(0)
 
-    /** Whether the mix is currently held because the picture is buffering. */
-    @Volatile private var audioHeldForBuffering = false
+    /** The last buffering state seen, so a repeat is not acted on twice. */
+    @Volatile private var lastBufferingSeen = false
+
+    /**
+     * Whether the picture is held for a coordinated resume.
+     *
+     * `playWhenReady` is the transport, and a hold takes it away without
+     * touching what the person asked for — [PreviewSync] keeps that.
+     */
+    @Volatile private var transportHeld = false
+
+    /** Hold or release the picture's transport, on the player's own thread. */
+    private fun holdTransport(hold: Boolean) {
+        if (transportHeld == hold) return
+        transportHeld = hold
+        onPlayer { playWhenReady = !hold }
+    }
 
     /** Window-local media time to project time, as `windowToProjectTime` does. */
     private fun globalFor(windowIndex: Int, localUs: Long): Long {

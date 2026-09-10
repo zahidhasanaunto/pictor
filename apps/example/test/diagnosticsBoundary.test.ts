@@ -26,10 +26,19 @@ import { fileURLToPath } from 'node:url'
  */
 
 const SCREEN = fileURLToPath(new URL('../src/screens/ReelsEditor.tsx', import.meta.url))
+const TRACE_STRIP = fileURLToPath(
+  new URL('../src/screens/MusicTraceStrip.tsx', import.meta.url),
+)
 
-/** The literal a top-level `const NAME = <literal>` is assigned. */
+/**
+ * The literal a top-level `const NAME = <literal>` is assigned.
+ *
+ * `export` is optional in the pattern: a flag that other modules read has to be
+ * exported, and a guard that only recognised unexported ones would return null
+ * for it — which reads as "the flag is gone" and passes the wrong assertion.
+ */
 function constantValue(source: string, name: string): string | null {
-  const match = new RegExp(`^const ${name} = (.+)$`, 'm').exec(source)
+  const match = new RegExp(`^(?:export )?const ${name} = (.+)$`, 'm').exec(source)
   return match ? match[1]!.replace(/\s*$/, '') : null
 }
 
@@ -45,6 +54,18 @@ describe('the diagnostics boundary', () => {
 
   it('ships with the diagnostics overlay off', () => {
     expect(constantValue(source, 'DIAGNOSTICS')).toBe('false')
+  })
+
+  it('finds the music trace flag, and ships with it off', () => {
+    /*
+      Kept in the repository rather than rebuilt for each run, because two of
+      the defects the Music gates found were in the *measurement* — a harness
+      reconstructed by hand is a harness that differs from the one whose numbers
+      it is being compared against.
+    */
+    const strip = readFileSync(TRACE_STRIP, 'utf8')
+    expect(constantValue(strip, 'MUSIC_TRACE')).not.toBeNull()
+    expect(constantValue(strip, 'MUSIC_TRACE')).toBe('false')
   })
 
   it('ships with the text gate faces off', () => {
