@@ -144,6 +144,23 @@ export interface Media3State {
   videoFormat: string
   /** The decoder Media3 selected, e.g. `c2.exynos.h264.decoder`. */
   decoderName: string
+  /**
+   * What the decoder was configured for, and what it produced.
+   *
+   * Read from the player's own events rather than inferred from the device: a
+   * mixed-resolution seam is the one moment input and output can disagree, and
+   * naming the decoder from the model instead of asking is how an attribution
+   * survives without ever being checked.
+   */
+  inputFormats: number
+  inputWidth: number
+  inputHeight: number
+  inputRotation: number
+  /** Media3's decoder-reuse verdict across the last format change; -1 if none. */
+  decoderReuse: number
+  outputSizes: number
+  outputWidth: number
+  outputHeight: number
   /** Increments on each decoder init — makes re-attachment visible. */
   surfaceGeneration: number
   /**
@@ -238,6 +255,14 @@ const EMPTY: Media3State = {
   orphaned: 0,
   videoFormat: '',
   decoderName: '',
+  inputFormats: 0,
+  inputWidth: 0,
+  inputHeight: 0,
+  inputRotation: 0,
+  decoderReuse: -1,
+  outputSizes: 0,
+  outputWidth: 0,
+  outputHeight: 0,
   surfaceGeneration: 0,
   surfaceAttachments: 0,
   attachedSurfaceGeneration: 0,

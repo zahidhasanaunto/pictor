@@ -278,6 +278,18 @@ export interface ExternalTextureFrame {
    * question consistently and wrongly.
    */
   disagreements: SharedValue<number>
+  /**
+   * A diagnostics-only acquisition, requested from outside and taken here.
+   *
+   * Raise `probeRequests` above `probeTakes` and the next idle tick attempts
+   * one `update()` on the owning thread, leaving the texture timestamp in
+   * `probeStamp` (negative when nothing was acquired). One-shot: it is spent by
+   * the take, so it can diagnose a stall but can never become a periodic
+   * re-latch that hides one.
+   */
+  probeRequests: SharedValue<number>
+  probeTakes: SharedValue<number>
+  probeStamp: SharedValue<number>
   /** Times the loop has been armed. Rises once per foreground. */
   arms: SharedValue<number>
 }
@@ -385,6 +397,28 @@ export function useExternalTexture(
   const tx = useSharedValue(0)
   const ty = useSharedValue(0)
 
+  /**
+   * A single acquisition, asked for from outside, taken on the owning thread.
+   *
+   * At a freeze the question is which side of the boundary is broken, and it
+   * has exactly one decisive test: try to acquire. If a buffer is sitting there
+   * and comes back with a newer timestamp, the frame was queued and its
+   * notification or its bookkeeping was lost. If nothing comes back, the frame
+   * was never queued and the fault is upstream of the surface.
+   *
+   * It runs *inside the frame callback*, through the same `update()` the latch
+   * uses, so it holds the same GL context on the same thread and cannot race
+   * the owner — a probe called from JS would be a second consumer, and would
+   * answer a question about a pipeline it had just changed.
+   *
+   * Diagnostics only, and one-shot by construction: `probeRequests` is compared
+   * against `probeTakes`, so a request that is never renewed cannot become a
+   * periodic re-latch that papers over the fault it was built to find.
+   */
+  const probeRequests = useSharedValue(0)
+  const probeTakes = useSharedValue(0)
+  const probeStamp = useSharedValue(-2)
+
   const loop = useFrameCallback(() => {
     'worklet'
     // Counted before anything can return: this is the heartbeat, and a
@@ -473,6 +507,13 @@ export function useExternalTexture(
           idleNoPending.value += 1
         }
         idleTicks.value += 1
+        // The one place the probe can answer anything: the consumer has just
+        // concluded there is nothing to take. Whether that is true is the
+        // question, and `update()` is the only thing that can settle it.
+        if (probeRequests.value > probeTakes.value) {
+          probeTakes.value += 1
+          probeStamp.value = live.update()
+        }
         return
       }
       latchAttempted.value += 1
@@ -628,5 +669,8 @@ export function useExternalTexture(
     observedPendingId,
     observedGeneration,
     disagreements,
+    probeRequests,
+    probeTakes,
+    probeStamp,
   }
 }

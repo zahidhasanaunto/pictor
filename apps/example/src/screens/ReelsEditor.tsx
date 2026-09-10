@@ -294,6 +294,10 @@ interface ConsumerCounters {
   observedPendingId: { value: number }
   observedGeneration: { value: number }
   disagreements: { value: number }
+  /** The diagnostics-only acquisition probe. @see useExternalTexture */
+  probeRequests: { value: number }
+  probeTakes: { value: number }
+  probeStamp: { value: number }
 }
 
 /**
@@ -2419,6 +2423,9 @@ function Preview(props: {
     observedPendingId,
     observedGeneration,
     disagreements,
+    probeRequests,
+    probeTakes,
+    probeStamp,
   } = useExternalTexture(props.surface, {
       width: props.frameWidth,
       height: props.frameHeight,
@@ -2496,6 +2503,9 @@ function Preview(props: {
       observedPendingId,
       observedGeneration,
       disagreements,
+      probeRequests,
+      probeTakes,
+      probeStamp,
     }
     consumerCounters.current = published
     onCounters?.(published)
@@ -2522,6 +2532,9 @@ function Preview(props: {
     observedPendingId,
     observedGeneration,
     disagreements,
+    probeRequests,
+    probeTakes,
+    probeStamp,
   ])
   return (
     <Canvas

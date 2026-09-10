@@ -428,7 +428,11 @@ describe('the working tree matches the committed API surface', () => {
     )
   })
 
-  it.skipIf(!built)('has no undeclared public API drift', () => {
+  // Generous on purpose: the check parses every built `.d.ts` in the workspace
+  // and its cost grows with the API, so a budget tight enough to be a stopwatch
+  // eventually fails on size rather than on drift — which reads as an API
+  // violation and is not one.
+  it.skipIf(!built)('has no undeclared public API drift', { timeout: 60_000 }, () => {
     // The generated inventory is the compatibility contract. Regenerate with
     // `pnpm api` and review the diff — an accidental export is a promise.
     // spawnSync rather than execSync: a non-zero exit is the *expected* way this

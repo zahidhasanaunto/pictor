@@ -98,11 +98,23 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     unanswerable, and routing them here costs a call and makes it a switch.
     See `previewAudioDiagnostics`.
   */
-  const setStatus = publishState('status', setStatusState)
-  const setError = publishState('error', setErrorState)
-  const setReadyKey = publishState('readyKey', setReadyKeyState)
-  const setLastPrepareMs = publishState('lastPrepareMs', setLastPrepareMsState)
-  const setLastProfile = publishState('lastProfile', setLastProfileState)
+  // Memoized so each publisher has one identity for the hook's whole life:
+  // React's setters are stable, so these never rebuild, and the effects below
+  // can depend on them without that dependency meaning anything at runtime.
+  const setStatus = useMemo(() => publishState('status', setStatusState), [setStatusState])
+  const setError = useMemo(() => publishState('error', setErrorState), [setErrorState])
+  const setReadyKey = useMemo(
+    () => publishState('readyKey', setReadyKeyState),
+    [setReadyKeyState],
+  )
+  const setLastPrepareMs = useMemo(
+    () => publishState('lastPrepareMs', setLastPrepareMsState),
+    [setLastPrepareMsState],
+  )
+  const setLastProfile = useMemo(
+    () => publishState('lastProfile', setLastProfileState),
+    [setLastProfileState],
+  )
 
   const preparingKey = useRef<string | null>(null)
   const failedKey = useRef<string | null>(null)
@@ -167,7 +179,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     }
     setStatus(decision.status)
     if (decision.status !== 'failed') setError(null)
-  }, [decision.status, unresolved, wanted.unresolved])
+  }, [decision.status, unresolved, wanted.unresolved, setError, setStatus])
 
   /** Start a job when the document wants a mix nobody is preparing. */
   useEffect(() => {
@@ -211,7 +223,18 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
       // Bounded: keep the one being played and let the rest go.
       sweepPreviewMixes([result.key])
     })
-  }, [decision.shouldPrepare, wanted.key, wanted.programJson, wanted.urisJson, unresolved])
+  }, [
+    decision.shouldPrepare,
+    wanted.key,
+    wanted.programJson,
+    wanted.urisJson,
+    unresolved,
+    setError,
+    setLastPrepareMs,
+    setLastProfile,
+    setReadyKey,
+    setStatus,
+  ])
 
   const play = useCallback(
     (atUs: number) => {
@@ -284,7 +307,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     }
     preparingKey.current = null
     setReadyKey(null)
-  }, [])
+  }, [setReadyKey])
 
   /* Backgrounding and unmount both stop work and give the player back. */
   useEffect(() => release, [release])

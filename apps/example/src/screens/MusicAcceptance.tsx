@@ -1,6 +1,7 @@
 import { VideoProvider } from '@pictor/video-core'
 import {
   muteSourceAudio,
+  Media3,
   previewAudioDiagnostics,
   previewCodecLedger,
   previewFramePipeline,
@@ -101,6 +102,56 @@ function ProbeStrip(props: { probe: MusicProbe | null; runtime: FrameRuntimeProb
           <Text style={styles.buttonText}>{p.id}</Text>
         </Pressable>
       ))}
+      <Pressable
+        style={styles.button}
+        accessibilityLabel="Acquire"
+        onPress={() => {
+          /*
+            The decisive test at a freeze: ask the owning thread to try one
+            acquisition through the same latch the consumer uses.
+
+            A newer timestamp means a buffer was queued and the consumer was
+            never told — notification or pending bookkeeping. Nothing means the
+            frame never reached the surface, and the fault is upstream of it.
+          */
+          const cc = consumerCounters.current
+          if (!cc) {
+            setNote('no consumer')
+            return
+          }
+          const before = cc.probeTakes.value
+          cc.probeRequests.value = before + 1
+          const state = Media3.state()
+          setTimeout(() => {
+            const took = cc.probeTakes.value > before
+            console.log(
+              'ACQUIRE ' +
+                JSON.stringify({
+                  took,
+                  stamp: cc.probeStamp.value,
+                  latched: cc.frames.value,
+                  displayTicks: cc.displayTicks.value,
+                  decoder: state.decoderName,
+                  inputFormats: state.inputFormats,
+                  input: `${state.inputWidth}x${state.inputHeight}@${state.inputRotation}`,
+                  decoderReuse: state.decoderReuse,
+                  outputSizes: state.outputSizes,
+                  output: `${state.outputWidth}x${state.outputHeight}`,
+                  surfaceGeneration: state.liveSurfaceGeneration,
+                  attached: state.attachedSurfaceGeneration,
+                }),
+            )
+            console.log('ACQUIRE-FRAMES ' + JSON.stringify(previewFramePipeline()))
+            setNote(
+              took
+                ? `probe stamp=${cc.probeStamp.value} ${state.decoderName}`
+                : 'probe not taken (loop idle?)',
+            )
+          }, 400)
+        }}
+      >
+        <Text style={styles.buttonText}>Acq</Text>
+      </Pressable>
       <Pressable
         style={styles.button}
         accessibilityLabel="Count"

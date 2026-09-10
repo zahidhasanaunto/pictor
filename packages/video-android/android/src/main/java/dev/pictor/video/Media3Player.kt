@@ -143,6 +143,42 @@ internal class Media3Player private constructor(
                     ) {
                         decoderInitialised(name)
                     }
+
+                    /*
+                      The format the decoder is actually configured for, and the
+                      size it actually produces.
+
+                      Recorded from the player rather than inferred from the
+                      device: "a Pixel 7 uses the Exynos decoder" is a guess
+                      that happens to be checkable, and a guess that survives
+                      because nobody checked it is how the last three
+                      attributions in this area went wrong. A mixed-resolution
+                      seam is also the one moment these two can disagree.
+                    */
+                    override fun onVideoInputFormatChanged(
+                        eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                        format: androidx.media3.common.Format,
+                        decoderReuseEvaluation:
+                            androidx.media3.exoplayer.DecoderReuseEvaluation?,
+                    ) {
+                        inputFormats += 1
+                        inputWidth = format.width
+                        inputHeight = format.height
+                        inputRotation = format.rotationDegrees
+                        // Whether Media3 kept the codec across the seam or built
+                        // a new one. A reused codec that stops delivering and a
+                        // replaced one that never starts are different faults.
+                        decoderReuse = decoderReuseEvaluation?.result ?: -1
+                    }
+
+                    override fun onVideoSizeChanged(
+                        eventTime: androidx.media3.exoplayer.analytics.AnalyticsListener.EventTime,
+                        size: androidx.media3.common.VideoSize,
+                    ) {
+                        outputSizes += 1
+                        outputWidth = size.width
+                        outputHeight = size.height
+                    }
                 },
             )
             player.addListener(
@@ -343,6 +379,14 @@ internal class Media3Player private constructor(
             "playbackState" to playbackState,
             "videoFormat" to videoFormat,
             "decoderName" to decoderName,
+            "inputFormats" to inputFormats,
+            "inputWidth" to inputWidth,
+            "inputHeight" to inputHeight,
+            "inputRotation" to inputRotation,
+            "decoderReuse" to decoderReuse,
+            "outputSizes" to outputSizes,
+            "outputWidth" to outputWidth,
+            "outputHeight" to outputHeight,
             "surfaceGeneration" to surfaceGeneration,
             "rateConstrained" to rateConstrained,
             "requestedRate" to bridgeDouble(requestedRate),
@@ -714,6 +758,14 @@ internal class Media3Player private constructor(
     @Volatile private var playbackState = 0
     @Volatile private var videoFormat = ""
     @Volatile private var decoderName = ""
+    @Volatile private var inputFormats = 0
+    @Volatile private var inputWidth = 0
+    @Volatile private var inputHeight = 0
+    @Volatile private var inputRotation = 0
+    @Volatile private var decoderReuse = -1
+    @Volatile private var outputSizes = 0
+    @Volatile private var outputWidth = 0
+    @Volatile private var outputHeight = 0
     /** Bumped whenever a surface is attached, so re-attachment is visible. */
     @Volatile private var surfaceGeneration = 0
 

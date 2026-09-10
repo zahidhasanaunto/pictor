@@ -804,6 +804,13 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             .put("farPastOffers", FrameClock.farPastOffers)
             .put("overflowed", FrameClock.overflowed)
             .put("depth", FrameClock.depth())
+            .put("announced", d[4])
+            .put("rejectedAnnouncements", d[5])
+            .put("pendingDepth", d[6])
+            .put("updatesAttempted", d[7])
+            .put("updatesSucceeded", d[8])
+            .put("updatesFailed", d[9])
+            .put("updatesSkipped", d[10])
             .toString()
     }
 
