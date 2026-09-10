@@ -1,16 +1,19 @@
 import { VideoProvider } from '@pictor/video-core'
 import {
   muteSourceAudio,
+  previewAudioDiagnostics,
   previewCodecLedger,
   previewFramePipeline,
   setPreviewParts,
 } from '@pictor/video-android'
+import { frameLoopTransitions } from '@pictor/video-skia'
 import React, { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'
+import { useFrameRuntimeProbe, type FrameRuntimeProbe } from '../media/frameRuntimeProbe'
 import { MUSIC_PROBES, readMusicProbe, writeMusicProbe, type MusicProbe } from '../media/musicProbeConfig'
 import { MUSIC_TRACE, MusicTraceStrip } from './MusicTraceStrip'
-import { ReelsEditor } from './ReelsEditor'
+import { consumerCounters, ReelsEditor } from './ReelsEditor'
 
 /**
  * The Music acceptance document, in an isolated session.
@@ -29,6 +32,12 @@ export const MUSIC_PROBE = false
 
 export function MusicAcceptance() {
   const [probe, setProbe] = useState<MusicProbe | null>(null)
+  /*
+    Started at this screen's mount, above the editor, so it outlives anything
+    the editor does to itself. A liveness probe that shares a lifetime with its
+    subject reports the subject's death as its own silence.
+  */
+  const runtime = useFrameRuntimeProbe()
 
   /*
     The probe is read once, at mount, and applied before anything else runs.
@@ -41,6 +50,9 @@ export function MusicAcceptance() {
     void readMusicProbe().then((p) => {
       if (cancelled) return
       setPreviewParts(p.parts)
+      // Before the editor mounts, so no publication escapes the control.
+      previewAudioDiagnostics.suppressPublications = p.suppressPublications === true
+      previewAudioDiagnostics.logPublications = true
       setProbe(p)
       console.log('PROBE ' + JSON.stringify({ id: p.id, label: p.label, parts: p.parts }))
     })
@@ -67,12 +79,12 @@ export function MusicAcceptance() {
         <ReelsEditor previewAudioEnabled={probe ? probe.previewEnabled : false} />
       </VideoProvider>
       {MUSIC_TRACE ? <MusicTraceStrip /> : null}
-      {MUSIC_PROBE ? <ProbeStrip probe={probe} /> : null}
+      {MUSIC_PROBE ? <ProbeStrip probe={probe} runtime={runtime} /> : null}
     </View>
   )
 }
 
-function ProbeStrip(props: { probe: MusicProbe | null }) {
+function ProbeStrip(props: { probe: MusicProbe | null; runtime: FrameRuntimeProbe }) {
   const [note, setNote] = useState('')
   return (
     <View style={styles.strip}>
@@ -95,7 +107,59 @@ function ProbeStrip(props: { probe: MusicProbe | null }) {
         onPress={() => {
           const c = previewFramePipeline()
           const l = previewCodecLedger()
+          const r = props.runtime
           console.log('FRAMES ' + JSON.stringify(c))
+          /*
+            The discriminator. `raf` is an independent chain on the same UI
+            runtime, so a flat `raf` beside flat frames means the runtime
+            stopped scheduling, while a rising `raf` beside flat frames means
+            it did not — and then `active`/`registered` say whether our
+            callbacks are still in Reanimated's driver at all.
+          */
+          console.log(
+            'RUNTIME ' +
+              JSON.stringify({
+                raf: r.rafTicks.value,
+                active: r.activeCallbacks.value,
+                registered: r.registeredCallbacks.value,
+                nextCallId: r.nextCallId.value,
+                probeError: r.probeError.value,
+                published: previewAudioDiagnostics.published,
+                suppressed: previewAudioDiagnostics.suppressed,
+              }),
+          )
+          console.log('ARMS ' + JSON.stringify(frameLoopTransitions()))
+          /*
+            Which idle branch the consumer is taking.
+
+            `available` one ahead of `taken` says the consumer holds a frame it
+            will not latch, and these four counters are the only things that
+            say why: nothing pending, a generation that does not match, an
+            inactive loop, or no surface. Without them the refusal and a loop
+            that stopped running look identical.
+          */
+          const cc = consumerCounters.current
+          console.log(
+            'CONSUMER ' +
+              (cc
+                ? JSON.stringify({
+                    displayTicks: cc.displayTicks.value,
+                    latched: cc.frames.value,
+                    latchAttempted: cc.latchAttempted.value,
+                    idle: cc.idleTicks.value,
+                    noPending: cc.idleNoPending.value,
+                    genMismatch: cc.idleGenerationMismatch.value,
+                    inactive: cc.idleInactive.value,
+                    noSurface: cc.idleNoSurface.value,
+                    arms: cc.arms.value,
+                    pendingId: cc.observedPendingId.value,
+                    generation: cc.observedGeneration.value,
+                    controllerId: cc.observedControllerId.value,
+                    backingId: cc.observedBackingId.value,
+                    disagreements: cc.disagreements.value,
+                  })
+                : 'null'),
+          )
           console.log(
             'CODECS ' +
               JSON.stringify({
@@ -108,7 +172,9 @@ function ProbeStrip(props: { probe: MusicProbe | null }) {
               }),
           )
           setNote(
-            `taken=${c.taken} calls=${c.takeCalls} live=${l.live} peak=${l.peakLive}`,
+            `taken=${c.taken} calls=${c.takeCalls} raf=${props.runtime.rafTicks.value} ` +
+              `act=${props.runtime.activeCallbacks.value}/${props.runtime.registeredCallbacks.value} ` +
+              `live=${l.live} peak=${l.peakLive}`,
           )
         }}
       >

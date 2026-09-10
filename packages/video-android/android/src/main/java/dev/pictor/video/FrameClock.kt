@@ -139,6 +139,19 @@ internal object FrameClock {
     @JvmStatic
     fun offer(ptsUs: Long, scheduledReleaseNs: Long) {
         val now = PlaybackAnchor.nowNs()
+        /*
+          How far ahead the renderer scheduled this frame.
+
+          `releaseOutputBuffer(index, releaseTimeNs)` hands the buffer to the
+          surface's frame scheduler with a desired present time. A lead of a
+          frame or two is normal; a lead measured in seconds means the frame was
+          handed over but is not going to be presented for a very long time, and
+          from outside that is indistinguishable from a producer that stopped.
+        */
+        lastReleaseLeadNs = scheduledReleaseNs - now
+        lastOfferedPtsUs = ptsUs
+        if (lastReleaseLeadNs > 1_000_000_000L) farFutureOffers += 1
+        if (lastReleaseLeadNs < -1_000_000_000L) farPastOffers += 1
         val anchor = PlaybackAnchor.latest()
         offered += 1
         val sample = LongArray(FIELDS)
@@ -258,6 +271,10 @@ internal object FrameClock {
     }
 
     /** Samples actually consumed by the renderer. A liveness counter. */
+    @Volatile var lastReleaseLeadNs: Long = 0; private set
+    @Volatile var lastOfferedPtsUs: Long = 0; private set
+    @Volatile var farFutureOffers: Long = 0; private set
+    @Volatile var farPastOffers: Long = 0; private set
     @Volatile var taken: Long = 0; private set
 
     /** The most recent canonical sample, for a readout. Never recomputed. */

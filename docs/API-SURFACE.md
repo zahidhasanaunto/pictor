@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-150 exported names.
+152 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -760,6 +760,8 @@ only when someone deliberately marks it.
 | `PREVIEW_DRIFT_TOLERANCE_US` | const | yes | experimental |
 | `PreviewAudioBinding` | interface | yes | experimental |
 | `PreviewAudioDecision` | interface | yes | experimental |
+| `previewAudioDiagnostics` | const | yes | experimental |
+| `PreviewAudioDiagnostics` | interface | yes | experimental |
 | `PreviewAudioInputs` | interface | yes | experimental |
 | `previewAudioNeeded` | function | yes | experimental |
 | `PreviewAudioStatus` | type | yes | experimental |
@@ -832,7 +834,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-72 exported names.
+75 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -866,6 +868,8 @@ only when someone deliberately marks it.
 | `FrameLoopCounters` | interface | yes | experimental |
 | `frameLoopShouldRun` | function | yes | experimental |
 | `frameLoopTransition` | function | yes | experimental |
+| `FrameLoopTransitionRecord` | interface | yes | experimental |
+| `frameLoopTransitions` | function | yes | experimental |
 | `FrameTimings` | interface | yes | experimental |
 | `GL_NOT_PROTECTED` | const | yes | pre-1.0 |
 | `GL_RGBA8` | const | — | pre-1.0 |
@@ -876,6 +880,7 @@ only when someone deliberately marks it.
 | `isUsableMatrix` | function | yes | experimental |
 | `mapCorner` | function | yes | experimental |
 | `mapCorners` | function | yes | experimental |
+| `noteFrameLoopDecision` | function | yes | experimental |
 | `OverlayExportContext` | interface | yes | experimental |
 | `OverlayExportPlan` | interface | yes | experimental |
 | `OverlayExportPreparation` | type | yes | experimental |
@@ -1216,4 +1221,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1137 | 1120 | 0 | 482 | 652 | 3 |
+| 1142 | 1125 | 0 | 482 | 657 | 3 |

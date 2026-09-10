@@ -297,6 +297,17 @@ interface ConsumerCounters {
 }
 
 /**
+ * The last published consumer counters, for a harness that must not re-render.
+ *
+ * `onCounters` is the supported path and it feeds `DiagnosticsOverlay`, which
+ * costs four renders a second — acceptable when the overlay is the subject,
+ * disqualifying when renders are. This holder is written once per mount from
+ * the same effect and read on demand, so a probe can ask what the consumer is
+ * doing without becoming part of the answer.
+ */
+export const consumerCounters: { current: ConsumerCounters | null } = { current: null }
+
+/**
  * The editor screen.
  *
  * No provider here. The session is owned above navigation by
@@ -2463,7 +2474,7 @@ function Preview(props: {
   // degrading the thing it is measuring.
   const { onCounters } = props
   useEffect(() => {
-    onCounters?.({
+    const published: ConsumerCounters = {
       displayTicks,
       frames,
       idleTicks,
@@ -2485,7 +2496,9 @@ function Preview(props: {
       observedPendingId,
       observedGeneration,
       disagreements,
-    })
+    }
+    consumerCounters.current = published
+    onCounters?.(published)
   }, [
     onCounters,
     displayTicks,

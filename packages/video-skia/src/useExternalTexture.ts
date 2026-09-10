@@ -10,6 +10,7 @@ import {
 import {
   emptyTickAccounting,
   frameLoopShouldRun,
+  noteFrameLoopDecision,
   unaccountedTicks,
   type TickAccounting,
 } from './frameLoop'
@@ -570,6 +571,14 @@ export function useExternalTexture(
       enabled,
     })
     if (run) arms.value += 1
+    // Transitions only: this is re-evaluated on every relevant change, and the
+    // two that matter would be lost among the no-ops.
+    if (noteFrameLoopDecision(run, { foreground, mounted: true, surfaceGeneration, enabled })) {
+      console.log(
+        'FRAMELOOP ' +
+          JSON.stringify({ run, foreground, surfaceGeneration, enabled }),
+      )
+    }
     loop.setActive(run)
     return () => loop.setActive(false)
   }, [loop, foreground, surfaceGeneration, enabled, arms])

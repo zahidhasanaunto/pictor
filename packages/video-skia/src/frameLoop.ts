@@ -165,3 +165,45 @@ export function unaccountedTicks(accounting: TickAccounting): number {
   const missing = accounting.displayTicks - explained
   return missing > 0 ? missing : 0
 }
+
+/**
+ * Arm and disarm transitions, for attributing a stopped consumer.
+ *
+ * The counters this module documents say *that* the consumer stopped; they
+ * cannot say why. Four conditions can stop it and they fail differently: a
+ * backgrounded runtime, an unmounted canvas, a replaced surface, or the host
+ * switching it off. Recording the transition with the conditions that caused it
+ * is the difference between attributing the stop and guessing at it.
+ *
+ * Transitions only — arming is idempotent and re-evaluated on every relevant
+ * change, so logging each evaluation would bury the two that matter.
+ *
+ * @experimental
+ */
+export interface FrameLoopTransitionRecord {
+  at: number
+  run: boolean
+  conditions: FrameLoopConditions
+}
+
+const transitions: FrameLoopTransitionRecord[] = []
+let lastRun: boolean | null = null
+
+/** Record an arm/disarm decision. Returns true when it changed. @experimental */
+export function noteFrameLoopDecision(
+  run: boolean,
+  conditions: FrameLoopConditions,
+): boolean {
+  if (lastRun === run) return false
+  lastRun = run
+  // Bounded: a session makes a handful of these, and an unbounded list behind a
+  // diagnostics getter is still a leak.
+  if (transitions.length >= 64) transitions.shift()
+  transitions.push({ at: Date.now(), run, conditions: { ...conditions } })
+  return true
+}
+
+/** Every recorded transition, oldest first. @experimental */
+export function frameLoopTransitions(): readonly FrameLoopTransitionRecord[] {
+  return transitions
+}

@@ -5,6 +5,8 @@ import {
   type VideoProject,
 } from '@pictor/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+
+import { publishState } from './previewAudioDiagnostics'
 import { resolveMixSources } from './mixSources'
 import { requireNative } from './player'
 import {
@@ -84,11 +86,23 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
   const resolveSource = useRef(options.resolveSource)
   resolveSource.current = options.resolveSource
 
-  const [status, setStatus] = useState<PreviewAudioStatus>('source')
-  const [error, setError] = useState<string | null>(null)
-  const [readyKey, setReadyKey] = useState<string | null>(null)
-  const [lastPrepareMs, setLastPrepareMs] = useState<number | null>(null)
-  const [lastProfile, setLastProfile] = useState<unknown>(null)
+  const [status, setStatusState] = useState<PreviewAudioStatus>('source')
+  const [error, setErrorState] = useState<string | null>(null)
+  const [readyKey, setReadyKeyState] = useState<string | null>(null)
+  const [lastPrepareMs, setLastPrepareMsState] = useState<number | null>(null)
+  const [lastProfile, setLastProfileState] = useState<unknown>(null)
+
+  /*
+    Every publication goes through one seam. Five setters scattered across
+    three effects is exactly the shape that makes "does rendering cause this"
+    unanswerable, and routing them here costs a call and makes it a switch.
+    See `previewAudioDiagnostics`.
+  */
+  const setStatus = publishState('status', setStatusState)
+  const setError = publishState('error', setErrorState)
+  const setReadyKey = publishState('readyKey', setReadyKeyState)
+  const setLastPrepareMs = publishState('lastPrepareMs', setLastPrepareMsState)
+  const setLastProfile = publishState('lastProfile', setLastProfileState)
 
   const preparingKey = useRef<string | null>(null)
   const failedKey = useRef<string | null>(null)

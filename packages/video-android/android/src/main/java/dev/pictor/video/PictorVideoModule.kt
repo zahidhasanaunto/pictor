@@ -776,6 +776,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      */
     override fun previewFramePipeline(): String {
         val c = FrameClock.pipeline()
+        val d = VideoSurface.delivery()
         return org.json.JSONObject()
             .put("ok", true)
             .put("offered", c[0])
@@ -790,6 +791,19 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             // stopped ticking and one blocked inside the latch are otherwise
             // identical from the outside.
             .put("takeCalls", c[8])
+            // Why frames stopped arriving, when they have. A cleared listener,
+            // a quit delivery thread and a silent producer all look the same in
+            // `available` alone.
+            .put("watches", d[0])
+            .put("releases", d[1])
+            .put("threadQuits", d[2])
+            .put("deliveryAlive", d[3] == 1L)
+            .put("releaseLeadMs", FrameClock.lastReleaseLeadNs / 1_000_000)
+            .put("lastOfferedPtsMs", FrameClock.lastOfferedPtsUs / 1000)
+            .put("farFutureOffers", FrameClock.farFutureOffers)
+            .put("farPastOffers", FrameClock.farPastOffers)
+            .put("overflowed", FrameClock.overflowed)
+            .put("depth", FrameClock.depth())
             .toString()
     }
 

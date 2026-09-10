@@ -20,6 +20,13 @@ export interface MusicProbe {
   label: string
   /** Whether the preview audio hook runs at all. */
   previewEnabled: boolean
+  /**
+   * Withhold the hook's React state publications, keeping every native call.
+   *
+   * The isolation control, not a component of the feature: it separates what
+   * the hook *does* from what it makes React *re-render*.
+   */
+  suppressPublications?: boolean
   parts: PreviewParts
 }
 
@@ -66,16 +73,39 @@ export const MUSIC_PROBES: MusicProbe[] = [
     previewEnabled: true,
     parts: { loadPlayer: true, startMix: true, positionPump: true, coordinator: true },
   },
+  {
+    /*
+      Everything on, with the renders taken away.
+
+      Deliberately last and deliberately not a bisect step: 1..6 add pieces of
+      the feature, and this one subtracts something no shipped build can
+      subtract. Audio cannot play here, because a hook that never publishes
+      readiness never reports it — which is the point. It answers whether the
+      freeze needs the re-renders, and nothing else.
+    */
+    id: 7,
+    label: 'all, publications suppressed',
+    previewEnabled: true,
+    suppressPublications: true,
+    parts: { loadPlayer: true, startMix: true, positionPump: true, coordinator: true },
+  },
 ]
+
+/** The configuration a build with no probe set behaves as. */
+function productionProbe(): MusicProbe {
+  return MUSIC_PROBES.find((p) => p.id === 6)!
+}
 
 export async function readMusicProbe(): Promise<MusicProbe> {
   try {
     const raw = await AsyncStorage.getItem(KEY)
+    // Absent means the shipped configuration, which is 6 — not the isolation
+    // control that happens to sit last in the list.
     const id = raw === null ? 6 : Number(raw)
-    return MUSIC_PROBES.find((p) => p.id === id) ?? MUSIC_PROBES[MUSIC_PROBES.length - 1]!
+    return MUSIC_PROBES.find((p) => p.id === id) ?? productionProbe()
   } catch {
-    // Unreadable means production: everything on.
-    return MUSIC_PROBES[MUSIC_PROBES.length - 1]!
+    // Unreadable means production: everything on, publishing normally.
+    return productionProbe()
   }
 }
 

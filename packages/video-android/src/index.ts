@@ -192,6 +192,8 @@ export type {
   PreviewAudioStatus,
 } from './previewAudioSession'
 export { usePreviewAudio } from './usePreviewAudio'
+export { previewAudioDiagnostics } from './previewAudioDiagnostics'
+export type { PreviewAudioDiagnostics } from './previewAudioDiagnostics'
 export type { PreviewAudioBinding, UsePreviewAudioOptions } from './usePreviewAudio'
 export { mixSpanContext, resolveMixSources } from './mixSources'
 export type { ResolvedMixSources } from './mixSources'

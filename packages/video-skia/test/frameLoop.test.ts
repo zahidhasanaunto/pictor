@@ -6,6 +6,8 @@ import {
   unaccountedTicks,
   frameLoopShouldRun,
   frameLoopTransition,
+  frameLoopTransitions,
+  noteFrameLoopDecision,
   type FrameLoopConditions,
 } from '../src/frameLoop'
 
@@ -251,5 +253,39 @@ describe('the tick invariant is taken over one snapshot', () => {
     expect(
       tickAccountingHolds({ displayTicks: 11, latchAttempted: 4, idleTicks: 6, unaccounted: 0 }),
     ).toBe(false)
+  })
+})
+
+describe('arm and disarm transitions', () => {
+  const conditions = (over: Partial<FrameLoopConditions> = {}): FrameLoopConditions => ({
+    foreground: true,
+    mounted: true,
+    surfaceGeneration: 1,
+    enabled: true,
+    ...over,
+  })
+
+  it('records only changes, so the two that matter are not buried', () => {
+    const before = frameLoopTransitions().length
+    expect(noteFrameLoopDecision(true, conditions())).toBe(true)
+    expect(noteFrameLoopDecision(true, conditions())).toBe(false)
+    expect(noteFrameLoopDecision(true, conditions({ surfaceGeneration: 4 }))).toBe(false)
+    expect(frameLoopTransitions().length).toBe(before + 1)
+  })
+
+  it('keeps the conditions that caused a disarm, not the ones current when it is read', () => {
+    noteFrameLoopDecision(true, conditions())
+    noteFrameLoopDecision(false, conditions({ foreground: false }))
+    const last = frameLoopTransitions()[frameLoopTransitions().length - 1]!
+    expect(last.run).toBe(false)
+    expect(last.conditions.foreground).toBe(false)
+    // A copy: the caller's object is reused across evaluations, and a
+    // reference here would make every record show the newest state.
+    expect(last.conditions.surfaceGeneration).toBe(1)
+  })
+
+  it('stays bounded', () => {
+    for (let i = 0; i < 200; i += 1) noteFrameLoopDecision(i % 2 === 0, conditions())
+    expect(frameLoopTransitions().length).toBeLessThanOrEqual(64)
   })
 })
