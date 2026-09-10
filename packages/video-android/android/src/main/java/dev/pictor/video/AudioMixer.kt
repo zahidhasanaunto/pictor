@@ -363,6 +363,7 @@ internal object AudioMixer {
                 }
             }
 
+            if (Diagnostics.ENABLED) lastMixedPcm = mixed.copyOf()
             val encoded = profile.time("encode") { encode(mixed, output, maxInputSize) }
             if (!encoded.optBoolean("ok", false)) return encoded.toString()
 
@@ -899,6 +900,17 @@ internal object AudioMixer {
         }
         return out
     }
+
+    /**
+     * Gate-only: the mixed PCM, exactly as the encoder received it.
+     *
+     * The attribution experiment has to separate loss in the mix from loss in
+     * the encode, and the only way to do that is to look at the samples between
+     * them. Captured under [Diagnostics] and overwritten every mix, so it never
+     * accumulates and never exists in a release build.
+     */
+    @Volatile var lastMixedPcm: FloatArray? = null
+        private set
 
     /** Gate-only door to [encode], so a baseline runs the production loop. */
     internal fun encodeForGate(mixed: FloatArray, output: File, maxInputSize: Int): JSONObject =

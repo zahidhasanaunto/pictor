@@ -24,14 +24,32 @@ import org.json.JSONObject
  * one definition of "remove the priming", and a third caller cannot be added
  * without using it.
  *
- * ## Whole access units, and the residual is reported
+ * ## Every unit is kept, and the start moves instead
  *
- * Priming can only be removed in whole units without decoding, and AAC carries
- * 1024 frames per unit. The measured delay is rounded to that grid and the
- * difference reported rather than absorbed: 2045 measured frames become two
- * units and a residual of -3 frames (-0.06 ms), while a measurement that
- * genuinely disagreed with the grid shows up as a residual worth looking at
- * instead of a silent 21 ms error.
+ * Dropping the priming access units was the obvious correction and it destroys
+ * content. Measured, on one deterministic source with a marker at sample zero:
+ *
+ * | | frames | peak over first 60 ms | markers |
+ * |---|---|---|---|
+ * | full decode | 242688 | 0.309 | 42, 1042, 2542, 4942 |
+ * | decode minus 2045 frames, in memory | 240643 | 0.309 | 0, 1000, 2500, 4900 |
+ * | two access units dropped | 240640 | **0** | 999, 2499, 4899 |
+ * | timestamps shifted, units kept | 240643 | 0.309 | 0, 1000, 2500, 4900 |
+ *
+ * The unit-dropping result differs from the ideal by three samples and loses
+ * the marker completely, so it was never about the samples: an AAC decoder
+ * reconstructs each frame from an overlapping transform of its predecessor, and
+ * a unit that never reaches it takes the first real frame down with it.
+ *
+ * So nothing is dropped. Every unit is written and the first ones present
+ * *before* zero, which is how AAC priming is conventionally signalled. The
+ * shift is sample-exact — there is no grid to round to when nothing is being
+ * removed, which also retires the residual the old approach had to report.
+ *
+ * `MediaMuxer` turns the negative start into container metadata: the written
+ * file reports `encoder-delay: 2045`, and `MediaExtractor` reads it back. A
+ * decoder that starts at zero has already seen the priming and has its context;
+ * one that honours the delay skips exactly it and nothing else.
  *
  * ## Measured, never assumed
  *
@@ -63,16 +81,20 @@ internal object PrimingTrim {
                 .put("primingShiftUs", shiftUs)
     }
 
-    /** How much to drop, given a measured delay and the track's rate. */
+    /**
+     * How far to move the start, given a measured delay and the track's rate.
+     *
+     * Sample-exact. `unitsDropped` is always zero and stays in the report so a
+     * reader can see that nothing was discarded — it is the field that used to
+     * be two.
+     */
     fun plan(primingFrames: Int, sampleRate: Int): Plan {
-        val units =
-            if (primingFrames > 0) Math.round(primingFrames.toDouble() / FRAME_SIZE).toInt() else 0
         val rate = if (sampleRate > 0) sampleRate else AudioMixer.SAMPLE_RATE
         return Plan(
             primingFrames = primingFrames,
-            unitsDropped = units,
-            residualFrames = primingFrames - units * FRAME_SIZE,
-            shiftUs = units.toLong() * FRAME_SIZE * 1_000_000L / rate,
+            unitsDropped = 0,
+            residualFrames = 0,
+            shiftUs = primingFrames.toLong() * 1_000_000L / rate,
         )
     }
 
@@ -175,17 +197,28 @@ internal object PrimingTrim {
     }
 
     /**
-     * Rewrite an audio-only file with its priming removed.
+     * Rewrite an audio-only file keeping every access unit, and move the
+     * presentation start instead.
      *
-     * For preview, which publishes audio on its own rather than beside a video
-     * track. The export path uses [copyTrack] directly, inside the mux it is
-     * already performing — so neither corrects twice, because the correction
-     * happens exactly where the file is written.
+     * ## Why the units have to stay
      *
-     * `into` is written and only then does the caller adopt it; on any failure
-     * or cancellation both it and the raw input are the caller's to remove.
+     * Measured: dropping the two priming units removes the marker at timeline
+     * zero completely — decoded peak over the first 60 ms falls to zero —
+     * while removing exactly the same delay from a full decode, in memory,
+     * preserves it. The two results differ by three samples, so it is not the
+     * samples. An AAC decoder reconstructs each frame from an overlapping
+     * transform of its predecessor, so a unit that never reaches it takes the
+     * first real frame down with it.
+     *
+     * So every unit is written, and the first ones simply present *before* zero.
+     * A decoder that starts at zero has already seen them and has its overlap
+     * context; a decoder that honours the negative span skips exactly the delay
+     * and nothing else.
+     *
+     * Payload bytes are copied unchanged, as in [copyTrack]. Only timestamps
+     * move, and only by the measured delay.
      */
-    fun trimAudioFile(
+    fun shiftAudioFile(
         context: Context,
         source: File,
         into: File,
@@ -208,33 +241,79 @@ internal object PrimingTrim {
                 if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE))
                     format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                 else AudioMixer.SAMPLE_RATE
-            val plan = plan(measureFor(context, source.absolutePath), rate)
+            val primingFrames = measureFor(context, source.absolutePath)
+            // Sample-exact, not unit-quantised: nothing is being dropped, so
+            // there is no grid to round to.
+            val shiftUs = primingFrames.toLong() * 1_000_000L / rate
 
             extractor.selectTrack(track)
             muxer = MediaMuxer(into.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
             val outTrack = muxer.addTrack(format)
             muxer.start()
 
-            val written = copyTrack(
-                extractor, muxer, outTrack,
-                // No tail limit: the compiled duration was already applied when
-                // the mix was built, and re-applying it here would be a second
-                // opinion about where the timeline ends.
-                limitUs = 0,
-                plan = plan,
-                beatEpoch = ExportHeartbeat.currentEpoch(),
-                keepGoing = keepGoing,
-                beatTag = "previewTrim",
-            )
-            if (written < 0) return out.put("ok", false).put("cancelled", true)
-            return plan.into(out.put("ok", true).put("samples", written))
+            val buffer = ByteBuffer.allocate(4 * 1024 * 1024)
+            val info = MediaCodec.BufferInfo()
+            var count = 0
+            var negatives = 0
+            var firstPts = Long.MIN_VALUE
+            while (true) {
+                if (!keepGoing()) return out.put("ok", false).put("cancelled", true)
+                buffer.clear()
+                val size = extractor.readSampleData(buffer, 0)
+                if (size < 0) break
+                val pts = extractor.sampleTime - shiftUs
+                if (firstPts == Long.MIN_VALUE) firstPts = pts
+                if (pts < 0) negatives += 1
+                info.offset = 0
+                info.size = size
+                info.presentationTimeUs = pts
+                info.flags = extractor.sampleFlags
+                muxer.writeSampleData(track, buffer, info)
+                count += 1
+                if (!extractor.advance()) break
+            }
+
+            return out.put("ok", true)
+                .put("samples", count)
+                .put("primingFrames", primingFrames)
+                .put("shiftUs", shiftUs)
+                .put("negativePtsUnits", negatives)
+                .put("firstPtsUs", firstPts)
         } catch (e: Exception) {
-            return out.put("ok", false)
-                .put("error", e.javaClass.simpleName + ": " + e.message)
+            return out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
         } finally {
             runCatching { muxer?.stop() }
             runCatching { muxer?.release() }
             runCatching { extractor.release() }
         }
     }
+
+    /** What a written container actually says about its start. */
+    fun inspect(file: File): JSONObject {
+        val out = JSONObject()
+        val extractor = MediaExtractor()
+        try {
+            extractor.setDataSource(file.absolutePath)
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                if (!(f.getString(MediaFormat.KEY_MIME) ?: "").startsWith("audio/")) continue
+                out.put("mime", f.getString(MediaFormat.KEY_MIME))
+                if (f.containsKey(MediaFormat.KEY_DURATION)) {
+                    out.put("durationUs", f.getLong(MediaFormat.KEY_DURATION))
+                }
+                for (key in listOf("encoder-delay", "encoder-padding", "exo-pts-offset-us")) {
+                    if (f.containsKey(key)) out.put(key, f.getInteger(key))
+                }
+                extractor.selectTrack(i)
+                out.put("firstSampleTimeUs", extractor.sampleTime)
+                break
+            }
+        } catch (e: Exception) {
+            out.put("error", e.javaClass.simpleName)
+        } finally {
+            runCatching { extractor.release() }
+        }
+        return out
+    }
+
 }

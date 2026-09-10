@@ -522,7 +522,7 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             */
             val mix = java.io.File(dir, "pictor-align-mix.m4a")
             val trimmed = org.json.JSONObject(
-                PrimingTrim.trimAudioFile(reactApplicationContext, raw, mix).toString(),
+                PrimingTrim.shiftAudioFile(reactApplicationContext, raw, mix).toString(),
             )
             runCatching { raw.delete() }
             if (!trimmed.optBoolean("ok", false)) return trimmed.toString()
@@ -542,6 +542,99 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
         } catch (e: Throwable) {
             org.json.JSONObject().put("ok", false)
                 .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        }
+    }
+
+    /**
+     * Gate-only: where the samples go, stage by stage.
+     *
+     * One deterministic WAV source with a marker at sample zero, carried
+     * through mixing, encoding, decoding and both candidate corrections. Each
+     * stage is measured the same way, so "the marker moved" and "the marker
+     * went" can finally be told apart.
+     */
+    override fun primingAttribution(): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        val out = org.json.JSONArray()
+        val dir = reactApplicationContext.cacheDir
+        val source = java.io.File(dir, "pictor-attr-source.wav")
+        val raw = java.io.File(dir, "pictor-attr-raw.m4a")
+        val published = java.io.File(dir, "pictor-attr-published.m4a")
+        return try {
+            val written = EncoderGate.writeWavFixture(reactApplicationContext, "markers", source)
+            if (!written.optBoolean("ok", false)) return written.toString()
+            val durationUs = written.getLong("durationUs")
+
+            // 1. The source, before anything touches it.
+            out.put(EncoderGate.describeStage("1-source-pcm", EncoderGate.pcmFor("markers")))
+
+            val spanId = "attr"
+            val program = org.json.JSONObject()
+                .put("version", 1).put("rule", "sum-then-saturate").put("durationUs", durationUs)
+                .put(
+                    "spans",
+                    org.json.JSONArray().put(
+                        org.json.JSONObject()
+                            .put("id", spanId).put("startUs", 0).put("endUs", durationUs)
+                            .put("sourceInUs", 0).put("sourceOutUs", durationUs)
+                            .put("speed", 1.0).put("gain", 1.0).put("silent", false)
+                            .put("ramps", org.json.JSONArray()),
+                    ),
+                )
+            val uris = org.json.JSONObject().put(spanId, written.getString("uri"))
+            val mixed = org.json.JSONObject(
+                AudioMixer.mix(reactApplicationContext, program.toString(), uris.toString(), raw),
+            )
+            if (!mixed.optBoolean("ok", false)) return mixed.toString()
+
+            // 2. What the encoder was handed, de-click envelope included.
+            AudioMixer.lastMixedPcm?.let {
+                out.put(EncoderGate.describeStage("2-mixed-pcm-before-encode", it))
+            }
+
+            // 3. The encoded file, decoded from its very beginning.
+            val fullDecode = EncoderGate.decodeFile(raw)
+            out.put(EncoderGate.describeStage("3-encoded-decoded-full", fullDecode))
+
+            // 4. The same decode with exactly the measured priming removed, in
+            //    memory. Sample-exact, and it never loses overlap context
+            //    because the decoder saw every access unit.
+            val priming = PrimingTrim.measureFor(reactApplicationContext, raw.absolutePath)
+            val drop = minOf(fullDecode.size, priming * AudioMixer.CHANNELS)
+            val sampleExact = fullDecode.copyOfRange(drop, fullDecode.size)
+            out.put(
+                EncoderGate.describeStage("4-decoded-minus-measured-priming", sampleExact)
+                    .put("primingFramesRemoved", priming),
+            )
+
+            // 5. What is published: every unit kept, the start moved instead.
+            val shiftedFile = java.io.File(dir, "pictor-attr-shifted.m4a")
+            val shifted = PrimingTrim.shiftAudioFile(reactApplicationContext, raw, shiftedFile)
+            if (shifted.optBoolean("ok", false)) {
+                out.put(
+                    EncoderGate.describeStage("5-published-timestamp-shifted", EncoderGate.decodeFile(shiftedFile))
+                        .put("negativePtsUnits", shifted.optInt("negativePtsUnits"))
+                        .put("firstPtsUs", shifted.optLong("firstPtsUs"))
+                        .put("container", PrimingTrim.inspect(shiftedFile)),
+                )
+            } else {
+                out.put(org.json.JSONObject().put("stage", "5-published-timestamp-shifted").put("failed", shifted))
+            }
+            runCatching { shiftedFile.delete() }
+
+            org.json.JSONObject()
+                .put("ok", true)
+                .put("expectedMarkersMs", EncoderGate.expectedMarkersMs())
+                .put("measuredPrimingFrames", priming)
+                .put("stages", out)
+                .toString()
+        } catch (e: Throwable) {
+            org.json.JSONObject().put("ok", false)
+                .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        } finally {
+            runCatching { source.delete() }
+            runCatching { raw.delete() }
+            runCatching { published.delete() }
         }
     }
 

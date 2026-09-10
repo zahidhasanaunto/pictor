@@ -217,6 +217,37 @@ object EncoderGate {
             .put("head", head)
     }
 
+    /** Decode a file to interleaved float PCM. Gate use. */
+    fun decodeFile(file: File): FloatArray = decode(file)
+
+    /**
+     * The five places a sample can go missing, measured in one run.
+     *
+     * Mixing, encoder delay, decoder startup and mux trimming all look the same
+     * from the outside — a marker that is not where it should be — so each is
+     * measured separately against the same deterministic source.
+     */
+    fun describeStage(name: String, pcm: FloatArray, offsetMs: Int = 0): JSONObject {
+        val frames = pcm.size / CHANNELS
+        var peak60 = 0.0
+        val upto = minOf(pcm.size, 60 * RATE / 1000 * CHANNELS)
+        for (i in 0 until upto) peak60 = maxOf(peak60, abs(pcm[i].toDouble()))
+        val found = markerPositions(pcm)
+        val shifted = JSONArray()
+        for (i in 0 until found.length()) shifted.put(found.getInt(i) + offsetMs)
+        return JSONObject()
+            .put("stage", name)
+            .put("frames", frames)
+            .put("durationMs", frames.toLong() * 1000 / RATE)
+            .put("peakFirst60ms", Math.round(peak60 * 1000.0) / 1000.0)
+            .put("markersMs", shifted)
+            .put("rms", Math.round(rms(pcm) * 100000.0) / 100000.0)
+    }
+
+    /** The fixture's own marker positions, for comparison. */
+    fun expectedMarkersMs(): JSONArray =
+        JSONArray().also { a -> MARKERS_S.forEach { a.put((it * 1000).toInt()) } }
+
     /**
      * Encode one fixture and describe the result completely.
      *

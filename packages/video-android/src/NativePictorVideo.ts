@@ -354,6 +354,9 @@ export interface Spec extends TurboModule {
    * @experimental
    */
   encoderGateRun(fixture: string, maxInputSize: number): string
+  /** Gate-only: where samples go, stage by stage, for one marker source. @experimental */
+  primingAttribution(): string
+
   /**
    * Gate-only: mix the marker fixture at a chosen timeline start, decode the
    * result and report where the markers actually landed. @experimental

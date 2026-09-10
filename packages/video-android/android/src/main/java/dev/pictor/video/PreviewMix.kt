@@ -55,12 +55,12 @@ object PreviewMix {
      * cached file from an older rule is never played. It is not a schema
      * version: the program carries its own.
      *
-     * `v2` is the priming trim. Everything cached under `v1` was written before
-     * preview corrected for encoder delay and plays about 43 ms behind its
-     * picture — reusing one would be worse than re-encoding, because it would
-     * be silently wrong rather than merely slow.
+     * `v3` is the priming shift. `v1` never corrected the delay at all and plays
+     * about 43 ms late; `v2` corrected it by dropping access units and lost the
+     * first 43 ms of any sound starting at zero. Both are silently wrong rather
+     * than merely slow, which is the worse thing for a cache to be.
      */
-    private const val MIXER_CONFIG = "48000/2/sum-then-saturate/v2-primingtrimmed"
+    private const val MIXER_CONFIG = "48000/2/sum-then-saturate/v3-primingshifted"
 
     private val executor = Executors.newSingleThreadExecutor { r ->
         Thread(r, "pictor-preview-mix").apply { isDaemon = true }
@@ -177,7 +177,7 @@ object PreviewMix {
         val profile = AudioMixer.profile.json()
 
         /*
-          The priming comes off before anything adopts the file.
+          The start moves before anything adopts the file.
 
           `AudioMixer.encode` is left exactly as it was — its output is the
           frozen baseline the encoder rewrite was checked against, and moving
@@ -188,7 +188,7 @@ object PreviewMix {
         */
         val trimAt = System.nanoTime()
         val target = File(dir(context), key + SUFFIX)
-        val trimmed = PrimingTrim.trimAudioFile(
+        val trimmed = PrimingTrim.shiftAudioFile(
             context, part, target,
             // Superseding still wins during the trim: it is short, but a rapid
             // edit must not have to wait out a remux either.
