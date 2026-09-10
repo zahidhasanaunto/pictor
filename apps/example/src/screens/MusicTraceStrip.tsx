@@ -159,7 +159,18 @@ const styles = StyleSheet.create({
     position: 'absolute',
     left: 0,
     right: 0,
-    bottom: 0,
+    /*
+      Clear of the system gesture inset.
+
+      At `bottom: 0` the controls sat about 37 px from the bottom of a 2400 px
+      screen, inside the navigation gesture area. Tapping them triggered a
+      system gesture instead — which brought the previously-used application to
+      the foreground and looked exactly like an external interruption. Two runs
+      were invalidated and blamed on the device before the pattern showed:
+      Pictor held the foreground for 100 s untouched, and lost it only when the
+      harness was tapped.
+    */
+    bottom: 72,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,

@@ -49,7 +49,7 @@ internal object PreviewTrace {
 
     /** Armed by the harness; never on in a build without diagnostics. */
     @Volatile var armed = false
-        private set
+        internal set
 
     class Event(val seq: Long, val atNs: Long, val type: String, val payload: JSONObject)
 
@@ -145,6 +145,31 @@ internal object PreviewTrace {
     private val sampler = object : Runnable {
         override fun run() {
             if (!armed) return
+            /*
+              Nothing here may kill the process.
+
+              It did: `FrameClock.pipeline()` was shortened from ten fields to
+              eight and a reader was left at index eight, so the sampler threw
+              `ArrayIndexOutOfBoundsException` on its first tick and Android took
+              the app down. From the outside that is indistinguishable from
+              another application taking the foreground — the previous one
+              surfaces — and it was twice reported as exactly that.
+
+              An instrument that can crash what it measures is worse than no
+              instrument, so the whole tick is guarded and a failure disarms
+              rather than propagates.
+            */
+            try {
+                sample()
+            } catch (e: Throwable) {
+                armed = false
+                android.util.Log.e("PictorTrace", "sampler failed; disarming", e)
+                return
+            }
+            samplerHandler?.postDelayed(this, intervalMs)
+        }
+
+        private fun sample() {
             val atNs = System.nanoTime()
             val video = PlaybackAnchor.latest()
             val audio = PreviewAudioPlayer.current()?.anchor
@@ -173,7 +198,7 @@ internal object PreviewTrace {
                     val c = FrameClock.pipeline()
                     p.put("fcOffered", c[0]).put("fcAvailable", c[1]).put("fcTaken", c[2])
                         .put("fcOrphaned", c[3]).put("fcUnpaired", c[4]).put("fcStale", c[5])
-                        .put("fcGeneration", c[7]).put("fcDepth", c[8]).put("fcPending", c[9])
+                        .put("fcCoalesced", c[6]).put("fcGeneration", c[7])
                     FrameClock.latestSample()?.let { sample ->
                         p.put("fcPtsUs", sample[FrameClock.Field.PTS_US])
                             .put("fcWindow", sample[FrameClock.Field.WINDOW_INDEX])
@@ -224,25 +249,11 @@ internal object PreviewTrace {
                     JSONObject()
                         .put("audioUs", audio?.positionUs ?: -1)
                         .put("videoUs", videoUs)
-                        .put("presentedUs", PreviewSync.presentedUs() ?: -1)
-                // The pipeline behind that number, so a frozen reading can be
-                // attributed rather than guessed at.
-                .also { p ->
-                    val c = FrameClock.pipeline()
-                    p.put("fcOffered", c[0]).put("fcAvailable", c[1]).put("fcTaken", c[2])
-                        .put("fcOrphaned", c[3]).put("fcUnpaired", c[4]).put("fcStale", c[5])
-                        .put("fcGeneration", c[7]).put("fcDepth", c[8]).put("fcPending", c[9])
-                    FrameClock.latestSample()?.let { sample ->
-                        p.put("fcPtsUs", sample[FrameClock.Field.PTS_US])
-                            .put("fcWindow", sample[FrameClock.Field.WINDOW_INDEX])
-                            .put("fcSampleGen", sample[FrameClock.Field.GENERATION])
-                    }
-                },
+                        .put("presentedUs", PreviewSync.presentedUs() ?: -1),
                 )
             }
 
             put("sample", payload)
-            samplerHandler?.postDelayed(this, intervalMs)
         }
     }
 
