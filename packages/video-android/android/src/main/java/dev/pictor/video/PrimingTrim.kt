@@ -222,6 +222,17 @@ internal object PrimingTrim {
         context: Context,
         source: File,
         into: File,
+        /**
+         * The compiled end, or 0 to keep everything.
+         *
+         * The same tail policy the export mux applies: a unit starting at or
+         * after the timeline's end is entirely past the last frame and is
+         * dropped, while one that merely *extends* past the end is kept. An
+         * encoder emits whole frames, so the alternative — cutting at the exact
+         * sample — would need a re-encode, and the leftover is at most one
+         * frame of padding rather than the 643 frames a missing limit leaves.
+         */
+        limitUs: Long = 0,
         keepGoing: () -> Boolean = { true },
     ): JSONObject {
         val out = JSONObject()
@@ -255,6 +266,7 @@ internal object PrimingTrim {
             val info = MediaCodec.BufferInfo()
             var count = 0
             var negatives = 0
+            var dropped = 0
             var firstPts = Long.MIN_VALUE
             while (true) {
                 if (!keepGoing()) return out.put("ok", false).put("cancelled", true)
@@ -262,6 +274,10 @@ internal object PrimingTrim {
                 val size = extractor.readSampleData(buffer, 0)
                 if (size < 0) break
                 val pts = extractor.sampleTime - shiftUs
+                // Limited on the shifted timestamp, because that is what the
+                // file will carry; comparing the pre-shift value would trim a
+                // different amount than the caller asked for.
+                if (limitUs > 0 && pts >= limitUs) { dropped += 1; break }
                 if (firstPts == Long.MIN_VALUE) firstPts = pts
                 if (pts < 0) negatives += 1
                 info.offset = 0
@@ -279,6 +295,8 @@ internal object PrimingTrim {
                 .put("shiftUs", shiftUs)
                 .put("negativePtsUnits", negatives)
                 .put("firstPtsUs", firstPts)
+                .put("tailUnitsDropped", dropped)
+                .put("limitUs", limitUs)
         } catch (e: Exception) {
             return out.put("ok", false).put("error", e.javaClass.simpleName + ": " + e.message)
         } finally {

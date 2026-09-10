@@ -188,8 +188,22 @@ object PreviewMix {
         */
         val trimAt = System.nanoTime()
         val target = File(dir(context), key + SUFFIX)
+        /*
+          The compiled end reaches the publication, so preview follows the same
+          tail policy as an export.
+
+          Without it the mix ran 643 frames — 13.4 ms — past the timeline: the
+          encoder pads its last frame and nothing was trimming it. Marker
+          alignment says nothing about the end, which is why the duration is
+          checked separately from the offsets.
+        */
+        val programEndUs = try {
+            org.json.JSONObject(programJson).optLong("durationUs", 0)
+        } catch (e: Exception) {
+            0L
+        }
         val trimmed = PrimingTrim.shiftAudioFile(
-            context, part, target,
+            context, part, target, programEndUs,
             // Superseding still wins during the trim: it is short, but a rapid
             // edit must not have to wait out a remux either.
             keepGoing = { generation.get() == mine },

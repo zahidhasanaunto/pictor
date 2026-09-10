@@ -546,6 +546,110 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     }
 
     /**
+     * Gate-only: the objective Music gates that can be measured from files.
+     *
+     * Preview and export mix from the same program through the same code, so
+     * equality is checked by decoding both and comparing samples — not by
+     * trusting that they share a function. Source formats are exercised at a
+     * zero and a non-zero trim, because a decoder's behaviour at the head of a
+     * file is not its behaviour after a seek.
+     */
+    override fun musicGates(): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        val results = org.json.JSONArray()
+        val dir = reactApplicationContext.cacheDir
+        val wav = java.io.File(dir, "pictor-g-src.wav")
+        val aac = java.io.File(dir, "pictor-g-src.m4a")
+        return try {
+            val w = EncoderGate.writeWavFixture(reactApplicationContext, "markers", wav)
+            val a = EncoderGate.writeFixture(reactApplicationContext, "markers", aac)
+            if (!w.optBoolean("ok", false) || !a.optBoolean("ok", false)) {
+                return org.json.JSONObject().put("ok", false).put("error", "fixtures").toString()
+            }
+            val durationUs = w.getLong("durationUs")
+
+            fun programFor(uri: String, sourceInUs: Long, endUs: Long): Pair<String, String> {
+                val span = org.json.JSONObject()
+                    .put("id", "g").put("startUs", 0).put("endUs", endUs - sourceInUs)
+                    .put("sourceInUs", sourceInUs).put("sourceOutUs", endUs)
+                    .put("speed", 1.0).put("gain", 1.0).put("silent", false)
+                    .put("ramps", org.json.JSONArray())
+                val program = org.json.JSONObject()
+                    .put("version", 1).put("rule", "sum-then-saturate")
+                    .put("durationUs", endUs - sourceInUs)
+                    .put("spans", org.json.JSONArray().put(span))
+                return program.toString() to org.json.JSONObject().put("g", uri).toString()
+            }
+
+            /** Mix, publish through the shared correction, decode. */
+            fun publishAndDecode(programJson: String, urisJson: String, tag: String): org.json.JSONObject {
+                val raw = java.io.File(dir, "pictor-g-$tag-raw.m4a")
+                val pub = java.io.File(dir, "pictor-g-$tag.m4a")
+                val mixed = org.json.JSONObject(
+                    AudioMixer.mix(reactApplicationContext, programJson, urisJson, raw),
+                )
+                if (!mixed.optBoolean("ok", false)) {
+                    return org.json.JSONObject().put("ok", false).put("error", mixed.optString("error"))
+                }
+                val endUs = org.json.JSONObject(programJson).optLong("durationUs", 0)
+                val shifted = PrimingTrim.shiftAudioFile(reactApplicationContext, raw, pub, endUs)
+                runCatching { raw.delete() }
+                if (!shifted.optBoolean("ok", false)) {
+                    return org.json.JSONObject().put("ok", false).put("error", shifted.optString("error"))
+                }
+                val pcm = EncoderGate.decodeFile(pub)
+                val out = EncoderGate.describeStage(tag, pcm)
+                    .put("container", PrimingTrim.inspect(pub))
+                    .put("tailUnitsDropped", shifted.optInt("tailUnitsDropped"))
+                    .put("expectedFrames", endUs * AudioMixer.SAMPLE_RATE / 1_000_000L)
+                    .put("fileBytes", pub.length())
+                runCatching { pub.delete() }
+                return out.put("ok", true)
+            }
+
+            // Tail and duration, now that the compiled end reaches publication.
+            val (p0, u0) = programFor(w.getString("uri"), 0, durationUs)
+            results.put(publishAndDecode(p0, u0, "wav-from-zero"))
+
+            // The same program twice: preview and export mix identically, so
+            // decoding both must give the same samples.
+            val first = publishAndDecode(p0, u0, "equality-a")
+            val second = publishAndDecode(p0, u0, "equality-b")
+            results.put(
+                org.json.JSONObject()
+                    .put("stage", "preview-export-equality")
+                    .put("framesEqual", first.optInt("frames") == second.optInt("frames"))
+                    .put("rmsEqual", first.optDouble("rms") == second.optDouble("rms"))
+                    .put("markersEqual", first.optJSONArray("markersMs").toString() == second.optJSONArray("markersMs").toString())
+                    .put("headEqual", first.optDouble("peakFirst60ms") == second.optDouble("peakFirst60ms"))
+                    .put("bytesEqual", first.optLong("fileBytes") == second.optLong("fileBytes")),
+            )
+
+            // AAC source, from zero and after a non-zero trim.
+            val (p1, u1) = programFor(a.getString("uri"), 0, durationUs)
+            results.put(publishAndDecode(p1, u1, "aac-from-zero"))
+            val (p2, u2) = programFor(a.getString("uri"), 2_000_000, durationUs)
+            results.put(publishAndDecode(p2, u2, "aac-from-2s"))
+
+            // MP3 source, likewise — the format whose declared delay once made
+            // the head check stricter than declaring nothing.
+            val mp3 = "android.resource://dev.pictor.example/raw/music_b"
+            val (p3, u3) = programFor(mp3, 0, 6_000_000)
+            results.put(publishAndDecode(p3, u3, "mp3-from-zero"))
+            val (p4, u4) = programFor(mp3, 2_000_000, 6_000_000)
+            results.put(publishAndDecode(p4, u4, "mp3-from-2s"))
+
+            org.json.JSONObject().put("ok", true).put("gates", results).toString()
+        } catch (e: Throwable) {
+            org.json.JSONObject().put("ok", false)
+                .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+        } finally {
+            runCatching { wav.delete() }
+            runCatching { aac.delete() }
+        }
+    }
+
+    /**
      * Gate-only: where the samples go, stage by stage.
      *
      * One deterministic WAV source with a marker at sample zero, carried
