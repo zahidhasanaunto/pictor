@@ -780,6 +780,20 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
      * reads only: the counters that needed the frame lock were what froze the
      * renderer when sampled at 40 Hz.
      */
+    override fun spikeStart(specJson: String): String =
+        CompositionSpike.start(reactApplicationContext, specJson)
+
+    override fun spikePlay(): String = CompositionSpike.play()
+
+    override fun spikePause(): String = CompositionSpike.pause()
+
+    override fun spikeSeek(positionUs: Double): String =
+        CompositionSpike.seek(positionUs.toLong())
+
+    override fun spikeState(): String = CompositionSpike.state()
+
+    override fun spikeRelease(): String = CompositionSpike.release()
+
     override fun previewFramePipeline(): String {
         val c = FrameClock.pipeline()
         val d = VideoSurface.delivery()

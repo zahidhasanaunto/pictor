@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-156 exported names.
+166 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -688,6 +688,10 @@ only when someone deliberately marks it.
 | `beginPhase` | function | — | pre-1.0 |
 | `cancelPreviewMix` | function | yes | experimental |
 | `classifyStall` | function | yes | experimental |
+| `CompositionSpikeItem` | interface | yes | experimental |
+| `compositionSpikeSpec` | function | yes | experimental |
+| `CompositionSpikeSpec` | interface | yes | experimental |
+| `CompositionSpikeState` | interface | yes | experimental |
 | `CONVERGED_RUN` | const | yes | pre-1.0 |
 | `createAndroidThumbnailProvider` | function | yes | experimental |
 | `createExportJobs` | function | yes | experimental |
@@ -799,6 +803,12 @@ only when someone deliberately marks it.
 | `shareSavedMedia` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
 | `shouldRecover` | function | yes | experimental |
+| `spikePause` | function | yes | experimental |
+| `spikePlay` | function | yes | experimental |
+| `spikeRelease` | function | yes | experimental |
+| `spikeSeek` | function | yes | experimental |
+| `spikeStart` | function | yes | experimental |
+| `spikeState` | function | yes | experimental |
 | `StagedRaster` | interface | yes | experimental |
 | `STALL_GRACE_MS` | const | yes | experimental |
 | `StallKind` | type | yes | experimental |
@@ -1225,4 +1235,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1146 | 1129 | 0 | 482 | 661 | 3 |
+| 1156 | 1139 | 0 | 482 | 671 | 3 |

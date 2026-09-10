@@ -14,6 +14,7 @@ import { ShellStatesEmpty } from './src/screens/ShellStates'
 import { TextTrackFixture } from './src/screens/TextTrackFixture'
 import { TextAcceptance } from './src/screens/TextAcceptance'
 import { MusicAcceptance } from './src/screens/MusicAcceptance'
+import { SharedClockSpike } from './src/screens/SharedClockSpike'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
 
@@ -25,6 +26,9 @@ const SCREENS = {
   textFixture: { title: 'Text track fixture', component: TextTrackFixture },
   textAcceptance: { title: 'Text acceptance', component: TextAcceptance },
   musicAcceptance: { title: 'Music acceptance', component: MusicAcceptance },
+  // Diagnostic scaffolding, like the lab screens below: its controls refuse
+  // unless the native diagnostics boundary was compiled in.
+  sharedClockSpike: { title: 'Shared-clock spike', component: SharedClockSpike },
   postEditor: { title: 'Post Editor (default UI)', component: PostEditor },
   storyEditor: { title: 'Story Editor', component: StoryEditor },
   renderLab: { title: 'Render Lab', component: RenderLab },

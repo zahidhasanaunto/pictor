@@ -197,6 +197,18 @@ export {
   type PhaseReport,
   type PhaseSummary,
 } from './tracePhases'
+export {
+  compositionSpikeSpec,
+  spikePause,
+  spikePlay,
+  spikeRelease,
+  spikeSeek,
+  spikeStart,
+  spikeState,
+  type CompositionSpikeItem,
+  type CompositionSpikeSpec,
+  type CompositionSpikeState,
+} from './compositionSpike'
 export { usePreviewAudio } from './usePreviewAudio'
 export { previewAudioDiagnostics } from './previewAudioDiagnostics'
 export type { PreviewAudioDiagnostics } from './previewAudioDiagnostics'

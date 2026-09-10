@@ -395,6 +395,19 @@ export interface Spec extends TurboModule {
    */
   previewFramePipeline(): string
   /**
+   * Gate-only: the shared-clock playback spike.
+   *
+   * `spikeStart` takes `{items:[{uri,startUs,endUs,speed}], mixUri, width,
+   * height}` straight from `playlistOf()`, so the compiler decides the timing
+   * and native maps it onto media items without interpreting the project.
+   */
+  spikeStart(specJson: string): string
+  spikePlay(): string
+  spikePause(): string
+  spikeSeek(positionUs: number): string
+  spikeState(): string
+  spikeRelease(): string
+  /**
    * Gate-only: turn parts of the music preview off, to bisect a failure.
    *
    * `{loadPlayer, startMix, positionPump, coordinator}`, all true in
