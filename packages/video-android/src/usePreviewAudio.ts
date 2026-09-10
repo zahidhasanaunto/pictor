@@ -15,7 +15,6 @@ import {
 } from './previewMix'
 import {
   decidePreviewAudio,
-  driftCorrection,
   PREVIEW_DRIFT_TOLERANCE_US,
   type PreviewAudioStatus,
 } from './previewAudioSession'
@@ -70,10 +69,11 @@ export interface PreviewAudioBinding {
   /**
    * Compare the players and correct past the tolerance.
    *
-   * Called from whatever already ticks; it does not own a timer, because a
-   * second clock is a second opinion about what time it is.
+   * Takes no arguments: both positions are read natively, on one clock, at one
+   * instant. Passing a position measured on this side would put a bridge hop
+   * between the two things being compared.
    */
-  checkDrift(videoUs: number, videoAtNs: number): number | null
+  checkDrift(): number | null
   /** Cancel, release the player and drop the mix. */
   release(): void
 }
@@ -237,39 +237,25 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     }
   }, [])
 
-  const checkDrift = useCallback(
-    (videoUs: number, videoAtNs: number): number | null => {
-      if (decision.status !== 'ready') return null
-      let state: {
-        ok?: boolean
-        positionUs?: number
-        monotonicNs?: number
-        playing?: boolean
-        epoch?: number
-      }
-      try {
-        state = JSON.parse(requireNative().previewAudioState()) as typeof state
-      } catch {
-        return null
-      }
-      // Not playing, unreadable, or from a mix that has been replaced.
-      if (state.ok !== true || state.playing !== true) return null
-      if (Number(state.epoch) !== epoch.current) return null
-
-      const { driftUs, correctToUs } = driftCorrection({
-        videoUs,
-        videoAtNs,
-        audioUs: Number(state.positionUs ?? 0),
-        audioAtNs: Number(state.monotonicNs ?? videoAtNs),
-        toleranceUs: options.toleranceUs ?? PREVIEW_DRIFT_TOLERANCE_US,
-      })
-      if (correctToUs !== null) {
-        requireNative().previewAudioSeek(correctToUs, epoch.current)
-      }
-      return driftUs
-    },
-    [decision.status, options.toleranceUs],
-  )
+  /**
+   * Compare the players and correct the mix past the tolerance.
+   *
+   * The comparison happens natively, where both anchors are already published
+   * on one clock. An earlier version did it here and was never wired to a
+   * caller at all — measured, a clip seam left the mix 240 ms ahead of the
+   * picture and it stayed there, because nothing was watching.
+   */
+  const checkDrift = useCallback((): number | null => {
+    if (decision.status !== 'ready') return null
+    try {
+      const result = JSON.parse(
+        requireNative().previewDriftCheck(options.toleranceUs ?? PREVIEW_DRIFT_TOLERANCE_US),
+      ) as { ok?: boolean; driftUs?: number }
+      return result.ok === true && typeof result.driftUs === 'number' ? result.driftUs : null
+    } catch {
+      return null
+    }
+  }, [decision.status, options.toleranceUs])
 
   const release = useCallback(() => {
     cancelPreviewMix()

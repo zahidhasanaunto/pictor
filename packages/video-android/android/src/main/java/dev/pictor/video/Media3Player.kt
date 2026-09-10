@@ -63,6 +63,7 @@ internal class Media3Player private constructor(
                     buffering = player.playbackState == Player.STATE_BUFFERING,
                     discontinuity = false,
                     generation = FrameClock.generation,
+                    windowIndex = player.currentMediaItemIndex,
                 ),
             )
             durationUs = if (player.duration == C.TIME_UNSET) 0L else player.duration * 1000
@@ -150,6 +151,38 @@ internal class Media3Player private constructor(
                      * reports the wrong time for a few frames, which looks like
                      * clock drift and is not.
                      */
+                    /**
+                     * The mix follows the picture through a stall.
+                     *
+                     * A clip transition makes the video player buffer while it
+                     * switches decoder, and the mix — a single continuous file
+                     * — has no reason to stop. Measured, that left the sound
+                     * about 240 ms ahead from the first seam onward, and it
+                     * stayed there.
+                     *
+                     * Correcting it afterwards with a seek does not work well:
+                     * a seek into a compressed file costs 200-340 ms on this
+                     * device, which is the same size as the error, so the
+                     * monitor chases and overshoots. Not letting the drift form
+                     * is both simpler and exact — the mix pauses with the
+                     * picture and resumes with it.
+                     */
+                    override fun onPlaybackStateChanged(state: Int) {
+                        val buffering = state == Player.STATE_BUFFERING
+                        if (buffering == audioHeldForBuffering) return
+                        audioHeldForBuffering = buffering
+                        val mix = PreviewAudioPlayer.current() ?: return
+                        // Only while the picture is actually meant to be
+                        // moving: a stall with playback stopped is just a
+                        // stopped player, and pausing the mix there would
+                        // fight whoever stopped it.
+                        if (!player.playWhenReady) return
+                        PreviewTrace.record("source.buffering") {
+                            org.json.JSONObject().put("buffering", buffering)
+                        }
+                        if (buffering) mix.pause() else mix.play(mix.epoch)
+                    }
+
                     override fun onMediaItemTransition(item: MediaItem?, reason: Int) {
                         currentWindow = player.currentMediaItemIndex
                         // Published for the frame clock in the same callback the
@@ -390,12 +423,38 @@ internal class Media3Player private constructor(
         val silent = sourceAudioMuted || mutedWindows.contains(windowIndex)
         val wanted = if (silent) 0f else 1f
         if (player.volume != wanted) player.volume = wanted
+        publishedVolume = player.volume
     }
 
     /** Silence, or restore, the player's own audio. */
     fun setSourceAudioMuted(muted: Boolean) {
         sourceAudioMuted = muted
+        PreviewTrace.record("source.mute") { org.json.JSONObject().put("muted", muted) }
         onPlayer { applyWindowMute(currentMediaItemIndex) }
+    }
+
+    /**
+     * The volume the source player is actually at.
+     *
+     * Published on every mute application rather than read on demand, because
+     * reading it needs the player's own thread and the trace samples from
+     * another one. A flag says what was asked for; this says what happened.
+     */
+    @Volatile private var publishedVolume: Float = 1f
+
+    /** Where each window begins on the project timeline. */
+    @Volatile private var windowTimelineStartUs: LongArray = LongArray(0)
+
+    /** Whether the mix is currently held because the picture is buffering. */
+    @Volatile private var audioHeldForBuffering = false
+
+    /** Window-local media time to project time, as `windowToProjectTime` does. */
+    private fun globalFor(windowIndex: Int, localUs: Long): Long {
+        val starts = windowTimelineStartUs
+        val speeds = windowSpeeds
+        if (windowIndex < 0 || windowIndex >= starts.size) return localUs
+        val speed = speeds?.getOrNull(windowIndex)?.takeIf { it > 0f } ?: 1f
+        return starts[windowIndex] + Math.round(localUs / speed.toDouble())
     }
 
     /**
@@ -481,6 +540,28 @@ internal class Media3Player private constructor(
                     if (muted) mutedWindows.add(index) else mutedWindows.remove(index)
                 }
                 windowSpeeds = speeds.toFloatArray()
+                /*
+                  Where each window begins on the project timeline.
+
+                  `player.currentPosition` is position *within the current
+                  window*, so a consumer comparing it against a global time sees
+                  it reset at every seam — measured as a 9.8 s apparent offset
+                  when the trace first read it. The same cumulative sum
+                  `windowToProjectTime` performs in `@pictor/video-core`, kept
+                  here so a reader on another thread can convert without the
+                  project.
+                */
+                val starts = LongArray(speeds.size)
+                var at = 0L
+                for (i in speeds.indices) {
+                    starts[i] = at
+                    val base = i * 4
+                    val startUs = bounds[base].toLong()
+                    val endUs = bounds[base + 1].toLong()
+                    val speed = speeds[i]
+                    at += Math.round((endUs - startUs) / speed.toDouble())
+                }
+                windowTimelineStartUs = starts
                 player.setMediaItems(media, startWindow, startPositionUs / 1000)
                 applyWindowSpeed(startWindow)
                 applyWindowMute(startWindow)
@@ -635,6 +716,7 @@ internal class Media3Player private constructor(
 
     /** Explicit, on the player's own thread. Never from a finalizer. */
     fun release() {
+        if (live === this) live = null
         if (released) return
         released = true
         val latch = java.util.concurrent.CountDownLatch(1)
@@ -658,6 +740,27 @@ internal class Media3Player private constructor(
     }
 
     companion object {
+        /**
+         * The live player's volume, or null when there is none.
+         *
+         * For the trace, which needs to prove that source audio is silent
+         * while a mix is playing — a mute flag says what was intended, and
+         * this says what the player is at.
+         */
+        fun currentVolumeOrNull(): Double? = live?.publishedVolume?.toDouble()
+
+        /**
+         * The project-timeline position for a window-local one.
+         *
+         * Returns the input unchanged when there is no playlist to convert
+         * against, which is the honest answer for a single-item player.
+         */
+        fun globalPositionUs(windowIndex: Int, localUs: Long): Long =
+            live?.globalFor(windowIndex, localUs) ?: localUs
+
+        /** The player the module is holding, for read-only diagnostics. */
+        @Volatile internal var live: Media3Player? = null
+
         private const val RELEASE_TIMEOUT_MS = 2_000L
 
         /** Clipping start, clipping end, speed, muted — per playlist entry. */
@@ -729,6 +832,10 @@ internal class Media3Player private constructor(
                 it.startAnchor()
                 it.attachErrorListener()
                 it.ownSurfaceAttachment()
+                // Held for read-only diagnostics: the trace has to be able to
+                // ask what volume the source player is actually at, and it
+                // samples from a thread that has no reference to it.
+                live = it
             }
         }
     }

@@ -365,6 +365,19 @@ export interface Spec extends TurboModule {
    */
   previewAlignmentGate(startUs: number): string
 
+  /** Gate-only: arm the paired player trace and sample every `intervalMs`. @experimental */
+  previewTraceArm(on: boolean, intervalMs: number): string
+  /** Gate-only: label the trace so a harness can find its own cases. @experimental */
+  previewTraceMark(label: string): string
+  /** Gate-only: drain trace events from a sequence number, paged. @experimental */
+  previewTraceDrain(fromSeq: number, limit: number): string
+  /**
+   * Compare both players on one clock and correct the mix past a tolerance.
+   *
+   * Native because that is where both anchors are published; measuring across
+   * the bridge would carry the hop's own jitter into the answer. @experimental
+   */
+  previewDriftCheck(toleranceUs: number): string
   /** Stop whatever is preparing. @experimental */
   previewMixCancel(): string
   /** The cache key for a program, without preparing it. @experimental */

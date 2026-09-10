@@ -1,10 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import {
-  decidePreviewAudio,
-  driftCorrection,
-  previewAudioNeeded,
-  PREVIEW_DRIFT_TOLERANCE_US,
-} from '../src/previewAudioSession'
+import { decidePreviewAudio, previewAudioNeeded } from '../src/previewAudioSession'
 import { createAudioItem, createVideoClip, createVideoProject, type Micros } from '@pictor/video-core'
 
 /**
@@ -124,99 +119,12 @@ describe('with music', () => {
   })
 })
 
-describe('drift', () => {
-  const NS = 1_000_000_000
+/*
+  There are no drift tests here any more.
 
-  it('is zero when both players agree at the same instant', () => {
-    const result = driftCorrection({
-      videoUs: 5_000_000,
-      videoAtNs: NS,
-      audioUs: 5_000_000,
-      audioAtNs: NS,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(result.driftUs).toBe(0)
-    expect(result.correctToUs).toBeNull()
-  })
-
-  it('projects the earlier sample forward rather than subtracting raw numbers', () => {
-    /*
-      The two positions were read 100 ms apart, and in that time playback moved
-      100 ms. Subtracting them without accounting for that reports 100 ms of
-      drift where there is none — which is a monitor measuring its own
-      scheduling jitter and correcting for it.
-    */
-    const result = driftCorrection({
-      videoUs: 5_000_000,
-      videoAtNs: NS,
-      audioUs: 5_100_000,
-      audioAtNs: NS + 100_000_000,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(result.driftUs).toBe(0)
-    expect(result.correctToUs).toBeNull()
-  })
-
-  it('scales the projection by the rate', () => {
-    // At 2x, 100 ms of wall clock is 200 ms of timeline.
-    const result = driftCorrection({
-      videoUs: 5_000_000,
-      videoAtNs: NS,
-      audioUs: 5_200_000,
-      audioAtNs: NS + 100_000_000,
-      rate: 2,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(result.driftUs).toBe(0)
-  })
-
-  it('does nothing inside the tolerance', () => {
-    // Every correction is a discontinuity in the sound, so a monitor that
-    // nudges on every tick produces the artefact it exists to prevent.
-    const result = driftCorrection({
-      videoUs: 5_000_000,
-      videoAtNs: NS,
-      audioUs: 5_040_000,
-      audioAtNs: NS,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(result.driftUs).toBe(40_000)
-    expect(result.correctToUs).toBeNull()
-  })
-
-  it('corrects audio to the picture past the tolerance', () => {
-    const result = driftCorrection({
-      videoUs: 5_000_000,
-      videoAtNs: NS,
-      audioUs: 5_500_000,
-      audioAtNs: NS,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(result.driftUs).toBe(500_000)
-    // The composed-frame clock is what the rest of the editor follows.
-    expect(result.correctToUs).toBe(5_000_000)
-  })
-
-  it('corrects in both directions', () => {
-    const behind = driftCorrection({
-      videoUs: 5_000_000,
-      videoAtNs: NS,
-      audioUs: 4_500_000,
-      audioAtNs: NS,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(behind.driftUs).toBe(-500_000)
-    expect(behind.correctToUs).toBe(5_000_000)
-  })
-
-  it('never corrects on a broken reading', () => {
-    const result = driftCorrection({
-      videoUs: Number.NaN,
-      videoAtNs: NS,
-      audioUs: 5_000_000,
-      audioAtNs: NS,
-      toleranceUs: PREVIEW_DRIFT_TOLERANCE_US,
-    })
-    expect(result.correctToUs).toBeNull()
-  })
-})
+  The comparison moved into native, where both players publish anchors on one
+  monotonic clock. A test of a JavaScript reimplementation would pass against
+  arithmetic nobody runs, which is the failure mode this whole file exists to
+  avoid — the behaviour is measured on the device instead, and the numbers are
+  in the commit that moved it.
+*/

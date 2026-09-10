@@ -183,7 +183,6 @@ export type { PreparedMix, PreviewMixResult } from './previewMix'
 export {
   PREVIEW_DRIFT_TOLERANCE_US,
   decidePreviewAudio,
-  driftCorrection,
   previewAudioNeeded,
   previewProgramJson,
 } from './previewAudioSession'
@@ -198,3 +197,11 @@ export { mixSpanContext, resolveMixSources } from './mixSources'
 export type { ResolvedMixSources } from './mixSources'
 export { ENCODER_GATE_FIXTURES, runEncoderGate } from './encoderGate'
 export type { EncoderGateResult } from './encoderGate'
+export {
+  armPreviewTrace,
+  drainAllPreviewTrace,
+  drainPreviewTrace,
+  markPreviewTrace,
+  summariseOffsets,
+} from './previewTrace'
+export type { TraceEvent, TracePage } from './previewTrace'

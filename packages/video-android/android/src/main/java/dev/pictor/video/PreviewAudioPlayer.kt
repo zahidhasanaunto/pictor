@@ -45,6 +45,41 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
     /** Everything ExoPlayer is touched from is its own application thread. */
     private val main = Handler(Looper.getMainLooper())
 
+    /**
+     * The mix's position, published rather than fetched.
+     *
+     * `ExoPlayer` may only be read from the application thread, so a caller
+     * asking from anywhere else pays a thread hop *inside the measurement* —
+     * the position arrives from later than the moment it is compared against.
+     * The video player already solves this by publishing an anchor; the mix
+     * publishes one on the same clock so the two can simply be subtracted.
+     */
+    @Volatile var anchor: Anchor = Anchor(0, 0, false, false, 0)
+        private set
+
+    data class Anchor(
+        val positionUs: Long,
+        val monotonicNs: Long,
+        val playing: Boolean,
+        val ready: Boolean,
+        val epoch: Long,
+    )
+
+    /** One re-posted Runnable, never a fresh lambda. */
+    private val anchorPump = object : Runnable {
+        override fun run() {
+            if (released) return
+            anchor = Anchor(
+                positionUs = player.currentPosition * 1000,
+                monotonicNs = System.nanoTime(),
+                playing = player.isPlaying,
+                ready = player.playbackState == Player.STATE_READY,
+                epoch = epoch,
+            )
+            main.postDelayed(this, 25)
+        }
+    }
+
     @Volatile private var lastError: String? = null
 
     /**
@@ -66,6 +101,10 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
     fun load(uriString: String, epoch: Long) {
         this.epoch = epoch
         lastError = null
+        PreviewTrace.record("audio.load") { JSONObject().put("epoch", epoch) }
+        // A new file has its own seek cost; carrying the old estimate forward
+        // would aim the first correction at the wrong place.
+        PreviewTrace.resetDrift()
         onPlayer {
             setMediaItem(MediaItem.fromUri(Uri.parse(uriString)))
             prepare()
@@ -75,13 +114,24 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
     fun play(epoch: Long) {
         // A start for an epoch that has already been superseded is dropped
         // rather than played: the alternative is audio from the previous edit.
+        PreviewTrace.record("audio.play") {
+            JSONObject().put("epoch", epoch).put("current", this.epoch)
+                .put("accepted", epoch == this.epoch)
+        }
         if (epoch != this.epoch) return
         onPlayer { play() }
     }
 
-    fun pause() = onPlayer { pause() }
+    fun pause() {
+        PreviewTrace.mark("audio.pause")
+        onPlayer { pause() }
+    }
 
     fun seekTo(positionUs: Long, epoch: Long) {
+        PreviewTrace.record("audio.seek") {
+            JSONObject().put("toUs", positionUs).put("epoch", epoch)
+                .put("current", this.epoch).put("accepted", epoch == this.epoch)
+        }
         if (epoch != this.epoch) return
         onPlayer { seekTo(positionUs / 1000) }
     }
@@ -138,6 +188,7 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
 
     fun release() {
         if (released) return
+        PreviewTrace.mark("audio.release")
         released = true
         // On the player's own thread, explicitly. Nothing native is reachable
         // from a finalizer here, for the reason the video binding documents.
@@ -180,6 +231,10 @@ internal class PreviewAudioPlayer private constructor(private val player: ExoPla
                     },
                 )
                 built = wrapper
+                // Publishing starts with the player and stops with it: an
+                // anchor from a released player is a position that no longer
+                // exists.
+                wrapper.main.post(wrapper.anchorPump)
                 latch.countDown()
             }
             if (Looper.myLooper() == Looper.getMainLooper()) make()

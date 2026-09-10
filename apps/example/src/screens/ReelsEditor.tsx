@@ -1347,6 +1347,23 @@ function Editor() {
   ])
 
   /*
+    Watch the two players while they run.
+
+    The drift check is cheap — two volatile reads and a subtraction, natively —
+    and it corrects only past its tolerance, so a half-second tick is plenty.
+    Measured without it: crossing a clip seam left the mix about 240 ms ahead
+    of the picture and it stayed there, because the video player stalls through
+    the decoder switch and the mix does not.
+  */
+  const previewReady = previewAudio.ready
+  const previewCheckDrift = previewAudio.checkDrift
+  useEffect(() => {
+    if (!playback.playing || !previewReady) return
+    const id = setInterval(() => previewCheckDrift(), 500)
+    return () => clearInterval(id)
+  }, [playback.playing, previewReady, previewCheckDrift])
+
+  /*
     Editing while playing stops playback.
 
     An edit that changes the sound invalidates the mix, and there is no mix for

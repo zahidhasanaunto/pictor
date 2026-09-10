@@ -675,13 +675,14 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-136 exported names.
+142 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `afterPrepare` | function | yes | experimental |
 | `AndroidThumbnailOptions` | interface | yes | experimental |
 | `AndroidVideoPlayer` | const | yes | experimental |
+| `armPreviewTrace` | function | yes | experimental |
 | `AudioProbeFailure` | interface | yes | experimental |
 | `AudioProbeResult` | type | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
@@ -706,7 +707,8 @@ only when someone deliberately marks it.
 | `describeTrip` | function | yes | pre-1.0 |
 | `distribution` | function | — | pre-1.0 |
 | `Distribution` | interface | — | pre-1.0 |
-| `driftCorrection` | function | yes | experimental |
+| `drainAllPreviewTrace` | function | yes | experimental |
+| `drainPreviewTrace` | function | yes | experimental |
 | `ENCODER_GATE_FIXTURES` | const | yes | experimental |
 | `EncoderGateResult` | interface | yes | experimental |
 | `expectedPtsAt` | function | yes | pre-1.0 |
@@ -725,6 +727,7 @@ only when someone deliberately marks it.
 | `managedSourceLedger` | function | yes | experimental |
 | `managedSourceList` | function | yes | experimental |
 | `managedSourceToken` | function | yes | experimental |
+| `markPreviewTrace` | function | yes | experimental |
 | `MAX_OBSERVED_HEARTBEAT_GAP_MS` | const | yes | experimental |
 | `MAX_RECOVERY_SAMPLES` | const | yes | pre-1.0 |
 | `measureStagingStall` | function | yes | experimental |
@@ -790,6 +793,7 @@ only when someone deliberately marks it.
 | `StallVerdict` | interface | yes | experimental |
 | `StallWatchdog` | interface | yes | experimental |
 | `StallWatchdogOptions` | interface | yes | experimental |
+| `summariseOffsets` | function | yes | experimental |
 | `SurfaceCreateResult` | interface | yes | experimental |
 | `surfaceOwner` | function | yes | experimental |
 | `SurfaceOwner` | interface | yes | experimental |
@@ -805,6 +809,8 @@ only when someone deliberately marks it.
 | `SyncTrace` | interface | — | pre-1.0 |
 | `thumbnailCounters` | function | yes | experimental |
 | `TickSample` | interface | yes | experimental |
+| `TraceEvent` | interface | yes | experimental |
+| `TracePage` | interface | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
 | `usePreviewAudio` | function | yes | experimental |
@@ -1202,4 +1208,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1123 | 1106 | 0 | 482 | 638 | 3 |
+| 1129 | 1112 | 0 | 482 | 644 | 3 |

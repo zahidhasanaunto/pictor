@@ -139,48 +139,31 @@ export function previewProgramJson(project: VideoProject): string {
   return JSON.stringify(compileAudioMixProgram(project))
 }
 
+/*
+  The drift comparison itself lives in native, not here.
+
+  It used to be a function in this file, and it was never wired to a caller —
+  measured, a clip seam left the mix 240 ms ahead of the picture and it stayed
+  there. Reimplementing it here now would be worse than that: both anchors are
+  published on one monotonic clock in native, and a JavaScript twin would have
+  no way to read them at the same instant, so the two would disagree about what
+  "at the same time" meant. See `PreviewTrace.driftCheck`.
+*/
+
 /**
- * How far apart two players are, and whether that is worth a correction.
+ * The default tolerance.
  *
- * ## Timestamps, not accumulated deltas
+ * Above the cost of the correction itself. A seek into a compressed mix takes
+ * 200-340 ms on a Pixel 7, so a monitor set to chase a 60 ms error would
+ * introduce a larger one than it removed — measured, it oscillated between
+ * +264 ms and -198 ms for as long as playback continued.
  *
- * Both positions are paired with the monotonic clock they were sampled at, and
- * the newer one is projected back to the older one's instant before they are
- * compared. Reading two positions at unknown times and subtracting them
- * measures scheduling jitter as much as drift, and a monitor built that way
- * corrects constantly and calls it synchronisation.
- *
- * ## A tolerance, declared in advance
- *
- * Below it, nothing happens. Seeking on every tick is audible — each correction
- * is a discontinuity in the sound — so a monitor that nudges continuously
- * produces exactly the artefact it exists to prevent.
+ * The drift this used to chase is prevented rather than corrected now: the mix
+ * pauses with the picture when the video player stalls at a clip seam, which is
+ * where all of it came from. What remains is a backstop for something nobody
+ * has seen yet, and it should fire rarely enough that its own cost does not
+ * matter.
  *
  * @experimental
  */
-export function driftCorrection(input: {
-  videoUs: number
-  videoAtNs: number
-  audioUs: number
-  audioAtNs: number
-  /** Playback rate, so the projection is right when not at 1x. */
-  rate?: number
-  toleranceUs: number
-}): { driftUs: number; correctToUs: number | null } {
-  const rate = input.rate && input.rate > 0 ? input.rate : 1
-  // Project the earlier sample forward to the later one's instant, so both
-  // describe the same moment.
-  const laterNs = Math.max(input.videoAtNs, input.audioAtNs)
-  const videoUs = input.videoUs + ((laterNs - input.videoAtNs) / 1000) * rate
-  const audioUs = input.audioUs + ((laterNs - input.audioAtNs) / 1000) * rate
-
-  const driftUs = Math.round(audioUs - videoUs)
-  if (!Number.isFinite(driftUs)) return { driftUs: 0, correctToUs: null }
-  if (Math.abs(driftUs) <= input.toleranceUs) return { driftUs, correctToUs: null }
-  // The picture is authoritative: the composed-frame clock is what the rest of
-  // the editor already follows, so audio moves to meet it.
-  return { driftUs, correctToUs: Math.round(videoUs) }
-}
-
-/** The default tolerance. @experimental */
-export const PREVIEW_DRIFT_TOLERANCE_US = 60_000
+export const PREVIEW_DRIFT_TOLERANCE_US = 400_000

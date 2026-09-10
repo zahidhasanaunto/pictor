@@ -114,12 +114,18 @@ object PreviewMix {
         val key = keyFor(programJson, urisJson)
         val mine = generation.incrementAndGet()
         currentJob = jobId
+        PreviewTrace.record("mix.start") {
+            JSONObject().put("job", jobId).put("key", key.take(12)).put("gen", mine)
+        }
 
         cached(context, key)?.let { file ->
             // Already prepared. Still checked against the generation: a request
             // superseded before it got here must not publish, even instantly.
             if (generation.get() != mine) {
                 return out.put("ok", false).put("superseded", true).put("key", key).toString()
+            }
+            PreviewTrace.record("mix.cached") {
+                JSONObject().put("key", key.take(12)).put("gen", mine)
             }
             return out
                 .put("ok", true)
@@ -153,6 +159,9 @@ object PreviewMix {
                     .toString()
             }
         } catch (e: AudioMixer.Cancelled) {
+            PreviewTrace.record("mix.superseded") {
+                JSONObject().put("key", key.take(12)).put("gen", mine).put("at", "mix")
+            }
             // Superseded or cancelled. The partial goes with it: a half-encoded
             // file under a name nothing will ask for is storage nobody can
             // account for.
@@ -170,6 +179,9 @@ object PreviewMix {
         if (generation.get() != mine) {
             // Finished, but the answer is to a question nobody is asking any
             // more. Never published, and never left behind.
+            PreviewTrace.record("mix.superseded") {
+                JSONObject().put("key", key.take(12)).put("gen", mine).put("at", "afterMix")
+            }
             runCatching { part.delete() }
             return out.put("ok", false).put("superseded", true).put("key", key).toString()
         }
@@ -228,6 +240,10 @@ object PreviewMix {
             return out.put("ok", false).put("superseded", true).put("key", key).toString()
         }
 
+        PreviewTrace.record("mix.published") {
+            JSONObject().put("key", key.take(12)).put("gen", mine)
+                .put("bytes", target.length()).put("trimMs", trimMs)
+        }
         return out
             .put("ok", true)
             .put("uri", android.net.Uri.fromFile(target).toString())
@@ -250,6 +266,9 @@ object PreviewMix {
      * checkpoint.
      */
     fun cancel(): String {
+        PreviewTrace.record("mix.cancel") {
+            JSONObject().put("job", currentJob ?: "").put("gen", generation.get())
+        }
         generation.incrementAndGet()
         val was = currentJob
         currentJob = null

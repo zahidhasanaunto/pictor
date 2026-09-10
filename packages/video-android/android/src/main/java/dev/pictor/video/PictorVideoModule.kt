@@ -749,6 +749,48 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun previewMixCancel(): String = PreviewMix.cancel()
 
     /**
+     * Compare the players and correct the mix past a tolerance.
+     *
+     * Native because both anchors are published on one clock here; asking from
+     * JavaScript would put a bridge hop inside the measurement.
+     */
+    override fun previewDriftCheck(toleranceUs: Double): String =
+        PreviewTrace.driftCheck(toleranceUs.toLong()).toString()
+
+
+    /**
+     * Gate-only: arm the paired trace and start sampling both players.
+     *
+     * Off by default even in a diagnostics build — sampling two players every
+     * few milliseconds is work a preview should not be doing for anyone who is
+     * not measuring it.
+     */
+    override fun previewTraceArm(on: Boolean, intervalMs: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        PreviewTrace.arm(on)
+        if (on) PreviewTrace.startSampling(intervalMs.toLong()) else PreviewTrace.stopSampling()
+        return org.json.JSONObject().put("ok", true).put("armed", on).toString()
+    }
+
+    /** Gate-only: a label the harness can find its own cases by. */
+    override fun previewTraceMark(label: String): String {
+        PreviewTrace.record("mark") { org.json.JSONObject().put("label", label) }
+        return org.json.JSONObject().put("ok", true).toString()
+    }
+
+    /**
+     * Gate-only: drain events from a sequence number.
+     *
+     * Chunked by `limit` because a whole trace is far past what a single log
+     * line survives, and the caller pages rather than truncating.
+     */
+    override fun previewTraceDrain(fromSeq: Double, limit: Double): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return PreviewTrace.drain(fromSeq.toLong(), limit.toInt()).toString()
+    }
+
+
+    /**
      * The mixed-audio player.
      *
      * A second, deliberately small player: one item, no surface, no playlist.

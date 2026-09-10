@@ -1,0 +1,345 @@
+package dev.pictor.video
+
+import android.os.Handler
+import android.os.HandlerThread
+import java.util.concurrent.atomic.AtomicLong
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * One monotonic record of what both players were doing.
+ *
+ * ## Why a buffer and not a log
+ *
+ * The question is whether the picture and the sound agree, and answering it
+ * needs samples close enough together to see a 40 ms disagreement. Logging that
+ * from JavaScript would put a bridge hop and a string format inside the
+ * measurement, and `uiautomator` timing — already ruled out — is coarser still
+ * than either. So events are written into a fixed ring on the thread that
+ * observes them, and drained afterwards.
+ *
+ * Everything is stamped with `System.nanoTime()`, which is the clock
+ * `PlaybackAnchor` publishes on and the clock `VideoFrameMetadataListener`
+ * reports frame release times on. One timebase, so a comparison between two
+ * players is a subtraction rather than an argument.
+ *
+ * ## Bounded, and it says when it overflowed
+ *
+ * A ring drops the oldest events when it wraps, and a trace that silently lost
+ * its middle would be worse than no trace: the gap is exactly where a
+ * discontinuity would have been. The sequence number is monotonic and the
+ * drained result reports how many were dropped, so a harness can tell a quiet
+ * period from a lost one.
+ *
+ * ## Off unless armed
+ *
+ * Compile-time gated by [Diagnostics] and then armed explicitly, because
+ * sampling two players at 50 ms is work that a preview should not be doing for
+ * anybody who is not measuring it.
+ */
+internal object PreviewTrace {
+
+    /** Enough for roughly two minutes at the sampling interval, plus events. */
+    private const val CAPACITY = 8192
+
+    private val ring = arrayOfNulls<Event>(CAPACITY)
+
+    /** Total events ever written. The index into the ring is this modulo it. */
+    private val written = AtomicLong(0)
+
+    /** Armed by the harness; never on in a build without diagnostics. */
+    @Volatile var armed = false
+        private set
+
+    class Event(val seq: Long, val atNs: Long, val type: String, val payload: JSONObject)
+
+    fun arm(on: Boolean) {
+        if (!Diagnostics.ENABLED) return
+        armed = on
+        if (on) reset()
+    }
+
+    fun reset() {
+        written.set(0)
+        for (i in ring.indices) ring[i] = null
+    }
+
+    /**
+     * Record one event.
+     *
+     * The payload is built by the caller only when armed, so an unarmed build
+     * pays for a volatile read and nothing else.
+     */
+    inline fun record(type: String, build: () -> JSONObject) {
+        if (!armed) return
+        put(type, build())
+    }
+
+    /** Record with no payload. */
+    fun mark(type: String) {
+        if (!armed) return
+        put(type, JSONObject())
+    }
+
+    fun put(type: String, payload: JSONObject) {
+        if (!armed) return
+        val seq = written.getAndIncrement()
+        ring[(seq % CAPACITY).toInt()] = Event(seq, System.nanoTime(), type, payload)
+    }
+
+    /**
+     * Everything recorded since `fromSeq`, oldest first.
+     *
+     * `dropped` counts events that were overwritten before this call could see
+     * them — a harness that ignores it is reading a trace with a hole in it.
+     */
+    fun drain(fromSeq: Long, limit: Int): JSONObject {
+        val total = written.get()
+        val oldestHeld = maxOf(0L, total - CAPACITY)
+        val start = maxOf(fromSeq, oldestHeld)
+        val dropped = maxOf(0L, oldestHeld - fromSeq)
+
+        val out = JSONArray()
+        var seq = start
+        while (seq < total && out.length() < limit) {
+            val event = ring[(seq % CAPACITY).toInt()]
+            // A slot can be null only before the ring has filled that far.
+            if (event != null && event.seq == seq) {
+                out.put(
+                    JSONObject()
+                        .put("seq", event.seq)
+                        .put("atNs", event.atNs)
+                        .put("type", event.type)
+                        .put("v", event.payload),
+                )
+            }
+            seq += 1
+        }
+        return JSONObject()
+            .put("ok", true)
+            .put("events", out)
+            .put("nextSeq", seq)
+            .put("total", total)
+            .put("dropped", dropped)
+    }
+
+    // ── the paired sampler ────────────────────────────────────────────────
+
+    private var samplerThread: HandlerThread? = null
+    private var samplerHandler: Handler? = null
+
+    /**
+     * Both players, read at the same instant, on the same clock.
+     *
+     * Neither read blocks: the video player publishes [PlaybackAnchor] and the
+     * mix publishes its own, both from their own threads. So a sample is two
+     * volatile reads and a subtraction, and the interval between them is
+     * nanoseconds rather than a thread hop.
+     *
+     * The video position is *extrapolated* to the sample instant through
+     * `positionAt`, because `currentPosition` does not advance continuously and
+     * comparing a stale value against a fresh one reports the staleness as
+     * drift. The anchor's own age is recorded alongside, so a reader can see
+     * how much of any offset is extrapolation.
+     */
+    private val sampler = object : Runnable {
+        override fun run() {
+            if (!armed) return
+            val atNs = System.nanoTime()
+            val video = PlaybackAnchor.latest()
+            val audio = PreviewAudioPlayer.current()?.anchor
+
+            /*
+              Converted to project time, not read as-is.
+
+              `player.currentPosition` is position within the current window, so
+              comparing it against a mix that covers the whole timeline made
+              every seam look like a nine-second desynchronisation. The local
+              value is extrapolated first and converted second, because speed is
+              a property of the window.
+            */
+            val localUs = PlaybackAnchor.positionAt(atNs)
+            val videoUs = Media3Player.globalPositionUs(video.windowIndex, localUs)
+
+            val payload = JSONObject()
+                .put("videoUs", videoUs)
+                .put("videoLocalUs", localUs)
+                .put("videoWindow", video.windowIndex)
+                .put("videoRawUs", video.positionUs)
+                .put("videoAnchorAgeNs", atNs - video.monotonicNs)
+                .put("videoPlaying", video.playing)
+                .put("videoBuffering", video.buffering)
+                .put("videoGeneration", video.generation)
+                .put("videoRate", video.rate.toDouble())
+                .put("sourceVolume", Media3Player.currentVolumeOrNull() ?: -1.0)
+
+            if (audio != null) {
+                // Extrapolated the same way, and only while it is actually
+                // playing: a paused player's position does not advance, so
+                // projecting it forward would invent drift.
+                val projected =
+                    if (audio.playing) audio.positionUs + (atNs - audio.monotonicNs) / 1000
+                    else audio.positionUs
+                payload
+                    .put("audioUs", projected)
+                    .put("audioRawUs", audio.positionUs)
+                    .put("audioAnchorAgeNs", atNs - audio.monotonicNs)
+                    .put("audioPlaying", audio.playing)
+                    .put("audioReady", audio.ready)
+                    .put("audioEpoch", audio.epoch)
+                    .put("offsetUs", projected - videoUs)
+            } else {
+                payload.put("audioUs", JSONObject.NULL)
+            }
+
+            put("sample", payload)
+            samplerHandler?.postDelayed(this, intervalMs)
+        }
+    }
+
+    @Volatile private var intervalMs: Long = 25
+
+    fun startSampling(everyMs: Long) {
+        if (!Diagnostics.ENABLED) return
+        stopSampling()
+        intervalMs = everyMs.coerceIn(10, 1000)
+        val thread = HandlerThread("pictor-preview-trace").also { it.start() }
+        samplerThread = thread
+        samplerHandler = Handler(thread.looper).also { it.post(sampler) }
+    }
+
+    fun stopSampling() {
+        samplerHandler?.removeCallbacksAndMessages(null)
+        samplerHandler = null
+        samplerThread?.quitSafely()
+        samplerThread = null
+    }
+
+    /**
+     * Compare the two players and correct the mix if it has drifted too far.
+     *
+     * Done here, natively, because both anchors are already published on one
+     * clock and neither read blocks. The alternative — asking from JavaScript —
+     * puts a bridge hop between the two positions being compared and gives the
+     * caller no nanosecond clock to stamp them with, so the measurement would
+     * carry its own scheduling jitter into the answer.
+     *
+     * The picture is authoritative: the composed-frame clock is what the rest
+     * of the editor follows, so the mix moves to meet it.
+     *
+     * Correction only past the tolerance. Every seek is a discontinuity in the
+     * sound, so a monitor that nudges on every tick produces exactly the
+     * artefact it exists to prevent.
+     */
+    /**
+     * How long a correcting seek takes to take effect, learned.
+     *
+     * A seek is not instantaneous: the mix re-buffers, and the picture keeps
+     * moving while it does. Measured on a Pixel 7, seeking to the picture's
+     * current position landed the mix about 195 ms behind it — and the monitor
+     * then chased that back the other way, oscillating +264, -194, -207, -178
+     * for as long as playback continued. Correcting to where the picture *will
+     * be* is what makes it converge.
+     *
+     * Learned rather than fixed: it is a property of the device, the file and
+     * how much of it is buffered, none of which this can know in advance.
+     * Clamped, because a wild estimate would be worse than none.
+     */
+    @Volatile private var seekLatencyUs: Long = 0
+    private const val MAX_LATENCY_US = 400_000L
+
+    /** When the last correction was issued, and what it aimed at. */
+    @Volatile private var lastCorrectionNs: Long = 0
+    @Volatile private var lastCorrectionTargetUs: Long = 0
+
+    /**
+     * How long to leave a correction alone before judging it.
+     *
+     * A measurement taken mid-seek reads the seek, not the drift. Without this
+     * the monitor corrected every tick and never let anything settle.
+     */
+    private const val SETTLE_NS = 900_000_000L
+
+    fun driftCheck(toleranceUs: Long): JSONObject {
+        val out = JSONObject()
+        val player = PreviewAudioPlayer.current()
+            ?: return out.put("ok", false).put("reason", "no mixed player")
+        val audio = player.anchor
+        if (!audio.playing) return out.put("ok", true).put("acted", false).put("reason", "not playing")
+
+        val video = PlaybackAnchor.latest()
+        if (!video.playing) return out.put("ok", true).put("acted", false).put("reason", "video paused")
+        if (video.buffering) {
+            // The picture is stalled and the sound is not. Correcting now would
+            // aim at a position the video is about to leave; this is the
+            // condition that creates the drift, not a moment to measure it.
+            return out.put("ok", true).put("acted", false).put("reason", "video buffering")
+        }
+
+        val atNs = System.nanoTime()
+        val videoUs = Media3Player.globalPositionUs(
+            video.windowIndex,
+            PlaybackAnchor.positionAt(atNs),
+        )
+        val audioUs = audio.positionUs + (atNs - audio.monotonicNs) / 1000
+        val driftUs = audioUs - videoUs
+
+        out.put("ok", true)
+            .put("driftUs", driftUs)
+            .put("videoUs", videoUs)
+            .put("audioUs", audioUs)
+            .put("toleranceUs", toleranceUs)
+            .put("latencyUs", seekLatencyUs)
+
+        val sinceCorrection = atNs - lastCorrectionNs
+        if (lastCorrectionNs != 0L && sinceCorrection < SETTLE_NS) {
+            return out.put("acted", false).put("reason", "settling")
+        }
+
+        /*
+          Learn from the last correction before deciding on this one.
+
+          If the previous seek left the mix behind, it undershot by exactly the
+          time the seek took. That residual is the latency, smoothed so a single
+          noisy sample cannot swing the next target.
+        */
+        if (lastCorrectionNs != 0L) {
+            val residual = -driftUs
+            run {
+                /*
+                  Most of the residual, immediately, and in both directions.
+
+                  The residual *is* the error the last correction left, so the
+                  estimate that would have been right is `latency + residual`.
+                  Learning only when the mix landed *behind* made the estimate
+                  ratchet upward — measured, it ran to 344 ms and then overshot
+                  the other way by 140 ms with no path back down.
+                */
+                seekLatencyUs = (seekLatencyUs + residual * 4 / 5)
+                    .coerceIn(0L, MAX_LATENCY_US)
+            }
+        }
+
+        if (Math.abs(driftUs) <= toleranceUs) return out.put("acted", false)
+
+        // Where the picture will be once the seek lands, not where it is now.
+        val target = videoUs + seekLatencyUs
+        lastCorrectionNs = atNs
+        lastCorrectionTargetUs = target
+        // Stamped with the epoch the mix is on, so a correction computed for a
+        // mix that has since been replaced is dropped by the player.
+        player.seekTo(target, audio.epoch)
+        record("drift.correct") {
+            JSONObject().put("driftUs", driftUs).put("toUs", target)
+                .put("latencyUs", seekLatencyUs).put("epoch", audio.epoch)
+        }
+        return out.put("acted", true).put("targetUs", target)
+    }
+
+    /** Forget what was learned; a new mix is a new file with its own latency. */
+    fun resetDrift() {
+        seekLatencyUs = 0
+        lastCorrectionNs = 0
+        lastCorrectionTargetUs = 0
+    }
+}

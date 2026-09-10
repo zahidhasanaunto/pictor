@@ -48,6 +48,15 @@ internal object PlaybackAnchor {
         val buffering: Boolean,
         val discontinuity: Boolean,
         val generation: Int,
+        /**
+         * The playlist window [positionUs] is measured within.
+         *
+         * Carried because the position is window-local: a reader converting to
+         * project time needs to know which window it belongs to, and reading
+         * that separately would pair a position with an index from a different
+         * instant.
+         */
+        val windowIndex: Int = 0,
     )
 
     /** What the anchor's own resolution is, measured rather than assumed. */
@@ -64,7 +73,7 @@ internal object PlaybackAnchor {
         val maxStaleNs: Long,
     )
 
-    private val EMPTY = Sample(0, 0, 1f, false, false, false, 0)
+    private val EMPTY = Sample(0, 0, 1f, false, false, false, 0, 0)
 
     @Volatile
     private var current = EMPTY
