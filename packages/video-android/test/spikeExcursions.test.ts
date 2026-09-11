@@ -174,19 +174,51 @@ describe('classifyExcursions', () => {
     expect(report.excursions[0]!.cause).toBe('cross-epoch')
   })
 
-  it('names a frame latched before playback was released', () => {
+  it('does not charge a pause to synchronisation at the moment of release', () => {
     /*
       Measured at 13.9 s: the readiness gate released on a frame whose position
-      matched the epoch but which had been latched while paused, so the first
-      sample after the release carried the whole pause in its age. The picture
-      was correct; the reading was not yet about synchronisation.
+      matched the epoch but which had been latched while paused. The picture was
+      correct — the frame showed exactly the position the audio started at — so
+      the only thing 13.9 seconds long was the pause.
     */
     const rows = advancingRun(4)
     const at = rows[3]!.atNs
-    rows[3] = { ...rows[3]!, frameConsumedNs: at - 500 * MS, frameReleaseNs: at - 500 * MS }
+    rows[3] = {
+      ...rows[3]!,
+      // Latched half a second before playback was released, showing the right
+      // position.
+      frameConsumedNs: at - 500 * MS,
+      frameReleaseNs: at - 500 * MS,
+    }
     const report = classifyExcursions(rows)
-    expect(report.excursions[0]!.cause).toBe('pre-release-frame')
-    // Named, not dropped: it still fails the run.
+    expect(report.excursions).toHaveLength(0)
+    // Still counted and still reported, so the coverage is not lost.
+    expect(report.preReleaseSamples).toBeGreaterThan(0)
+  })
+
+  it('counts the offset when audio advances and the picture stays behind', () => {
+    /*
+      The other half of the same rule. Clamping the reference to the release
+      instant corrects the baseline; it must not excuse a picture that never
+      catches up. Here the same pre-release frame is still displayed 200 ms
+      later while the clock has moved on, and that is a real excursion.
+    */
+    const rows = advancingRun(20)
+    const releaseAt = rows[1]!.atNs
+    for (let i = 1; i < rows.length; i += 1) {
+      rows[i] = {
+        ...rows[i]!,
+        // One frame, never replaced.
+        frameConsumedNs: releaseAt - 500 * MS,
+        frameReleaseNs: releaseAt - 500 * MS,
+        framePtsUs: rows[1]!.framePtsUs,
+      }
+    }
+    const report = classifyExcursions(rows)
+    const last = report.excursions[report.excursions.length - 1]!
+    expect(last.cause).toBe('pre-release-frame')
+    // The audio ran on while the picture did not, and the offset is that gap.
+    expect(last.offsetUs).toBeGreaterThan(60_000)
     expect(report.pass).toBe(false)
   })
 

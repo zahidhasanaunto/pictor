@@ -105,6 +105,15 @@ export interface ExcursionReport {
   preparingSamples: number
   excursions: Excursion[]
   byCause: Record<string, number>
+  /**
+   * Samples still showing a frame latched before the release.
+   *
+   * Reported apart, and *retained* in the acceptance set: they are real
+   * playback, and if the picture never catches up they are the only thing that
+   * says so.
+   */
+  preReleaseSamples: number
+  preReleaseWorstUs: number
   worstAbsUs: number
   /** The same run judged at the intended-presentation boundary. */
   worstAtIntendedUs: number
@@ -143,12 +152,48 @@ export interface ExcursionReport {
  *
  * @experimental
  */
-export function offsetAt(sample: SpikeSample): { atLatch: number; atIntended: number } {
-  const latchAgeUs = (sample.atNs - sample.frameConsumedNs) / 1000
-  const intendedAgeUs = (sample.atNs - sample.frameReleaseNs) / 1000
+export function offsetAt(
+  sample: SpikeSample,
+  /**
+   * When the current playing interval was released, if known.
+   *
+   * A frame latched while paused carries the pause in its age. Charging that to
+   * synchronisation measured a 13.9 second "error" for a picture that was
+   * showing exactly the right position. Clamping the reference to the release
+   * instant charges only the time playback has actually been running — so at
+   * release the offset is (audio position - displayed PTS), and it grows from
+   * there if the audio advances while the picture stays put.
+   *
+   * That growth is the point: this corrects the baseline without removing
+   * coverage. A frame that is never replaced still accrues the offset it
+   * deserves.
+   */
+  releaseAtNs = 0,
+): { atLatch: number; atIntended: number } {
+  /*
+    A frame already on screen when playback began has no age to subtract.
+
+    For a frame presented during playback, the sound being ahead of it by the
+    time since it appeared is not error — the frame is a sample of the recent
+    past. Subtracting that age is what makes the measure a synchronisation
+    error rather than a restatement of the frame rate.
+
+    A pre-release frame is different in kind. It was displayed before the clock
+    started, so there is no elapsed-since-display to discount: at the moment of
+    release the comparison is simply "what is on screen" against "where the
+    sound is", which is near zero when the readiness gate did its job. And if
+    the picture then stays put while the sound runs on, the gap is exactly the
+    staleness a viewer sees — so it is counted, not cancelled. Subtracting the
+    age here would have the two grow together and report zero forever.
+  */
+  if (releaseAtNs > 0 && sample.frameConsumedNs < releaseAtNs) {
+    const raw = sample.positionUs - sample.framePtsUs
+    return { atLatch: raw, atIntended: raw }
+  }
   return {
-    atLatch: sample.positionUs - latchAgeUs - sample.framePtsUs,
-    atIntended: sample.positionUs - intendedAgeUs - sample.framePtsUs,
+    atLatch: sample.positionUs - (sample.atNs - sample.frameConsumedNs) / 1000 - sample.framePtsUs,
+    atIntended:
+      sample.positionUs - (sample.atNs - sample.frameReleaseNs) / 1000 - sample.framePtsUs,
   }
 }
 
@@ -241,6 +286,8 @@ export function classifyExcursions(
   let overAtIntended = 0
   let readSpanUs = 0
   let latchLagSum = 0
+  let preReleaseSamples = 0
+  let preReleaseWorstUs = 0
 
   // Indexed by the sample's own position in the full run, because the release
   // boundary was computed there and `active` has holes.
@@ -251,10 +298,15 @@ export function classifyExcursions(
     const s = active[i]!
     const previous = i > 0 ? active[i - 1]! : null
     readSpanUs = Math.max(readSpanUs, s.readSpanNs / 1000)
-    const both = offsetAt(s)
+    const releasedAt = releaseFor.get(s.seq) ?? 0
+    const both = offsetAt(s, releasedAt)
     const offsetUs = both.atLatch
     const abs = Math.abs(offsetUs)
     const absIntended = Math.abs(both.atIntended)
+    if (releasedAt > 0 && s.frameConsumedNs < releasedAt) {
+      preReleaseSamples += 1
+      if (abs > preReleaseWorstUs) preReleaseWorstUs = abs
+    }
     if (abs > worstAbsUs) worstAbsUs = abs
     if (absIntended > worstAtIntendedUs) worstAtIntendedUs = absIntended
     if (absIntended > toleranceUs) overAtIntended += 1
@@ -274,7 +326,6 @@ export function classifyExcursions(
       to the renderer instead of to the epoch check.
     */
     let cause: ExcursionCause
-    const releasedAt = releaseFor.get(s.seq) ?? 0
     if (releasedAt > 0 && s.frameConsumedNs < releasedAt) {
       cause = 'pre-release-frame'
     } else if (s.frameConsumedNs > 0 && s.frameConsumedNs < s.atNs - s.sinceEpochNs) {
@@ -318,6 +369,8 @@ export function classifyExcursions(
     preparingSamples: preparing,
     excursions,
     byCause,
+    preReleaseSamples,
+    preReleaseWorstUs: Math.round(preReleaseWorstUs),
     worstAbsUs: Math.round(worstAbsUs),
     worstAtIntendedUs: Math.round(worstAtIntendedUs),
     overAtIntended,

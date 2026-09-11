@@ -266,6 +266,12 @@ export function SharedClockSpike() {
       },
       meanLatchLagUs: report.meanLatchLagUs,
       byCause: report.byCause,
+      // Reported apart, retained in acceptance: they are real playback, and if
+      // the picture never catches up they are the only thing that says so.
+      preRelease: {
+        samples: report.preReleaseSamples,
+        worstAbsUs: report.preReleaseWorstUs,
+      },
       uncertainty: report.uncertainty,
       windowsShown: shown.length,
       windowsOmitted: report.excursions.length - shown.length,

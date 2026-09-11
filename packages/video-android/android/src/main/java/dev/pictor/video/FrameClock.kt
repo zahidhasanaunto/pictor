@@ -108,8 +108,30 @@ internal object FrameClock {
     @Volatile var highWater: Int = 0; private set
 
     /** Everything queued belongs to the clip that has just been replaced. */
+    /**
+     * Whether the transport is in continuous playback.
+     *
+     * Set by whoever owns the transport, not inferred. A gap between frame
+     * callbacks is not a transition: a clip seam produces one and playback is
+     * continuous across it, so pacing must stay engaged. What ends a stream is
+     * a pause, a seek or a start — and only the transport knows which of those
+     * just happened.
+     */
+    @Volatile private var streaming = false
+
+    @JvmStatic
+    fun setStreaming(on: Boolean) {
+        streaming = on
+    }
+
+    @JvmStatic
+    fun isStreaming(): Boolean = streaming
+
     @JvmStatic
     fun bump() {
+        // A discontinuity ends the stream: the frames in flight belong to the
+        // position being left, and their release times describe it.
+        streaming = false
         synchronized(lock) {
             generation += 1
             stale += metadata.size + (if (pending == null) 0 else 1)
@@ -305,8 +327,17 @@ internal object FrameClock {
      * it — so the picture ran ahead of the sound by that much and the
      * comparison against the intended time described an intention nobody kept.
      */
+    /**
+     * When the pending frame was asked to be presented, or 0 if none.
+     *
+     * Zero while the transport is not streaming, which is the whole of the
+     * first-frame readiness path: a start or a seek needs its first frame
+     * latched as soon as it exists, and there is nothing yet for it to be early
+     * relative to. Pacing resumes when playback does.
+     */
     @JvmStatic
-    fun pendingDueNs(): Long = synchronized(lock) { pending?.get(Field.RELEASE_NS) ?: 0L }
+    fun pendingDueNs(): Long =
+        if (!streaming) 0L else synchronized(lock) { pending?.get(Field.RELEASE_NS) ?: 0L }
 
     @JvmStatic
     fun pipeline(): LongArray = longArrayOf(

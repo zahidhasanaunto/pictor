@@ -15,6 +15,7 @@ import {
   type TickAccounting,
 } from './frameLoop'
 import { externalTextureInfo } from './externalTexture'
+import { pacingDecision } from './presentationPacing'
 import {
   decodeTextureMatrix,
   textureTransformFor,
@@ -428,8 +429,6 @@ export function useExternalTexture(
    * against `probeTakes`, so a request that is never renewed cannot become a
    * periodic re-latch that papers over the fault it was built to find.
    */
-  /** When the last frame was latched, so pacing can tell a stream from a start. */
-  const lastLatchNs = useSharedValue(0)
   /** Ticks that declined to latch because the frame was not due yet. */
   const heldForSchedule = useSharedValue(0)
   /** Due times too far ahead to be believed, latched anyway. */
@@ -552,40 +551,29 @@ export function useExternalTexture(
       */
       const nowNs = frameInfo.timestamp * 1e6
       /*
-        Pacing applies to a running stream, never to the frame that starts one.
+        The schedule comes from the transport, never from a gap.
 
-        Scheduling the first frame after a start or a seek deadlocks against the
-        readiness gate that is waiting for exactly that frame: measured, three
-        of four transitions timed out at 3006 ms with the picture held and the
-        audio correctly refusing to play. The first frame *defines* the epoch's
-        position — there is nothing yet for it to be early relative to — so it
-        is latched as soon as it exists and the schedule starts from the second.
+        A due time of zero means "latch now", and the producer returns zero
+        whenever it is not in continuous playback — which is the whole of the
+        first-frame readiness path. Inferring that from a gap between callbacks
+        was wrong in both directions: a clip seam produces a gap while playback
+        is continuous, so pacing disengaged exactly where it was needed, and a
+        slow first frame looked like a stream.
       */
-      const streaming = lastLatchNs.value > 0 && nowNs - lastLatchNs.value < 250e6
-      if (streaming && live.pendingDueNs) {
-        const dueNs = live.pendingDueNs()
-        if (dueNs > 0 && nowNs < dueNs) {
-          /*
-            Bounded so a due time that never arrives cannot stall the consumer.
-
-            An unlatched frame keeps its buffer, the queue fills, and
-            `onFrameAvailable` stops — the exact deadlock that froze the picture
-            before. A frame more than this far in the future is treated as a bad
-            timestamp rather than a schedule.
-          */
-          if (dueNs - nowNs < 250e6) {
-            heldForSchedule.value += 1
-            idleTicks.value += 1
-            return
-          }
-          scheduleRejected.value += 1
+      if (live.pendingDueNs) {
+        const decision = pacingDecision(live.pendingDueNs(), nowNs)
+        if (decision.rejectedSchedule) scheduleRejected.value += 1
+        if (!decision.latch) {
+          // Deferred, not blocked: the next frame callback asks again.
+          heldForSchedule.value += 1
+          idleTicks.value += 1
+          return
         }
       }
       latchAttempted.value += 1
     }
 
     const stamp = live.update()
-    if (stamp >= 0) lastLatchNs.value = frameInfo.timestamp * 1e6
     if (stamp < 0) {
       // A latch that was attempted and did not take. Counted as an attempt
       // above, never as idle: `updateTexImage` returns quietly when the context

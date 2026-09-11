@@ -258,6 +258,10 @@ internal class Media3Player private constructor(
 
     fun play() {
         PreviewSync.onUserPlay()
+        // The dual-player preview shares the consumer, so it owns the same
+        // streaming flag: without it every frame would be paced against a
+        // schedule nobody set, or none would be paced at all.
+        FrameClock.setStreaming(true)
         onPlayer {
             // A hold may have taken the transport away; starting has to give it
             // back or the press would do nothing.
@@ -268,6 +272,7 @@ internal class Media3Player private constructor(
 
     fun pause() {
         PreviewSync.onUserStop("pause")
+        FrameClock.setStreaming(false)
         onPlayer { pause() }
     }
 

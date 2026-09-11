@@ -211,6 +211,10 @@ internal object CompositionSpike {
      * it.
      */
     private fun armRelease(targetUs: Long) {
+        // Preparing is not streaming: the first frame for this position has to
+        // be latched as soon as it exists, not paced against a schedule that
+        // belongs to the position being left.
+        FrameClock.setStreaming(false)
         releasePending = true
         epochTargetUs = targetUs
         releaseArmedNs = System.nanoTime()
@@ -326,6 +330,8 @@ internal object CompositionSpike {
                     releasePending = false
                     releasedAtNs = System.nanoTime()
                     releases += 1
+                    // Playback is continuous from here, across seams included.
+                    FrameClock.setStreaming(true)
                     PreviewTrace.record("spike.release") {
                         JSONObject().put("waitedMs", waitedNs / 1_000_000)
                     }
@@ -639,6 +645,7 @@ internal object CompositionSpike {
         // happen, not race it.
         intentPlaying = false
         releasePending = false
+        FrameClock.setStreaming(false)
         it.pause()
     }
 
@@ -648,6 +655,9 @@ internal object CompositionSpike {
         // A new epoch: frames still in flight belong to the position being left.
         epoch += 1
         epochAtNs = seekStartedNs
+        // Frames in flight describe the position being left; their release
+        // times must not pace the new one.
+        FrameClock.bump()
         /*
           Held across the seek, and the older pending release is invalidated by
           the re-arm. The player is paused so the seek does not play through
@@ -673,6 +683,7 @@ internal object CompositionSpike {
         // not survive the player it was about to start.
         intentPlaying = false
         releasePending = false
+        FrameClock.setStreaming(false)
         player?.let {
             runCatching { it.release() }
             releasedCount += 1
