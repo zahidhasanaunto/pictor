@@ -295,6 +295,19 @@ internal object FrameClock {
      * the instrument froze the picture it was measuring. Anything here must be
      * readable without waiting for a frame.
      */
+    /**
+     * When the pending frame was asked to be presented, or 0 if none.
+     *
+     * Exposed so the consumer can honour that time instead of latching the
+     * instant a buffer is queued. Measured, it latched about 34 ms early:
+     * `releaseOutputBuffer(index, releaseTimeNs)` queues immediately with a
+     * desired present time in the future, and nothing downstream was enforcing
+     * it — so the picture ran ahead of the sound by that much and the
+     * comparison against the intended time described an intention nobody kept.
+     */
+    @JvmStatic
+    fun pendingDueNs(): Long = synchronized(lock) { pending?.get(Field.RELEASE_NS) ?: 0L }
+
     @JvmStatic
     fun pipeline(): LongArray = longArrayOf(
         offered, available, taken, orphaned, unpaired, stale, coalesced,

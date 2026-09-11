@@ -174,11 +174,31 @@ describe('classifyExcursions', () => {
     expect(report.excursions[0]!.cause).toBe('cross-epoch')
   })
 
+  it('names a frame latched before playback was released', () => {
+    /*
+      Measured at 13.9 s: the readiness gate released on a frame whose position
+      matched the epoch but which had been latched while paused, so the first
+      sample after the release carried the whole pause in its age. The picture
+      was correct; the reading was not yet about synchronisation.
+    */
+    const rows = advancingRun(4)
+    const at = rows[3]!.atNs
+    rows[3] = { ...rows[3]!, frameConsumedNs: at - 500 * MS, frameReleaseNs: at - 500 * MS }
+    const report = classifyExcursions(rows)
+    expect(report.excursions[0]!.cause).toBe('pre-release-frame')
+    // Named, not dropped: it still fails the run.
+    expect(report.pass).toBe(false)
+  })
+
   it('separates a stale pairing from a delayed presentation', () => {
-    const staleRows = advancingRun(4)
-    const staleAt = staleRows[3]!.atNs
-    staleRows[3] = {
-      ...staleRows[3]!,
+    // Long enough that the playing interval began well before the stale frame
+    // was latched — otherwise it is a pre-release frame, which is a different
+    // and equally real thing.
+    const staleRows = advancingRun(20)
+    const last = staleRows.length - 1
+    const staleAt = staleRows[last]!.atNs
+    staleRows[last] = {
+      ...staleRows[last]!,
       // Latched 200 ms ago — six frame intervals — so this reading is old,
       // whatever the picture is doing now.
       frameConsumedNs: staleAt - 200 * MS,

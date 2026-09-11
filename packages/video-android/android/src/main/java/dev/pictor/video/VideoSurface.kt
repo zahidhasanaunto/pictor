@@ -348,6 +348,10 @@ internal object VideoSurface {
     @JvmStatic
     fun pendingSnapshot(generation: Int): Long = framePending.snapshot(generation)
 
+    /** The pending frame's intended presentation time, for scheduling the latch. */
+    @JvmStatic
+    fun pendingDueNs(): Long = FrameClock.pendingDueNs()
+
     /**
      * The generation the pending counters are keeping for.
      *

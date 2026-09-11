@@ -170,6 +170,93 @@ internal object CompositionSpike {
     @Volatile var superseded = 0L
         private set
 
+    /*
+      Playback readiness, as transport behaviour rather than as a label.
+
+      Marking an interval "preparing" in a report while the audio keeps playing
+      describes the defect instead of fixing it. So the transport is actually
+      held: `intentPlaying` is what the person asked for, and the player is only
+      started once a frame belonging to the current epoch has been latched.
+
+      The decoder still runs while the hold is on — the player is paused, not
+      stopped, and Media3 renders the first frame after a seek even when it is
+      not playing. That is what keeps this from deadlocking: the condition the
+      hold waits for is produced by work the hold does not prevent.
+    */
+    @Volatile var intentPlaying = false
+        private set
+
+    @Volatile private var releasePending = false
+    @Volatile private var releaseArmedNs = 0L
+    /** Where this epoch is meant to be, in composition time. */
+    @Volatile private var epochTargetUs = 0L
+    @Volatile private var releasedAtNs = 0L
+    @Volatile private var readinessFailure: String? = null
+
+    /** Holds that ended in a release, and holds that timed out. */
+    @Volatile var releases = 0L
+        private set
+
+    @Volatile var readinessTimeouts = 0L
+        private set
+
+    /** How long a hold may wait before it is reported as a failure. */
+    private const val READINESS_TIMEOUT_NS = 3_000_000_000L
+
+    /**
+     * Arm a hold for the epoch that just began.
+     *
+     * Start and seek both enter preparing. The intent is untouched: a hold is
+     * about *when* playback may run, never about whether the person asked for
+     * it.
+     */
+    private fun armRelease(targetUs: Long) {
+        releasePending = true
+        epochTargetUs = targetUs
+        releaseArmedNs = System.nanoTime()
+        releasedAtNs = 0
+        readinessFailure = null
+    }
+
+    /**
+     * Whether a frame for the current epoch has actually been latched.
+     *
+     * Three things, not one. The frame must belong to this epoch — latched at
+     * or after the epoch began — it must carry a usable project timestamp, and
+     * it must have been latched rather than merely offered: `CONSUMED_NS` is
+     * set by the consumer after `updateTexImage` returned a new timestamp.
+     */
+    private fun firstFrameReady(): Boolean {
+        val frame = FrameClock.latestSample() ?: return false
+        // Latched, not merely offered: the consumer sets this after
+        // `updateTexImage` returned a new timestamp.
+        if (frame[FrameClock.Field.CONSUMED_NS] <= 0L) return false
+        val pts = frame[FrameClock.Field.PTS_US]
+        if (pts < 0L) return false
+        /*
+          Matched by position, not by arrival order.
+
+          Requiring a frame latched *after* the button press deadlocked at
+          startup: the player renders its first frame when it becomes ready,
+          which is before anyone presses play, so the condition could never be
+          met and three of four transitions timed out at 3 s. What the gate
+          actually needs is a frame showing *this* epoch's position — the same
+          test for a start, a seek and a resume.
+        */
+        return pts >= epochTargetUs - FRAME_MATCH_BACK_US &&
+            pts <= epochTargetUs + FRAME_MATCH_AHEAD_US
+    }
+
+    /**
+     * How far a frame may sit from the epoch's target and still be its first.
+     *
+     * Backwards by about a frame, because a seek lands on the preceding
+     * keyframe-derived sample; forwards by a second, because the first frame
+     * after a seek into a long GOP can legitimately be later than asked for.
+     */
+    private const val FRAME_MATCH_BACK_US = 40_000L
+    private const val FRAME_MATCH_AHEAD_US = 1_000_000L
+
     /** Retained evidence, so an excursion can be looked at rather than inferred. */
     private const val RING = 8192
     private val ring = arrayOfNulls<LongArray>(RING)
@@ -225,6 +312,36 @@ internal object CompositionSpike {
     private val pump = object : Runnable {
         override fun run() {
             val p = player ?: return
+            /*
+              The release decision runs here, on the player's own thread.
+
+              Same place the clocks are read, so the condition and the action
+              cannot be separated by a thread hop — and a newer seek that
+              re-arms between them would be acting on a hold that no longer
+              exists.
+            */
+            if (releasePending && intentPlaying) {
+                val waitedNs = System.nanoTime() - releaseArmedNs
+                if (firstFrameReady()) {
+                    releasePending = false
+                    releasedAtNs = System.nanoTime()
+                    releases += 1
+                    PreviewTrace.record("spike.release") {
+                        JSONObject().put("waitedMs", waitedNs / 1_000_000)
+                    }
+                    runCatching { p.play() }
+                } else if (waitedNs > READINESS_TIMEOUT_NS) {
+                    // Bounded, and reported rather than released blind: a hold
+                    // that never resolves is a defect, and starting anyway
+                    // would hide it behind the excursion it causes.
+                    releasePending = false
+                    readinessTimeouts += 1
+                    readinessFailure = "no first frame within ${waitedNs / 1_000_000} ms"
+                    PreviewTrace.record("spike.readinessTimeout") {
+                        JSONObject().put("waitedMs", waitedNs / 1_000_000)
+                    }
+                }
+            }
             val before = System.nanoTime()
             val position = p.currentPosition * 1000
             val playing = p.isPlaying
@@ -287,6 +404,17 @@ internal object CompositionSpike {
             .put("released", releasedCount)
             .put("superseded", superseded)
             .put("claimed", claimed.get())
+            .put("intentPlaying", intentPlaying)
+            .put("releasePending", releasePending)
+            .put("releases", releases)
+            .put("readinessTimeouts", readinessTimeouts)
+            .put("readinessFailure", readinessFailure ?: JSONObject.NULL)
+            .put("epochTargetUs", epochTargetUs)
+            .put(
+                "holdMs",
+                if (releasedAtNs > releaseArmedNs) (releasedAtNs - releaseArmedNs) / 1_000_000
+                else -1,
+            )
             .put("error", lastError ?: JSONObject.NULL)
             // Readiness is reported apart from synchronisation on purpose: a
             // preparation pause is a latency figure, not an A/V error, and
@@ -425,6 +553,9 @@ internal object CompositionSpike {
                     pairing = null
                     epoch += 1
                     epochAtNs = System.nanoTime()
+                    intentPlaying = false
+                    releasePending = false
+                    epochTargetUs = 0
                     main.removeCallbacks(pump)
                     pump.run()
                 }.onFailure {
@@ -490,9 +621,26 @@ internal object CompositionSpike {
         return builder.build()
     }
 
-    fun play(): String = onPlayer { it.play() }
+    /**
+     * The person asked for playback.
+     *
+     * Recorded as intent and armed as a hold; the transport starts from the
+     * pump once a current-epoch frame exists. Starting here would be the very
+     * thing this gate exists to stop.
+     */
+    fun play(): String = onPlayer {
+        intentPlaying = true
+        // Resume targets where the transport already is.
+        armRelease(it.currentPosition * 1000)
+    }
 
-    fun pause(): String = onPlayer { it.pause() }
+    fun pause(): String = onPlayer {
+        // Intent first: a pause must invalidate a release that is about to
+        // happen, not race it.
+        intentPlaying = false
+        releasePending = false
+        it.pause()
+    }
 
     fun seek(positionUs: Long): String = onPlayer {
         seekStartedNs = System.nanoTime()
@@ -500,6 +648,13 @@ internal object CompositionSpike {
         // A new epoch: frames still in flight belong to the position being left.
         epoch += 1
         epochAtNs = seekStartedNs
+        /*
+          Held across the seek, and the older pending release is invalidated by
+          the re-arm. The player is paused so the seek does not play through
+          the interval where the picture is still the old position.
+        */
+        it.pause()
+        armRelease(positionUs)
         it.seekTo(positionUs / 1000)
     }
 
@@ -514,6 +669,10 @@ internal object CompositionSpike {
     private fun releaseLocked() {
         main.removeCallbacks(pump)
         pairing = null
+        // Unmount and background both come through here: a pending release must
+        // not survive the player it was about to start.
+        intentPlaying = false
+        releasePending = false
         player?.let {
             runCatching { it.release() }
             releasedCount += 1

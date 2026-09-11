@@ -223,6 +223,32 @@ export function SharedClockSpike() {
           .map((e) => [e.seq, e.offsetUs, e.offsetAtIntendedUs, e.cause, e.sinceEpochMs, e.latchLagUs]),
       )
     }
+    const state = spikeState()
+    /*
+      The gate is transport behaviour, so it is reported from the transport.
+
+      "Preparing" is only meaningful if the audio actually stopped, and the
+      evidence for that is the clock: a held interval is one where the position
+      does not advance. Reported beside the hold's own duration so the two can
+      be checked against each other.
+    */
+    const held = rows.filter((r) => !r.playing)
+    const heldPositions = new Set(held.map((r) => r.positionUs))
+    say('SPIKEREADY', {
+      intentPlaying: state.intentPlaying,
+      releasePending: state.releasePending,
+      releases: state.releases,
+      readinessTimeouts: state.readinessTimeouts,
+      readinessFailure: state.readinessFailure,
+      lastHoldMs: state.holdMs,
+      startupMs: state.startupMs,
+      seekMs: state.seekMs,
+      heldSamples: held.length,
+      // One distinct position across the whole held interval is a clock that
+      // really stopped; several is a clock that kept going while we called it
+      // preparing.
+      distinctPositionsWhileHeld: heldPositions.size,
+    })
     say('SPIKELOCAL', {
       retained: rows.length,
       droppedFromRing: dropped,

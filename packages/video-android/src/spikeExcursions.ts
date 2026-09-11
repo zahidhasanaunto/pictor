@@ -44,6 +44,21 @@ export const SPIKE_TOLERANCE_US = 60_000
  * @experimental
  */
 export type ExcursionCause =
+  /**
+   * The latched frame predates the moment playback was released.
+   *
+   * Not a filter and not a drift. The readiness gate releases on a frame whose
+   * *position* matches the epoch, and that frame may have been latched long
+   * before — measured at 13.9 s, the whole interval between attaching the
+   * composition and the person pressing play. The picture was right; the
+   * frame's wall-clock age simply includes a pause, and charging that to
+   * synchronisation measures the pause.
+   *
+   * Reported rather than excluded, because the size of it is the size of the
+   * interval in which the first sample after a release is not yet a
+   * synchronisation reading.
+   */
+  | 'pre-release-frame'
   /** The frame belongs to a different transition epoch or frame generation. */
   | 'cross-epoch'
   /** The frame was latched long enough ago that it is not a current reading. */
@@ -193,6 +208,21 @@ export function classifyExcursions(
     return false
   })
 
+  /*
+    When the current playing interval began.
+
+    A frame latched before it carries the pause in its age, so the first
+    samples after a release are not yet synchronisation readings. Tracked so
+    they can be *named* rather than dropped.
+  */
+  const releaseAtNs: number[] = []
+  let intervalStart = 0
+  for (let i = 0; i < samples.length; i += 1) {
+    if (!advancing[i]) intervalStart = 0
+    else if (intervalStart === 0) intervalStart = samples[i]!.atNs
+    releaseAtNs.push(intervalStart)
+  }
+
   const isActive = (s: SpikeSample, i: number) =>
     s.playing &&
     s.ready &&
@@ -211,6 +241,11 @@ export function classifyExcursions(
   let overAtIntended = 0
   let readSpanUs = 0
   let latchLagSum = 0
+
+  // Indexed by the sample's own position in the full run, because the release
+  // boundary was computed there and `active` has holes.
+  const releaseFor = new Map<number, number>()
+  samples.forEach((s, i) => releaseFor.set(s.seq, releaseAtNs[i]!))
 
   for (let i = 0; i < active.length; i += 1) {
     const s = active[i]!
@@ -239,7 +274,10 @@ export function classifyExcursions(
       to the renderer instead of to the epoch check.
     */
     let cause: ExcursionCause
-    if (s.frameConsumedNs > 0 && s.frameConsumedNs < s.atNs - s.sinceEpochNs) {
+    const releasedAt = releaseFor.get(s.seq) ?? 0
+    if (releasedAt > 0 && s.frameConsumedNs < releasedAt) {
+      cause = 'pre-release-frame'
+    } else if (s.frameConsumedNs > 0 && s.frameConsumedNs < s.atNs - s.sinceEpochNs) {
       cause = 'cross-epoch'
     } else if (previous && s.frameGeneration !== previous.frameGeneration) {
       cause = 'cross-epoch'

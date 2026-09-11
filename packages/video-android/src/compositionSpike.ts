@@ -76,6 +76,15 @@ export interface CompositionSpikeState {
    */
   startupMs: number
   seekMs: number
+  /** What the person asked for, independent of whether the transport is running. */
+  intentPlaying?: boolean
+  /** A hold waiting for the first frame of the current epoch. */
+  releasePending?: boolean
+  releases?: number
+  readinessTimeouts?: number
+  readinessFailure?: string | null
+  /** How long the last hold lasted before playback was released. */
+  holdMs?: number
   atNs?: number
   positionUs?: number
   playing?: boolean

@@ -254,6 +254,26 @@ public:
           });
     }
 
+    if (prop == "pendingDueNs") {
+      // The time the pending frame was asked to be presented at, so the
+      // consumer can honour it rather than latching the instant a buffer is
+      // queued. Measured, the latch ran about 34 ms ahead of it.
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            JNIEnv *e = env();
+            if (e == nullptr || self->cls_ == nullptr) return jsi::Value(0.0);
+            jmethodID due = e->GetStaticMethodID(self->cls_, "pendingDueNs", "()J");
+            if (due == nullptr) {
+              e->ExceptionClear();
+              return jsi::Value(0.0);
+            }
+            return jsi::Value(
+                static_cast<double>(e->CallStaticLongMethod(self->cls_, due)));
+          });
+    }
+
     if (prop == "pendingDepth") {
       // How many frames are outstanding, from the producer's own counters.
       // Needed for the strengthened invariant: depth above zero for the

@@ -127,6 +127,15 @@ export interface ExternalTextureSurface {
   /** Frames outstanding, from the producer's own counters. */
   pendingDepth?(): number
   /**
+   * When the pending frame was asked to be presented, in `System.nanoTime()`.
+   *
+   * 0 when nothing is pending or the producer did not schedule one. Honouring
+   * it is what stops the picture running ahead of the sound: the latch used to
+   * happen the instant a buffer was queued, which measured about 34 ms before
+   * the time Media3 asked for.
+   */
+  pendingDueNs?(): number
+  /**
    * Pending-ness, depth and generation as one packed reading.
    *
    * Depth in the high bits, generation in the middle, pending in the low bit.
@@ -290,6 +299,10 @@ export interface ExternalTextureFrame {
   probeRequests: SharedValue<number>
   probeTakes: SharedValue<number>
   probeStamp: SharedValue<number>
+  /** Ticks that declined to latch because the frame was not due yet. */
+  heldForSchedule: SharedValue<number>
+  /** Due times too far ahead to be believed. Latched anyway, and counted. */
+  scheduleRejected: SharedValue<number>
   /** Times the loop has been armed. Rises once per foreground. */
   arms: SharedValue<number>
 }
@@ -415,11 +428,18 @@ export function useExternalTexture(
    * against `probeTakes`, so a request that is never renewed cannot become a
    * periodic re-latch that papers over the fault it was built to find.
    */
+  /** When the last frame was latched, so pacing can tell a stream from a start. */
+  const lastLatchNs = useSharedValue(0)
+  /** Ticks that declined to latch because the frame was not due yet. */
+  const heldForSchedule = useSharedValue(0)
+  /** Due times too far ahead to be believed, latched anyway. */
+  const scheduleRejected = useSharedValue(0)
+
   const probeRequests = useSharedValue(0)
   const probeTakes = useSharedValue(0)
   const probeStamp = useSharedValue(-2)
 
-  const loop = useFrameCallback(() => {
+  const loop = useFrameCallback((frameInfo) => {
     'worklet'
     // Counted before anything can return: this is the heartbeat, and a
     // heartbeat that only ticks on success cannot show that it stopped.
@@ -516,10 +536,56 @@ export function useExternalTexture(
         }
         return
       }
+      /*
+        Honour the time the frame was asked to be presented at.
+
+        `releaseOutputBuffer(index, releaseTimeNs)` queues the buffer at once
+        with a desired present time in the future; nothing downstream was
+        enforcing it, so this latched immediately and Skia drew it on the next
+        pass — about 34 ms early, measured. Holding the latch until the frame
+        is due is the only place this process can enforce that schedule, and it
+        is what makes the picture and the sound describe the same instant.
+
+        Deliberately not a fixed delay: the wait is against the producer's own
+        timestamp, so a frame that is already due is latched immediately and one
+        that never becomes due cannot exist.
+      */
+      const nowNs = frameInfo.timestamp * 1e6
+      /*
+        Pacing applies to a running stream, never to the frame that starts one.
+
+        Scheduling the first frame after a start or a seek deadlocks against the
+        readiness gate that is waiting for exactly that frame: measured, three
+        of four transitions timed out at 3006 ms with the picture held and the
+        audio correctly refusing to play. The first frame *defines* the epoch's
+        position — there is nothing yet for it to be early relative to — so it
+        is latched as soon as it exists and the schedule starts from the second.
+      */
+      const streaming = lastLatchNs.value > 0 && nowNs - lastLatchNs.value < 250e6
+      if (streaming && live.pendingDueNs) {
+        const dueNs = live.pendingDueNs()
+        if (dueNs > 0 && nowNs < dueNs) {
+          /*
+            Bounded so a due time that never arrives cannot stall the consumer.
+
+            An unlatched frame keeps its buffer, the queue fills, and
+            `onFrameAvailable` stops — the exact deadlock that froze the picture
+            before. A frame more than this far in the future is treated as a bad
+            timestamp rather than a schedule.
+          */
+          if (dueNs - nowNs < 250e6) {
+            heldForSchedule.value += 1
+            idleTicks.value += 1
+            return
+          }
+          scheduleRejected.value += 1
+        }
+      }
       latchAttempted.value += 1
     }
 
     const stamp = live.update()
+    if (stamp >= 0) lastLatchNs.value = frameInfo.timestamp * 1e6
     if (stamp < 0) {
       // A latch that was attempted and did not take. Counted as an attempt
       // above, never as idle: `updateTexImage` returns quietly when the context
@@ -672,5 +738,7 @@ export function useExternalTexture(
     probeRequests,
     probeTakes,
     probeStamp,
+    heldForSchedule,
+    scheduleRejected,
   }
 }

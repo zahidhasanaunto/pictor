@@ -298,6 +298,9 @@ interface ConsumerCounters {
   probeRequests: { value: number }
   probeTakes: { value: number }
   probeStamp: { value: number }
+  /** Ticks that declined to latch because the frame was not due yet. */
+  heldForSchedule: { value: number }
+  scheduleRejected: { value: number }
 }
 
 /**
@@ -2426,6 +2429,8 @@ function Preview(props: {
     probeRequests,
     probeTakes,
     probeStamp,
+    heldForSchedule,
+    scheduleRejected,
   } = useExternalTexture(props.surface, {
       width: props.frameWidth,
       height: props.frameHeight,
@@ -2506,6 +2511,8 @@ function Preview(props: {
       probeRequests,
       probeTakes,
       probeStamp,
+      heldForSchedule,
+      scheduleRejected,
     }
     consumerCounters.current = published
     onCounters?.(published)
@@ -2535,6 +2542,8 @@ function Preview(props: {
     probeRequests,
     probeTakes,
     probeStamp,
+    heldForSchedule,
+    scheduleRejected,
   ])
   return (
     <Canvas
