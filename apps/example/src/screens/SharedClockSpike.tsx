@@ -23,7 +23,7 @@ import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-s
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
-import { runOnUI, useSharedValue } from 'react-native-reanimated'
+import { runOnUI, useDerivedValue, useSharedValue } from 'react-native-reanimated'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'
 
 /** The document's size. The acceptance fixture is portrait 1080x1920. */
@@ -90,12 +90,31 @@ export function SharedClockSpike() {
     moment ago, which is what makes this a playback spike rather than a video
     player pointed at an exported file.
   */
-  const { image, transform } = useExternalTexture(surface, {
+  const {
+    image,
+    transform,
+    retainedImage,
+    retainedBytes,
+    retainedCopies,
+    retainedCopyNs,
+    retainedSkipped,
+    retainedFailures,
+  } = useExternalTexture(surface, {
     width: FRAME.width,
     height: FRAME.height,
     displayWidth: STAGE.width,
     displayHeight: STAGE.height,
+    // The spike's subject: hold each frame in owned storage until it is due.
+    retainPresentation: true,
   })
+
+  /*
+    Composition consumes the retained image when there is one.
+
+    Falling back to the external texture is the behaviour without retention, so
+    a refused allocation degrades to the old picture rather than to no picture.
+  */
+  const presented = useDerivedValue(() => retainedImage.value ?? image.value)
 
   const createSurface = useCallback(() => {
     if (!AndroidVideoPlayer.installVideoSurface()) {
@@ -234,6 +253,15 @@ export function SharedClockSpike() {
     */
     const held = rows.filter((r) => !r.playing)
     const heldPositions = new Set(held.map((r) => r.positionUs))
+    say('SPIKERETAIN', {
+      // Allocation reported, never inferred: two RGBA8 surfaces at the project
+      // resolution, or zero when Skia refused them.
+      bytes: retainedBytes.value,
+      copies: retainedCopies.value,
+      lastCopyUs: Math.round(retainedCopyNs.value / 1000),
+      skippedBeforeDue: retainedSkipped.value,
+      allocationFailures: retainedFailures.value,
+    })
     say('SPIKEREADY', {
       intentPlaying: state.intentPlaying,
       releasePending: state.releasePending,
@@ -457,7 +485,15 @@ export function SharedClockSpike() {
   */
   useEffect(() => {
     const subscription = AppState.addEventListener('change', (status) => {
-      if (status !== 'active') {
+      /*
+        Backgrounded, not merely inactive.
+
+        Android reports a transient `inactive` while a launch settles, and
+        pausing on it stopped the transport moments after it started — a whole
+        run spent held, with the readiness gate correctly refusing to release
+        something the host had just asked to pause.
+      */
+      if (status === 'background') {
         say('SPIKE', { stage: 'background', ...spikePause() })
       }
     })
@@ -552,7 +588,7 @@ export function SharedClockSpike() {
         <Canvas style={styles.canvas} opaque>
           <Group transform={transform}>
             <SkiaImage
-              image={image}
+              image={presented}
               x={0}
               y={0}
               width={STAGE.width}

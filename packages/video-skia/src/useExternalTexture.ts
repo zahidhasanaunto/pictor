@@ -17,6 +17,12 @@ import {
 import { externalTextureInfo } from './externalTexture'
 import { pacingDecision } from './presentationPacing'
 import {
+  emptyRetainedSlots,
+  ensureRetainedSlots,
+  promoteIfDue,
+  retainAcquired,
+} from './retainedPresentation'
+import {
   decodeTextureMatrix,
   textureTransformFor,
   type TextureTransformList,
@@ -182,6 +188,14 @@ export interface ExternalTextureOptions {
   displayHeight?: number
   enabled?: boolean
   /**
+   * Hold each frame in owned GPU storage until its intended presentation time.
+   *
+   * Costs two RGBA8 surfaces at `width` x `height`, allocated once. Off by
+   * default: without it the consumer shows a frame as soon as it is acquired,
+   * which measured about 34 ms ahead of the time Media3 asked for.
+   */
+  retainPresentation?: boolean
+  /**
    * The live surface generation, from `useVideoSurface`.
    *
    * Not a boolean, and not optional in practice: the frame loop must stop when
@@ -313,6 +327,22 @@ export interface ExternalTextureFrame {
   heldForSchedule: SharedValue<number>
   /** Due times too far ahead to be believed. Latched anyway, and counted. */
   scheduleRejected: SharedValue<number>
+  /**
+   * The frame composition should draw when retention is on.
+   *
+   * Null while retention is off or before the first promotion, and the caller
+   * falls back to the external texture's own image.
+   */
+  retainedImage: SharedValue<SkImage | null>
+  /** Bytes actually allocated for owned storage. Two surfaces, or zero. */
+  retainedBytes: SharedValue<number>
+  retainedCopies: SharedValue<number>
+  /** The most recent blit, in nanoseconds. */
+  retainedCopyNs: SharedValue<number>
+  /** Frames copied but replaced before they were ever due. */
+  retainedSkipped: SharedValue<number>
+  /** Times Skia refused the owned surfaces. */
+  retainedFailures: SharedValue<number>
   /** Times the loop has been armed. Rises once per foreground. */
   arms: SharedValue<number>
 }
@@ -357,7 +387,7 @@ export function useExternalTexture(
   surface: ExternalTextureSurface | undefined,
   options: ExternalTextureOptions,
 ): ExternalTextureFrame {
-  const { width, height, enabled = true } = options
+  const { width, height, enabled = true, retainPresentation = false } = options
   const surfaceGeneration = options.surfaceGeneration ?? (surface ? 1 : 0)
   // The crop is expressed against whatever rectangle the image is drawn into,
   // so the destination extent has to be known here.
@@ -438,6 +468,20 @@ export function useExternalTexture(
    * against `probeTakes`, so a request that is never renewed cannot become a
    * periodic re-latch that papers over the fault it was built to find.
    */
+  /**
+   * Owned GPU storage, so a frame can be acquired now and shown when due.
+   *
+   * Off unless the host asks: it costs two RGBA8 surfaces at the project
+   * resolution, and without it the consumer behaves exactly as it did.
+   */
+  const retained = useSharedValue(emptyRetainedSlots())
+  const retainedImage = useSharedValue<SkImage | null>(null)
+  const retainedBytes = useSharedValue(0)
+  const retainedCopies = useSharedValue(0)
+  const retainedCopyNs = useSharedValue(0)
+  const retainedSkipped = useSharedValue(0)
+  const retainedFailures = useSharedValue(0)
+
   /** Ticks that declined to latch because the frame was not due yet. */
   const heldForSchedule = useSharedValue(0)
   /** Due times too far ahead to be believed, latched anyway. */
@@ -449,6 +493,7 @@ export function useExternalTexture(
 
   const loop = useFrameCallback((frameInfo) => {
     'worklet'
+    const retainOn = retainPresentation
     // Counted before anything can return: this is the heartbeat, and a
     // heartbeat that only ticks on success cannot show that it stopped.
     // The previous tick, now that it has run to completion through whichever
@@ -471,6 +516,14 @@ export function useExternalTexture(
       idleInactive.value += 1
       idleTicks.value += 1
       return
+    }
+    if (retainOn) {
+      // A frame can come due with nothing new arriving, so promotion is asked
+      // on every tick rather than only after an acquisition.
+      const slots = retained.value
+      if (promoteIfDue(slots, frameInfo.timestamp * 1e6)) {
+        retainedImage.value = slots.frontImage
+      }
     }
     // The slot, which is stable; emptiness is a *state* of it, not its absence.
     const live = slot
@@ -569,7 +622,15 @@ export function useExternalTexture(
         is continuous, so pacing disengaged exactly where it was needed, and a
         slow first frame looked like a stream.
       */
-      if (live.pendingDueNs) {
+      /*
+        With owned storage the acquisition is never deferred.
+
+        Deferring was what dropped frames: the metadata deque coalesces when
+        something is already pending, so a held frame loses its record and
+        `updateTexImage` takes the newer buffer anyway. Retention moves the
+        waiting to *after* the copy, where nothing can overwrite it.
+      */
+      if (!retainOn && live.pendingDueNs) {
         const decision = pacingDecision(live.pendingDueNs(), nowNs, depth)
         if (decision.rejectedSchedule) scheduleRejected.value += 1
         if (!decision.latch) {
@@ -608,6 +669,34 @@ export function useExternalTexture(
     // recomputed, so a readout cannot disagree with a percentile.
     const pts = live.field(SampleField.PtsUs)
     const releaseNs = live.field(SampleField.ReleaseNs)
+
+    /*
+      Copy out now, show it when it is due.
+
+      The pixels have to leave the external texture immediately — the next
+      acquisition overwrites them — so the wait happens in owned storage, where
+      nothing can. The frame currently on screen lives in the other surface and
+      survives untouched until this one's turn.
+    */
+    if (retainOn) {
+      const slots = retained.value
+      const fresh = image.value
+      // Choreographer's frame time and `System.nanoTime()` share a base.
+      const atNs = frameInfo.timestamp * 1e6
+      if (fresh !== null && ensureRetainedSlots(slots, width, height)) {
+        retainAcquired(slots, fresh, releaseNs, pts)
+        if (promoteIfDue(slots, atNs)) retainedImage.value = slots.frontImage
+        retainedBytes.value = slots.bytes
+        retainedCopies.value = slots.copies
+        retainedCopyNs.value = slots.lastCopyNs
+        retainedSkipped.value = slots.skippedBeforeDue
+      } else if (fresh !== null) {
+        // Skia refused the surfaces. Counted, and the external texture is used
+        // directly — which is the behaviour without any of this.
+        retainedFailures.value += 1
+        retainedImage.value = fresh
+      }
+    }
     const availableNs = live.field(SampleField.AvailableNs)
     const consumedNs = live.field(SampleField.ConsumedNs)
     const sample: FrameTimings = {
@@ -737,5 +826,11 @@ export function useExternalTexture(
     probeStamp,
     heldForSchedule,
     scheduleRejected,
+    retainedImage,
+    retainedBytes,
+    retainedCopies,
+    retainedCopyNs,
+    retainedSkipped,
+    retainedFailures,
   }
 }

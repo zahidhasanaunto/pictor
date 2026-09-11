@@ -332,6 +332,10 @@ internal object CompositionSpike {
                     releases += 1
                     // Playback is continuous from here, across seams included.
                     FrameClock.setStreaming(true)
+                    // Retention makes enforcement affordable: the acquisition is
+                    // never deferred, so honouring the schedule no longer costs
+                    // a frame per wait.
+                    FrameClock.enforcePresentationSchedule = true
                     PreviewTrace.record("spike.release") {
                         JSONObject().put("waitedMs", waitedNs / 1_000_000)
                     }
