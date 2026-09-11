@@ -269,7 +269,7 @@ internal object CompositionSpike {
     /** One retained sample. Packed: a gate reads thousands of these. */
     private fun record(p: Pairing, frame: LongArray?, pipeline: LongArray) {
         val seq = written.getAndIncrement()
-        val row = LongArray(18)
+        val row = LongArray(19)
         row[0] = seq
         row[1] = p.atNs
         row[2] = p.positionUs
@@ -288,6 +288,17 @@ internal object CompositionSpike {
         row[15] = pipeline[1]
         row[16] = pipeline[2]
         row[17] = p.readSpanNs
+        /*
+          The earliest boundary, and the one that decides the seam.
+
+          `METADATA_NS` is when Media3's renderer said a frame was about to go
+          to the surface. A gap that ends here produced nothing at all — the
+          decoder or the item's preparation. A gap between here and
+          `AVAILABLE_NS` is the video graph queueing it. Between `AVAILABLE_NS`
+          and `CONSUMED_NS` is this consumer. Three different owners, and
+          without this stamp the first two are one interval.
+        */
+        row[18] = frame?.get(FrameClock.Field.METADATA_NS) ?: -1
         ring[(seq % RING).toInt()] = row
     }
 

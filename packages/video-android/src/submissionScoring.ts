@@ -418,3 +418,139 @@ export function traceSubmission(
   }
   return { frameId, rows, spentOn, spentUs: Math.max(0, worst), invalid: false, reason: '' }
 }
+
+/** @experimental */
+export interface SeamStage {
+  framePtsUs: number
+  /** Offsets in ms from the window's first sample. */
+  metadataMs: number
+  availableMs: number
+  consumedMs: number
+  /** Renderer to queue, queue to latch, in us. -1 when a stamp is missing. */
+  graphUs: number
+  latchUs: number
+}
+
+/** @experimental */
+export interface SeamTrace {
+  /** The boundary this window is centred on, in project time. */
+  atUs: number
+  /** The largest gap between consecutive frames reaching the renderer, in us. */
+  outputGapUs: number
+  /** The same gap measured at acquisition. */
+  acquireGapUs: number
+  /**
+   * Who owns the gap.
+   *
+   * `graph` when the renderer produced and the queue did not follow.
+   * `consumer` when it was queued and not latched. `production` when nothing
+   * reached the renderer's output callback at all.
+   *
+   * That last one is deliberately broader than "the decoder was unprepared":
+   * this stamp fires when the renderer is about to hand a frame to the surface,
+   * so its absence covers a decoder that produced nothing *and* a renderer
+   * blocked waiting for the sink to accept a new input stream. Separating those
+   * two needs a stamp inside Media3 that is not exposed here. What it does
+   * establish is that the graph and this consumer are not responsible, which is
+   * what the acquisition gap alone could not say.
+   */
+  owner: 'production' | 'graph' | 'consumer' | 'unknown'
+  stages: SeamStage[]
+  invalid: boolean
+  reason: string
+}
+
+/**
+ * Where output stops at a clip boundary.
+ *
+ * The acquisition gap says delivery stopped; it cannot say whether the decoder
+ * produced nothing, the video graph held what it produced, or this consumer
+ * failed to latch what was queued. Those are three owners and three different
+ * fixes, and they are separated by one stamp: when the renderer said a frame
+ * was about to go to the surface.
+ *
+ * Samples carrying no frame are skipped rather than treated as a gap — the
+ * poller runs faster than the frame rate, so most samples repeat the last
+ * frame, and counting those would report a stall on every tick.
+ *
+ * @experimental
+ */
+export function traceSeam(
+  samples: readonly SpikeSample[],
+  atUs: number,
+  spanUs = 600_000,
+): SeamTrace {
+  const near = samples
+    .filter(
+      (s) =>
+        s.framePtsUs >= 0 &&
+        s.framePtsUs >= atUs - spanUs &&
+        s.framePtsUs <= atUs + spanUs &&
+        s.frameConsumedNs > 0,
+    )
+    .sort((a, b) => a.frameConsumedNs - b.frameConsumedNs)
+
+  // One row per distinct frame: the poller ticks faster than frames arrive.
+  const unique: SpikeSample[] = []
+  for (const s of near) {
+    if (unique.length === 0 || unique[unique.length - 1]!.frameId !== s.frameId) unique.push(s)
+  }
+  if (unique.length < 3) {
+    return {
+      atUs,
+      outputGapUs: -1,
+      acquireGapUs: -1,
+      owner: 'unknown',
+      stages: [],
+      invalid: true,
+      reason: 'too few frames around the boundary',
+    }
+  }
+
+  const base = unique[0]!.frameConsumedNs
+  const ms = (ns: number) => (ns > 0 ? Math.round((ns - base) / 1e6) : -1)
+  const stages: SeamStage[] = unique.map((s) => ({
+    framePtsUs: s.framePtsUs,
+    metadataMs: ms(s.frameMetadataNs),
+    availableMs: ms(s.frameAvailableNs),
+    consumedMs: ms(s.frameConsumedNs),
+    graphUs:
+      s.frameMetadataNs > 0 && s.frameAvailableNs > 0
+        ? Math.round((s.frameAvailableNs - s.frameMetadataNs) / 1000)
+        : -1,
+    latchUs:
+      s.frameAvailableNs > 0 && s.frameConsumedNs > 0
+        ? Math.round((s.frameConsumedNs - s.frameAvailableNs) / 1000)
+        : -1,
+  }))
+
+  let outputGapUs = 0
+  let acquireGapUs = 0
+  let at = -1
+  for (let i = 1; i < unique.length; i += 1) {
+    const acquire = Math.round((unique[i]!.frameConsumedNs - unique[i - 1]!.frameConsumedNs) / 1000)
+    if (acquire > acquireGapUs) {
+      acquireGapUs = acquire
+      at = i
+    }
+    const a = unique[i]!.frameMetadataNs
+    const b = unique[i - 1]!.frameMetadataNs
+    if (a > 0 && b > 0) outputGapUs = Math.max(outputGapUs, Math.round((a - b) / 1000))
+  }
+
+  /*
+    The owner is read off the widest frame's own stages, not off the gap.
+
+    A gap is a distance between two frames; the question is where the later one
+    was held, and that is inside its own row.
+  */
+  let owner: SeamTrace['owner'] = 'unknown'
+  if (at > 0) {
+    const s = stages[at]!
+    if (s.graphUs < 0 || s.latchUs < 0) owner = 'unknown'
+    else if (s.graphUs >= s.latchUs && s.graphUs > 16_000) owner = 'graph'
+    else if (s.latchUs > 16_000) owner = 'consumer'
+    else owner = 'production'
+  }
+  return { atUs, outputGapUs, acquireGapUs, owner, stages, invalid: false, reason: '' }
+}

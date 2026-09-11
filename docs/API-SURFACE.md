@@ -691,7 +691,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-187 exported names.
+190 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -824,6 +824,8 @@ only when someone deliberately marks it.
 | `runEncoderGate` | function | yes | experimental |
 | `ScoredSubmission` | interface | yes | experimental |
 | `scoreSubmissions` | function | yes | experimental |
+| `SeamStage` | interface | yes | experimental |
+| `SeamTrace` | interface | yes | experimental |
 | `seedManagedSourceForGate` | function | yes | experimental |
 | `setPreviewParts` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
@@ -870,6 +872,7 @@ only when someone deliberately marks it.
 | `TraceEvent` | interface | yes | experimental |
 | `TracePage` | interface | yes | experimental |
 | `TraceRow` | interface | yes | experimental |
+| `traceSeam` | function | yes | experimental |
 | `traceSubmission` | function | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
@@ -1278,4 +1281,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1199 | 1181 | 0 | 483 | 713 | 3 |
+| 1202 | 1184 | 0 | 483 | 716 | 3 |

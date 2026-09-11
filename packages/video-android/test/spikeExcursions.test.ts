@@ -28,6 +28,7 @@ function sample(over: Partial<SpikeSample> = {}): SpikeSample {
     frameGeneration: 1,
     frameWindow: 0,
     framePtsUs: 1_000_000,
+    frameMetadataNs: 0,
     frameReleaseNs: atNs,
     frameConsumedNs: atNs,
     frameAvailableNs: atNs,
@@ -48,7 +49,8 @@ describe('offsetAt', () => {
       atNs: 1040 * MS,
       positionUs: 1_040_000,
       frameConsumedNs: 1000 * MS,
-      frameReleaseNs: 1000 * MS,
+      frameMetadataNs: 0,
+    frameReleaseNs: 1000 * MS,
       framePtsUs: 1_000_000,
     })
     expect(offsetAt(s).atLatch).toBe(0)
@@ -64,7 +66,8 @@ describe('offsetAt', () => {
       atNs: 1040 * MS,
       positionUs: 1_040_000,
       frameConsumedNs: 1000 * MS,
-      frameReleaseNs: 1034 * MS,
+      frameMetadataNs: 0,
+    frameReleaseNs: 1034 * MS,
       framePtsUs: 1_000_000,
     })
     expect(offsetAt(s).atLatch).toBe(0)
@@ -91,7 +94,8 @@ function advancingRun(
       positionUs: 1_000_000 + i * 16_000,
       framePtsUs: 1_000_000 + i * 16_000,
       frameConsumedNs: atNs,
-      frameReleaseNs: atNs,
+      frameMetadataNs: 0,
+    frameReleaseNs: atNs,
     })
   })
   rows[rows.length - 1] = { ...rows[rows.length - 1]!, ...last }
@@ -154,7 +158,8 @@ describe('classifyExcursions', () => {
         // the picture for this position has not arrived yet.
         sinceEpochNs: 100 * MS,
         frameConsumedNs: atNs - 300 * MS,
-        frameReleaseNs: atNs - 300 * MS,
+        frameMetadataNs: 0,
+    frameReleaseNs: atNs - 300 * MS,
         positionUs: 2_000_000,
         framePtsUs: 1_500_000,
       }),
@@ -188,7 +193,8 @@ describe('classifyExcursions', () => {
       // Latched half a second before playback was released, showing the right
       // position.
       frameConsumedNs: at - 500 * MS,
-      frameReleaseNs: at - 500 * MS,
+      frameMetadataNs: 0,
+    frameReleaseNs: at - 500 * MS,
     }
     const report = classifyExcursions(rows)
     expect(report.excursions).toHaveLength(0)
@@ -210,7 +216,8 @@ describe('classifyExcursions', () => {
         ...rows[i]!,
         // One frame, never replaced.
         frameConsumedNs: releaseAt - 500 * MS,
-        frameReleaseNs: releaseAt - 500 * MS,
+        frameMetadataNs: 0,
+    frameReleaseNs: releaseAt - 500 * MS,
         framePtsUs: rows[1]!.framePtsUs,
       }
     }
@@ -234,7 +241,8 @@ describe('classifyExcursions', () => {
       // Latched 200 ms ago — six frame intervals — so this reading is old,
       // whatever the picture is doing now.
       frameConsumedNs: staleAt - 200 * MS,
-      frameReleaseNs: staleAt - 200 * MS,
+      frameMetadataNs: 0,
+    frameReleaseNs: staleAt - 200 * MS,
     }
     expect(classifyExcursions(staleRows).excursions[0]!.cause).toBe('stale-pairing')
 
@@ -244,7 +252,8 @@ describe('classifyExcursions', () => {
       ...delayedRows[3]!,
       frameConsumedNs: delayedAt - 10 * MS,
       // Asked to present 80 ms before it was actually latched.
-      frameReleaseNs: delayedAt - 90 * MS,
+      frameMetadataNs: 0,
+    frameReleaseNs: delayedAt - 90 * MS,
       framePtsUs: delayedRows[3]!.framePtsUs - 80_000,
     }
     expect(classifyExcursions(delayedRows).excursions[0]!.cause).toBe('delayed-presentation')

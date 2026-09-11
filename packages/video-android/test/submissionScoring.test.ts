@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scoreSubmissions, traceSubmission, type SubmissionRecord } from '../src/submissionScoring'
+import { scoreSubmissions, traceSeam, traceSubmission, type SubmissionRecord } from '../src/submissionScoring'
 import type { SpikeSample } from '../src/compositionSpike'
 
 /**
@@ -25,6 +25,7 @@ function audio(atMs: number, positionUs: number): SpikeSample {
     frameGeneration: 1,
     frameWindow: 0,
     framePtsUs: positionUs,
+    frameMetadataNs: 0,
     frameReleaseNs: atMs * MS,
     frameConsumedNs: atMs * MS,
     frameAvailableNs: atMs * MS,
@@ -311,5 +312,77 @@ describe('the seam, as measured', () => {
     expect(trace.spentOn).toBe('arrival')
     // And the magnitude is reported, so the label cannot imply a small one.
     expect(trace.spentUs).toBeGreaterThan(100_000)
+  })
+})
+
+describe('traceSeam', () => {
+  /*
+    Frames on cadence with one stage of one frame stretched.
+
+    The delay carries forward to every frame after it, because a stall does:
+    applying it to one row alone would put that frame's latch after the next
+    frame's, which is an ordering no pipeline produces.
+  */
+  function frames(stretch: { at: number; stage: 'production' | 'graph' | 'consumer'; byMs: number }) {
+    const out: SpikeSample[] = []
+    let metadata = 1_000_000_000
+    let graphShift = 0
+    let latchShift = 0
+    for (let i = 0; i < 12; i += 1) {
+      const hit = i === stretch.at
+      const extra = hit ? stretch.byMs * 1e6 : 0
+      metadata += 33_333_000 + (hit && stretch.stage === 'production' ? extra : 0)
+      if (hit && stretch.stage === 'graph') graphShift = extra
+      if (hit && stretch.stage === 'consumer') latchShift = extra
+      // The stretched frame carries the whole delay in its own stage; the ones
+      // after it are simply shifted, so their stages read normal.
+      const available =
+        metadata + 2_000_000 + (hit && stretch.stage === 'graph' ? extra : graphShift)
+      const consumed =
+        available + 3_000_000 + (hit && stretch.stage === 'consumer' ? extra : latchShift)
+      out.push({
+        ...audio(0, 0),
+        seq: i,
+        frameId: i,
+        framePtsUs: 9_700_000 + i * 33_333,
+        frameMetadataNs: metadata,
+        frameAvailableNs: hit && stretch.stage === 'graph' ? available : available,
+        frameConsumedNs: consumed,
+      })
+    }
+    return out
+  }
+
+  it('separates a decoder gap from a graph gap from a latch gap', () => {
+    for (const stage of ['production', 'graph', 'consumer'] as const) {
+      const trace = traceSeam(frames({ at: 6, stage, byMs: 130 }), 10_000_000)
+      expect(trace.invalid).toBe(false)
+      expect(trace.owner).toBe(stage)
+    }
+  })
+
+  it('measures the gap at both ends, because they can differ', () => {
+    // The renderer kept producing and the consumer stopped latching: the
+    // acquisition gap is large and the output gap is not, and reporting one
+    // number would make those look the same.
+    const trace = traceSeam(frames({ at: 6, stage: 'consumer', byMs: 130 }), 10_000_000)
+    expect(trace.acquireGapUs).toBeGreaterThan(130_000)
+    expect(trace.outputGapUs).toBeLessThan(40_000)
+  })
+
+  it('does not count a repeated frame as a stall', () => {
+    // The poller ticks faster than frames arrive, so most samples carry the
+    // frame before them. Counting those would report a gap on every tick.
+    const rows = frames({ at: 6, stage: 'production', byMs: 130 })
+    const padded = rows.flatMap((r) => [r, { ...r, seq: r.seq + 100 }])
+    expect(traceSeam(padded, 10_000_000).acquireGapUs).toBe(
+      traceSeam(rows, 10_000_000).acquireGapUs,
+    )
+  })
+
+  it('refuses a window it cannot read rather than reporting a clean one', () => {
+    const trace = traceSeam(frames({ at: 6, stage: 'graph', byMs: 0 }).slice(0, 2), 10_000_000)
+    expect(trace.invalid).toBe(true)
+    expect(trace.owner).toBe('unknown')
   })
 })

@@ -20,6 +20,7 @@ import {
   windowAround,
   type CompositionSpikeState,
   type CadenceClip,
+  traceSeam,
   traceSubmission,
   type SpikeSample,
 } from '@pictor/video-android'
@@ -347,6 +348,36 @@ export function SharedClockSpike() {
     const written = submissionWrites.value
     const records = submissions.value.filter((r) => r !== null && r !== undefined)
     const submitted = scoreSubmissions(records, rows)
+    /*
+      Both clip boundaries, traced through the four stamps.
+
+      The acquisition gap says delivery stopped; only the renderer's own
+      metadata stamp says whether anything was produced to deliver. Run for the
+      seams whether or not this run failed, so a passing run still shows the
+      boundary's shape.
+    */
+    for (const at of markerProjectRef.current ? [] : [10_000_000, 13_000_000]) {
+      const seam = traceSeam(rows, at)
+      say('SPIKESEAMTRACE', {
+        atMs: at / 1000,
+        owner: seam.owner,
+        outputGapUs: seam.outputGapUs,
+        acquireGapUs: seam.acquireGapUs,
+        stageCount: seam.stages.length,
+        invalid: seam.invalid,
+        reason: seam.reason,
+      })
+      /*
+        Stages in chunks, header first.
+
+        A logcat payload is capped near 4 kB and the whole trace overran it,
+        which drops the line rather than truncating the field — the summary went
+        with it. @see SPIKEWIN, where this was learned the first time.
+      */
+      for (let i = 0; i < seam.stages.length; i += 10) {
+        say('SPIKESEAMROWS', { atMs: at / 1000, from: i, rows: seam.stages.slice(i, i + 10) })
+      }
+    }
     /*
       The worst submission excursion, traced the same way as a wrong picture.
 

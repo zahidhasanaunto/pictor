@@ -202,6 +202,15 @@ export interface SpikeSample {
   frameGeneration: number
   frameWindow: number
   framePtsUs: number
+  /**
+   * When Media3's renderer said this frame was about to go to the surface.
+   *
+   * The earliest boundary observable here, and the one that separates the
+   * owners of a gap: nothing before this is the decoder or the item's
+   * preparation, this to {@link SpikeSample.frameAvailableNs} is the video
+   * graph, and that to {@link SpikeSample.frameConsumedNs} is this consumer.
+   */
+  frameMetadataNs: number
   /** The time Media3 *asked* the surface to present at. An intention. */
   frameReleaseNs: number
   /** The time the consumer latched it. The last boundary observable here. */
@@ -251,6 +260,7 @@ export function spikeDrain(fromSeq: number, limit = 400): {
       available: r[15]!,
       taken: r[16]!,
       readSpanNs: r[17]!,
+      frameMetadataNs: r[18] ?? -1,
     })),
     nextSeq: page.nextSeq ?? fromSeq,
     total: page.total ?? 0,

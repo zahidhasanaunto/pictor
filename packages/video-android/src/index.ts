@@ -229,10 +229,13 @@ export {
 } from './previewCadence'
 export {
   scoreSubmissions,
+  traceSeam,
   traceSubmission,
   type ScoredSubmission,
   type SubmissionRecord,
   type SubmissionReport,
+  type SeamStage,
+  type SeamTrace,
   type SubmissionTrace,
   type TraceRow,
 } from './submissionScoring'
