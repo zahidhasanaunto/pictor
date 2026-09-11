@@ -164,4 +164,83 @@ class FramePairingTest {
         assertEquals(2_000L, pts(FrameClock.take(now)))
         assertEquals(1L, FrameClock.counters()[5])
     }
+
+    /*
+      Identity, checked against what the texture actually holds.
+
+      `markAvailable` coalesces the metadata deque to its newest entry, so the
+      pairing between "the sample we kept" and "the buffer `updateTexImage`
+      took" is an assumption. `SurfaceTexture.getTimestamp()` is the acquired
+      buffer's own presentation time and is the only thing that can test it —
+      and a mislabelled frame and a late frame produce the same offset, so
+      without this they cannot be told apart afterwards.
+    */
+
+    @Test
+    fun `two queued frames pair with the newest, and the texture agrees`() {
+        FrameClock.offer(1_000_000, now + 10_000_000)
+        FrameClock.offer(1_033_333, now + 43_000_000)
+        FrameClock.markAvailable()
+
+        // `updateTexImage` takes the newest queued buffer, and the texture
+        // reports that frame's own timestamp.
+        val sample = FrameClock.take(now, 1_033_333_000L)
+        assertNotNull(sample)
+        assertEquals(1_033_333L, sample!![FrameClock.Field.PTS_US])
+        assertEquals(1_033_333L, sample[FrameClock.Field.TEXTURE_PTS_US])
+        assertEquals(0L, FrameClock.mismatched)
+    }
+
+    @Test
+    fun `a texture holding another frame is reported, not smoothed`() {
+        FrameClock.offer(1_000_000, now + 10_000_000)
+        FrameClock.markAvailable()
+
+        // The buffer acquired is a later one whose metadata was coalesced away.
+        val sample = FrameClock.take(now, 1_100_000_000L)
+        assertNotNull(sample)
+        assertEquals(1L, FrameClock.mismatched)
+        // The record carries both, so the disagreement survives into the trace
+        // rather than being resolved in favour of one of them here.
+        assertEquals(1_000_000L, sample!![FrameClock.Field.PTS_US])
+        assertEquals(1_100_000L, sample[FrameClock.Field.TEXTURE_PTS_US])
+    }
+
+    @Test
+    fun `an arrival during acquisition stays pending`() {
+        FrameClock.offer(1_000_000, now + 10_000_000)
+        FrameClock.markAvailable()
+
+        // A frame lands while the latch is running. It was not taken by it.
+        FrameClock.offer(1_033_333, now + 43_000_000)
+
+        assertNotNull(FrameClock.take(now, 1_000_000_000L))
+        FrameClock.markAvailable()
+        val next = FrameClock.take(now + 33_000_000, 1_033_333_000L)
+        assertNotNull(next)
+        assertEquals(1_033_333L, next!![FrameClock.Field.PTS_US])
+        assertEquals(0L, FrameClock.mismatched)
+    }
+
+    @Test
+    fun `a generation change refuses the pairing rather than mislabelling it`() {
+        FrameClock.offer(1_000_000, now + 10_000_000)
+        FrameClock.markAvailable()
+        // A seek: the frame in flight belongs to the position being left.
+        FrameClock.bump()
+        assertNull(FrameClock.take(now, 1_000_000_000L))
+    }
+
+    @Test
+    fun `a texture with no timestamp is counted as unverified`() {
+        FrameClock.offer(1_000_000, now + 10_000_000)
+        FrameClock.markAvailable()
+        val sample = FrameClock.take(now, 0L)
+        assertNotNull(sample)
+        // Unverified is not the same as matching, and reporting it as a match
+        // would make the identity check look like it had run.
+        assertEquals(1L, FrameClock.unverified)
+        assertEquals(0L, FrameClock.mismatched)
+        assertEquals(-1L, sample!![FrameClock.Field.TEXTURE_PTS_US])
+    }
 }

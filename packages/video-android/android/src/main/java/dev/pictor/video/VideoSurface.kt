@@ -155,7 +155,8 @@ internal object VideoSurface {
             // Success is measured, not assumed: updateTexImage returns quietly
             // when the context is not current, and the timestamp only advances
             // when a buffer was really latched.
-            val latched = texture.timestamp != before
+            val after = texture.timestamp
+            val latched = after != before
             if (latched) {
                 updatesSucceeded += 1
                 // Coalesced to the newest this call could have taken: one

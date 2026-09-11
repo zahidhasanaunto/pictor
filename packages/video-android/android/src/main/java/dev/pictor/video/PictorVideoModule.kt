@@ -816,6 +816,10 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
             // stopped ticking and one blocked inside the latch are otherwise
             // identical from the outside.
             .put("takeCalls", c[8])
+            // Identity, separated from timing: a mislabelled frame and a late
+            // one produce the same offset and need opposite fixes.
+            .put("mismatched", FrameClock.mismatched)
+            .put("unverified", FrameClock.unverified)
             // Why frames stopped arriving, when they have. A cleared listener,
             // a quit delivery thread and a silent producer all look the same in
             // `available` alone.

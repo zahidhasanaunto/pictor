@@ -64,6 +64,17 @@ export function pacingDecision(
   dueNs: number,
   nowNs: number,
   /**
+   * How many frames are outstanding.
+   *
+   * More than one means a newer frame has already arrived behind the one being
+   * held, and `updateTexImage` coalesces — so continuing to wait does not delay
+   * the held frame, it discards it. Measured, deferring with a frame queued
+   * behind dropped every second frame in a 1x clip: the displayed timestamp
+   * stepped 66.7 ms where the source runs at 33.3 ms, and the picture fell up
+   * to 88 ms behind the sound.
+   */
+  depth = 0,
+  /**
    * The lead limit, as a literal rather than a captured constant.
    *
    * A worklet's default parameters are evaluated on the UI runtime, where a
@@ -78,6 +89,9 @@ export function pacingDecision(
   // Zero is the producer saying "no schedule applies": not streaming, or no
   // frame pending. Either way the frame is wanted as soon as it exists.
   if (dueNs <= 0) return { latch: true, rejectedSchedule: false }
+  // A frame with another already behind it cannot be held: the wait would
+  // coalesce it away rather than schedule it.
+  if (depth > 1) return { latch: true, rejectedSchedule: false }
   const leadNs = dueNs - nowNs
   if (leadNs <= 0) return { latch: true, rejectedSchedule: false }
   if (leadNs > maxLeadNs) return { latch: true, rejectedSchedule: true }

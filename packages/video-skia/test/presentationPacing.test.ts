@@ -84,3 +84,21 @@ describe('the lead limit', () => {
     expect(justOutside.rejectedSchedule).toBe(true)
   })
 })
+
+describe('a frame with another queued behind it', () => {
+  it('is latched rather than held, because waiting would discard it', () => {
+    /*
+      `updateTexImage` takes the newest queued buffer and drops the rest, so
+      holding a frame that already has a successor does not delay it — it
+      deletes it. Measured, this dropped every second frame in a 1x clip: the
+      displayed timestamp stepped 66.7 ms where the source runs at 33.3 ms, and
+      the picture fell up to 88 ms behind the sound.
+    */
+    const notDueYet = NOW + 20 * MS
+    expect(pacingDecision(notDueYet, NOW, 1).latch).toBe(false)
+    expect(pacingDecision(notDueYet, NOW, 2).latch).toBe(true)
+    // And it is not a rejected schedule: the due time was believable, it just
+    // stopped being reachable.
+    expect(pacingDecision(notDueYet, NOW, 2).rejectedSchedule).toBe(false)
+  })
+})

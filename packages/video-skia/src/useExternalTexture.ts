@@ -45,6 +45,15 @@ export const SampleField = {
   Coalesced: 14,
   /** Which playlist window the frame came from. Pairs a frame with a clip. */
   WindowIndex: 15,
+  /**
+   * What the texture reported holding after the acquisition.
+   *
+   * `-1` when the texture gave no usable timestamp. A disagreement with
+   * {@link SampleField.PtsUs} means the frame on screen is not the one the
+   * record describes — a mislabelled frame rather than a late one, and the two
+   * are indistinguishable afterwards without this.
+   */
+  TexturePtsUs: 16,
 } as const
 
 /**
@@ -561,7 +570,7 @@ export function useExternalTexture(
         slow first frame looked like a stream.
       */
       if (live.pendingDueNs) {
-        const decision = pacingDecision(live.pendingDueNs(), nowNs)
+        const decision = pacingDecision(live.pendingDueNs(), nowNs, depth)
         if (decision.rejectedSchedule) scheduleRejected.value += 1
         if (!decision.latch) {
           // Deferred, not blocked: the next frame callback asks again.

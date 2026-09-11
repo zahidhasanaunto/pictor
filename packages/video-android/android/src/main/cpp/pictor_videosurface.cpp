@@ -422,15 +422,32 @@ public:
             const int64_t consumedNs =
                 static_cast<int64_t>(now.tv_sec) * 1000000000LL + now.tv_nsec;
 
+            /*
+              What the texture actually holds, read after the acquisition.
+
+              The metadata deque is coalesced to its newest entry on every
+              availability callback, so "the sample we kept" and "the buffer
+              `updateTexImage` took" are only assumed to be the same frame.
+              `getTimestamp` is the acquired buffer's own presentation time and
+              is the one thing that can check it.
+            */
+            jmethodID stamp = e->GetStaticMethodID(
+                self->cls_, "timestamp", "(Landroid/graphics/SurfaceTexture;)J");
+            const jlong texturePtsNs =
+                stamp == nullptr
+                    ? 0
+                    : e->CallStaticLongMethod(self->cls_, stamp, self->surfaceTexture_);
+            if (e->ExceptionCheck()) e->ExceptionClear();
+
             jclass clock = e->FindClass("dev/pictor/video/FrameClock");
-            jmethodID take = e->GetStaticMethodID(clock, "take", "(J)[J");
-            auto paired = (jlongArray)e->CallStaticObjectMethod(clock, take,
-                                                                (jlong)consumedNs);
+            jmethodID take = e->GetStaticMethodID(clock, "take", "(JJ)[J");
+            auto paired = (jlongArray)e->CallStaticObjectMethod(
+                clock, take, (jlong)consumedNs, texturePtsNs);
             if (paired == nullptr) {
               self->ptsUs_ = -1;
               return jsi::Value(-1.0);
             }
-            e->GetLongArrayRegion(paired, 0, 16, self->sample_);
+            e->GetLongArrayRegion(paired, 0, 17, self->sample_);
             e->DeleteLocalRef(paired);
             self->ptsUs_ = self->sample_[2];
             return jsi::Value(static_cast<double>(self->ptsUs_));
@@ -447,7 +464,7 @@ public:
                  size_t count) -> jsi::Value {
             if (count == 0) return jsi::Value(0.0);
             const int index = static_cast<int>(args[0].asNumber());
-            if (index < 0 || index >= 16) return jsi::Value(0.0);
+            if (index < 0 || index >= 17) return jsi::Value(0.0);
             return jsi::Value(static_cast<double>(self->sample_[index]));
           });
     }
@@ -597,7 +614,7 @@ private:
   /** Clip time of the frame on screen, and how late it got there. */
   int64_t ptsUs_ = -1;
   /** The canonical sample for the frame on screen. See FrameClock.Field. */
-  jlong sample_[16] = {0};
+  jlong sample_[17] = {0};
   jfloat matrix_[16] = {0};
   /** The surface generation this instance registered under. */
   std::atomic<jint> generation_{0};

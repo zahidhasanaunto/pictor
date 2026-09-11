@@ -48,7 +48,7 @@ internal object FrameClock {
     const val CAPACITY = 32
 
     /** Fields of one canonical sample, in the order [take] returns them. */
-    const val FIELDS = 16
+    const val FIELDS = 17
 
     /** Indices into the returned array. Mirrored in `pictor_videosurface.cpp`. */
     object Field {
@@ -76,6 +76,19 @@ internal object FrameClock {
          * frame belonging to a clip the playhead has already left.
          */
         const val WINDOW_INDEX = 15
+
+        /**
+         * What the texture says it is holding, after `updateTexImage`.
+         *
+         * The metadata deque is coalesced to its newest entry on every
+         * availability callback, so the pairing between "the sample we kept"
+         * and "the buffer `updateTexImage` took" is an assumption. This is the
+         * one fact that can check it: `SurfaceTexture.getTimestamp()` is the
+         * acquired buffer's own presentation time. A disagreement means the
+         * frame on screen is not the frame the record describes, which is the
+         * difference between a late frame and a mislabelled one.
+         */
+        const val TEXTURE_PTS_US = 16
     }
 
     private val lock = Any()
@@ -118,6 +131,26 @@ internal object FrameClock {
      * just happened.
      */
     @Volatile private var streaming = false
+
+    /**
+     * Whether the latch enforces the intended presentation time.
+     *
+     * Off, and measured rather than assumed: enforcing it at the latch costs a
+     * frame per deferral. `markAvailable` coalesces the metadata deque whenever
+     * something is already pending, so a frame held for its due time has its
+     * record discarded by the next arrival and `updateTexImage` takes the newer
+     * buffer regardless. The displayed cadence in a 1x clip went from 33.3 ms
+     * to 66.7 ms — half the frame rate — to remove a 34 ms systematic lead.
+     *
+     * That is the wrong trade, so the enforcement stays available and stays
+     * off. Honouring the schedule without dropping frames needs the previous
+     * picture retained, and the external texture cannot do that: one
+     * `updateTexImage` overwrites it, and a recorded `SkPicture` samples the
+     * texture at draw time rather than holding its pixels. Retaining it means
+     * an owned copy — one 1080x1920 RGBA texture, about 8.3 MB, plus a
+     * full-frame blit per held frame.
+     */
+    @Volatile var enforcePresentationSchedule = false
 
     @JvmStatic
     fun setStreaming(on: Boolean) {
@@ -267,7 +300,26 @@ internal object FrameClock {
     @Volatile var takeCalls: Long = 0; private set
 
     @JvmStatic
-    fun take(consumedNs: Long): LongArray? {
+    /** Acquisitions whose texture timestamp did not match the paired metadata. */
+    @Volatile var mismatched: Long = 0; private set
+
+    /** Acquisitions where the texture reported no usable timestamp. */
+    @Volatile var unverified: Long = 0; private set
+
+    /**
+     * How far the texture's timestamp may sit from the paired metadata.
+     *
+     * Half a frame at 30 fps. The two describe the same buffer, so they should
+     * agree exactly; the tolerance is for the rounding between microseconds and
+     * nanoseconds and for producers that offset their timestamps.
+     */
+    private const val IDENTITY_TOLERANCE_US = 16_000L
+
+    @JvmStatic
+    fun take(consumedNs: Long): LongArray? = take(consumedNs, 0L)
+
+    @JvmStatic
+    fun take(consumedNs: Long, texturePtsNs: Long): LongArray? {
         takeCalls += 1
         synchronized(lock) {
             val sample = pending
@@ -287,6 +339,24 @@ internal object FrameClock {
             sample[Field.ID] = nextId++
             sample[Field.CONSUMED_NS] = consumedNs
             sample[Field.POSITION_AT_CONSUMPTION_US] = PlaybackAnchor.positionAt(consumedNs)
+            /*
+              The acquired texture, labelled with what it actually holds.
+
+              Recorded rather than assumed, and the disagreement is counted
+              rather than smoothed: a sample carrying another frame's timestamp
+              would make a correctly-delivered frame look late, and there is no
+              way to tell those apart afterwards from the numbers alone.
+            */
+            if (texturePtsNs > 0L) {
+                val textureUs = texturePtsNs / 1000
+                sample[Field.TEXTURE_PTS_US] = textureUs
+                if (Math.abs(textureUs - sample[Field.PTS_US]) > IDENTITY_TOLERANCE_US) {
+                    mismatched += 1
+                }
+            } else {
+                sample[Field.TEXTURE_PTS_US] = -1
+                unverified += 1
+            }
             latest = sample
             return sample
         }
@@ -337,7 +407,8 @@ internal object FrameClock {
      */
     @JvmStatic
     fun pendingDueNs(): Long =
-        if (!streaming) 0L else synchronized(lock) { pending?.get(Field.RELEASE_NS) ?: 0L }
+        if (!streaming || !enforcePresentationSchedule) 0L
+        else synchronized(lock) { pending?.get(Field.RELEASE_NS) ?: 0L }
 
     @JvmStatic
     fun pipeline(): LongArray = longArrayOf(
@@ -367,6 +438,14 @@ internal object FrameClock {
             stale = 0
             coalesced = 0
             orphaned = 0
+            // Identity counters too: a static tally that survives a reset makes
+            // every test after the first read another test's evidence.
+            mismatched = 0
+            unverified = 0
+            taken = 0
+            takeCalls = 0
+            streaming = false
+            enforcePresentationSchedule = false
             highWater = 0
             metadata.clear()
             pending = null
