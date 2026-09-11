@@ -45,6 +45,9 @@ const submission = (over: Partial<SubmissionRecord> = {}): SubmissionRecord => (
   texturePtsUs: 1_000_000,
   slot: 0,
   occupancy: 2,
+  acquiredMarker: -1,
+  submittedMarker: -1,
+  markerFailure: 'unread',
   ...over,
 })
 

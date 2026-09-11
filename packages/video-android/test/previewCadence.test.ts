@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { resampleClip } from '@pictor/video-core'
 import { PREVIEW_OUTPUT_FPS, checkCadence, type CadenceClip } from '../src/previewCadence'
 import type { SubmissionRecord } from '../src/submissionScoring'
 
@@ -31,18 +32,47 @@ const PROVA: CadenceClip = {
   sourceFps: 30,
 }
 
-/** Submissions exactly on the preview's output grid. */
+/**
+ * Submissions exactly on the preview's output grid, carrying correct markers.
+ *
+ * The expected index comes from `resampleClip`, the same rule the check scores
+ * against, so a clean run is clean by construction rather than by the test
+ * reimplementing the mapping and drifting from it.
+ */
 function onGrid(clip: CadenceClip, count: number): SubmissionRecord[] {
   const step = Math.round(1_000_000 / PREVIEW_OUTPUT_FPS)
-  return Array.from({ length: count }, (_, i) => ({
-    frameId: i,
-    epoch: 1,
-    ptsUs: clip.timelineStartUs + i * step,
-    intervalUs: step,
-    submittedNs: i * step * 1000,
-    texturePtsUs: clip.timelineStartUs + i * step,
-    slot: i % 4,
-    occupancy: 2,
+  const plan = resampleClip({
+    sourceStartUs: clip.sourceStartUs,
+    sourceEndUs: clip.sourceEndUs,
+    speed: clip.speed,
+    sourceFps: clip.sourceFps,
+    targetFps: PREVIEW_OUTPUT_FPS,
+  })
+  return Array.from({ length: count }, (_, i) => {
+    const marker = plan.frames[Math.min(i, plan.frames.length - 1)]!.sourceFrameIndex
+    return {
+      frameId: i,
+      epoch: 1,
+      ptsUs: clip.timelineStartUs + i * step,
+      intervalUs: step,
+      submittedNs: i * step * 1000,
+      texturePtsUs: clip.timelineStartUs + i * step,
+      slot: i % 4,
+      occupancy: 2,
+      acquiredMarker: marker,
+      submittedMarker: marker,
+      markerFailure: '',
+    }
+  })
+}
+
+/** The same run with the probe off: metadata only. */
+function unprobed(rows: SubmissionRecord[]): SubmissionRecord[] {
+  return rows.map((r) => ({
+    ...r,
+    acquiredMarker: -1,
+    submittedMarker: -1,
+    markerFailure: 'unread',
   }))
 }
 
@@ -83,6 +113,11 @@ describe('preview cadence oracle', () => {
         texturePtsUs: pts,
         slot: i % 4,
         occupancy: 2,
+        // The probe was off for these: identity comes from the timestamps,
+        // which is the fallback these cases are about.
+        acquiredMarker: -1,
+        submittedMarker: -1,
+        markerFailure: 'unread',
       })
     }
     const result = checkCadence(PROVA, submissions)
@@ -119,6 +154,11 @@ describe('preview cadence oracle', () => {
         texturePtsUs: PROVA.timelineStartUs + i * step * 2,
         slot: i % 4,
         occupancy: 2,
+        // The probe was off for these: identity comes from the timestamps,
+        // which is the fallback these cases are about.
+        acquiredMarker: -1,
+        submittedMarker: -1,
+        markerFailure: 'unread',
       })
     }
     const result = checkCadence(PROVA, submissions)
@@ -171,33 +211,78 @@ describe('boundary instants', () => {
   })
 })
 
-describe('wrong instant attribution', () => {
-  it('separates a wrong acquisition from a wrong promotion', () => {
+describe('wrong instant attribution, in pixels', () => {
+  it('separates a frame never delivered from one delivered and not chosen', () => {
     /*
-      The texture's own timestamp is what tells them apart. If it disagrees with
-      the metadata the frame was recorded under, the pairing was wrong before
-      the ring saw it and no promotion order would have helped.
+      The distinction the timestamps could not make. Both instants show the
+      wrong picture; one had no alternative available and the other did, and
+      they send the fix to opposite ends of the pipeline.
     */
     const rows = onGrid(CLIPB, 90)
-    // Frame 40's texture held something else entirely.
-    rows[40] = { ...rows[40]!, texturePtsUs: rows[40]!.ptsUs + 900_000 }
-    // Frame 60 was paired correctly, and a stale picture is on screen.
-    rows[60] = { ...rows[60]!, ptsUs: rows[50]!.ptsUs, texturePtsUs: rows[50]!.ptsUs }
+    const wanted40 = rows[40]!.acquiredMarker
+    // Instant 40 shows an older frame, while the one it wanted is in the ring
+    // on the next slot: the pixels were available and a different frame won.
+    rows[40] = { ...rows[40]!, acquiredMarker: rows[20]!.acquiredMarker, submittedMarker: rows[20]!.acquiredMarker }
+    rows[41] = { ...rows[41]!, acquiredMarker: wanted40 }
+    // Instant 60 shows a frame nothing ever acquired, and its own never arrived.
+    rows[60] = { ...rows[60]!, acquiredMarker: 999, submittedMarker: 999 }
 
     const result = checkCadence(CLIPB, rows)
     const causes = result.wrong.map((w) => w.cause)
-    expect(causes).toContain('wrong-acquisition')
-    expect(result.wrong.some((w) => w.cause !== 'wrong-acquisition')).toBe(true)
+    expect(causes).toContain('wrong-selection')
+    expect(causes).toContain('not-delivered')
+  })
+
+  it('names storage that changed under a picture composition still held', () => {
+    // The slot was filled with one frame and handed over holding another. This
+    // is the aliasing invariant failing, and it is the ring's own defect.
+    const rows = onGrid(CLIPB, 90)
+    rows[30] = { ...rows[30]!, submittedMarker: rows[30]!.acquiredMarker + 7 }
+    const result = checkCadence(CLIPB, rows)
+    expect(result.wrong.some((w) => w.cause === 'storage-aliased')).toBe(true)
+  })
+
+  it('keeps late delivery on evidence that does not come from the texture', () => {
+    /*
+      Its two terms are the ring's own submission time and project timestamp, so
+      it survives the timestamp-domain problem that made the other causes
+      unresolvable.
+    */
+    const rows = onGrid(CLIPB, 90)
+    rows[60] = {
+      ...rows[60]!,
+      ptsUs: rows[50]!.ptsUs,
+      texturePtsUs: rows[50]!.ptsUs,
+      acquiredMarker: rows[50]!.acquiredMarker,
+      submittedMarker: rows[50]!.acquiredMarker,
+    }
+    const result = checkCadence(CLIPB, rows)
+    expect(result.wrong.some((w) => w.cause === 'late-delivery')).toBe(true)
+  })
+
+  it('will not name a cause the pixels did not establish', () => {
+    // Probe off: the wrong picture is visible, and which end of the pipeline
+    // produced it is not. The cause says exactly that.
+    const rows = unprobed(onGrid(CLIPB, 90))
+    rows[60] = { ...rows[60]!, ptsUs: rows[20]!.ptsUs, texturePtsUs: rows[20]!.ptsUs }
+    const result = checkCadence(CLIPB, rows)
+    const named = result.wrong.map((w) => w.cause)
+    expect(named).not.toContain('wrong-selection')
+    expect(named).not.toContain('not-delivered')
   })
 
   it('carries the evidence each fault needs', () => {
     const rows = onGrid(CLIPB, 90)
-    rows[40] = { ...rows[40]!, texturePtsUs: rows[40]!.ptsUs + 900_000 }
-    const entry = checkCadence(CLIPB, rows).wrong.find((w) => w.cause === 'wrong-acquisition')!
-    // Expected from the shared rule, acquired from the texture, submitted from
-    // the ring — the three that have to be compared to place the fault.
+    const wanted = rows[40]!.acquiredMarker
+    const shown = rows[20]!.acquiredMarker
+    rows[40] = { ...rows[40]!, acquiredMarker: shown, submittedMarker: shown }
+    rows[41] = { ...rows[41]!, acquiredMarker: wanted }
+    const entry = checkCadence(CLIPB, rows).wrong.find((w) => w.cause === 'wrong-selection')!
+    // Expected from the shared rule, read from the slot, read from the picture
+    // handed over — the three that place the fault.
     expect(entry.expectedSourceFrame).toBeGreaterThanOrEqual(0)
-    expect(entry.acquiredTexturePtsUs).toBeGreaterThan(0)
+    expect(entry.acquiredMarker).toBe(shown)
+    expect(entry.submittedMarker).toBe(shown)
     expect(entry.slot).toBeGreaterThanOrEqual(0)
     expect(entry.frameId).toBeGreaterThanOrEqual(0)
   })
@@ -218,10 +303,10 @@ describe('wrong instant attribution', () => {
 })
 
 describe('texture timestamp domain', () => {
-  it('refuses to compare a system-clock timestamp against media time', () => {
+  it('records the domain it established rather than assuming one', () => {
     /*
       Measured on a Pixel 7: `SurfaceTexture.getTimestamp` returns about
-      175,110,822,173 us — forty-nine hours of uptime — not the frame's
+      175,110,822,173 us — forty-eight hours of uptime — not the frame's
       presentation time. Assuming the domain called all 300 instants of a
       correct clip a wrong acquisition.
     */
@@ -230,17 +315,70 @@ describe('texture timestamp domain', () => {
       texturePtsUs: 175_110_822_173 + r.frameId * 33_333,
     }))
     const result = checkCadence(CLIPB, rows)
-    expect(result.identity.textureInMediaTime).toBe(false)
+    expect(result.identity.timestampDomain).toBe('system')
     expect(result.identity.medianTextureSkewUs).toBeGreaterThan(1_000_000)
-    // The check falls back rather than flooding: nothing is called a wrong
-    // acquisition on evidence that cannot support it.
-    expect(result.wrong.filter((w) => w.cause === 'wrong-acquisition')).toHaveLength(0)
+    // The markers still carry identity, so the clip is judged on those.
+    expect(result.identity.pixelIdentity).toBe(true)
+    expect(result.identity.identityUnverified).toBe(0)
     expect(result.pass).toBe(true)
   })
 
+  it('reports unverified rather than restoring confidence it cannot support', () => {
+    /*
+      Probe off and the timestamps in the system domain: there is no evidence
+      about which frame was shown. The earlier version fell back to the paired
+      metadata and passed, which is the same mistake the band exists to correct.
+    */
+    const rows = unprobed(onGrid(CLIPB, 90)).map((r) => ({
+      ...r,
+      texturePtsUs: 175_110_822_173 + r.frameId * 33_333,
+    }))
+    const result = checkCadence(CLIPB, rows)
+    expect(result.identity.pixelIdentity).toBe(false)
+    expect(result.identity.identityUnverified).toBeGreaterThan(80)
+    expect(result.pass).toBe(false)
+  })
+
   it('uses the texture timestamp when it really is media time', () => {
-    const result = checkCadence(CLIPB, onGrid(CLIPB, 90))
-    expect(result.identity.textureInMediaTime).toBe(true)
+    const result = checkCadence(CLIPB, unprobed(onGrid(CLIPB, 90)))
+    expect(result.identity.timestampDomain).toBe('media')
     expect(result.identity.medianTextureSkewUs).toBe(0)
+    expect(result.identity.identityUnverified).toBe(0)
+  })
+
+  it('reports frame-time tails per clip, where the rate is known', () => {
+    /*
+      The aggregate mixes rates: a 0.5x clip holds each picture for two output
+      intervals by design, and a global p95 at 66.7 ms is that hold rather than
+      a stall. Per clip, a delay cannot hide inside a legitimate one.
+    */
+    const result = checkCadence(PROVA, onGrid(PROVA, 120))
+    expect(result.frameTimeUs.samples).toBe(119)
+    expect(result.frameTimeUs.p50).toBe(33333)
+  })
+})
+
+describe('offset distribution', () => {
+  it('counts how far off each instant was, correct instants included', () => {
+    const rows = onGrid(CLIPB, 90)
+    rows[40] = { ...rows[40]!, submittedMarker: rows[40]!.acquiredMarker - 1, acquiredMarker: rows[40]!.acquiredMarker - 1 }
+    const result = checkCadence(CLIPB, rows)
+    expect(result.offsets['0']).toBeGreaterThan(80)
+    expect(result.offsets['-1']).toBe(1)
+  })
+
+  it('converts the worst offset into project time, where it can be judged', () => {
+    /*
+      A count of wrong instants says nothing on its own. One source frame is
+      16.7 ms of project time at 2x and 66.7 ms at 0.5x, and the tolerance the
+      rest of the system is held to is 60 ms.
+    */
+    const rows = onGrid(CLIPB, 90)
+    rows[40] = { ...rows[40]!, submittedMarker: rows[40]!.acquiredMarker - 3, acquiredMarker: rows[40]!.acquiredMarker - 3 }
+    expect(checkCadence(CLIPB, rows).worstOffsetUs).toBe(50_000)
+
+    const slow = onGrid(PROVA, 120)
+    slow[40] = { ...slow[40]!, submittedMarker: slow[40]!.acquiredMarker - 1, acquiredMarker: slow[40]!.acquiredMarker - 1 }
+    expect(checkCadence(PROVA, slow).worstOffsetUs).toBe(66_667)
   })
 })

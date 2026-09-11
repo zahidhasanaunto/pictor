@@ -38,6 +38,11 @@ import {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
+import {
+  MARKER_CLIP,
+  MARKER_TIMELINE_END_US,
+  createMarkerIdentityProject,
+} from '../media/markerIdentityFixture'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'
 import {
   readSpikeLifecycle,
@@ -107,6 +112,26 @@ export function SharedClockSpike() {
     the whole question.
   */
   const [lifecycle, setLifecycle] = useState<SpikeLifecycle>('ring')
+  /*
+    Two switches, both off by default.
+
+    `markerProbe` reads each frame's band back out of the GPU, which stalls;
+    `markerProject` swaps the three-clip acceptance document for one generated
+    clip at 2x. They are separate because the probe is also worth running
+    against the real document, and the clip is also worth playing without it.
+  */
+  const [markerProbe, setMarkerProbe] = useState(false)
+  const [markerProject, setMarkerProject] = useState(false)
+  /*
+    Mirrored in a ref because the callbacks that read it do not depend on it.
+
+    `start` and the cadence report are `useCallback`s with deliberately narrow
+    dependency arrays — rebuilding them mid-run would drop the sampling they
+    own. A first attempt at this toggle read the state through those closures
+    and silently ran the three-clip document instead, reporting `clips: 3` for
+    what was supposed to be one generated clip.
+  */
+  const markerProjectRef = useRef(false)
   useEffect(() => {
     let cancelled = false
     void readSpikeLifecycle().then((value) => {
@@ -149,6 +174,15 @@ export function SharedClockSpike() {
     displayHeight: STAGE.height,
     // The spike's subject, and the third control's only difference.
     retainPresentation: lifecycle === 'ring',
+    /*
+      Identity from pixels, and it costs a GPU stall per frame.
+
+      `readPixels` waits for the draw that produced the image, so a run with
+      this on measures the probe rather than the path. Frame-time and
+      synchronisation results are taken from runs with it off; identity results
+      from runs with it on. Never both from one run.
+    */
+    markerProbe,
   })
 
   /*
@@ -358,7 +392,19 @@ export function SharedClockSpike() {
       source's frame count, which asked a 2x clip to run at 60 fps and then
       scored it for refusing.
     */
-    const clips: CadenceClip[] = [
+    const clips: CadenceClip[] = markerProjectRef.current
+      ? [
+          {
+            name: 'marker 2x',
+            timelineStartUs: 0,
+            timelineEndUs: MARKER_TIMELINE_END_US,
+            sourceStartUs: 0,
+            sourceEndUs: MARKER_CLIP.durationUs,
+            speed: MARKER_CLIP.speed,
+            sourceFps: MARKER_CLIP.fps,
+          },
+        ]
+      : [
       {
         name: 'clipa 1x',
         timelineStartUs: 0,
@@ -386,10 +432,25 @@ export function SharedClockSpike() {
         speed: 0.5,
         sourceFps: 30,
       },
-    ]
+        ]
     for (const clip of clips) {
       const cadence = checkCadence(clip, records)
       const { wrong, ...summary } = cadence
+      /*
+        A sample of the wrong instants, not just their count.
+
+        Twelve is enough to see whether they cluster or scatter, and small
+        enough that a logcat buffer still holds the rest of the run.
+      */
+      say('SPIKEWRONG', {
+        clip: clip.name,
+        rows: wrong.slice(0, 12).map((w) => [
+          Math.round(w.projectUs / 1000),
+          w.expectedSourceFrame,
+          w.submittedMarker,
+          w.cause,
+        ]),
+      })
       say('SPIKECADENCE', {
         ...summary,
         wrongCount: wrong.length,
@@ -468,7 +529,9 @@ export function SharedClockSpike() {
   const start = useCallback(async () => {
     samples.current = []
     setNote('preparing…')
-    const project = createMusicAcceptanceProject()
+    const project = markerProjectRef.current
+      ? createMarkerIdentityProject()
+      : createMusicAcceptanceProject()
 
     /*
       The mix, prepared exactly as the preview prepares it.
@@ -700,6 +763,9 @@ export function SharedClockSpike() {
    * refused without ever building a player.
    */
   const raceABC = useCallback(async () => {
+    // Always the acceptance document, whatever the identity toggle says: the
+    // supersession gate is about three preparations racing, and a one-clip
+    // fixture would quietly make it a weaker test than the one that passed.
     const project = createMusicAcceptanceProject()
     const program = compileAudioMixProgram(project)
     const resolved = resolveMixSources(project, program, (x) =>
@@ -783,6 +849,16 @@ export function SharedClockSpike() {
     ['Cfg:prod', () => void writeSpikeLifecycle('production')],
     ['Cfg:comp', () => void writeSpikeLifecycle('composition')],
     ['Cfg:ring', () => void writeSpikeLifecycle('ring')],
+    // One clip at 2x whose frames name themselves: the isolated case the
+    // identity trace points at.
+    [
+      'Proj:mkr',
+      () =>
+        setMarkerProject((on) => {
+          markerProjectRef.current = !on
+          return !on
+        }),
+    ],
     ['Start', () => void start()],
     ['Play', () => run('play', () => spikePlay(), 20_000)],
     ['Seek0', () => run('seek-back', () => spikeSeek(0), 6000)],
@@ -792,6 +868,7 @@ export function SharedClockSpike() {
     ['L2', () => retentionCycle(RetentionLayer.Snapshots)],
     ['L3', () => retentionCycle(RetentionLayer.Published)],
     ['L4', () => retentionCycle(RetentionLayer.WrappedTexture)],
+    ['Probe', () => setMarkerProbe((on) => !on)],
     ['Report', report],
     ['A>B>C', () => void raceABC()],
     ['Localise', localise],
@@ -835,7 +912,18 @@ export function SharedClockSpike() {
           </Pressable>
         ))}
       </View>
-      <Text style={styles.note}>{note}</Text>
+      {/*
+        Which switches are armed, on screen.
+
+        Both change what a run means — one swaps the document, the other adds a
+        per-frame GPU stall — and a run whose configuration is only visible in
+        the operator's memory is a run whose numbers cannot be trusted later.
+      */}
+      <Text style={styles.note}>
+        {note}
+        {markerProject ? ' · marker clip' : ''}
+        {markerProbe ? ' · probe (stalls)' : ''}
+      </Text>
     </View>
   )
 }

@@ -24,6 +24,7 @@ import {
   type PresentationRing,
   acquireIntoRing,
   displayedImage,
+  readSubmittedMarker,
   emptyPresentationRing,
   ensureRing,
   invalidateQueued,
@@ -62,6 +63,19 @@ export interface SubmissionRecord {
   /** Which ring slot carried it. */
   slot: number
   occupancy: number
+  /**
+   * The frame index read out of the slot's pixels, and out of the picture
+   * handed to composition.
+   *
+   * -1 when the probe was off or the band could not be read, with
+   * `markerFailure` saying which. The two are recorded separately because a
+   * wrapped texture aliases storage the ring may redraw, and a disagreement
+   * between them is that storage changing underneath composition.
+   */
+  acquiredMarker: number
+  submittedMarker: number
+  /** Empty when the band was read; otherwise why it was not. */
+  markerFailure: string
 }
 
 /** How many submissions are retained. @experimental */
@@ -221,6 +235,14 @@ export interface ExternalTextureOptions {
   displayWidth?: number
   displayHeight?: number
   enabled?: boolean
+  /**
+   * Read each frame's marker band back out of the pixels.
+   *
+   * Diagnostics only, and it stalls: `readPixels` on a GPU-backed image waits
+   * for the draw that produced it. No timing result may be taken from a run
+   * with this on, and it must stay off in anything but the spike.
+   */
+  markerProbe?: boolean
   /**
    * Hold each frame in owned GPU storage until its intended presentation time.
    *
@@ -435,7 +457,13 @@ export function useExternalTexture(
   surface: ExternalTextureSurface | undefined,
   options: ExternalTextureOptions,
 ): ExternalTextureFrame {
-  const { width, height, enabled = true, retainPresentation = false } = options
+  const {
+    width,
+    height,
+    enabled = true,
+    retainPresentation = false,
+    markerProbe = false,
+  } = options
   const surfaceGeneration = options.surfaceGeneration ?? (surface ? 1 : 0)
   // The crop is expressed against whatever rectangle the image is drawn into,
   // so the destination extent has to be known here.
@@ -600,6 +628,14 @@ export function useExternalTexture(
       if (promoteDue(ring, frameInfo.timestamp * 1e6, epoch)) {
         retainedImage.value = displayedImage(ring)
         /*
+          Read from the picture being handed over, not from the slot's record.
+
+          The slot says which frame it was filled with; this says which frame is
+          in the storage composition will read. They must agree, and the only
+          way to notice when they do not is to ask the picture.
+        */
+        const submittedMarker = readSubmittedMarker(ring, markerProbe)
+        /*
           One submission record per promotion.
 
           Written here because this is the instant composition begins consuming
@@ -616,6 +652,9 @@ export function useExternalTexture(
           texturePtsUs: ring.displayedTexturePtsUs,
           slot: ring.displayedSlot,
           occupancy: occupancy(ring),
+          acquiredMarker: ring.displayedMarker,
+          submittedMarker: submittedMarker.index,
+          markerFailure: submittedMarker.failure,
         }
         submissionWrites.value += 1
       }
@@ -817,7 +856,7 @@ export function useExternalTexture(
           // What the texture said it held, from the identity check at the latch.
           texturePtsUs: live.field(SampleField.TexturePtsUs),
           acquiredNs: atNs,
-        })
+        }, markerProbe)
         ringLive.value = liveRingResources(ring)
         ringOverflows.value = ring.overflows
         ringPeak.value = ring.peakOccupancy

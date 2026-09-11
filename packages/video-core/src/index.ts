@@ -212,6 +212,18 @@ export {
 } from './audioMix'
 
 export {
+  decodeFrameMarker,
+  encodeFrameMarker,
+  frameMarkerRegion,
+  FRAME_MARKER,
+  FRAME_MARKER_BLOCKS,
+  FRAME_MARKER_RANGE,
+  type MarkerFailure,
+  type MarkerReading,
+  type MarkerRegion,
+} from './frameMarker'
+
+export {
   planClipShards,
   resampleClip,
   validateResampleRequest,

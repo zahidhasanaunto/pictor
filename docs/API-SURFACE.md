@@ -431,7 +431,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-237 exported names.
+246 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -489,6 +489,7 @@ only when someone deliberately marks it.
 | `createVideoProject` | function | yes | pre-1.0 |
 | `createVideoStore` | function | yes | experimental |
 | `DecodedFrame` | interface | yes | pre-1.0 |
+| `decodeFrameMarker` | function | yes | experimental |
 | `DEFAULT_DURATION_POLICY` | const | yes | pre-1.0 |
 | `DEFAULT_PHOTO_MICROS` | const | yes | pre-1.0 |
 | `describeIssues` | function | yes | pre-1.0 |
@@ -496,10 +497,15 @@ only when someone deliberately marks it.
 | `deserializeVideo` | function | yes | pre-1.0 |
 | `DurationPolicy` | type | yes | pre-1.0 |
 | `durationPolicyOf` | function | yes | pre-1.0 |
+| `encodeFrameMarker` | function | yes | experimental |
 | `END_EPSILON_US` | const | yes | experimental |
 | `equalValue` | function | yes | pre-1.0 |
 | `ExportSourceContext` | type | yes | experimental |
 | `formatMicros` | function | yes | pre-1.0 |
+| `FRAME_MARKER` | const | yes | experimental |
+| `FRAME_MARKER_BLOCKS` | const | yes | experimental |
+| `FRAME_MARKER_RANGE` | const | yes | experimental |
+| `frameMarkerRegion` | function | yes | experimental |
 | `frameToMicros` | function | yes | pre-1.0 |
 | `gainAt` | function | yes | experimental |
 | `hitTestOverlays` | function | yes | experimental |
@@ -512,6 +518,9 @@ only when someone deliberately marks it.
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
 | `layout` | function | yes | pre-1.0 |
+| `MarkerFailure` | type | yes | experimental |
+| `MarkerReading` | interface | yes | experimental |
+| `MarkerRegion` | interface | yes | experimental |
 | `MAX_AUTOSCROLL_PX_PER_SECOND` | const | yes | experimental |
 | `MAX_JSON_DEPTH` | const | yes | pre-1.0 |
 | `MAX_PLAYBACK_RATE` | const | — | pre-1.0 |
@@ -1259,4 +1268,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1180 | 1162 | 0 | 483 | 694 | 3 |
+| 1189 | 1171 | 0 | 483 | 703 | 3 |

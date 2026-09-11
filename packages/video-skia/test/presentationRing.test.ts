@@ -1,15 +1,52 @@
 import { describe, expect, it, vi } from 'vitest'
+import {
+  FRAME_MARKER_BLOCKS,
+  encodeFrameMarker,
+  frameMarkerRegion,
+  resampleClip,
+} from '@pictor/video-core'
+
+/** The marker band for one index, at whatever size the probe asks for. */
+function paintBand(index: number): Uint8Array {
+  const region = frameMarkerRegion(RING_W, RING_H)
+  const blockW = region.width / FRAME_MARKER_BLOCKS
+  const blocks = encodeFrameMarker(index)
+  const pixels = new Uint8Array(region.width * region.height * 4)
+  for (let y = 0; y < region.height; y += 1) {
+    for (let x = 0; x < region.width; x += 1) {
+      const level = blocks[Math.min(FRAME_MARKER_BLOCKS - 1, Math.floor(x / blockW))] ? 255 : 0
+      const p = (y * region.width + x) * 4
+      pixels[p] = level
+      pixels[p + 1] = level
+      pixels[p + 2] = level
+      pixels[p + 3] = 255
+    }
+  }
+  return pixels
+}
+
+const RING_W = 540
+const RING_H = 960
 
 vi.mock('@shopify/react-native-skia', () => {
   let made = 0
   return {
+    AlphaType: { Unpremul: 3 },
+    ColorType: { RGBA_8888: 4 },
     Skia: {
       Image: {
         // Mirrors the real factory: one image per slot, wrapping the surface's
         // own texture rather than snapshotting it.
-        MakeImageFromNativeTextureUnstable: (texture: { id: number }) => ({
+        MakeImageFromNativeTextureUnstable: (texture: {
+          id: number
+          band: () => Uint8Array | null
+        }) => ({
           pts: -1,
           texture,
+          // The image views the surface's storage, so the band it reads back is
+          // whatever was last drawn there — which is the aliasing the real
+          // wrapped texture has and a snapshot would not.
+          readPixels: () => texture.band(),
           dispose: () => {},
         }),
       },
@@ -23,7 +60,10 @@ vi.mock('@shopify/react-native-skia', () => {
             last: -1,
             getCanvas: () => ({ drawImage: (img: { pts: number }) => (surface.last = img.pts) }),
             flush: () => {},
-            getNativeTextureUnstable: () => ({ id: surface.id }),
+            getNativeTextureUnstable: () => ({
+              id: surface.id,
+              band: () => (surface.last < 0 ? null : paintBand(surface.last)),
+            }),
             makeImageSnapshot: (_b: unknown, out?: { pts: number }) => {
               if (out) {
                 out.pts = surface.last
@@ -55,6 +95,7 @@ const {
   setPoolContext,
   occupancy,
   promoteDue,
+  readSubmittedMarker,
   releaseRing,
 } = await import('../src/presentationRing')
 
@@ -437,5 +478,140 @@ describe('wrapped texture aliasing', () => {
     promoteDue(ring, 0, 1)
     releaseRing(ring)
     expect(ring.returnedWhileReferenced).toBe(0)
+  })
+})
+
+describe('promotion policy', () => {
+  /*
+    The policy, stated: at each output instant the ring shows the frame the
+    shared resampling rule names — the last source frame at or before it.
+
+    This is the contract, not an observation. Newest-due promotion was changed
+    on the theory that it explained the 2x clip's wrong instants and it did not:
+    30 wrong before, 29 and 31 after. It is kept because the rule says so, and
+    these tests are what keeps it honest about that.
+  */
+  const FPS = 30
+  const SPEED = 2
+  const STEP_US = Math.round(1_000_000 / FPS)
+
+  function planned() {
+    return resampleClip({
+      sourceStartUs: 0,
+      sourceEndUs: 2_000_000,
+      speed: SPEED,
+      sourceFps: FPS,
+      targetFps: FPS,
+    })
+  }
+
+  it('shows the frame the shared rule names at every instant', () => {
+    const plan = planned()
+    const ring = emptyPresentationRing()
+    ensureRing(ring, RING_W, RING_H)
+
+    // Source frame i is due at its own time divided by the speed.
+    const dueOf = (i: number) => Math.round((i * 1_000_000) / FPS / SPEED)
+    let nextSource = 0
+    const shown: number[] = []
+
+    for (const frame of plan.frames) {
+      const instantUs = Number(frame.outputPtsUs)
+      // Everything that has arrived by this instant goes into the ring first.
+      while (nextSource < 60 && dueOf(nextSource) <= instantUs) {
+        acquireIntoRing(
+          ring,
+          { pts: nextSource } as never,
+          {
+            frameId: nextSource,
+            epoch: 1,
+            ptsUs: dueOf(nextSource),
+            intervalUs: STEP_US,
+            dueNs: dueOf(nextSource) * 1000,
+            texturePtsUs: dueOf(nextSource),
+            acquiredNs: dueOf(nextSource) * 1000,
+          },
+          true,
+        )
+        nextSource += 1
+      }
+      promoteDue(ring, instantUs * 1000, 1)
+      shown.push(readSubmittedMarker(ring, true).index)
+    }
+
+    expect(shown).toEqual(plan.frames.map((f) => f.sourceFrameIndex))
+  })
+
+  it('holds a picture across instants when the rule repeats it', () => {
+    // Below 1x the rule names the same source frame at consecutive instants,
+    // and promoting something newer would run the clip fast.
+    const ring = emptyPresentationRing()
+    ensureRing(ring, RING_W, RING_H)
+    put(ring, 1, 0, 0)
+    promoteDue(ring, 0, 1)
+    expect(ring.displayedPtsUs).toBe(0)
+    // Nothing new is due yet: the same picture must still be the answer.
+    put(ring, 2, 66_666, 100)
+    promoteDue(ring, 33 * MS, 1)
+    expect(ring.displayedPtsUs).toBe(0)
+  })
+
+  it('never moves the picture backwards', () => {
+    // The one thing newest-due must not cost: a late arrival older than what is
+    // displayed can never be shown, whatever its due time says.
+    const ring = emptyPresentationRing()
+    ensureRing(ring, RING_W, RING_H)
+    put(ring, 1, 2000, 0)
+    promoteDue(ring, 10 * MS, 1)
+    put(ring, 2, 1000, 0)
+    promoteDue(ring, 20 * MS, 1)
+    expect(ring.displayedPtsUs).toBe(2000)
+  })
+
+  it('reads the submitted picture from the storage handed over', () => {
+    /*
+      Not from the slot's bookkeeping. The wrapped texture aliases storage the
+      ring may redraw, so the only reading that can catch that is one taken from
+      the image composition is holding.
+    */
+    const ring = emptyPresentationRing()
+    ensureRing(ring, RING_W, RING_H)
+    acquireIntoRing(
+      ring,
+      { pts: 7 } as never,
+      {
+        frameId: 1,
+        epoch: 1,
+        ptsUs: 1000,
+        intervalUs: 33_333,
+        dueNs: 0,
+        texturePtsUs: 1000,
+        acquiredNs: 0,
+      },
+      true,
+    )
+    promoteDue(ring, 10 * MS, 1)
+    expect(ring.displayedMarker).toBe(7)
+    expect(readSubmittedMarker(ring, true).index).toBe(7)
+
+    // Now write over the storage the displayed image views — the violation the
+    // invariant forbids. The slot still claims frame 7; the picture says
+    // otherwise, and only the reading taken from the picture can tell.
+    const surface = ring.slots[ring.displayedSlot]!.surface as unknown as {
+      getCanvas: () => { drawImage: (i: { pts: number }) => void }
+    }
+    surface.getCanvas().drawImage({ pts: 99 })
+    expect(ring.displayedMarker).toBe(7)
+    expect(readSubmittedMarker(ring, true).index).toBe(99)
+  })
+
+  it('says unread rather than legible when the probe is off', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, RING_W, RING_H)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 10 * MS, 1)
+    const reading = readSubmittedMarker(ring, false)
+    expect(reading.index).toBe(-1)
+    expect(reading.failure).toBe('unread')
   })
 })

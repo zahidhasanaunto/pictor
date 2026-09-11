@@ -1,3 +1,4 @@
+import { readSlotMarker, type SlotMarker } from './markerProbe'
 import { Skia, type SkImage, type SkSurface } from '@shopify/react-native-skia'
 
 /**
@@ -77,6 +78,16 @@ export interface RingSlot {
    * number arriving late.
    */
   texturePtsUs: number
+  /**
+   * The frame index read out of this slot's pixels when it was copied in.
+   *
+   * The identity that does not depend on a timestamp. Read again at submission
+   * and compared: the two must agree, because a wrapped texture aliases storage
+   * the ring is free to redraw, and a disagreement is that storage changing
+   * under a picture composition still holds.
+   */
+  acquiredMarker: number
+  acquiredMarkerFailure: string
   acquiredNs: number
   copiedNs: number
   promotedNs: number
@@ -129,6 +140,8 @@ export interface PresentationRing {
   displayedPtsUs: number
   displayedIntervalUs: number
   displayedTexturePtsUs: number
+  /** The frame index read out of the displayed slot when it was acquired. */
+  displayedMarker: number
   /** Which slot the displayed frame came from. */
   displayedSlot: number
   displayedSubmittedNs: number
@@ -379,6 +392,8 @@ function emptySlot(): RingSlot {
     intervalUs: 0,
     dueNs: 0,
     texturePtsUs: -1,
+    acquiredMarker: -1,
+    acquiredMarkerFailure: 'unread',
     acquiredNs: 0,
     copiedNs: 0,
     promotedNs: 0,
@@ -416,6 +431,7 @@ export function emptyPresentationRing(): PresentationRing {
     displayedPtsUs: -1,
     displayedIntervalUs: 0,
     displayedTexturePtsUs: -1,
+    displayedMarker: -1,
     displayedSlot: -1,
     displayedSubmittedNs: 0,
     submissions: 0,
@@ -545,6 +561,15 @@ export function acquireIntoRing(
     texturePtsUs: number
     acquiredNs: number
   },
+  /**
+   * Read this slot's pixels back and record which frame they hold.
+   *
+   * Off by default and passed rather than stored: module state on the UI
+   * runtime is not the module state the JS runtime writes, so a flag set from
+   * JS would silently never arrive. It also stalls — see `readSlotMarker` — so
+   * no timing result may be taken from a run with it on.
+   */
+  readMarker = false,
 ): boolean {
   'worklet'
   let free = -1
@@ -608,6 +633,16 @@ export function acquireIntoRing(
   slot.texturePtsUs = frame.texturePtsUs
   slot.acquiredNs = frame.acquiredNs
   slot.copiedNs = frame.acquiredNs
+  /*
+    Read after the flush, from the slot rather than from the source.
+
+    The question is what landed in the storage composition will read, not what
+    the decoder handed over: a copy that dropped or reordered a frame is
+    invisible at the source and plain here.
+  */
+  const marker = readSlotMarker(slot.image, ring.width, ring.height, readMarker)
+  slot.acquiredMarker = marker.index
+  slot.acquiredMarkerFailure = marker.failure
   const used = occupancy(ring)
   if (used > ring.peakOccupancy) ring.peakOccupancy = used
   return true
@@ -700,6 +735,7 @@ export function promoteDue(ring: PresentationRing, nowNs: number, epoch: number)
   ring.displayedPtsUs = winner.ptsUs
   ring.displayedIntervalUs = winner.intervalUs
   ring.displayedTexturePtsUs = winner.texturePtsUs
+  ring.displayedMarker = winner.acquiredMarker
   ring.displayedSlot = best
   ring.displayedSubmittedNs = nowNs
   return true
@@ -712,6 +748,25 @@ export function displayedImage(ring: PresentationRing): SkImage | null {
     if (ring.slots[i]!.state === SlotState.Displayed) return ring.slots[i]!.image
   }
   return null
+}
+
+/**
+ * What the picture handed to composition actually contains.
+ *
+ * Read from `displayedImage`'s own storage at the moment it is submitted, not
+ * from the slot's bookkeeping, so it is independent of the association being
+ * tested. Compared against the slot's acquisition reading it also proves the
+ * aliasing invariant in pixels: the same storage must still hold the same frame.
+ *
+ * Declared below `displayedImage` deliberately. A worklet captures its callee
+ * when it is defined and function hoisting does not follow, which is how this
+ * file crashed with `undefined is not a function` once already.
+ *
+ * @experimental
+ */
+export function readSubmittedMarker(ring: PresentationRing, enabled: boolean): SlotMarker {
+  'worklet'
+  return readSlotMarker(displayedImage(ring), ring.width, ring.height, enabled)
 }
 
 /**

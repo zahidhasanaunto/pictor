@@ -40,6 +40,17 @@ export interface SubmissionRecord {
   /** Which ring slot carried it. */
   slot: number
   occupancy: number
+  /**
+   * The frame index read out of the slot's pixels when it was acquired.
+   *
+   * -1 when the probe was off or the band could not be read; `markerFailure`
+   * says which.
+   */
+  acquiredMarker: number
+  /** The frame index read out of the picture actually handed to composition. */
+  submittedMarker: number
+  /** Empty when the band was read; otherwise why it was not. */
+  markerFailure: string
 }
 
 /** @experimental */
