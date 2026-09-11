@@ -265,6 +265,22 @@ export function setPoolContext(token: string): void {
   poolState.contextToken = token
 }
 
+/*
+  Declared above `poolStatus`, which calls it.
+
+  A worklet captures its callee when it is defined and function hoisting does
+  not follow. `poolStatus` sat above this and had never been called from the UI
+  runtime; the first frame callback that did took the whole process down with
+  `CppException: undefined is not a function`.
+*/
+/** Surfaces held by the pool, so a gate can see the bound rather than infer it. @experimental */
+export function pooledSurfaceCount(): number {
+  'worklet'
+  let total = 0
+  for (let i = 0; i < surfacePool.length; i += 1) total += surfacePool[i]!.surfaces.length
+  return total
+}
+
 /** What the pool holds and how it is bounded. @experimental */
 export function poolStatus(): {
   /**
@@ -417,13 +433,6 @@ function returnToPool(
   }
 }
 
-/** Surfaces held by the pool, so a gate can see the bound rather than infer it. @experimental */
-export function pooledSurfaceCount(): number {
-  'worklet'
-  let total = 0
-  for (let i = 0; i < surfacePool.length; i += 1) total += surfacePool[i]!.surfaces.length
-  return total
-}
 
 /**
  * Live surfaces and images. Zero once the ring has been released. @experimental

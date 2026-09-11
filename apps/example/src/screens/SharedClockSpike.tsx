@@ -167,6 +167,7 @@ export function SharedClockSpike() {
     retainedCopyNs,
     retainedSkipped,
     retainedFailures,
+    poolLive,
   } = useExternalTexture(surface, {
     width: FRAME.width,
     height: FRAME.height,
@@ -870,6 +871,17 @@ export function SharedClockSpike() {
     ['L2', () => retentionCycle(RetentionLayer.Snapshots)],
     ['L3', () => retentionCycle(RetentionLayer.Published)],
     ['L4', () => retentionCycle(RetentionLayer.WrappedTexture)],
+    /*
+      What the pool is holding and what it has refused.
+
+      The lease tests prove the bookkeeping; only a device can show whether the
+      invalidation signal matches the real context lifecycle. This reads the
+      counters from the runtime that owns them, after a background and return.
+    */
+    [
+      'Pool',
+      () => say('SPIKEPOOL', poolLive.value),
+    ],
     ['Probe', () => setMarkerProbe((on) => !on)],
     ['Report', report],
     ['A>B>C', () => void raceABC()],

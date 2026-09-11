@@ -20,6 +20,7 @@ import { pacingDecision } from './presentationPacing'
 import {
   liveRingResources,
   releaseRing,
+  poolStatus,
   setPoolContext,
   type PresentationRing,
   acquireIntoRing,
@@ -414,6 +415,25 @@ export interface ExternalTextureFrame {
    * which settles on its own schedule and cannot say whose bytes they were.
    */
   ringLive: SharedValue<{ surfaces: number; images: number }>
+  /**
+   * What the surface pool holds and what it has refused.
+   *
+   * Published rather than exported: the pool is internal to this package, and a
+   * diagnostic that needed it should not have to widen the public surface. It
+   * is how a device run can show whether the context-invalidation signal
+   * matches the real lifecycle — `returnedStale` and `invalidated` rise when a
+   * context ends, and `surfaces` must be zero across a background.
+   */
+  poolLive: SharedValue<{
+    surfaces: number
+    idlePooledBytes: number
+    leasedBytes: number
+    invalidated: number
+    returnedStale: number
+    returnedWhileReferenced: number
+    epoch: number
+    contextToken: string
+  }>
   /** One record per submission to composition. @see SubmissionRecord */
   submissions: SharedValue<SubmissionRecord[]>
   submissionWrites: SharedValue<number>
@@ -576,6 +596,16 @@ export function useExternalTexture(
   const retainedSkipped = useSharedValue(0)
   const retainedFailures = useSharedValue(0)
   const ringLive = useSharedValue({ surfaces: 0, images: 0 })
+  const poolLive = useSharedValue({
+    surfaces: 0,
+    idlePooledBytes: 0,
+    leasedBytes: 0,
+    invalidated: 0,
+    returnedStale: 0,
+    returnedWhileReferenced: 0,
+    epoch: 0,
+    contextToken: '',
+  })
   const ringOverflows = useSharedValue(0)
   const ringPeak = useSharedValue(0)
   const ringOccupancy = useSharedValue(0)
@@ -897,6 +927,17 @@ export function useExternalTexture(
           acquiredNs: atNs,
         }, markerProbe, markerSourceFrames)
         ringLive.value = liveRingResources(ring)
+        const pool = poolStatus()
+        poolLive.value = {
+          surfaces: pool.surfaces,
+          idlePooledBytes: pool.idlePooledBytes,
+          leasedBytes: pool.leasedBytes,
+          invalidated: pool.invalidated,
+          returnedStale: pool.returnedStale,
+          returnedWhileReferenced: pool.returnedWhileReferenced,
+          epoch: pool.epoch,
+          contextToken: pool.contextToken,
+        }
         ringOverflows.value = ring.overflows
         ringPeak.value = ring.peakOccupancy
         ringOccupancy.value = occupancy(ring)
@@ -1089,6 +1130,7 @@ export function useExternalTexture(
     scheduleRejected,
     retainedImage,
     ringLive,
+    poolLive,
     submissions,
     submissionWrites,
     ringOverflows,
