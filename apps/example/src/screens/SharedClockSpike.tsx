@@ -14,10 +14,12 @@ import {
   spikeSeek,
   spikeStart,
   spikeState,
+  checkCadence,
   classifyExcursions,
   scoreSubmissions,
   windowAround,
   type CompositionSpikeState,
+  type CadenceClip,
   type SpikeSample,
 } from '@pictor/video-android'
 import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
@@ -26,6 +28,11 @@ import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
 import { runOnUI, useDerivedValue, useSharedValue } from 'react-native-reanimated'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'
+import {
+  readSpikeLifecycle,
+  writeSpikeLifecycle,
+  type SpikeLifecycle,
+} from '../media/musicProbeConfig'
 
 /** The document's size. The acceptance fixture is portrait 1080x1920. */
 const FRAME = { width: 1080, height: 1920 }
@@ -81,6 +88,25 @@ export function SharedClockSpike() {
   const seizedPlayer = useRef(false)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
   const [surface, setSurface] = useState<ExternalTextureSurface | undefined>(undefined)
+  /*
+    Which stack this process builds.
+
+    Read once at mount and applied before anything is created: mixing the three
+    in one process cannot say which owner accumulated graphics memory, which is
+    the whole question.
+  */
+  const [lifecycle, setLifecycle] = useState<SpikeLifecycle>('ring')
+  useEffect(() => {
+    let cancelled = false
+    void readSpikeLifecycle().then((value) => {
+      if (cancelled) return
+      setLifecycle(value)
+      say('SPIKELIFECYCLE', { configuration: value })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [])
   const textureId = useSharedValue(0)
 
   /*
@@ -110,8 +136,8 @@ export function SharedClockSpike() {
     height: FRAME.height,
     displayWidth: STAGE.width,
     displayHeight: STAGE.height,
-    // The spike's subject: hold each frame in owned storage until it is due.
-    retainPresentation: true,
+    // The spike's subject, and the third control's only difference.
+    retainPresentation: lifecycle === 'ring',
   })
 
   /*
@@ -314,35 +340,45 @@ export function SharedClockSpike() {
       of speed s holds each source frame for `sourceInterval / s` of project
       time, so its expected count over a span is the span divided by that.
     */
-    const clips = [
-      { name: 'clipa 1x', from: 0, to: 10_000_000, holdUs: 33_333 },
-      { name: 'clipb 2x', from: 10_000_000, to: 13_000_000, holdUs: 16_667 },
-      { name: 'prova 0.5x', from: 13_000_000, to: 33_000_000, holdUs: 66_667 },
+    /*
+      The clips as the playlist compiled them, checked against the shared
+      resampling rule at the preview's declared output rate — not against the
+      source's frame count, which asked a 2x clip to run at 60 fps and then
+      scored it for refusing.
+    */
+    const clips: CadenceClip[] = [
+      {
+        name: 'clipa 1x',
+        timelineStartUs: 0,
+        timelineEndUs: 10_000_000,
+        sourceStartUs: 0,
+        sourceEndUs: 10_000_000,
+        speed: 1,
+        sourceFps: 30,
+      },
+      {
+        name: 'clipb 2x',
+        timelineStartUs: 10_000_000,
+        timelineEndUs: 13_000_000,
+        sourceStartUs: 0,
+        sourceEndUs: 6_000_000,
+        speed: 2,
+        sourceFps: 30,
+      },
+      {
+        name: 'prova 0.5x',
+        timelineStartUs: 13_000_000,
+        timelineEndUs: 33_000_000,
+        sourceStartUs: 0,
+        sourceEndUs: 10_000_000,
+        speed: 0.5,
+        sourceFps: 30,
+      },
     ]
-    for (const clip of clips) {
-      const inClip = records.filter((r) => r.ptsUs >= clip.from && r.ptsUs < clip.to)
-      const unique = new Set(inClip.map((r) => r.ptsUs))
-      const stamps = [...unique].sort((a, b) => a - b)
-      const gaps: number[] = []
-      for (let i = 1; i < stamps.length; i += 1) gaps.push(stamps[i]! - stamps[i - 1]!)
-      gaps.sort((a, b) => a - b)
-      const covered = stamps.length > 1 ? stamps[stamps.length - 1]! - stamps[0]! : 0
-      say('SPIKECADENCE', {
-        clip: clip.name,
-        holdUs: clip.holdUs,
-        submitted: inClip.length,
-        uniqueFrames: unique.size,
-        // Over the span actually covered, not the clip's nominal length: a run
-        // that never reached the end would otherwise look like loss.
-        expectedFrames: covered > 0 ? Math.round(covered / clip.holdUs) + 1 : 0,
-        medianGapUs: gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 0,
-        maxGapUs: gaps.length > 0 ? gaps[gaps.length - 1] : 0,
-        // A gap of more than one hold is a presentation interval nobody saw.
-        missedIntervals: gaps.filter((g) => g > clip.holdUs * 1.5).length,
-      })
-    }
+    for (const clip of clips) say('SPIKECADENCE', checkCadence(clip, records))
 
     say('SPIKERETAIN', {
+      configuration: lifecycle,
       // Allocation reported, never inferred: two RGBA8 surfaces at the project
       // resolution, or zero when Skia refused them.
       surfaceBytes: retainedBytes.value,
@@ -428,6 +464,42 @@ export function SharedClockSpike() {
       return
     }
 
+    const { spec, unsupported } = compositionSpikeSpec(
+      project,
+      // The compiled program's own end, which is what the mix was trimmed to.
+      // Taking it from the compiler rather than from native keeps the duration
+      // on the same side of the boundary as every other timing value.
+      { uri: mix.uri, durationUs: Number(program.durationUs) },
+      resolveSource,
+    )
+    if (lifecycle === 'production') {
+      /*
+        Control 1: the production player on the production surface.
+
+        Nothing is released and no composition is built — this is the baseline
+        the other two are measured against, and it has to be the ordinary path
+        rather than a version of it.
+      */
+      Media3.setPlaylist(
+        {
+          items: spec.items.map((item, index) => ({
+            clipId: `spike-${index}`,
+            source: { kind: 'uri', uri: item.uri },
+            startUs: item.startUs,
+            endUs: item.endUs,
+            speed: item.speed,
+            muted: true,
+            timelineStartUs: 0,
+            timelineEndUs: item.endUs - item.startUs,
+          })) as never,
+          unsupported: [],
+        },
+        { windowIndex: 0, positionUs: 0 },
+      )
+      say('SPIKE', { stage: 'start', ok: true, configuration: lifecycle })
+      setNote('production stack')
+      return
+    }
     /*
       The other player gets the surface back first.
 
@@ -445,14 +517,6 @@ export function SharedClockSpike() {
     Media3.release()
     seizedPlayer.current = true
 
-    const { spec, unsupported } = compositionSpikeSpec(
-      project,
-      // The compiled program's own end, which is what the mix was trimmed to.
-      // Taking it from the compiler rather than from native keeps the duration
-      // on the same side of the boundary as every other timing value.
-      { uri: mix.uri, durationUs: Number(program.durationUs) },
-      resolveSource,
-    )
     say('SPIKESPEC', {
       items: spec.items,
       mixUri: mix.uri.slice(-24),
@@ -650,6 +714,11 @@ export function SharedClockSpike() {
 
   const buttons: [string, () => void][] = [
     ['Surface', createSurface],
+    // Each configuration needs its own fresh process, so these persist a
+    // choice and the next launch applies it.
+    ['Cfg:prod', () => void writeSpikeLifecycle('production')],
+    ['Cfg:comp', () => void writeSpikeLifecycle('composition')],
+    ['Cfg:ring', () => void writeSpikeLifecycle('ring')],
     ['Start', () => void start()],
     ['Play', () => run('play', () => spikePlay(), 20_000)],
     ['Seek0', () => run('seek-back', () => spikeSeek(0), 6000)],

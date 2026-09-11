@@ -315,16 +315,27 @@ export function acquireIntoRing(
   const started = performance.now()
   surface.getCanvas().drawImage(source, 0, 0)
   surface.flush()
-  // Updated in place, so a frame costs a blit and no allocation.
+  /*
+    Reuse the image object, and release one only when Skia replaces it.
+
+    Two variants were measured and both were worse. Disposing the snapshot
+    *before* redrawing the surface — on the theory that copy-on-write was
+    allocating fresh backing — took graphics memory to 2.2 GB after one mount
+    cycle and 4.2 GB after two, and the process died during the third. Dropping
+    the reuse argument and taking a fresh snapshot each frame does the same
+    thing by another route.
+
+    So the reuse form stays. It is not sufficient: the ring still retains far
+    more than its 33 MB of surfaces, and that is recorded as an open defect
+    rather than as a fix.
+  */
   const before = slot.image
   slot.image = surface.makeImageSnapshot(undefined, before ?? undefined)
-  // Counted only when it is a new object: passing one in asks Skia to update it
-  // in place, and counting that as a creation would report growth that is not
-  // happening.
-  if (before === null || slot.image !== before) {
-    if (before !== null) ring.imagesDisposed += 1
-    ring.imagesCreated += 1
+  if (before !== null && slot.image !== before) {
+    before.dispose()
+    ring.imagesDisposed += 1
   }
+  if (before === null || slot.image !== before) ring.imagesCreated += 1
   ring.copies += 1
   ring.lastCopyNs = Math.round((performance.now() - started) * 1e6)
   slot.state = SlotState.Queued

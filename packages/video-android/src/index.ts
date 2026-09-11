@@ -222,6 +222,12 @@ export {
   type ExcursionReport,
 } from './spikeExcursions'
 export {
+  PREVIEW_OUTPUT_FPS,
+  checkCadence,
+  type CadenceClip,
+  type CadenceResult,
+} from './previewCadence'
+export {
   scoreSubmissions,
   type ScoredSubmission,
   type SubmissionRecord,

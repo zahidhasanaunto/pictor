@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-180 exported names.
+184 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -686,7 +686,10 @@ only when someone deliberately marks it.
 | `AudioProbeFailure` | interface | yes | experimental |
 | `AudioProbeResult` | type | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
+| `CadenceClip` | interface | yes | experimental |
+| `CadenceResult` | interface | yes | experimental |
 | `cancelPreviewMix` | function | yes | experimental |
+| `checkCadence` | function | yes | experimental |
 | `classifyExcursions` | function | yes | experimental |
 | `classifyStall` | function | yes | experimental |
 | `CompositionSpikeItem` | interface | yes | experimental |
@@ -770,6 +773,7 @@ only when someone deliberately marks it.
 | `PreparedMix` | interface | yes | experimental |
 | `preparePreviewMix` | function | yes | experimental |
 | `PREVIEW_DRIFT_TOLERANCE_US` | const | yes | experimental |
+| `PREVIEW_OUTPUT_FPS` | const | yes | experimental |
 | `PreviewAudioBinding` | interface | yes | experimental |
 | `PreviewAudioDecision` | interface | yes | experimental |
 | `previewAudioDiagnostics` | const | yes | experimental |
@@ -1251,4 +1255,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1172 | 1154 | 0 | 483 | 686 | 3 |
+| 1176 | 1158 | 0 | 483 | 690 | 3 |

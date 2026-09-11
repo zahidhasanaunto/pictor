@@ -254,3 +254,28 @@ describe('GPU ownership', () => {
     expect(liveRingResources(ring)).toEqual({ surfaces: 0, images: 0 })
   })
 })
+
+describe('snapshot ownership', () => {
+  it('disposes the previous image when Skia hands back a new one', () => {
+    let disposed = 0
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    // A surface that never reuses: every snapshot is a fresh object, which is
+    // the case that leaked a full-resolution image per frame.
+    for (const slot of ring.slots) {
+      ;(slot.surface as unknown as { makeImageSnapshot: () => unknown }).makeImageSnapshot = () => ({
+        pts: 0,
+        dispose: () => {
+          disposed += 1
+        },
+      })
+    }
+    for (let i = 0; i < 10; i += 1) {
+      put(ring, i, i * 1000, 0)
+      promoteDue(ring, (i + 1) * MS, 1)
+    }
+    // Nine replacements across ten acquisitions into four slots.
+    expect(disposed).toBeGreaterThan(0)
+    expect(ring.imagesCreated - ring.imagesDisposed).toBeLessThanOrEqual(4)
+  })
+})

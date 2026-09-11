@@ -14,6 +14,43 @@ import type { PreviewParts } from '@pictor/video-android'
 
 const KEY = 'pictor.gate.music-probe-config'
 
+/**
+ * Which playback stack the shared-clock spike screen builds.
+ *
+ * Three matched configurations for the graphics-retention question, each
+ * needing its own fresh process: mixing them in one process cannot say which
+ * owner accumulated, and a counter returning to zero does not prove the GPU
+ * gave the pages back.
+ */
+const LIFECYCLE_KEY = 'pictor.gate.spike-lifecycle'
+
+/** @see LIFECYCLE_KEY */
+export type SpikeLifecycle =
+  /** The production player and surface. No CompositionPlayer, no ring. */
+  | 'production'
+  /** CompositionPlayer on the same surface path, ring disabled. */
+  | 'composition'
+  /** CompositionPlayer with the ring enabled. */
+  | 'ring'
+
+export async function readSpikeLifecycle(): Promise<SpikeLifecycle> {
+  try {
+    const raw = await AsyncStorage.getItem(LIFECYCLE_KEY)
+    return raw === 'production' || raw === 'composition' ? raw : 'ring'
+  } catch {
+    return 'ring'
+  }
+}
+
+export async function writeSpikeLifecycle(value: SpikeLifecycle): Promise<void> {
+  try {
+    await AsyncStorage.setItem(LIFECYCLE_KEY, value)
+  } catch {
+    // A configuration that cannot be persisted does not survive the restart,
+    // and the run reports which one it actually used.
+  }
+}
+
 /** @see MUSIC_PROBES */
 export interface MusicProbe {
   id: number
