@@ -15,6 +15,7 @@ import {
   spikeStart,
   spikeState,
   classifyExcursions,
+  scoreSubmissions,
   windowAround,
   type CompositionSpikeState,
   type SpikeSample,
@@ -94,6 +95,10 @@ export function SharedClockSpike() {
     image,
     transform,
     retainedImage,
+    submissions,
+    submissionWrites,
+    ringOverflows,
+    ringPeak,
     retainedBytes,
     retainedCopies,
     retainedCopyNs,
@@ -253,10 +258,41 @@ export function SharedClockSpike() {
     */
     const held = rows.filter((r) => !r.playing)
     const heldPositions = new Set(held.map((r) => r.positionUs))
+    /*
+      Scored where the picture is handed over, against the frame's valid span.
+
+      The audio clock is interpolated to each submission instant from the same
+      monotonic timeline the consumer stamps them on. Submission is not scanout:
+      the compositor presents later, and that delay is common to every frame and
+      is not measured here.
+    */
+    // The ring wraps, so a run longer than its capacity keeps the newest —
+    // and the count says whether anything was lost.
+    const written = submissionWrites.value
+    const records = submissions.value.filter((r) => r !== null && r !== undefined)
+    const submitted = scoreSubmissions(records, rows)
+    say('SPIKESUBMIT', {
+      written,
+      retainedRecords: records.length,
+      scored: submitted.scored,
+      unpaired: submitted.unpaired,
+      worstErrorUs: submitted.worstErrorUs,
+      excursions: submitted.excursions.length,
+      pass: submitted.pass,
+      cadenceUs: submitted.cadenceUs,
+      peakOccupancy: submitted.peakOccupancy,
+      toleranceUs: submitted.toleranceUs,
+    })
+    for (let i = 0; i < submitted.excursions.length && i < 24; i += 1) {
+      say('SPIKESUBEXC', submitted.excursions[i])
+    }
+
     say('SPIKERETAIN', {
       // Allocation reported, never inferred: two RGBA8 surfaces at the project
       // resolution, or zero when Skia refused them.
-      bytes: retainedBytes.value,
+      surfaceBytes: retainedBytes.value,
+      overflows: ringOverflows.value,
+      peakOccupancy: ringPeak.value,
       copies: retainedCopies.value,
       lastCopyUs: Math.round(retainedCopyNs.value / 1000),
       skippedBeforeDue: retainedSkipped.value,

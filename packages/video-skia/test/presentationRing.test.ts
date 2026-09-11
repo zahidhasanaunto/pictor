@@ -1,0 +1,199 @@
+import { describe, expect, it, vi } from 'vitest'
+
+vi.mock('@shopify/react-native-skia', () => {
+  let made = 0
+  return {
+    Skia: {
+      Surface: {
+        MakeOffscreen: (width: number, height: number) => {
+          made += 1
+          const surface = {
+            id: made,
+            width,
+            height,
+            last: -1,
+            getCanvas: () => ({ drawImage: (img: { pts: number }) => (surface.last = img.pts) }),
+            flush: () => {},
+            makeImageSnapshot: () => ({ pts: surface.last }),
+          }
+          return surface
+        },
+      },
+    },
+  }
+})
+
+const {
+  DropReason,
+  RING_SLOTS,
+  SlotState,
+  acquireIntoRing,
+  displayedImage,
+  emptyPresentationRing,
+  ensureRing,
+  invalidateQueued,
+  occupancy,
+  promoteDue,
+  releaseRing,
+} = await import('../src/presentationRing')
+
+const MS = 1e6
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const frame = (pts: number) => ({ pts }) as any
+
+function put(
+  ring: ReturnType<typeof emptyPresentationRing>,
+  id: number,
+  ptsUs: number,
+  dueMs: number,
+  epoch = 1,
+) {
+  return acquireIntoRing(ring, frame(ptsUs), {
+    frameId: id,
+    epoch,
+    ptsUs,
+    intervalUs: 33_333,
+    dueNs: dueMs * MS,
+    acquiredNs: dueMs * MS,
+  })
+}
+
+describe('presentation ring', () => {
+  it('caps allocation at four project-resolution surfaces', () => {
+    const ring = emptyPresentationRing()
+    expect(RING_SLOTS).toBe(4)
+    expect(ensureRing(ring, 1080, 1920)).toBe(true)
+    // The stated ceiling, including the displayed slot.
+    expect(ring.surfaceBytes).toBe(33_177_600)
+  })
+
+  it('does not allocate again during playback', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    const surfaces = ring.slots.map((s) => s.surface)
+    for (let i = 0; i < 20; i += 1) {
+      put(ring, i, i * 33_333, i * 33)
+      promoteDue(ring, (i * 33 + 1) * MS, 1)
+    }
+    expect(ring.slots.map((s) => s.surface)).toEqual(surfaces)
+  })
+
+  it('never overwrites a displayed or retiring slot', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    put(ring, 2, 2000, 10)
+    promoteDue(ring, 10 * MS, 1)
+    const displayed = ring.slots.find((s) => s.state === SlotState.Displayed)!
+    const retiring = ring.slots.find((s) => s.state === SlotState.Retiring)!
+    // Two of the four are spoken for: one on screen, one possibly still being
+    // read by the GPU.
+    expect(displayed.frameId).toBe(2)
+    expect(retiring.frameId).toBe(1)
+    put(ring, 3, 3000, 20)
+    expect(displayed.frameId).toBe(2)
+    expect(retiring.frameId).toBe(1)
+  })
+
+  it('refuses an arrival rather than evicting the queue, and says so', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    // Four slots: fill every one with a frame that is not due.
+    expect(put(ring, 1, 1000, 100)).toBe(true)
+    expect(put(ring, 2, 2000, 110)).toBe(true)
+    expect(put(ring, 3, 3000, 120)).toBe(true)
+    expect(put(ring, 4, 4000, 130)).toBe(true)
+    expect(occupancy(ring)).toBe(4)
+
+    expect(put(ring, 5, 5000, 140)).toBe(false)
+    // Counted, because an overflow must never read as successful cadence.
+    expect(ring.overflows).toBe(1)
+    expect(ring.droppedOverflow).toBe(1)
+    expect(DropReason.Overflow).toBe('overflow')
+    // And the queue kept its order: the frames already accepted are intact.
+    expect(ring.slots.map((s) => s.frameId).sort()).toEqual([1, 2, 3, 4])
+  })
+
+  it('promotes in timestamp order, not arrival order', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    // Out of order arrival: a later timestamp lands first.
+    put(ring, 1, 2000, 0)
+    put(ring, 2, 1000, 0)
+    promoteDue(ring, 10 * MS, 1)
+    // The earlier picture wins, or the seam would run backwards.
+    expect(ring.displayedPtsUs).toBe(1000)
+  })
+
+  it('drops a frame it can no longer show in order, as late', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    put(ring, 2, 2000, 0)
+    promoteDue(ring, 10 * MS, 1)
+    expect(ring.displayedPtsUs).toBe(1000)
+    // Frame 2 is still queued and newer; it is next, not dropped.
+    expect(ring.droppedLate).toBe(0)
+
+    put(ring, 3, 500, 0)
+    promoteDue(ring, 20 * MS, 1)
+    // 2 wins on timestamp; 3 is older than it and can never be shown in order.
+    expect(ring.displayedPtsUs).toBe(2000)
+    expect(ring.droppedLate).toBe(1)
+  })
+
+  it('holds a frame that is not due', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    put(ring, 2, 2000, 100)
+    expect(promoteDue(ring, 50 * MS, 1)).toBe(false)
+    // Composition keeps consuming the frame that is meant to be on screen.
+    expect(displayedImage(ring)).toEqual({ pts: 1000 })
+    expect(promoteDue(ring, 100 * MS, 1)).toBe(true)
+    expect(displayedImage(ring)).toEqual({ pts: 2000 })
+  })
+
+  it('invalidates queued frames from a superseded epoch', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    put(ring, 2, 2000, 100, 1)
+    // A seek: the waiting frame describes a position nobody is at.
+    expect(invalidateQueued(ring, 2)).toBe(1)
+    expect(ring.droppedEpoch).toBe(1)
+    // What is on screen is left alone: a stale picture beats a blank one.
+    expect(displayedImage(ring)).toEqual({ pts: 1000 })
+  })
+
+  it('counts queued frames lost to a resize', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 100)
+    ensureRing(ring, 128, 128)
+    expect(ring.droppedResize).toBe(1)
+    expect(ring.surfaceBytes).toBe(128 * 128 * 4 * 4)
+  })
+
+  it('releases every surface and reports the bytes given back', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 1080, 1920)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    expect(releaseRing(ring)).toBe(33_177_600)
+    expect(ring.surfaceBytes).toBe(0)
+    expect(ring.slots.every((s) => s.surface === null)).toBe(true)
+    expect(displayedImage(ring)).toBeNull()
+  })
+
+  it('records the peak occupancy rather than assuming the cap', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 100)
+    put(ring, 2, 2000, 110)
+    expect(ring.peakOccupancy).toBe(2)
+  })
+})

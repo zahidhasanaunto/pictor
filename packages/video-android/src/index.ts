@@ -221,6 +221,12 @@ export {
   type ExcursionCause,
   type ExcursionReport,
 } from './spikeExcursions'
+export {
+  scoreSubmissions,
+  type ScoredSubmission,
+  type SubmissionRecord,
+  type SubmissionReport,
+} from './submissionScoring'
 export { usePreviewAudio } from './usePreviewAudio'
 export { previewAudioDiagnostics } from './previewAudioDiagnostics'
 export type { PreviewAudioDiagnostics } from './previewAudioDiagnostics'

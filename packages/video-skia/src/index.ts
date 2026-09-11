@@ -72,6 +72,8 @@ export {
 export {
   useExternalTexture,
   SampleField,
+  SUBMISSION_RING,
+  type SubmissionRecord,
   type FrameTimings,
   type ExternalTextureFrame,
   type ExternalTextureOptions,

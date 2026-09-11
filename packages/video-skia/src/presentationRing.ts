@@ -1,0 +1,405 @@
+import { Skia, type SkImage, type SkSurface } from '@shopify/react-native-skia'
+
+/**
+ * A frame's whole life, from acquisition to the slot being reusable.
+ *
+ * ## Why a ring rather than two surfaces
+ *
+ * Two were measured and were not enough: 609 and 622 of about 1025 acquired
+ * frames were replaced before they were ever shown, because the schedule's lead
+ * is about 34 ms while the source's frame interval is 33 ms. A second frame
+ * always arrives before the first is due, so a single waiting slot is always
+ * occupied when the next one lands.
+ *
+ * Four slots, including the displayed one, is the cap — one displayed, one
+ * retiring while the GPU may still be reading it, and two waiting. That covers
+ * a lead of one frame interval with a spare. It is a ceiling, not a target: if
+ * four overflow, the arrival and due sequence says why, and the answer is not
+ * automatically a fifth.
+ *
+ * ## Retirement without a fence
+ *
+ * Nothing here can ask the GPU whether it has finished reading a slot. What it
+ * can do is refuse to reuse the slot that was displayed most recently: a frame
+ * submitted on the previous tick may still be in flight, and overwriting it is
+ * how a half-drawn picture appears. So a displaced slot spends one promotion in
+ * `Retiring` before it is free. That is an approximation and it is deliberately
+ * a conservative one — it costs a slot, never a frame.
+ *
+ * @experimental
+ */
+
+/** @experimental */
+export const SlotState = {
+  Free: 0,
+  /** Copied, waiting for its due time. */
+  Queued: 1,
+  /** What composition is consuming. */
+  Displayed: 2,
+  /** Displaced, and possibly still being read by the GPU. */
+  Retiring: 3,
+} as const
+
+/** @experimental */
+export type SlotStateValue = (typeof SlotState)[keyof typeof SlotState]
+
+/** Why a frame never reached the screen. @experimental */
+export const DropReason = {
+  /** No free slot. The arrival was refused; the queue kept its order. */
+  Overflow: 'overflow',
+  /** A seek or a new epoch invalidated it while it waited. */
+  Epoch: 'epoch',
+  /** A resize threw away the surfaces it lived in. */
+  Resize: 'resize',
+  /** Its due time passed while a later frame was already promoted. */
+  Late: 'late',
+} as const
+
+/** @experimental */
+export type DropReasonValue = (typeof DropReason)[keyof typeof DropReason]
+
+/** One slot, carrying the frame's identity through every stage. @experimental */
+export interface RingSlot {
+  surface: SkSurface | null
+  image: SkImage | null
+  state: SlotStateValue
+  frameId: number
+  epoch: number
+  ptsUs: number
+  /** How long this frame is the correct picture, in project time. */
+  intervalUs: number
+  dueNs: number
+  acquiredNs: number
+  copiedNs: number
+  promotedNs: number
+  submittedNs: number
+}
+
+/** @experimental */
+export interface PresentationRing {
+  slots: RingSlot[]
+  width: number
+  height: number
+  /** Surfaces actually allocated, times their size. */
+  surfaceBytes: number
+  /** Snapshot images held alongside them. */
+  imageBytes: number
+  copies: number
+  lastCopyNs: number
+  /** The most slots occupied at once, so a cap can be judged rather than assumed. */
+  peakOccupancy: number
+  overflows: number
+  droppedOverflow: number
+  droppedEpoch: number
+  droppedResize: number
+  droppedLate: number
+  promotions: number
+  /** The frame currently displayed, or -1. */
+  displayedFrameId: number
+  displayedPtsUs: number
+  displayedIntervalUs: number
+  displayedSubmittedNs: number
+  /** Rises whenever the displayed frame changes, so a consumer can react. */
+  submissions: number
+}
+
+/**
+ * The cap, including the displayed slot.
+ *
+ * Four at 1080x1920 RGBA8 is 33,177,600 bytes of surface. The snapshot images
+ * are reported separately rather than folded in, because whether they alias
+ * their surface is Skia's business and guessing at it would misreport the
+ * total.
+ *
+ * @experimental
+ */
+export const RING_SLOTS = 4
+
+function emptySlot(): RingSlot {
+  'worklet'
+  return {
+    surface: null,
+    image: null,
+    state: SlotState.Free,
+    frameId: -1,
+    epoch: -1,
+    ptsUs: -1,
+    intervalUs: 0,
+    dueNs: 0,
+    acquiredNs: 0,
+    copiedNs: 0,
+    promotedNs: 0,
+    submittedNs: 0,
+  }
+}
+
+/** @experimental */
+export function emptyPresentationRing(): PresentationRing {
+  'worklet'
+  const slots: RingSlot[] = []
+  for (let i = 0; i < RING_SLOTS; i += 1) slots.push(emptySlot())
+  return {
+    slots,
+    width: 0,
+    height: 0,
+    surfaceBytes: 0,
+    imageBytes: 0,
+    copies: 0,
+    lastCopyNs: 0,
+    peakOccupancy: 0,
+    overflows: 0,
+    droppedOverflow: 0,
+    droppedEpoch: 0,
+    droppedResize: 0,
+    droppedLate: 0,
+    promotions: 0,
+    displayedFrameId: -1,
+    displayedPtsUs: -1,
+    displayedIntervalUs: 0,
+    displayedSubmittedNs: 0,
+    submissions: 0,
+  }
+}
+
+/**
+ * Allocate every slot for this size, once.
+ *
+ * A resize is a reallocation: Skia surfaces are fixed size, and reusing one at
+ * the wrong size would letterbox silently. Queued frames die with their
+ * surfaces and are counted as such.
+ *
+ * @experimental
+ */
+export function ensureRing(ring: PresentationRing, width: number, height: number): boolean {
+  'worklet'
+  if (ring.width === width && ring.height === height && ring.slots[0]!.surface !== null) {
+    return true
+  }
+  if (ring.slots[0]!.surface !== null) {
+    for (let i = 0; i < ring.slots.length; i += 1) {
+      if (ring.slots[i]!.state === SlotState.Queued) ring.droppedResize += 1
+    }
+  }
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const surface = Skia.Surface.MakeOffscreen(width, height)
+    if (surface === null) {
+      // Partial allocation is not a ring. Release what was taken and let the
+      // caller fall back to the external texture.
+      for (let j = 0; j < ring.slots.length; j += 1) ring.slots[j] = emptySlot()
+      ring.surfaceBytes = 0
+      ring.imageBytes = 0
+      ring.width = 0
+      ring.height = 0
+      return false
+    }
+    ring.slots[i] = emptySlot()
+    ring.slots[i]!.surface = surface
+  }
+  ring.width = width
+  ring.height = height
+  ring.surfaceBytes = width * height * 4 * ring.slots.length
+  ring.imageBytes = 0
+  ring.displayedFrameId = -1
+  ring.displayedPtsUs = -1
+  return true
+}
+
+/** How many slots are not free. @experimental */
+export function occupancy(ring: PresentationRing): number {
+  'worklet'
+  let used = 0
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    if (ring.slots[i]!.state !== SlotState.Free) used += 1
+  }
+  return used
+}
+
+/**
+ * Copy an acquired frame into a free slot.
+ *
+ * Returns false when there was none. The arrival is refused rather than
+ * evicting a queued frame — the queue has already been accepted in order, and
+ * the newest arrival is the most future of the candidates, so dropping it costs
+ * the least continuity. The refusal is counted; an overflow must never read as
+ * successful cadence.
+ *
+ * @experimental
+ */
+export function acquireIntoRing(
+  ring: PresentationRing,
+  source: SkImage,
+  frame: {
+    frameId: number
+    epoch: number
+    ptsUs: number
+    intervalUs: number
+    dueNs: number
+    acquiredNs: number
+  },
+): boolean {
+  'worklet'
+  let free = -1
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    if (ring.slots[i]!.state === SlotState.Free && ring.slots[i]!.surface !== null) {
+      free = i
+      break
+    }
+  }
+  if (free < 0) {
+    ring.overflows += 1
+    ring.droppedOverflow += 1
+    return false
+  }
+  const slot = ring.slots[free]!
+  const surface = slot.surface
+  if (surface === null) return false
+  const started = performance.now()
+  surface.getCanvas().drawImage(source, 0, 0)
+  surface.flush()
+  // Updated in place, so a frame costs a blit and no allocation.
+  slot.image = surface.makeImageSnapshot(undefined, slot.image ?? undefined)
+  ring.copies += 1
+  ring.lastCopyNs = Math.round((performance.now() - started) * 1e6)
+  slot.state = SlotState.Queued
+  slot.frameId = frame.frameId
+  slot.epoch = frame.epoch
+  slot.ptsUs = frame.ptsUs
+  slot.intervalUs = frame.intervalUs
+  slot.dueNs = frame.dueNs
+  slot.acquiredNs = frame.acquiredNs
+  slot.copiedNs = frame.acquiredNs
+  const used = occupancy(ring)
+  if (used > ring.peakOccupancy) ring.peakOccupancy = used
+  return true
+}
+
+/**
+ * Promote the earliest due frame, in timestamp order.
+ *
+ * Earliest by project timestamp rather than by arrival, because a queue that
+ * promoted out of order would show the picture running backwards at a seam.
+ * Anything older than the promoted frame is dropped as late rather than shown
+ * after it.
+ *
+ * @experimental
+ */
+export function promoteDue(ring: PresentationRing, nowNs: number, epoch: number): boolean {
+  'worklet'
+  let best = -1
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    if (slot.state !== SlotState.Queued) continue
+    if (slot.epoch !== epoch) {
+      // A seek happened while it waited. It describes a position nobody is at.
+      slot.state = SlotState.Free
+      ring.droppedEpoch += 1
+      continue
+    }
+    /*
+      Never behind what is already on screen.
+
+      Promoting the earliest queued frame without this shows the picture running
+      backwards: a frame older than the displayed one arrives, wins on
+      timestamp, and the preview jumps back. It can never be shown in order, so
+      it is dropped as late.
+    */
+    if (ring.displayedPtsUs >= 0 && slot.ptsUs <= ring.displayedPtsUs) {
+      slot.state = SlotState.Free
+      ring.droppedLate += 1
+      continue
+    }
+    if (slot.dueNs > 0 && nowNs < slot.dueNs) continue
+    if (best < 0 || slot.ptsUs < ring.slots[best]!.ptsUs) best = i
+  }
+  if (best < 0) return false
+
+  // Anything still queued and older than the winner is in the same position:
+  // it would have to be shown after a frame that supersedes it.
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    if (i === best || slot.state !== SlotState.Queued) continue
+    if (slot.ptsUs < ring.slots[best]!.ptsUs) {
+      slot.state = SlotState.Free
+      ring.droppedLate += 1
+    }
+  }
+
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    // Last tick's displaced frame: the GPU has had a full tick with it and the
+    // slot can be reused now.
+    if (slot.state === SlotState.Retiring) slot.state = SlotState.Free
+  }
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    // The outgoing picture may still be in flight; it retires, it does not free.
+    if (slot.state === SlotState.Displayed) slot.state = SlotState.Retiring
+  }
+
+  const winner = ring.slots[best]!
+  winner.state = SlotState.Displayed
+  winner.promotedNs = nowNs
+  winner.submittedNs = nowNs
+  ring.promotions += 1
+  ring.submissions += 1
+  ring.displayedFrameId = winner.frameId
+  ring.displayedPtsUs = winner.ptsUs
+  ring.displayedIntervalUs = winner.intervalUs
+  ring.displayedSubmittedNs = nowNs
+  return true
+}
+
+/** The image composition should draw, or null. @experimental */
+export function displayedImage(ring: PresentationRing): SkImage | null {
+  'worklet'
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    if (ring.slots[i]!.state === SlotState.Displayed) return ring.slots[i]!.image
+  }
+  return null
+}
+
+/**
+ * Drop every queued frame belonging to an older epoch.
+ *
+ * A seek or a superseded composition invalidates what is waiting, and leaving
+ * it would show the previous position for a frame or two after the new one
+ * arrived. The displayed slot is left alone: it is what is on screen, and
+ * blanking it would be a worse answer than a stale picture for one tick.
+ *
+ * @experimental
+ */
+export function invalidateQueued(ring: PresentationRing, epoch: number): number {
+  'worklet'
+  let dropped = 0
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    if (slot.state === SlotState.Queued && slot.epoch !== epoch) {
+      slot.state = SlotState.Free
+      ring.droppedEpoch += 1
+      dropped += 1
+    }
+  }
+  return dropped
+}
+
+/**
+ * Release every surface and image the ring owns.
+ *
+ * Called on unmount and on supersession. Slots are emptied rather than marked,
+ * so a ring that is reused after this reallocates rather than drawing into
+ * storage it no longer owns.
+ *
+ * @experimental
+ */
+export function releaseRing(ring: PresentationRing): number {
+  'worklet'
+  const released = ring.surfaceBytes
+  for (let i = 0; i < ring.slots.length; i += 1) ring.slots[i] = emptySlot()
+  ring.width = 0
+  ring.height = 0
+  ring.surfaceBytes = 0
+  ring.imageBytes = 0
+  ring.displayedFrameId = -1
+  ring.displayedPtsUs = -1
+  return released
+}

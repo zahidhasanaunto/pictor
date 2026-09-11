@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-176 exported names.
+180 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -802,6 +802,8 @@ only when someone deliberately marks it.
 | `resolveMixSources` | function | yes | experimental |
 | `retireSurface` | function | yes | experimental |
 | `runEncoderGate` | function | yes | experimental |
+| `ScoredSubmission` | interface | yes | experimental |
+| `scoreSubmissions` | function | yes | experimental |
 | `seedManagedSourceForGate` | function | yes | experimental |
 | `setPreviewParts` | function | yes | experimental |
 | `ShardPlan` | interface | yes | experimental |
@@ -825,6 +827,8 @@ only when someone deliberately marks it.
 | `StallWatchdog` | interface | yes | experimental |
 | `StallWatchdogOptions` | interface | yes | experimental |
 | `stopPreviewForHost` | function | yes | experimental |
+| `SubmissionRecord` | interface | yes | experimental |
+| `SubmissionReport` | interface | yes | experimental |
 | `summariseOffsets` | function | yes | experimental |
 | `summarisePhases` | function | yes | experimental |
 | `SurfaceCreateResult` | interface | yes | experimental |
@@ -858,7 +862,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-75 exported names.
+77 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -921,9 +925,11 @@ only when someone deliberately marks it.
 | `rememberMeasurement` | function | yes | experimental |
 | `rendererForType` | function | yes | experimental |
 | `revisionOf` | function | yes | experimental |
-| `SampleField` | const | yes | experimental |
+| `SampleField` | const | — | pre-1.0 |
 | `sceneOverlayIds` | function | yes | experimental |
 | `SharedRevision` | interface | yes | experimental |
+| `SUBMISSION_RING` | const | yes | experimental |
+| `SubmissionRecord` | interface | yes | experimental |
 | `TextureMapping` | interface | yes | experimental |
 | `textureTransform` | function | yes | pre-1.0 |
 | `TextureTransform` | type | yes | pre-1.0 |
@@ -1245,4 +1251,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1166 | 1149 | 0 | 482 | 681 | 3 |
+| 1172 | 1154 | 0 | 483 | 686 | 3 |

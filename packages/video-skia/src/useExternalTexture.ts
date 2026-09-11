@@ -2,6 +2,7 @@ import { Skia, type SkImage } from '@shopify/react-native-skia'
 import { useEffect, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
 import {
+  runOnUI,
   useDerivedValue,
   useFrameCallback,
   useSharedValue,
@@ -17,11 +18,16 @@ import {
 import { externalTextureInfo } from './externalTexture'
 import { pacingDecision } from './presentationPacing'
 import {
-  emptyRetainedSlots,
-  ensureRetainedSlots,
-  promoteIfDue,
-  retainAcquired,
-} from './retainedPresentation'
+  releaseRing,
+  type PresentationRing,
+  acquireIntoRing,
+  displayedImage,
+  emptyPresentationRing,
+  ensureRing,
+  invalidateQueued,
+  occupancy,
+  promoteDue,
+} from './presentationRing'
 import {
   decodeTextureMatrix,
   textureTransformFor,
@@ -33,6 +39,28 @@ import {
  *
  * @experimental
  */
+/**
+ * The picture handed to composition, and when.
+ *
+ * Scored at submission because that is the boundary this process controls.
+ * Physical scanout happens later, is not observed here, and adds a delay common
+ * to every frame.
+ *
+ * @experimental
+ */
+export interface SubmissionRecord {
+  frameId: number
+  epoch: number
+  ptsUs: number
+  /** How long this frame remains the correct picture, in project time. */
+  intervalUs: number
+  submittedNs: number
+  occupancy: number
+}
+
+/** How many submissions are retained. @experimental */
+export const SUBMISSION_RING = 4096
+
 export const SampleField = {
   Id: 0,
   Generation: 1,
@@ -334,6 +362,13 @@ export interface ExternalTextureFrame {
    * falls back to the external texture's own image.
    */
   retainedImage: SharedValue<SkImage | null>
+  /** One record per submission to composition. @see SubmissionRecord */
+  submissions: SharedValue<SubmissionRecord[]>
+  submissionWrites: SharedValue<number>
+  ringOverflows: SharedValue<number>
+  /** The most slots occupied at once. Judged, never assumed to be the cap. */
+  ringPeak: SharedValue<number>
+  ringOccupancy: SharedValue<number>
   /** Bytes actually allocated for owned storage. Two surfaces, or zero. */
   retainedBytes: SharedValue<number>
   retainedCopies: SharedValue<number>
@@ -474,13 +509,29 @@ export function useExternalTexture(
    * Off unless the host asks: it costs two RGBA8 surfaces at the project
    * resolution, and without it the consumer behaves exactly as it did.
    */
-  const retained = useSharedValue(emptyRetainedSlots())
+  const retained = useSharedValue(emptyPresentationRing())
   const retainedImage = useSharedValue<SkImage | null>(null)
   const retainedBytes = useSharedValue(0)
   const retainedCopies = useSharedValue(0)
   const retainedCopyNs = useSharedValue(0)
   const retainedSkipped = useSharedValue(0)
   const retainedFailures = useSharedValue(0)
+  const ringOverflows = useSharedValue(0)
+  const ringPeak = useSharedValue(0)
+  const ringOccupancy = useSharedValue(0)
+  const lastPtsUs = useSharedValue(-1)
+  const lastIntervalUs = useSharedValue(33_333)
+  const lastEpoch = useSharedValue(-1)
+  /**
+   * Submissions, so the picture can be scored where it is actually handed over.
+   *
+   * A ring rather than a callback: the composition tick must not call into JS,
+   * and a gate reads thousands of these.
+   */
+  const submissions = useSharedValue<SubmissionRecord[]>(
+    new Array(SUBMISSION_RING).fill(null) as unknown as SubmissionRecord[],
+  )
+  const submissionWrites = useSharedValue(0)
 
   /** Ticks that declined to latch because the frame was not due yet. */
   const heldForSchedule = useSharedValue(0)
@@ -518,11 +569,39 @@ export function useExternalTexture(
       return
     }
     if (retainOn) {
-      // A frame can come due with nothing new arriving, so promotion is asked
-      // on every tick rather than only after an acquisition.
-      const slots = retained.value
-      if (promoteIfDue(slots, frameInfo.timestamp * 1e6)) {
-        retainedImage.value = slots.frontImage
+      /*
+        Promotion is asked on every tick, not only after an acquisition: a
+        queued frame comes due on its own schedule, and waiting for the next
+        arrival would hold it an extra frame.
+      */
+      const ring = retained.value
+      /*
+        The *frame* generation, which a seek bumps, not the surface's.
+
+        They are different things and only one of them describes the frames in
+        the queue: a seek leaves the surface alone and invalidates every frame
+        in flight.
+      */
+      const epoch = lastEpoch.value
+      if (promoteDue(ring, frameInfo.timestamp * 1e6, epoch)) {
+        retainedImage.value = displayedImage(ring)
+        /*
+          One submission record per promotion.
+
+          Written here because this is the instant composition begins consuming
+          the frame — the boundary the application controls. Physical scanout
+          happens later and is not observed anywhere in this process.
+        */
+        const records = submissions.value
+        records[submissionWrites.value % SUBMISSION_RING] = {
+          frameId: ring.displayedFrameId,
+          epoch,
+          ptsUs: ring.displayedPtsUs,
+          intervalUs: ring.displayedIntervalUs,
+          submittedNs: ring.displayedSubmittedNs,
+          occupancy: occupancy(ring),
+        }
+        submissionWrites.value += 1
       }
     }
     // The slot, which is stable; emptiness is a *state* of it, not its absence.
@@ -679,17 +758,46 @@ export function useExternalTexture(
       survives untouched until this one's turn.
     */
     if (retainOn) {
-      const slots = retained.value
+      const ring = retained.value
       const fresh = image.value
       // Choreographer's frame time and `System.nanoTime()` share a base.
       const atNs = frameInfo.timestamp * 1e6
-      if (fresh !== null && ensureRetainedSlots(slots, width, height)) {
-        retainAcquired(slots, fresh, releaseNs, pts)
-        if (promoteIfDue(slots, atNs)) retainedImage.value = slots.frontImage
-        retainedBytes.value = slots.bytes
-        retainedCopies.value = slots.copies
-        retainedCopyNs.value = slots.lastCopyNs
-        retainedSkipped.value = slots.skippedBeforeDue
+      const frameGeneration = live.field(SampleField.Generation)
+      if (frameGeneration !== lastEpoch.value) {
+        // A seek happened. What is queued describes a position nobody is at,
+        // and the cadence estimate belongs to the position being left.
+        invalidateQueued(ring, frameGeneration)
+        lastEpoch.value = frameGeneration
+        lastPtsUs.value = -1
+      }
+      if (fresh !== null && ensureRing(ring, width, height)) {
+        /*
+          A frame's interval is the gap to the next one, so it is only known in
+          arrears. The previous gap is the best estimate available at
+          acquisition, and it is exactly right whenever the cadence is steady —
+          which is what the 1x and 0.5x cases are asking about.
+        */
+        const intervalUs = lastPtsUs.value >= 0 && pts > lastPtsUs.value
+          ? pts - lastPtsUs.value
+          : lastIntervalUs.value
+        if (intervalUs > 0) lastIntervalUs.value = intervalUs
+        lastPtsUs.value = pts
+
+        acquireIntoRing(ring, fresh, {
+          frameId: live.field(SampleField.Id),
+          epoch: frameGeneration,
+          ptsUs: pts,
+          intervalUs,
+          dueNs: releaseNs,
+          acquiredNs: atNs,
+        })
+        ringOverflows.value = ring.overflows
+        ringPeak.value = ring.peakOccupancy
+        ringOccupancy.value = occupancy(ring)
+        retainedBytes.value = ring.surfaceBytes
+        retainedCopies.value = ring.copies
+        retainedCopyNs.value = ring.lastCopyNs
+        retainedSkipped.value = ring.droppedOverflow + ring.droppedLate + ring.droppedEpoch
       } else if (fresh !== null) {
         // Skia refused the surfaces. Counted, and the external texture is used
         // directly — which is the behaviour without any of this.
@@ -728,6 +836,23 @@ export function useExternalTexture(
     // Started stopped and armed by the effect below, which is what makes the
     // loop level-triggered rather than a one-shot at mount.
   }, false)
+
+  /*
+    Owned surfaces are given back explicitly on unmount.
+
+    Four project-resolution surfaces is 33 MB; leaving them to be collected
+    whenever Skia gets round to it makes a repeated mount/unmount look like a
+    leak, and makes a real one invisible.
+  */
+  useEffect(
+    () => () => {
+      runOnUI((ring: SharedValue<PresentationRing>) => {
+        'worklet'
+        releaseRing(ring.value)
+      })(retained)
+    },
+    [retained],
+  )
 
   /**
    * The app's own foreground state.
@@ -827,6 +952,11 @@ export function useExternalTexture(
     heldForSchedule,
     scheduleRejected,
     retainedImage,
+    submissions,
+    submissionWrites,
+    ringOverflows,
+    ringPeak,
+    ringOccupancy,
     retainedBytes,
     retainedCopies,
     retainedCopyNs,
