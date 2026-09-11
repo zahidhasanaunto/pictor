@@ -20,6 +20,7 @@ import {
   windowAround,
   type CompositionSpikeState,
   type CadenceClip,
+  traceSubmission,
   type SpikeSample,
 } from '@pictor/video-android'
 import {
@@ -346,6 +347,27 @@ export function SharedClockSpike() {
     const written = submissionWrites.value
     const records = submissions.value.filter((r) => r !== null && r !== undefined)
     const submitted = scoreSubmissions(records, rows)
+    /*
+      The worst submission excursion, traced the same way as a wrong picture.
+
+      Kept separate from the identity trace deliberately: one is a picture that
+      was late against the audio clock and the other a picture that was the
+      wrong frame, and merging their metrics would hide whichever is smaller.
+    */
+    if (submitted.excursions.length > 0) {
+      const worstSubmission = [...submitted.excursions].sort((a, b) => b.errorUs - a.errorUs)[0]!
+      const trace = traceSubmission(records, submitted.excursions, worstSubmission.frameId)
+      say('SPIKETRACE', {
+        kind: 'submission',
+        errorUs: worstSubmission.errorUs,
+        signedUs: worstSubmission.signedUs,
+        spentOn: trace.spentOn,
+        spentUs: trace.spentUs,
+        invalid: trace.invalid,
+        reason: trace.reason,
+        rows: trace.rows,
+      })
+    }
     say('SPIKESUBMIT', {
       written,
       retainedRecords: records.length,
@@ -445,6 +467,33 @@ export function SharedClockSpike() {
         Twelve is enough to see whether they cluster or scatter, and small
         enough that a logcat buffer still holds the rest of the run.
       */
+      /*
+        The life of each wrong picture, not only the fact that it was wrong.
+
+        Acquisition, due time, promotion and submission are four stamps on one
+        frame; the largest gap between consecutive ones names the interval to
+        investigate. Emitted for the worst offset in the clip rather than for
+        all of them, because the question is where the time goes, and one
+        complete window answers it where twelve partial ones do not.
+      */
+      const worst = [...wrong].sort(
+        (a, b) => Math.abs(b.submittedMarker - b.expectedSourceFrame) -
+          Math.abs(a.submittedMarker - a.expectedSourceFrame),
+      )[0]
+      if (worst !== undefined && worst.frameId >= 0) {
+        const trace = traceSubmission(records, submitted.excursions, worst.frameId)
+        say('SPIKETRACE', {
+          kind: 'identity',
+          clip: clip.name,
+          expected: worst.expectedSourceFrame,
+          shown: worst.submittedMarker,
+          spentOn: trace.spentOn,
+          spentUs: trace.spentUs,
+          invalid: trace.invalid,
+          reason: trace.reason,
+          rows: trace.rows,
+        })
+      }
       say('SPIKEWRONG', {
         clip: clip.name,
         rows: wrong.slice(0, 12).map((w) => [
@@ -881,6 +930,65 @@ export function SharedClockSpike() {
     [
       'Pool',
       () => say('SPIKEPOOL', poolLive.value),
+    ],
+    /*
+      The surface-retirement gate, in the three shapes that matter.
+
+      `create` over a live surface, an ordinary `release`, and a
+      `releaseGeneration` naming a generation that is not current. The first is
+      the regression: it used to overwrite a live SurfaceTexture, its Surface,
+      its GL texture and four JNI global refs without freeing any of them, one
+      1080x1920 buffer per call. The third must do nothing at all — a late
+      teardown naming an old generation would otherwise tear down its
+      replacement.
+
+      Run on the UI runtime, where the EGL context is, and asserted on `live`
+      rather than on graphics memory, which settles on its own schedule.
+    */
+    [
+      'Surf',
+      () => {
+        const published = (
+          globalThis as unknown as { __pictorVideoSurface?: ExternalTextureSurface }
+        ).__pictorVideoSurface
+        if (!published) {
+          setNote('no surface host object')
+          return
+        }
+        runOnUI((host: ExternalTextureSurface) => {
+          'worklet'
+          const api = host as unknown as {
+            create: (w: number, h: number) => { generation: number; ok: boolean }
+            release: () => boolean
+            releaseGeneration: (g: number) => boolean
+            surfaceCounters: () => { creates: number; retires: number; live: number }
+          }
+          const steps: { step: string; live: number; retires: number; ok: boolean }[] = []
+          const note = (step: string, ok: boolean) => {
+            const c = api.surfaceCounters()
+            steps.push({ step, live: c.live, retires: c.retires, ok })
+          }
+
+          api.release()
+          note('clean', true)
+
+          const first = api.create(FRAME.width, FRAME.height)
+          note('create', first.ok)
+
+          // Create over a live surface: the old one must be gone, not stranded.
+          const second = api.create(FRAME.width, FRAME.height)
+          note('create-over-live', second.ok && second.generation !== first.generation)
+
+          // A stale generation names a surface that is already gone: no-op.
+          const staleRefused = api.releaseGeneration(first.generation) === false
+          note('stale-generation', staleRefused)
+
+          note('release', api.release())
+
+          console.log('SPIKESURF ' + JSON.stringify(steps))
+        })(published)
+        setNote('surface gate run')
+      },
     ],
     ['Probe', () => setMarkerProbe((on) => !on)],
     ['Report', report],

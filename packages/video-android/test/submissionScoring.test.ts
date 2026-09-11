@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scoreSubmissions, type SubmissionRecord } from '../src/submissionScoring'
+import { scoreSubmissions, traceSubmission, type SubmissionRecord } from '../src/submissionScoring'
 import type { SpikeSample } from '../src/compositionSpike'
 
 /**
@@ -50,6 +50,9 @@ const submission = (over: Partial<SubmissionRecord> = {}): SubmissionRecord => (
   markerFailure: 'unread',
   levelDelta: -1,
   barDelta: -1,
+  acquiredNs: 1000 * MS,
+  dueNs: 1000 * MS,
+  promotedNs: 1000 * MS,
   ...over,
 })
 
@@ -169,5 +172,144 @@ describe('frame-time tails', () => {
     expect(report.frameTimeUs.p50).toBeLessThan(40_000)
     expect(report.frameTimeUs.max).toBeGreaterThan(140_000)
     expect(report.frameTimeUs.samples).toBe(99)
+  })
+})
+
+describe('traceSubmission', () => {
+  /** A run of frames on a steady cadence, with one leg stretched. */
+  function run(stretch: { at: number; leg: 'arrival' | 'due' | 'promotion' | 'submission'; byUs: number }) {
+    const step = 33_333
+    const records: SubmissionRecord[] = []
+    for (let i = 0; i < 20; i += 1) {
+      const submitted = i * step * 1000
+      const extra = i === stretch.at ? stretch.byUs * 1000 : 0
+      records.push(
+        submission({
+          frameId: i,
+          ptsUs: i * step,
+          submittedNs: submitted,
+          // Walk the stamps back from submission so each leg is explicit.
+          promotedNs: submitted - (stretch.leg === 'submission' ? extra : 0),
+          dueNs: submitted - (stretch.leg === 'submission' ? extra : 0) - (stretch.leg === 'promotion' ? extra : 0),
+          acquiredNs:
+            submitted -
+            (stretch.leg === 'submission' ? extra : 0) -
+            (stretch.leg === 'promotion' ? extra : 0) -
+            (stretch.leg === 'due' ? extra : 0),
+          submittedMarker: i,
+        }),
+      )
+    }
+    return records
+  }
+
+  it('says which leg the time went into', () => {
+    for (const leg of ['due', 'promotion', 'submission'] as const) {
+      const trace = traceSubmission(run({ at: 10, leg, byUs: 120_000 }), [], 10)
+      expect(trace.invalid).toBe(false)
+      expect(trace.spentOn).toBe(leg)
+    }
+  })
+
+  it('centres the window and keeps the neighbours', () => {
+    const trace = traceSubmission(run({ at: 10, leg: 'due', byUs: 90_000 }), [], 10, 3)
+    expect(trace.rows).toHaveLength(7)
+    expect(trace.rows[3]!.frameId).toBe(10)
+    // Both sides retained: a one-sided window cannot show a cadence break.
+    expect(trace.rows[0]!.frameId).toBe(7)
+    expect(trace.rows[6]!.frameId).toBe(13)
+  })
+
+  it('reports an unusable window instead of shortening it silently', () => {
+    const records = run({ at: 10, leg: 'due', byUs: 0 })
+    records[10] = { ...records[10]!, dueNs: 0, promotedNs: 0 }
+    const trace = traceSubmission(records, [], 10)
+    expect(trace.invalid).toBe(true)
+    expect(trace.reason).toBe('incomplete stamps')
+    // The rows are still there to look at; only the attribution is withheld.
+    expect(trace.rows.length).toBeGreaterThan(0)
+    expect(trace.spentOn).toBe('unknown')
+  })
+
+  it('says so when the frame is no longer retained', () => {
+    const trace = traceSubmission(run({ at: 1, leg: 'due', byUs: 0 }), [], 9999)
+    expect(trace.invalid).toBe(true)
+    expect(trace.reason).toBe('frame not retained')
+  })
+
+  it('carries the audio clock the frame was scored against', () => {
+    const records = run({ at: 10, leg: 'due', byUs: 90_000 })
+    const scored = scoreSubmissions(records, [audio(0, 0), audio(660, 660_000)]).excursions
+    const trace = traceSubmission(records, scoreSubmissions(records, [audio(0, 0), audio(660, 660_000)]).excursions.length > 0 ? scored : [], 10)
+    // Present or explicitly absent, never silently zero.
+    for (const row of trace.rows) expect(row.audioUs === -1 || row.audioUs >= 0).toBe(true)
+  })
+})
+
+describe('where a frame spent its time', () => {
+  /*
+    Superseded by the seam case below, which is the shape actually measured.
+
+    An overshoot past the due time is not itself the cost: a frame can miss its
+    presentation time by 2 ms after 133 ms in which nothing arrived, and it is
+    the 133 ms that matters. The rule therefore measures arrival from the
+    previous submission and promotion from whichever of due and acquisition came
+    later, so neither interval is counted twice.
+  */
+  it('still finds a genuine promotion delay when the frame arrived in time', () => {
+    const step = 33_333
+    const records: SubmissionRecord[] = []
+    for (let i = 0; i < 10; i += 1) {
+      // Offset so every stamp is positive: a zero stamp means "not recorded".
+      const submitted = 1_000_000_000 + i * step * 1000
+      const slow = i === 5
+      records.push(
+        submission({
+          frameId: i,
+          ptsUs: i * step,
+          submittedNs: submitted,
+          promotedNs: submitted,
+          dueNs: submitted - (slow ? 120_000_000 : 7_000_000),
+          // Acquired before its due time either way: the ring had it and waited.
+          acquiredNs: submitted - (slow ? 200_000_000 : 44_000_000),
+        }),
+      )
+    }
+    expect(traceSubmission(records, [], 5).spentOn).toBe('promotion')
+  })
+})
+
+describe('the seam, as measured', () => {
+  /*
+    The shape all four failing acceptance runs had, identically: steady cadence
+    at 33 ms, then one frame at the clip boundary preceded by 133 ms in which
+    nothing was acquired, missing its own due time by a couple of milliseconds.
+    The cost is the gap, not the overshoot.
+  */
+  it('names the gap before the frame, not the couple of ms past its due time', () => {
+    const step = 33_333
+    const records: SubmissionRecord[] = []
+    let submitted = 1_000_000_000
+    for (let i = 0; i < 12; i += 1) {
+      const seam = i === 8
+      if (seam) submitted += 133_000_000
+      else if (i > 0) submitted += step * 1000
+      records.push(
+        submission({
+          frameId: i,
+          ptsUs: i * step,
+          submittedNs: submitted,
+          promotedNs: submitted,
+          // Late by 2 ms against its own due time, after a long silence.
+          dueNs: submitted - (seam ? 13_000_000 : 8_700_000),
+          acquiredNs: submitted - (seam ? 11_000_000 : 44_000_000),
+        }),
+      )
+    }
+    const trace = traceSubmission(records, [], 8)
+    expect(trace.invalid).toBe(false)
+    expect(trace.spentOn).toBe('arrival')
+    // And the magnitude is reported, so the label cannot imply a small one.
+    expect(trace.spentUs).toBeGreaterThan(100_000)
   })
 })

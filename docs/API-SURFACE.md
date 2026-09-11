@@ -691,7 +691,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-184 exported names.
+187 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -849,6 +849,7 @@ only when someone deliberately marks it.
 | `stopPreviewForHost` | function | yes | experimental |
 | `SubmissionRecord` | interface | yes | experimental |
 | `SubmissionReport` | interface | yes | experimental |
+| `SubmissionTrace` | interface | yes | experimental |
 | `summariseOffsets` | function | yes | experimental |
 | `summarisePhases` | function | yes | experimental |
 | `SurfaceCreateResult` | interface | yes | experimental |
@@ -868,6 +869,8 @@ only when someone deliberately marks it.
 | `TickSample` | interface | yes | experimental |
 | `TraceEvent` | interface | yes | experimental |
 | `TracePage` | interface | yes | experimental |
+| `TraceRow` | interface | yes | experimental |
+| `traceSubmission` | function | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
 | `usePreviewAudio` | function | yes | experimental |
@@ -1275,4 +1278,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1196 | 1178 | 0 | 483 | 710 | 3 |
+| 1199 | 1181 | 0 | 483 | 713 | 3 |

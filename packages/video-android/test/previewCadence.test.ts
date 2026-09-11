@@ -71,6 +71,9 @@ function onGrid(clip: CadenceClip, count: number): SubmissionRecord[] {
       // a helper that silently passed parity would make that check vacuous.
       levelDelta: -1,
       barDelta: -1,
+      acquiredNs: i * step * 1000,
+      dueNs: i * step * 1000,
+      promotedNs: i * step * 1000,
     }
   })
 }
@@ -136,6 +139,9 @@ describe('preview cadence oracle', () => {
         markerFailure: 'unread',
         levelDelta: -1,
         barDelta: -1,
+        acquiredNs: 0,
+        dueNs: 0,
+        promotedNs: 0,
       })
     }
     const result = checkCadence(PROVA, submissions)
@@ -179,6 +185,9 @@ describe('preview cadence oracle', () => {
         markerFailure: 'unread',
         levelDelta: -1,
         barDelta: -1,
+        acquiredNs: 0,
+        dueNs: 0,
+        promotedNs: 0,
       })
     }
     const result = checkCadence(PROVA, submissions)

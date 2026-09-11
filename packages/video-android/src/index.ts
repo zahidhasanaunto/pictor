@@ -229,9 +229,12 @@ export {
 } from './previewCadence'
 export {
   scoreSubmissions,
+  traceSubmission,
   type ScoredSubmission,
   type SubmissionRecord,
   type SubmissionReport,
+  type SubmissionTrace,
+  type TraceRow,
 } from './submissionScoring'
 export { usePreviewAudio } from './usePreviewAudio'
 export { previewAudioDiagnostics } from './previewAudioDiagnostics'

@@ -155,6 +155,18 @@ export interface PresentationRing {
   displayedTexturePtsUs: number
   /** The frame index read out of the displayed slot when it was acquired. */
   displayedMarker: number
+  /**
+   * When the displayed frame was acquired, when it was due, when it was
+   * promoted.
+   *
+   * Carried to the submission record so one row holds the whole life of the
+   * picture. Attributing a late frame from the submission instant alone cannot
+   * say whether the time went before acquisition, between acquisition and its
+   * due time, or between due and promotion — three different faults.
+   */
+  displayedAcquiredNs: number
+  displayedDueNs: number
+  displayedPromotedNs: number
   /** Which slot the displayed frame came from. */
   displayedSlot: number
   displayedSubmittedNs: number
@@ -524,6 +536,9 @@ export function emptyPresentationRing(): PresentationRing {
     displayedIntervalUs: 0,
     displayedTexturePtsUs: -1,
     displayedMarker: -1,
+    displayedAcquiredNs: 0,
+    displayedDueNs: 0,
+    displayedPromotedNs: 0,
     displayedSlot: -1,
     displayedSubmittedNs: 0,
     submissions: 0,
@@ -870,6 +885,9 @@ export function promoteDue(ring: PresentationRing, nowNs: number, epoch: number)
   ring.displayedIntervalUs = winner.intervalUs
   ring.displayedTexturePtsUs = winner.texturePtsUs
   ring.displayedMarker = winner.acquiredMarker
+  ring.displayedAcquiredNs = winner.acquiredNs
+  ring.displayedDueNs = winner.dueNs
+  ring.displayedPromotedNs = winner.promotedNs
   ring.displayedSlot = best
   ring.displayedSubmittedNs = nowNs
   return true

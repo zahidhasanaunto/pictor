@@ -115,6 +115,7 @@ public:
               thread and a GC-time free would run where neither is available.
             */
             retire(self, e, true);
+            self->creates_++;
 
             while (glGetError() != GL_NO_ERROR) {
             }
@@ -171,6 +172,31 @@ public:
             // from the one that replaced it while the picker was open.
             out.setProperty(rt, "generation", (double)self->generation_.load());
             out.setProperty(rt, "error", jsi::String::createFromUtf8(rt, ""));
+            return jsi::Value(std::move(out));
+          });
+    }
+
+    if (prop == "surfaceCounters") {
+      /*
+        Creates, retires, and the difference.
+
+        The regression this exists for: `create` used to overwrite a live
+        surface without retiring it, so `live` climbed by one per call and each
+        step was a 1080x1920 buffer nothing could reach. It is exposed rather
+        than inferred from graphics memory, which settles on its own schedule
+        and cannot say whose bytes it is holding.
+
+        `live` must never exceed one, and must return to zero after a release.
+      */
+      return jsi::Function::createFromHostFunction(
+          rt, name, 0,
+          [self](jsi::Runtime &rt, const jsi::Value &, const jsi::Value *,
+                 size_t) -> jsi::Value {
+            jsi::Object out(rt);
+            out.setProperty(rt, "creates", (double)self->creates_);
+            out.setProperty(rt, "retires", (double)self->retires_);
+            out.setProperty(rt, "live", (double)(self->creates_ - self->retires_));
+            out.setProperty(rt, "generation", (double)self->generation_.load());
             return jsi::Value(std::move(out));
           });
     }
@@ -602,6 +628,9 @@ private:
       e->DeleteGlobalRef(self->surface_);
       self->surfaceTexture_ = nullptr;
       self->surface_ = nullptr;
+      // Counted only when something was actually freed, so `live` is a true count
+      // rather than a count of calls. A no-op retire must not read as a free.
+      self->retires_++;
     }
     if (e != nullptr && self->flag_ != nullptr) {
       // The listener watching the retired SurfaceTexture goes with it; leaving
@@ -648,6 +677,9 @@ private:
    */
   std::mutex slot_;
   GLuint texture_ = 0;
+  /** Surfaces made, and surfaces actually freed. @see surfaceCounters */
+  long creates_ = 0;
+  long retires_ = 0;
   /** Raised by the frame listener, cleared when the UI runtime consumes it. */
   jobject flag_ = nullptr;
   float sx_ = 1.f, sy_ = 1.f, tx_ = 0.f, ty_ = 0.f;

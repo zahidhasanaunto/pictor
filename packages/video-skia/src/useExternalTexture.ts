@@ -78,6 +78,16 @@ export interface SubmissionRecord {
   /** Empty when the band was read; otherwise why it was not. */
   markerFailure: string
   /**
+   * The picture's whole life, so one row can be attributed.
+   *
+   * When it was acquired, when it was due for presentation, when it was
+   * promoted. Without these, a late submission cannot be separated into a late
+   * arrival, a long wait for its due time, and a slow promotion.
+   */
+  acquiredNs: number
+  dueNs: number
+  promotedNs: number
+  /**
    * Rendering error against the frame the submitted band names.
    *
    * Background level in 0..255 and bar position in 0..1 of height, both -1 when
@@ -705,6 +715,9 @@ export function useExternalTexture(
           markerFailure: submittedMarker.failure,
           levelDelta: submittedMarker.levelDelta,
           barDelta: submittedMarker.barDelta,
+          acquiredNs: ring.displayedAcquiredNs,
+          dueNs: ring.displayedDueNs,
+          promotedNs: ring.displayedPromotedNs,
         }
         submissionWrites.value += 1
       }
