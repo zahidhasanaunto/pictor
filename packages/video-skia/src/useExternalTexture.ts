@@ -20,6 +20,7 @@ import { pacingDecision } from './presentationPacing'
 import {
   liveRingResources,
   releaseRing,
+  setPoolContext,
   type PresentationRing,
   acquireIntoRing,
   displayedImage,
@@ -772,6 +773,15 @@ export function useExternalTexture(
       // Choreographer's frame time and `System.nanoTime()` share a base.
       const atNs = frameInfo.timestamp * 1e6
       const frameGeneration = live.field(SampleField.Generation)
+      /*
+        The pool's surfaces belong to this surface's graphics context.
+
+        Stamped from the surface generation, which the host bumps when it
+        installs a new presentation surface. A different token disposes whatever
+        was pooled under the old one rather than handing it back to a context
+        that no longer exists.
+      */
+      setPoolContext(`surface-${surfaceGeneration}`)
       if (frameGeneration !== lastEpoch.value) {
         // A seek happened. What is queued describes a position nobody is at,
         // and the cadence estimate belongs to the position being left.

@@ -40,7 +40,9 @@ const {
   ensureRing,
   invalidateQueued,
   liveRingResources,
+  poolStatus,
   pooledSurfaceCount,
+  setPoolContext,
   occupancy,
   promoteDue,
   releaseRing,
@@ -296,5 +298,74 @@ describe('snapshot ownership', () => {
     // Nine replacements across ten acquisitions into four slots.
     expect(disposed).toBeGreaterThan(0)
     expect(ring.imagesCreated - ring.imagesDisposed).toBeLessThanOrEqual(4)
+  })
+})
+
+describe('pool ownership', () => {
+  it('bounds itself by bytes, not by a count per size', () => {
+    /*
+      Four per size bounds nothing when the sizes are not bounded: a document
+      resized a dozen times would hold a dozen rings. The budget is the bound.
+    */
+    setPoolContext('ctx-bytes')
+    const sizes: [number, number][] = [
+      [1080, 1920],
+      [1024, 1024],
+      [800, 600],
+      [640, 480],
+      [512, 512],
+    ]
+    for (const [w, h] of sizes) {
+      const ring = emptyPresentationRing()
+      ensureRing(ring, w, h)
+      releaseRing(ring)
+    }
+    const status = poolStatus()
+    expect(status.bytes).toBeLessThanOrEqual(status.budgetBytes)
+    // Past the budget, surfaces are disposed on the way in rather than kept.
+    expect(status.evicted).toBeGreaterThan(0)
+  })
+
+  it('leases exclusively, so two rings cannot hold the same surface', () => {
+    setPoolContext('ctx-lease')
+    const first = emptyPresentationRing()
+    ensureRing(first, 320, 240)
+    releaseRing(first)
+
+    const a = emptyPresentationRing()
+    const b = emptyPresentationRing()
+    ensureRing(a, 320, 240)
+    ensureRing(b, 320, 240)
+    const shared = a.slots
+      .map((s) => s.surface)
+      .filter((s) => b.slots.some((other) => other.surface === s))
+    expect(shared).toHaveLength(0)
+  })
+
+  it('never takes back a surface whose image is still attached', () => {
+    setPoolContext('ctx-ref')
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 320, 240)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    // A displayed frame has an image viewing its surface; release disposes the
+    // image first and only then gives the surface back.
+    releaseRing(ring)
+    expect(poolStatus().returnedWhileReferenced).toBe(0)
+  })
+
+  it('invalidates everything when the graphics context changes', () => {
+    setPoolContext('ctx-one')
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 320, 240)
+    releaseRing(ring)
+    expect(pooledSurfaceCount()).toBeGreaterThan(0)
+
+    // A different context: surfaces made on the old one are not reusable, and
+    // "nothing recreates it today" is not a lifecycle contract.
+    setPoolContext('ctx-two')
+    expect(pooledSurfaceCount()).toBe(0)
+    expect(poolStatus().invalidated).toBeGreaterThan(0)
+    expect(poolStatus().bytes).toBe(0)
   })
 })

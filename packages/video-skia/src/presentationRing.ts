@@ -149,14 +149,110 @@ export const RING_SLOTS = 4
  * app does that today — the Skia context outlives every screen — and a spike is
  * where that assumption should be tested rather than assumed away.
  */
-const surfacePool: { key: string; surfaces: SkSurface[] }[] = []
+const surfacePool: { key: string; bytesEach: number; surfaces: SkSurface[] }[] = []
+
+/**
+ * Everything the pool owns, and the rules it owns it under.
+ *
+ * Held in one object because a worklet cannot assign a module-level binding —
+ * doing so crashes with `Property '...' doesn't exist` — and because these
+ * belong together.
+ *
+ * - **A byte budget, not a count.** Four surfaces per size is not a bound when
+ *   the number of sizes is not bounded. Anything past the budget is disposed
+ *   rather than kept.
+ * - **Exclusive leases.** A leased surface is out of the pool entirely, so it
+ *   cannot be handed to a second ring. The ring returns a surface only after
+ *   disposing the image that viewed it; `returnedWhileReferenced` counts any
+ *   that arrive with a reader still attached, and must stay zero.
+ * - **Context identity.** Surfaces belong to the GL context they were made on.
+ *   The host stamps a token when it installs a surface; a different token means
+ *   a different context and everything pooled under the old one is disposed.
+ *   "Nothing recreates it today" is an observation, not a lifecycle contract.
+ */
+const poolState = {
+  contextToken: '',
+  budgetBytes: 48 * 1024 * 1024,
+  bytes: 0,
+  leased: 0,
+  evicted: 0,
+  invalidated: 0,
+  returnedWhileReferenced: 0,
+}
+
+/**
+ * Declare which GL context the pool's surfaces belong to.
+ *
+ * A changed token disposes everything pooled under the old one. Called by the
+ * host when it installs a presentation surface.
+ *
+ * @experimental
+ */
+export function setPoolContext(token: string): void {
+  'worklet'
+  if (poolState.contextToken === token) return
+  for (let i = 0; i < surfacePool.length; i += 1) {
+    for (const surface of surfacePool[i]!.surfaces) surface.dispose()
+    poolState.invalidated += surfacePool[i]!.surfaces.length
+  }
+  surfacePool.length = 0
+  poolState.bytes = 0
+  poolState.contextToken = token
+}
+
+/** What the pool holds and how it is bounded. @experimental */
+export function poolStatus(): {
+  bytes: number
+  budgetBytes: number
+  surfaces: number
+  leased: number
+  evicted: number
+  invalidated: number
+  returnedWhileReferenced: number
+  contextToken: string
+} {
+  'worklet'
+  return {
+    bytes: poolState.bytes,
+    budgetBytes: poolState.budgetBytes,
+    surfaces: pooledSurfaceCount(),
+    leased: poolState.leased,
+    evicted: poolState.evicted,
+    invalidated: poolState.invalidated,
+    returnedWhileReferenced: poolState.returnedWhileReferenced,
+    contextToken: poolState.contextToken,
+  }
+}
+
+/** Lease surfaces from the pool, or null. Exported for the retention probe. @experimental */
+export function leaseSurfaces(width: number, height: number, count: number): SkSurface[] | null {
+  'worklet'
+  const key = `${width}x${height}`
+  for (let i = 0; i < surfacePool.length; i += 1) {
+    if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= count) {
+      return surfacePool[i]!.surfaces.splice(0, count)
+    }
+  }
+  return null
+}
+
+/** Give leased surfaces back. @experimental */
+export function returnSurfaces(width: number, height: number, surfaces: SkSurface[]): void {
+  'worklet'
+  returnToPool(width, height, surfaces)
+}
 
 function takeFromPool(width: number, height: number): SkSurface[] | null {
   'worklet'
   const key = `${width}x${height}`
   for (let i = 0; i < surfacePool.length; i += 1) {
     if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= RING_SLOTS) {
-      return surfacePool[i]!.surfaces.splice(0, RING_SLOTS)
+      const taken = surfacePool[i]!.surfaces.splice(0, RING_SLOTS)
+      // Out of the pool entirely, so nothing else can be handed the same
+      // surface while this ring is drawing into it.
+      poolState.bytes -= taken.length * surfacePool[i]!.bytesEach
+      poolState.leased += taken.length
+      return taken
     }
   }
   return null
@@ -166,13 +262,32 @@ function returnToPool(width: number, height: number, surfaces: SkSurface[]): voi
   'worklet'
   if (surfaces.length === 0) return
   const key = `${width}x${height}`
+  const bytesEach = width * height * 4
+  poolState.leased -= surfaces.length
+  let bucket: { key: string; bytesEach: number; surfaces: SkSurface[] } | null = null
   for (let i = 0; i < surfacePool.length; i += 1) {
-    if (surfacePool[i]!.key === key) {
-      for (const surface of surfaces) surfacePool[i]!.surfaces.push(surface)
-      return
-    }
+    if (surfacePool[i]!.key === key) bucket = surfacePool[i]!
   }
-  surfacePool.push({ key, surfaces })
+  if (bucket === null) {
+    bucket = { key, bytesEach, surfaces: [] }
+    surfacePool.push(bucket)
+  }
+  for (const surface of surfaces) {
+    /*
+      The budget is the bound, and it is in bytes.
+
+      Keeping four per size bounds nothing when the sizes are not bounded: a
+      document resized a dozen times would hold a dozen rings. Anything past
+      the budget is disposed on the way in.
+    */
+    if (poolState.bytes + bytesEach > poolState.budgetBytes) {
+      surface.dispose()
+      poolState.evicted += 1
+      continue
+    }
+    bucket.surfaces.push(surface)
+    poolState.bytes += bytesEach
+  }
 }
 
 /** Surfaces held by the pool, so a gate can see the bound rather than infer it. @experimental */

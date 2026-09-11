@@ -1,6 +1,37 @@
 import { Skia, type SkImage, type SkSurface } from '@shopify/react-native-skia'
 
 /**
+ * The probe's own pool, deliberately not the ring's.
+ *
+ * Calling the ring's lease and return from inside this worklet failed to link —
+ * `CppException: undefined is not a function`, the same cross-module worklet
+ * failure this codebase has hit before. A probe that shares the subject's pool
+ * would also be measuring the subject's bookkeeping, which is the opposite of
+ * what a control is for.
+ */
+/*
+  Held in an object, not in two bindings.
+
+  A worklet cannot assign a module-level `let`: doing so crashed the process
+  with `CppException: Property 'probePoolKey' doesn't exist`. Writing a property
+  on a captured object is a write through a reference and works.
+*/
+const probePool = { key: '', surfaces: [] as SkSurface[] }
+
+function probeLease(width: number, height: number, count: number): SkSurface[] | null {
+  'worklet'
+  const key = `${width}x${height}`
+  if (probePool.key !== key || probePool.surfaces.length < count) return null
+  return probePool.surfaces.splice(0, count)
+}
+
+function probeReturn(width: number, height: number, surfaces: SkSurface[]): void {
+  'worklet'
+  probePool.key = `${width}x${height}`
+  for (const surface of surfaces) probePool.surfaces.push(surface)
+}
+
+/**
  * Which layer of the ring path retains graphics memory.
  *
  * ## Why a probe rather than another fix
@@ -81,6 +112,14 @@ export function runRetentionCycle(
   source: SkImage | null,
   /** Where a published snapshot goes, so layer 3 has a real downstream. */
   publish?: (image: SkImage | null) => void,
+  /**
+   * Take the surfaces from the pool instead of allocating them.
+   *
+   * The control that separates "allocation grows" from "the work grows". With
+   * pooling on, layer one allocates nothing after the first cycle, so anything
+   * still growing is the drawing or the snapshots rather than the surfaces.
+   */
+  pooled = false,
 ): RetentionCycleResult {
   'worklet'
   const surfaces: (SkSurface | null)[] = []
@@ -91,7 +130,15 @@ export function runRetentionCycle(
   let snapshotsReplaced = 0
   let imagesDisposed = 0
 
-  for (let i = 0; i < 4; i += 1) {
+  const leased = pooled ? probeLease(width, height, 4) : null
+  if (leased !== null) {
+    for (const surface of leased) {
+      surfaces.push(surface)
+      images.push(null)
+      surfacesCreated += 1
+    }
+  }
+  for (let i = surfaces.length; i < 4; i += 1) {
     const surface = Skia.Surface.MakeOffscreen(width, height)
     if (surface === null) {
       for (const s of surfaces) if (s !== null) s.dispose()
@@ -150,12 +197,27 @@ export function runRetentionCycle(
       images[i] = null
     }
   }
-  for (let i = 0; i < surfaces.length; i += 1) {
-    const surface = surfaces[i] ?? null
-    if (surface !== null) {
-      surface.dispose()
-      surfacesDisposed += 1
-      surfaces[i] = null
+  if (pooled) {
+    // Returned, not disposed: the point of the control is that allocation
+    // happens once and everything after it is the work.
+    const back: SkSurface[] = []
+    for (let i = 0; i < surfaces.length; i += 1) {
+      const surface = surfaces[i] ?? null
+      if (surface !== null) {
+        back.push(surface)
+        surfacesDisposed += 1
+        surfaces[i] = null
+      }
+    }
+    probeReturn(width, height, back)
+  } else {
+    for (let i = 0; i < surfaces.length; i += 1) {
+      const surface = surfaces[i] ?? null
+      if (surface !== null) {
+        surface.dispose()
+        surfacesDisposed += 1
+        surfaces[i] = null
+      }
     }
   }
 

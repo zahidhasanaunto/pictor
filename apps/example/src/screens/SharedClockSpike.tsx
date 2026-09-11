@@ -735,11 +735,20 @@ export function SharedClockSpike() {
       runOnUI(
         (which: RetentionLayerValue, shown: SharedValue<SkImage | null>) => {
           'worklet'
-          const result = runRetentionCycle(which, FRAME.width, FRAME.height, 120, null, (img) => {
-            // Layer 3's downstream: the same shared value composition reads, so
-            // a retained picture has something real to retain.
-            shown.value = img
-          })
+          const result = runRetentionCycle(
+            which,
+            FRAME.width,
+            FRAME.height,
+            120,
+            null,
+            (img) => {
+              // Layer 3's downstream: the same shared value composition reads,
+              // so a retained picture has something real to retain.
+              shown.value = img
+            },
+            // Pooled, so the comparison separates allocation from the work.
+            true,
+          )
           shown.value = null
           console.log('RETENTION ' + JSON.stringify(result))
         },
