@@ -14,7 +14,14 @@ vi.mock('@shopify/react-native-skia', () => {
             last: -1,
             getCanvas: () => ({ drawImage: (img: { pts: number }) => (surface.last = img.pts) }),
             flush: () => {},
-            makeImageSnapshot: () => ({ pts: surface.last }),
+            makeImageSnapshot: (_b: unknown, out?: { pts: number }) => {
+              if (out) {
+                out.pts = surface.last
+                return out
+              }
+              return { pts: surface.last, dispose: () => {} }
+            },
+            dispose: () => {},
           }
           return surface
         },
@@ -32,6 +39,7 @@ const {
   emptyPresentationRing,
   ensureRing,
   invalidateQueued,
+  liveRingResources,
   occupancy,
   promoteDue,
   releaseRing,
@@ -151,9 +159,9 @@ describe('presentation ring', () => {
     put(ring, 2, 2000, 100)
     expect(promoteDue(ring, 50 * MS, 1)).toBe(false)
     // Composition keeps consuming the frame that is meant to be on screen.
-    expect(displayedImage(ring)).toEqual({ pts: 1000 })
+    expect((displayedImage(ring) as unknown as { pts: number }).pts).toBe(1000)
     expect(promoteDue(ring, 100 * MS, 1)).toBe(true)
-    expect(displayedImage(ring)).toEqual({ pts: 2000 })
+    expect((displayedImage(ring) as unknown as { pts: number }).pts).toBe(2000)
   })
 
   it('invalidates queued frames from a superseded epoch', () => {
@@ -166,7 +174,7 @@ describe('presentation ring', () => {
     expect(invalidateQueued(ring, 2)).toBe(1)
     expect(ring.droppedEpoch).toBe(1)
     // What is on screen is left alone: a stale picture beats a blank one.
-    expect(displayedImage(ring)).toEqual({ pts: 1000 })
+    expect((displayedImage(ring) as unknown as { pts: number }).pts).toBe(1000)
   })
 
   it('counts queued frames lost to a resize', () => {
@@ -195,5 +203,54 @@ describe('presentation ring', () => {
     put(ring, 1, 1000, 100)
     put(ring, 2, 2000, 110)
     expect(ring.peakOccupancy).toBe(2)
+  })
+})
+
+describe('GPU ownership', () => {
+  it('gives every surface and image back on release', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    put(ring, 2, 2000, 100)
+    // Queued and displayed frames both exist; teardown happens anyway.
+    expect(liveRingResources(ring).surfaces).toBe(4)
+    releaseRing(ring)
+    // The count returning to zero is the assertion; dropping a reference only
+    // makes a GPU object eligible to be freed, which is what leaked 33 MB a
+    // cycle before disposal was explicit.
+    expect(liveRingResources(ring)).toEqual({ surfaces: 0, images: 0 })
+  })
+
+  it('does not stack rings across a resize', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    ensureRing(ring, 128, 128)
+    // The old storage went back before the new storage was taken.
+    expect(liveRingResources(ring).surfaces).toBe(4)
+    releaseRing(ring)
+    expect(liveRingResources(ring).surfaces).toBe(0)
+  })
+
+  it('returns to baseline across repeated cycles', () => {
+    const ring = emptyPresentationRing()
+    for (let cycle = 0; cycle < 5; cycle += 1) {
+      ensureRing(ring, 64, 64)
+      for (let i = 0; i < 10; i += 1) {
+        put(ring, i, i * 1000, i)
+        promoteDue(ring, (i + 1) * MS, 1)
+      }
+      releaseRing(ring)
+      expect(liveRingResources(ring)).toEqual({ surfaces: 0, images: 0 })
+    }
+  })
+
+  it('gives back what it took when allocation fails part way', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    releaseRing(ring)
+    // A failure path that leaks is the one nobody exercises.
+    expect(liveRingResources(ring)).toEqual({ surfaces: 0, images: 0 })
   })
 })

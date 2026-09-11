@@ -95,6 +95,7 @@ export function SharedClockSpike() {
     image,
     transform,
     retainedImage,
+    ringLive,
     submissions,
     submissionWrites,
     ringOverflows,
@@ -287,10 +288,66 @@ export function SharedClockSpike() {
       say('SPIKESUBEXC', submitted.excursions[i])
     }
 
+    /*
+      The seams, in full.
+
+      Every excursion so far has landed at 10 s or 13 s, so the question is what
+      the ring is doing across those windows rather than what it does on
+      average. Submissions inside them are printed with their interval and
+      occupancy, so a gap in the submitted sequence is visible as a gap rather
+      than inferred from a worst case.
+    */
+    for (const seam of [10_000_000, 13_000_000]) {
+      const near = records
+        .filter((r) => Math.abs(r.ptsUs - seam) <= 400_000)
+        .sort((a, b) => a.ptsUs - b.ptsUs)
+        .map((r) => [r.frameId, r.ptsUs, r.intervalUs, r.occupancy, Math.round(r.submittedNs / 1000)])
+      for (let i = 0; i < near.length; i += 14) {
+        say('SPIKESEAM', { seam, rows: near.slice(i, i + 14) })
+      }
+    }
+
+    /*
+      Cadence per clip, and the frames that never arrived.
+
+      The acceptance asks for expected against submitted unique frames: a clip
+      of speed s holds each source frame for `sourceInterval / s` of project
+      time, so its expected count over a span is the span divided by that.
+    */
+    const clips = [
+      { name: 'clipa 1x', from: 0, to: 10_000_000, holdUs: 33_333 },
+      { name: 'clipb 2x', from: 10_000_000, to: 13_000_000, holdUs: 16_667 },
+      { name: 'prova 0.5x', from: 13_000_000, to: 33_000_000, holdUs: 66_667 },
+    ]
+    for (const clip of clips) {
+      const inClip = records.filter((r) => r.ptsUs >= clip.from && r.ptsUs < clip.to)
+      const unique = new Set(inClip.map((r) => r.ptsUs))
+      const stamps = [...unique].sort((a, b) => a - b)
+      const gaps: number[] = []
+      for (let i = 1; i < stamps.length; i += 1) gaps.push(stamps[i]! - stamps[i - 1]!)
+      gaps.sort((a, b) => a - b)
+      const covered = stamps.length > 1 ? stamps[stamps.length - 1]! - stamps[0]! : 0
+      say('SPIKECADENCE', {
+        clip: clip.name,
+        holdUs: clip.holdUs,
+        submitted: inClip.length,
+        uniqueFrames: unique.size,
+        // Over the span actually covered, not the clip's nominal length: a run
+        // that never reached the end would otherwise look like loss.
+        expectedFrames: covered > 0 ? Math.round(covered / clip.holdUs) + 1 : 0,
+        medianGapUs: gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)] : 0,
+        maxGapUs: gaps.length > 0 ? gaps[gaps.length - 1] : 0,
+        // A gap of more than one hold is a presentation interval nobody saw.
+        missedIntervals: gaps.filter((g) => g > clip.holdUs * 1.5).length,
+      })
+    }
+
     say('SPIKERETAIN', {
       // Allocation reported, never inferred: two RGBA8 surfaces at the project
       // resolution, or zero when Skia refused them.
       surfaceBytes: retainedBytes.value,
+      liveSurfaces: ringLive.value.surfaces,
+      liveImages: ringLive.value.images,
       overflows: ringOverflows.value,
       peakOccupancy: ringPeak.value,
       copies: retainedCopies.value,

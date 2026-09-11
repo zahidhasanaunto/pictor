@@ -18,6 +18,7 @@ import {
 import { externalTextureInfo } from './externalTexture'
 import { pacingDecision } from './presentationPacing'
 import {
+  liveRingResources,
   releaseRing,
   type PresentationRing,
   acquireIntoRing,
@@ -362,6 +363,13 @@ export interface ExternalTextureFrame {
    * falls back to the external texture's own image.
    */
   retainedImage: SharedValue<SkImage | null>
+  /**
+   * Surfaces and images the ring still holds.
+   *
+   * A teardown gate reads this rather than inferring from graphics memory,
+   * which settles on its own schedule and cannot say whose bytes they were.
+   */
+  ringLive: SharedValue<{ surfaces: number; images: number }>
   /** One record per submission to composition. @see SubmissionRecord */
   submissions: SharedValue<SubmissionRecord[]>
   submissionWrites: SharedValue<number>
@@ -516,6 +524,7 @@ export function useExternalTexture(
   const retainedCopyNs = useSharedValue(0)
   const retainedSkipped = useSharedValue(0)
   const retainedFailures = useSharedValue(0)
+  const ringLive = useSharedValue({ surfaces: 0, images: 0 })
   const ringOverflows = useSharedValue(0)
   const ringPeak = useSharedValue(0)
   const ringOccupancy = useSharedValue(0)
@@ -791,6 +800,7 @@ export function useExternalTexture(
           dueNs: releaseNs,
           acquiredNs: atNs,
         })
+        ringLive.value = liveRingResources(ring)
         ringOverflows.value = ring.overflows
         ringPeak.value = ring.peakOccupancy
         ringOccupancy.value = occupancy(ring)
@@ -846,10 +856,20 @@ export function useExternalTexture(
   */
   useEffect(
     () => () => {
-      runOnUI((ring: SharedValue<PresentationRing>) => {
-        'worklet'
-        releaseRing(ring.value)
-      })(retained)
+      runOnUI(
+        (ring: SharedValue<PresentationRing>, shown: SharedValue<SkImage | null>) => {
+          'worklet'
+          /*
+            The displayed reference goes first.
+
+            It points at a slot's image, and disposing the slot underneath a
+            live reference leaves a handle to freed GPU storage — which is
+            worse than the leak it is fixing.
+          */
+          shown.value = null
+          releaseRing(ring.value)
+        },
+      )(retained, retainedImage)
     },
     [retained],
   )
@@ -952,6 +972,7 @@ export function useExternalTexture(
     heldForSchedule,
     scheduleRejected,
     retainedImage,
+    ringLive,
     submissions,
     submissionWrites,
     ringOverflows,

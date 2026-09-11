@@ -94,6 +94,17 @@ export interface PresentationRing {
   droppedResize: number
   droppedLate: number
   promotions: number
+  /**
+   * GPU objects taken and given back.
+   *
+   * Counted on the ring rather than in module state: a worklet gets its own
+   * copy of a module's variables, so a tally kept there would be invisible to
+   * the gate that has to read it.
+   */
+  surfacesCreated: number
+  surfacesDisposed: number
+  imagesCreated: number
+  imagesDisposed: number
   /** The frame currently displayed, or -1. */
   displayedFrameId: number
   displayedPtsUs: number
@@ -114,6 +125,40 @@ export interface PresentationRing {
  * @experimental
  */
 export const RING_SLOTS = 4
+
+/**
+ * Live surfaces and images. Zero once the ring has been released. @experimental
+ */
+export function liveRingResources(ring: PresentationRing): {
+  surfaces: number
+  images: number
+} {
+  'worklet'
+  return {
+    surfaces: ring.surfacesCreated - ring.surfacesDisposed,
+    images: ring.imagesCreated - ring.imagesDisposed,
+  }
+}
+
+/**
+ * Give one slot's GPU objects back, on the thread that owns them.
+ *
+ * The image first: it may be a view onto the surface, and disposing the surface
+ * underneath it would leave a handle to freed storage.
+ */
+function disposeSlot(ring: PresentationRing, slot: RingSlot): void {
+  'worklet'
+  if (slot.image !== null) {
+    slot.image.dispose()
+    ring.imagesDisposed += 1
+    slot.image = null
+  }
+  if (slot.surface !== null) {
+    slot.surface.dispose()
+    ring.surfacesDisposed += 1
+    slot.surface = null
+  }
+}
 
 function emptySlot(): RingSlot {
   'worklet'
@@ -153,6 +198,10 @@ export function emptyPresentationRing(): PresentationRing {
     droppedResize: 0,
     droppedLate: 0,
     promotions: 0,
+    surfacesCreated: 0,
+    surfacesDisposed: 0,
+    imagesCreated: 0,
+    imagesDisposed: 0,
     displayedFrameId: -1,
     displayedPtsUs: -1,
     displayedIntervalUs: 0,
@@ -178,13 +227,22 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
   if (ring.slots[0]!.surface !== null) {
     for (let i = 0; i < ring.slots.length; i += 1) {
       if (ring.slots[i]!.state === SlotState.Queued) ring.droppedResize += 1
+      // A resize gives the old storage back before taking new storage, so a
+      // sequence of resizes cannot stack rings.
+      disposeSlot(ring, ring.slots[i]!)
     }
   }
   for (let i = 0; i < ring.slots.length; i += 1) {
     const surface = Skia.Surface.MakeOffscreen(width, height)
     if (surface === null) {
-      // Partial allocation is not a ring. Release what was taken and let the
-      // caller fall back to the external texture.
+      /*
+        Partial allocation is not a ring.
+
+        What was taken is given back explicitly rather than left to collection:
+        a failure path that leaks is the one nobody exercises, and the caller
+        falls back to the external texture either way.
+      */
+      for (let j = 0; j < ring.slots.length; j += 1) disposeSlot(ring, ring.slots[j]!)
       for (let j = 0; j < ring.slots.length; j += 1) ring.slots[j] = emptySlot()
       ring.surfaceBytes = 0
       ring.imageBytes = 0
@@ -194,6 +252,7 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
     }
     ring.slots[i] = emptySlot()
     ring.slots[i]!.surface = surface
+    ring.surfacesCreated += 1
   }
   ring.width = width
   ring.height = height
@@ -257,7 +316,15 @@ export function acquireIntoRing(
   surface.getCanvas().drawImage(source, 0, 0)
   surface.flush()
   // Updated in place, so a frame costs a blit and no allocation.
-  slot.image = surface.makeImageSnapshot(undefined, slot.image ?? undefined)
+  const before = slot.image
+  slot.image = surface.makeImageSnapshot(undefined, before ?? undefined)
+  // Counted only when it is a new object: passing one in asks Skia to update it
+  // in place, and counting that as a creation would report growth that is not
+  // happening.
+  if (before === null || slot.image !== before) {
+    if (before !== null) ring.imagesDisposed += 1
+    ring.imagesCreated += 1
+  }
   ring.copies += 1
   ring.lastCopyNs = Math.round((performance.now() - started) * 1e6)
   slot.state = SlotState.Queued
@@ -394,6 +461,16 @@ export function invalidateQueued(ring: PresentationRing, epoch: number): number 
 export function releaseRing(ring: PresentationRing): number {
   'worklet'
   const released = ring.surfaceBytes
+  /*
+    Disposed, not dropped.
+
+    Measured before this existed: graphics memory grew about 33 MB per
+    mount/unmount cycle — one ring's worth — because releasing the references
+    only made the GPU objects eligible for collection and nothing was collecting
+    them. `dispose` runs here, on the UI runtime, which is the thread that owns
+    the GL context they were made on.
+  */
+  for (let i = 0; i < ring.slots.length; i += 1) disposeSlot(ring, ring.slots[i]!)
   for (let i = 0; i < ring.slots.length; i += 1) ring.slots[i] = emptySlot()
   ring.width = 0
   ring.height = 0
