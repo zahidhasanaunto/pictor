@@ -3,16 +3,21 @@ import {
   AndroidVideoPlayer,
   compositionSpikeSpec,
   Media3,
+  spikeClaim,
   preparePreviewMix,
   previewMixKey,
   resolveMixSources,
   spikePause,
   spikePlay,
+  spikeDrain,
   spikeRelease,
   spikeSeek,
   spikeStart,
   spikeState,
+  classifyExcursions,
+  windowAround,
   type CompositionSpikeState,
+  type SpikeSample,
 } from '@pictor/video-android'
 import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
@@ -71,6 +76,8 @@ export function SharedClockSpike() {
   const [note, setNote] = useState('idle')
   const samples = useRef<(CompositionSpikeState & { phase: string })[]>([])
   const phase = useRef('idle')
+  /** Whether this screen took the shared player away from the editor. */
+  const seizedPlayer = useRef(false)
   const timer = useRef<ReturnType<typeof setInterval> | null>(null)
   const [surface, setSurface] = useState<ExternalTextureSurface | undefined>(undefined)
   const textureId = useSharedValue(0)
@@ -116,24 +123,21 @@ export function SharedClockSpike() {
     setNote('surface created')
   }, [textureId])
 
-  /*
-    Background stops, unmount releases.
-
-    A composition holds a decoder, an audio sink and a video graph; leaving them
-    running behind another app is the same defect the preview already fixed, and
-    leaving them alive past unmount is how a spike becomes a leak that outlives
-    the screen that made it.
-  */
-  useEffect(() => {
-    const subscription = AppState.addEventListener('change', (status) => {
-      if (status !== 'active') {
-        say('SPIKE', { stage: 'background', ...spikePause() })
-      }
-    })
-    return () => {
-      subscription.remove()
-      say('SPIKE', { stage: 'unmount', ...spikeRelease() })
-    }
+  /**
+   * Give the surface and the player back.
+   *
+   * The spike takes both so it can be the only producer. Returning them is what
+   * lets the ordinary editor work again in the same process instead of finding
+   * a released player it cannot rebuild — and it is the difference between a
+   * harness and a trap.
+   */
+  const restoreOwnership = useCallback(() => {
+    if (!seizedPlayer.current) return
+    seizedPlayer.current = false
+    // Re-installing publishes a fresh surface for whoever mounts next; the
+    // editor's own effects prepare a player against it.
+    const reinstalled = AndroidVideoPlayer.installVideoSurface()
+    say('SPIKE', { stage: 'restore', reinstalled })
   }, [])
 
   /**
@@ -159,6 +163,89 @@ export function SharedClockSpike() {
     if (timer.current) clearInterval(timer.current)
     timer.current = null
   }, [])
+
+  /**
+   * Localise every over-tolerance sample, with the evidence around it.
+   *
+   * Pulled from the retained ring rather than from what the sampler happened to
+   * keep: the classifier needs the frame's own identity, both presentation
+   * boundaries and the neighbouring samples, and none of that survives a
+   * summary.
+   */
+  const localise = useCallback(() => {
+    stopSampling()
+    const rows: SpikeSample[] = []
+    let from = 0
+    let dropped = 0
+    for (;;) {
+      const page = spikeDrain(from, 400)
+      dropped += page.dropped
+      rows.push(...page.rows)
+      if (!page.ok || page.rows.length === 0 || page.nextSeq === from) break
+      from = page.nextSeq
+    }
+    const report = classifyExcursions(rows, { frameIntervalUs: 33_333 })
+
+    /*
+      Windows first, summary last, and the windows are capped.
+
+      1328 excursions at sixteen rows apiece overran logcat's buffer and evicted
+      the summary that was logged before them — the one line the gate actually
+      reads. The cap is stated in the summary rather than applied quietly: a
+      truncated dump that does not say so reads as a complete one.
+    */
+    const WINDOW_CAP = 12
+    const shown = report.excursions.slice(0, WINDOW_CAP)
+    for (const e of shown) {
+      const around = windowAround(rows, e.seq, 250_000).map((x) => [
+        x.seq,
+        Math.round((x.atNs - rows[0]!.atNs) / 1_000_000),
+        x.positionUs,
+        x.framePtsUs,
+        x.frameWindow,
+        Math.round((x.frameConsumedNs - x.frameReleaseNs) / 1000),
+        Math.round((x.atNs - x.frameConsumedNs) / 1000),
+        x.epoch,
+        x.coalesced,
+        x.offered,
+        x.taken,
+      ])
+      for (let i = 0; i < around.length; i += 16) {
+        say('SPIKEWIN', { seq: e.seq, rows: around.slice(i, i + 16) })
+      }
+    }
+    // Every excursion, compactly, so none is lost to the window cap.
+    for (let i = 0; i < report.excursions.length; i += 24) {
+      say(
+        'SPIKEEXC',
+        report.excursions
+          .slice(i, i + 24)
+          .map((e) => [e.seq, e.offsetUs, e.offsetAtIntendedUs, e.cause, e.sinceEpochMs, e.latchLagUs]),
+      )
+    }
+    say('SPIKELOCAL', {
+      retained: rows.length,
+      droppedFromRing: dropped,
+      activeSamples: report.activeSamples,
+      preparingSamples: report.preparingSamples,
+      atLatch: {
+        worstAbsUs: report.worstAbsUs,
+        excursions: report.excursions.length,
+        pass: report.pass,
+      },
+      atIntendedPresentation: {
+        worstAbsUs: report.worstAtIntendedUs,
+        over: report.overAtIntended,
+        pass: report.passAtIntended,
+      },
+      meanLatchLagUs: report.meanLatchLagUs,
+      byCause: report.byCause,
+      uncertainty: report.uncertainty,
+      windowsShown: shown.length,
+      windowsOmitted: report.excursions.length - shown.length,
+    })
+    setNote(`${report.excursions.length} excursions of ${report.activeSamples}`)
+  }, [stopSampling])
 
   const start = useCallback(async () => {
     samples.current = []
@@ -194,9 +281,16 @@ export function SharedClockSpike() {
       One surface, one producer. Leaving the preview attached would have two
       players rendering into the same texture, and the picture would be
       whichever won — which is not a measurement of anything.
+
+      Recorded, so `Release` can give ownership back rather than leaving the
+      process with a surface nobody drives. Without that, returning to an
+      editor in the same process found a released player and no way to rebuild
+      it — measured, and the reason the first spike could only be used once per
+      launch.
     */
     Media3.stopKeepingPlayer()
     Media3.release()
+    seizedPlayer.current = true
 
     const { spec, unsupported } = compositionSpikeSpec(
       project,
@@ -321,6 +415,78 @@ export function SharedClockSpike() {
     setNote(`worst=${(worst / 1000).toFixed(0)}ms over=${over}/${playing.length}`)
   }, [stopSampling])
 
+  /*
+    Background stops, unmount releases.
+
+    A composition holds a decoder, an audio sink and a video graph; leaving them
+    running behind another app is the same defect the preview already fixed, and
+    leaving them alive past unmount is how a spike becomes a leak that outlives
+    the screen that made it.
+  */
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (status) => {
+      if (status !== 'active') {
+        say('SPIKE', { stage: 'background', ...spikePause() })
+      }
+    })
+    return () => {
+      subscription.remove()
+      say('SPIKE', { stage: 'unmount', ...spikeRelease() })
+      restoreOwnership()
+    }
+  }, [restoreOwnership])
+
+  /**
+   * A -> B -> C, with the completions arriving out of order.
+   *
+   * Three requests are claimed in order, then attached in the order A, B, C
+   * with delays chosen so an implementation that simply took the last caller
+   * would also pass. What makes this a test is that A and B are attached
+   * *after* C's id was claimed: only C may attach, and the other two must be
+   * refused without ever building a player.
+   */
+  const raceABC = useCallback(async () => {
+    const project = createMusicAcceptanceProject()
+    const program = compileAudioMixProgram(project)
+    const resolved = resolveMixSources(project, program, (x) =>
+      resolveSource(x as unknown as { kind: string; uri?: string }),
+    )
+    const programJson = JSON.stringify(program)
+    const urisJson = JSON.stringify(resolved.uris)
+    const mix = await preparePreviewMix('spike-race', programJson, urisJson)
+    if (mix.ok === false) {
+      setNote('race: mix failed')
+      return
+    }
+    const base = compositionSpikeSpec(
+      project,
+      { uri: mix.uri, durationUs: Number(program.durationUs) },
+      resolveSource,
+    ).spec
+
+    // Every id claimed before any attachment, which is what makes A and B
+    // stale by the time they arrive.
+    const ids = [spikeClaim(), spikeClaim(), spikeClaim()]
+    const outcomes: Record<string, unknown>[] = []
+    for (const [i, label] of ['A', 'B', 'C'].entries()) {
+      await new Promise<void>((r) => setTimeout(() => r(), 300 * (3 - i)))
+      const result = spikeStart({ ...base, requestId: ids[i] })
+      outcomes.push({ label, requestId: ids[i], ...result })
+    }
+    const after = spikeState()
+    say('SPIKERACE', {
+      outcomes,
+      attachedFor: ids[2],
+      built: after.built,
+      // Only C may have built anything.
+      onlyCAttached:
+        outcomes[0]?.superseded === true &&
+        outcomes[1]?.superseded === true &&
+        outcomes[2]?.ok === true,
+    })
+    setNote(`race: A=${outcomes[0]?.ok} B=${outcomes[1]?.ok} C=${outcomes[2]?.ok}`)
+  }, [])
+
   const buttons: [string, () => void][] = [
     ['Surface', createSurface],
     ['Start', () => void start()],
@@ -329,11 +495,14 @@ export function SharedClockSpike() {
     ['Seek20', () => run('seek-fwd', () => spikeSeek(20_000_000), 6000)],
     ['Pause', () => run('pause', () => spikePause(), 2000)],
     ['Report', report],
+    ['A>B>C', () => void raceABC()],
+    ['Localise', localise],
     [
       'Release',
       () => {
         stopSampling()
         say('SPIKE', { stage: 'release', ...spikeRelease() })
+        restoreOwnership()
         setNote('released')
       },
     ],

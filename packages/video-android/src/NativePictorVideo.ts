@@ -405,7 +405,9 @@ export interface Spec extends TurboModule {
   spikePlay(): string
   spikePause(): string
   spikeSeek(positionUs: number): string
+  spikeClaim(): string
   spikeState(): string
+  spikeDrain(fromSeq: number, limit: number): string
   spikeRelease(): string
   /**
    * Gate-only: turn parts of the music preview off, to bisect a failure.

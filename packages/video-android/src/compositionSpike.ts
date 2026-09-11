@@ -51,6 +51,14 @@ export interface CompositionSpikeSpec {
   mixDurationUs: number
   width: number
   height: number
+  /**
+   * The request this attachment belongs to.
+   *
+   * Claimed before preparation starts. Native refuses an attachment whose id is
+   * older than the newest claim, so a preparation that finishes late cannot put
+   * a stale mix on screen for even one frame. Omit for runs with no race.
+   */
+  requestId?: number
 }
 
 /** @experimental */
@@ -133,6 +141,12 @@ function call(fn: () => string, label: string): Record<string, unknown> {
   }
 }
 
+/** Claim the next request id, before preparing. @experimental */
+export function spikeClaim(): number {
+  const result = call(() => requireNative().spikeClaim(), 'spikeClaim')
+  return typeof result.requestId === 'number' ? result.requestId : 0
+}
+
 /** @experimental */
 export function spikeStart(spec: CompositionSpikeSpec): Record<string, unknown> {
   return call(() => requireNative().spikeStart(JSON.stringify(spec)), 'spikeStart')
@@ -156,6 +170,83 @@ export function spikeSeek(positionUs: number): Record<string, unknown> {
 /** @experimental */
 export function spikeState(): CompositionSpikeState {
   return call(() => requireNative().spikeState(), 'spikeState') as unknown as CompositionSpikeState
+}
+
+/**
+ * One retained sample, unpacked.
+ *
+ * Packed across the boundary because a gate reads thousands of these, and named
+ * here because a gate that indexes into an array of eighteen longs is one
+ * transposition away from a confident wrong answer.
+ *
+ * @experimental
+ */
+export interface SpikeSample {
+  seq: number
+  atNs: number
+  positionUs: number
+  playing: boolean
+  ready: boolean
+  epoch: number
+  sinceEpochNs: number
+  frameId: number
+  frameGeneration: number
+  frameWindow: number
+  framePtsUs: number
+  /** The time Media3 *asked* the surface to present at. An intention. */
+  frameReleaseNs: number
+  /** The time the consumer latched it. The last boundary observable here. */
+  frameConsumedNs: number
+  frameAvailableNs: number
+  coalesced: number
+  offered: number
+  available: number
+  taken: number
+  readSpanNs: number
+}
+
+/** @experimental */
+export function spikeDrain(fromSeq: number, limit = 400): {
+  ok: boolean
+  rows: SpikeSample[]
+  nextSeq: number
+  total: number
+  dropped: number
+} {
+  const page = call(() => requireNative().spikeDrain(fromSeq, limit), 'spikeDrain') as {
+    ok?: boolean
+    rows?: number[][]
+    nextSeq?: number
+    total?: number
+    dropped?: number
+  }
+  return {
+    ok: page.ok === true,
+    rows: (page.rows ?? []).map((r) => ({
+      seq: r[0]!,
+      atNs: r[1]!,
+      positionUs: r[2]!,
+      playing: (r[3]! & 1) === 1,
+      ready: (r[3]! & 2) === 2,
+      epoch: r[4]!,
+      sinceEpochNs: r[5]!,
+      frameId: r[6]!,
+      frameGeneration: r[7]!,
+      frameWindow: r[8]!,
+      framePtsUs: r[9]!,
+      frameReleaseNs: r[10]!,
+      frameConsumedNs: r[11]!,
+      frameAvailableNs: r[12]!,
+      coalesced: r[13]!,
+      offered: r[14]!,
+      available: r[15]!,
+      taken: r[16]!,
+      readSpanNs: r[17]!,
+    })),
+    nextSeq: page.nextSeq ?? fromSeq,
+    total: page.total ?? 0,
+    dropped: page.dropped ?? 0,
+  }
 }
 
 /** @experimental */

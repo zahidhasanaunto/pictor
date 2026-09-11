@@ -675,7 +675,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-166 exported names.
+176 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -687,6 +687,7 @@ only when someone deliberately marks it.
 | `AudioProbeResult` | type | yes | experimental |
 | `beginPhase` | function | — | pre-1.0 |
 | `cancelPreviewMix` | function | yes | experimental |
+| `classifyExcursions` | function | yes | experimental |
 | `classifyStall` | function | yes | experimental |
 | `CompositionSpikeItem` | interface | yes | experimental |
 | `compositionSpikeSpec` | function | yes | experimental |
@@ -715,6 +716,9 @@ only when someone deliberately marks it.
 | `drainPreviewTrace` | function | yes | experimental |
 | `ENCODER_GATE_FIXTURES` | const | yes | experimental |
 | `EncoderGateResult` | interface | yes | experimental |
+| `Excursion` | interface | yes | experimental |
+| `ExcursionCause` | type | yes | experimental |
+| `ExcursionReport` | interface | yes | experimental |
 | `expectedPtsAt` | function | yes | pre-1.0 |
 | `EXPORT_STAGES` | const | yes | experimental |
 | `ExportJob` | interface | yes | experimental |
@@ -748,6 +752,7 @@ only when someone deliberately marks it.
 | `NO_SURFACE` | const | yes | pre-1.0 |
 | `observe` | function | yes | pre-1.0 |
 | `observeMemory` | function | yes | pre-1.0 |
+| `offsetAt` | function | yes | experimental |
 | `OverlayPreparationResult` | interface | yes | experimental |
 | `OverlayResourceDescriptor` | interface | yes | experimental |
 | `OverlayStagingSink` | interface | yes | experimental |
@@ -803,9 +808,13 @@ only when someone deliberately marks it.
 | `shareSavedMedia` | function | yes | experimental |
 | `shouldPrepare` | function | yes | experimental |
 | `shouldRecover` | function | yes | experimental |
+| `SPIKE_TOLERANCE_US` | const | yes | experimental |
+| `spikeClaim` | function | yes | experimental |
+| `spikeDrain` | function | yes | experimental |
 | `spikePause` | function | yes | experimental |
 | `spikePlay` | function | yes | experimental |
 | `spikeRelease` | function | yes | experimental |
+| `SpikeSample` | interface | yes | experimental |
 | `spikeSeek` | function | yes | experimental |
 | `spikeStart` | function | yes | experimental |
 | `spikeState` | function | yes | experimental |
@@ -845,6 +854,7 @@ only when someone deliberately marks it.
 | `VideoSurfaceHandle` | interface | yes | experimental |
 | `VideoSurfaceOptions` | interface | yes | experimental |
 | `videoSurfaceSlot` | function | yes | experimental |
+| `windowAround` | function | yes | experimental |
 
 ## @pictor/video-skia
 
@@ -1235,4 +1245,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1156 | 1139 | 0 | 482 | 671 | 3 |
+| 1166 | 1149 | 0 | 482 | 681 | 3 |

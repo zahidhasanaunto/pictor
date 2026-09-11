@@ -106,6 +106,24 @@ internal object CompositionSpike {
      * exact; the interval only affects how fresh the answer is, and the frame's
      * own age is carried so a stale one can be excluded rather than averaged.
      */
+    /**
+     * Which presentation boundary this measures.
+     *
+     * Three are observable in-process and they are not the same instant:
+     *
+     * - `METADATA_NS`  Media3 says a frame is about to be rendered.
+     * - `RELEASE_NS`   the time it *asks* the surface to present at. An
+     *                  intention, not an acknowledgement.
+     * - `CONSUMED_NS`  the consumer called `updateTexImage` and latched it.
+     *
+     * The offset is computed from `CONSUMED_NS`, because it is the latest
+     * boundary this process can witness rather than request. Actual scanout is
+     * one compositor pass later and is **not observed** here: there is no
+     * present fence or `onFrameCommit` in this path, so nothing in these
+     * numbers proves when the panel lit up. `RELEASE_NS` is retained beside it
+     * so the gap between intended and latched is visible rather than assumed
+     * to be zero.
+     */
     private class Pairing(
         val atNs: Long,
         val positionUs: Long,
@@ -120,6 +138,90 @@ internal object CompositionSpike {
 
     @Volatile private var pairing: Pairing? = null
 
+    /**
+     * A transition epoch, bumped by start and every seek.
+     *
+     * A frame carried over from before a seek is not a late frame, it is a
+     * frame about a position nobody is at. Pairing one with the clock after the
+     * seek produces an excursion the size of the seek, and no amount of
+     * averaging tells that apart from a real one.
+     */
+    @Volatile private var epoch = 0L
+    @Volatile private var epochAtNs = 0L
+
+    /**
+     * The newest preparation anybody has claimed.
+     *
+     * A preparation that finishes after a newer one was asked for describes a
+     * document that no longer exists. Refusing it here, at the moment of
+     * attachment, is the only place that can be certain: the host cannot know
+     * whether a promise it is still holding was overtaken, and a mix that
+     * attaches for a beat before being replaced is a beat of the wrong sound.
+     */
+    private val claimed = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** Claim the next request id. The host does this before it starts preparing. */
+    fun claim(): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return JSONObject().put("ok", true).put("requestId", claimed.incrementAndGet()).toString()
+    }
+
+    /** Attachments refused because a newer request had already been claimed. */
+    @Volatile var superseded = 0L
+        private set
+
+    /** Retained evidence, so an excursion can be looked at rather than inferred. */
+    private const val RING = 8192
+    private val ring = arrayOfNulls<LongArray>(RING)
+    private val written = java.util.concurrent.atomic.AtomicLong(0)
+
+    /** One retained sample. Packed: a gate reads thousands of these. */
+    private fun record(p: Pairing, frame: LongArray?, pipeline: LongArray) {
+        val seq = written.getAndIncrement()
+        val row = LongArray(18)
+        row[0] = seq
+        row[1] = p.atNs
+        row[2] = p.positionUs
+        row[3] = (if (p.playing) 1L else 0L) or (if (p.playbackState == Player.STATE_READY) 2L else 0L)
+        row[4] = epoch
+        row[5] = p.atNs - epochAtNs
+        row[6] = frame?.get(FrameClock.Field.ID) ?: -1
+        row[7] = frame?.get(FrameClock.Field.GENERATION) ?: -1
+        row[8] = frame?.get(FrameClock.Field.WINDOW_INDEX) ?: -1
+        row[9] = frame?.get(FrameClock.Field.PTS_US) ?: -1
+        row[10] = frame?.get(FrameClock.Field.RELEASE_NS) ?: -1
+        row[11] = frame?.get(FrameClock.Field.CONSUMED_NS) ?: -1
+        row[12] = frame?.get(FrameClock.Field.AVAILABLE_NS) ?: -1
+        row[13] = frame?.get(FrameClock.Field.COALESCED) ?: -1
+        row[14] = pipeline[0]
+        row[15] = pipeline[1]
+        row[16] = pipeline[2]
+        row[17] = p.readSpanNs
+        ring[(seq % RING).toInt()] = row
+    }
+
+    /** Retained samples from [fromSeq]. @return `{ok, rows, nextSeq, total, dropped}` */
+    fun drain(fromSeq: Long, limit: Int): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        val total = written.get()
+        val oldest = maxOf(0L, total - RING)
+        // A gap is reported, never closed silently: a window that quietly lost
+        // its middle reads exactly like one that had nothing there.
+        val dropped = maxOf(0L, oldest - fromSeq)
+        var seq = maxOf(fromSeq, oldest)
+        val out = JSONArray()
+        while (seq < total && out.length() < limit) {
+            ring[(seq % RING).toInt()]?.let { row ->
+                if (row[0] == seq) out.put(JSONArray().also { a -> row.forEach { a.put(it) } })
+            }
+            seq += 1
+        }
+        return JSONObject()
+            .put("ok", true).put("rows", out).put("nextSeq", seq)
+            .put("total", total).put("dropped", dropped)
+            .toString()
+    }
+
     private val pump = object : Runnable {
         override fun run() {
             val p = player ?: return
@@ -129,8 +231,9 @@ internal object CompositionSpike {
             val playbackState = p.playbackState
             val duration = p.duration * 1000
             val frame = FrameClock.latestSample()
+            val pipeline = FrameClock.pipeline()
             val after = System.nanoTime()
-            pairing = Pairing(
+            val paired = Pairing(
                 atNs = after,
                 positionUs = position,
                 playing = playing,
@@ -146,10 +249,21 @@ internal object CompositionSpike {
                   Ageing from the callback overstates it by that much, and the
                   overstatement lands directly on the offset as a constant bias.
                 */
+                /*
+                  Aged from the latch, the last boundary this process witnesses.
+
+                  Not from `RELEASE_NS`: that is the time Media3 *asked* the
+                  surface to present at, and an intended time is not an
+                  acknowledgement. Both are retained, so the difference between
+                  what was asked for and what was latched is measurable instead
+                  of assumed away.
+                */
                 presentedAgeNs =
-                    if (frame == null) -1 else after - frame[FrameClock.Field.RELEASE_NS],
+                    if (frame == null) -1 else after - frame[FrameClock.Field.CONSUMED_NS],
                 readSpanNs = after - before,
             )
+            pairing = paired
+            record(paired, frame, pipeline)
             // A frame's worth. Fine grained because it costs one main-thread
             // read of already-computed values, and because the gate has to
             // resolve a transient that lasts a second and a half.
@@ -171,6 +285,8 @@ internal object CompositionSpike {
             .put("attached", p != null)
             .put("built", built)
             .put("released", releasedCount)
+            .put("superseded", superseded)
+            .put("claimed", claimed.get())
             .put("error", lastError ?: JSONObject.NULL)
             // Readiness is reported apart from synchronisation on purpose: a
             // preparation pause is a latency figure, not an A/V error, and
@@ -223,6 +339,21 @@ internal object CompositionSpike {
             // one on its own, so a missing value fails with a bare
             // `IllegalStateException` carrying only `C.TIME_UNSET`.
             val mixDurationUs = spec.optLong("mixDurationUs", 0L)
+            /*
+              Refused before anything is built.
+
+              Zero means the caller did not claim, which is allowed and treated
+              as "no supersession in play" — the spike is also used for runs
+              that never race.
+            */
+            val requestId = spec.optLong("requestId", 0L)
+            if (requestId != 0L && requestId < claimed.get()) {
+                superseded += 1
+                return JSONObject()
+                    .put("ok", false).put("superseded", true)
+                    .put("requestId", requestId).put("claimed", claimed.get())
+                    .toString()
+            }
 
             val clips = ArrayList<EditedMediaItem>(itemsJson.length())
             for (i in 0 until itemsJson.length()) {
@@ -278,11 +409,22 @@ internal object CompositionSpike {
                             lastError = "${error.errorCodeName}: ${error.message}"
                         }
                     })
+                    // Checked again inside the post: the claim may have moved
+                    // while this request was queued behind another.
+                    if (requestId != 0L && requestId < claimed.get()) {
+                        superseded += 1
+                        runCatching { p.release() }
+                        lastError = null
+                        done.countDown()
+                        return@post
+                    }
                     p.setComposition(composition)
                     p.prepare()
                     player = p
                     built += 1
                     pairing = null
+                    epoch += 1
+                    epochAtNs = System.nanoTime()
                     main.removeCallbacks(pump)
                     pump.run()
                 }.onFailure {
@@ -355,6 +497,9 @@ internal object CompositionSpike {
     fun seek(positionUs: Long): String = onPlayer {
         seekStartedNs = System.nanoTime()
         seekReadyNs = 0
+        // A new epoch: frames still in flight belong to the position being left.
+        epoch += 1
+        epochAtNs = seekStartedNs
         it.seekTo(positionUs / 1000)
     }
 

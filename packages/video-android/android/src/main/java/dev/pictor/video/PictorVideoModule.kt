@@ -790,7 +790,12 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     override fun spikeSeek(positionUs: Double): String =
         CompositionSpike.seek(positionUs.toLong())
 
+    override fun spikeClaim(): String = CompositionSpike.claim()
+
     override fun spikeState(): String = CompositionSpike.state()
+
+    override fun spikeDrain(fromSeq: Double, limit: Double): String =
+        CompositionSpike.drain(fromSeq.toLong(), limit.toInt())
 
     override fun spikeRelease(): String = CompositionSpike.release()
 

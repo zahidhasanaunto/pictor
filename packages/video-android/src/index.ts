@@ -203,12 +203,24 @@ export {
   spikePlay,
   spikeRelease,
   spikeSeek,
+  spikeClaim,
+  spikeDrain,
   spikeStart,
   spikeState,
   type CompositionSpikeItem,
   type CompositionSpikeSpec,
   type CompositionSpikeState,
+  type SpikeSample,
 } from './compositionSpike'
+export {
+  classifyExcursions,
+  offsetAt,
+  windowAround,
+  SPIKE_TOLERANCE_US,
+  type Excursion,
+  type ExcursionCause,
+  type ExcursionReport,
+} from './spikeExcursions'
 export { usePreviewAudio } from './usePreviewAudio'
 export { previewAudioDiagnostics } from './previewAudioDiagnostics'
 export type { PreviewAudioDiagnostics } from './previewAudioDiagnostics'
