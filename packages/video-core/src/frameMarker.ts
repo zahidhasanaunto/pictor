@@ -114,6 +114,170 @@ export function frameMarkerRegion(widthPx: number, heightPx: number): MarkerRegi
   }
 }
 
+/**
+ * The rest of the frame, which is what parity is measured against.
+ *
+ * The band says *which* frame arrived; it says nothing about whether the
+ * picture was rendered correctly. So the generated frame also carries content
+ * that is a known function of its index — a background level that cycles, and a
+ * white bar that walks down the frame — and parity compares the submitted
+ * picture against the content the band's own index names.
+ *
+ * That separation is the point. A picture that is temporally early but rendered
+ * perfectly, and a picture of the right frame rendered upside down, are
+ * different defects, and a single "wrong frame" count cannot tell them apart.
+ *
+ * Normalised, so one definition serves the 540x960 source and the 1080x1920
+ * slot. The generator writes these values and the decoder reads them, so they
+ * cannot drift apart.
+ *
+ * @experimental
+ */
+export const MARKER_FRAME = {
+  /** `base + (index * step) % cycle`, so the level moves every frame. */
+  backgroundBase: 40,
+  backgroundStep: 3,
+  backgroundCycle: 120,
+  /** The walking bar's level and its thickness in 0..1 of height. */
+  barLevel: 230,
+  barThickness: 6 / 960,
+} as const
+
+/** @experimental */
+export interface MarkerFrameContent {
+  /** Grey level everywhere the bar and the band are not. */
+  background: number
+  /** The bar's top and bottom, in 0..1 of height. */
+  barTop: number
+  barBottom: number
+}
+
+/**
+ * What frame `index` of a clip of `frames` frames should look like.
+ *
+ * @experimental
+ */
+export function markerFrameContent(index: number, frames: number): MarkerFrameContent {
+  'worklet'
+  const barTop = frames > 0 ? index / frames : 0
+  return {
+    background:
+      MARKER_FRAME.backgroundBase +
+      ((index * MARKER_FRAME.backgroundStep) % MARKER_FRAME.backgroundCycle),
+    barTop,
+    barBottom: barTop + MARKER_FRAME.barThickness,
+  }
+}
+
+/** @experimental */
+export interface MarkerColumnReading {
+  /** The most common level down the column: the background. */
+  background: number
+  /** Where the bar was found, in 0..1 of height, or -1. */
+  barTop: number
+  barBottom: number
+}
+
+/**
+ * Read a narrow full-height column of the picture.
+ *
+ * One column carries both halves of parity: the background level is the colour
+ * check, and where the bar sits is the geometry check — a flipped, offset or
+ * mis-scaled picture moves it, and a picture that is simply the wrong frame
+ * moves it by a predictable amount the caller can compare against
+ * {@link markerFrameContent}.
+ *
+ * @experimental
+ */
+export function decodeMarkerColumn(
+  pixels: ArrayLike<number>,
+  widthPx: number,
+  heightPx: number,
+): MarkerColumnReading {
+  'worklet'
+  if (widthPx < 1 || heightPx < 1 || pixels.length < widthPx * heightPx * 4) {
+    return { background: -1, barTop: -1, barBottom: -1 }
+  }
+  const rows: number[] = []
+  for (let y = 0; y < heightPx; y += 1) {
+    let total = 0
+    for (let x = 0; x < widthPx; x += 1) {
+      const p = (y * widthPx + x) * 4
+      total += (pixels[p]! + pixels[p + 1]! + pixels[p + 2]!) / 3
+    }
+    rows.push(total / widthPx)
+  }
+  /*
+    The median row, not the mean.
+
+    The bar and the band are a small minority of rows but far from the
+    background level, and a mean would be dragged by both. The median is the
+    background as long as they stay a minority, which the fixture guarantees.
+  */
+  const sorted = [...rows].sort((a, b) => a - b)
+  const background = sorted[Math.floor(sorted.length / 2)]!
+
+  // The bar is the run of rows well above background. Its brightest row anchors
+  // the search so a soft scaled edge does not widen it indefinitely.
+  const threshold = background + (MARKER_FRAME.barLevel - background) / 2
+  let first = -1
+  let last = -1
+  for (let y = 0; y < heightPx; y += 1) {
+    // The band lives in the top few per cent and is also bright; skip it.
+    if (y < FRAME_MARKER.originY * heightPx + FRAME_MARKER.blockHeight * heightPx) continue
+    if (rows[y]! >= threshold) {
+      if (first < 0) first = y
+      last = y
+    }
+  }
+  return {
+    background: Math.round(background),
+    barTop: first < 0 ? -1 : first / heightPx,
+    barBottom: last < 0 ? -1 : (last + 1) / heightPx,
+  }
+}
+
+/** @experimental */
+export interface MarkerParity {
+  /** Background level error, 0..255. Rendering colour. */
+  levelDelta: number
+  /** Bar position error, in 0..1 of height. Rendering geometry. */
+  barDelta: number
+  /** False when the column carried nothing to compare. */
+  ok: boolean
+}
+
+/**
+ * How far the submitted picture is from the frame its own band names.
+ *
+ * The separation the preview contract rests on. Temporal selection asks whether
+ * the right frame was chosen; this asks whether the frame that *was* chosen was
+ * drawn correctly — right colours, right orientation, right scale. A picture
+ * one source frame early and perfectly rendered passes this and fails that; a
+ * picture of exactly the named frame drawn upside down does the reverse.
+ *
+ * Both errors are against the index the band carries, not against the index the
+ * rule wanted, which is what keeps the two questions apart.
+ *
+ * @experimental
+ */
+export function markerParity(
+  reading: MarkerColumnReading,
+  index: number,
+  frames: number,
+): MarkerParity {
+  'worklet'
+  if (index < 0 || reading.background < 0 || reading.barTop < 0) {
+    return { levelDelta: -1, barDelta: -1, ok: false }
+  }
+  const expected = markerFrameContent(index, frames)
+  return {
+    levelDelta: Math.abs(reading.background - expected.background),
+    barDelta: Math.abs(reading.barTop - expected.barTop),
+    ok: true,
+  }
+}
+
 /** Why a band could not be read. @experimental */
 export type MarkerFailure =
   /** The region handed in was not the shape a band occupies. */

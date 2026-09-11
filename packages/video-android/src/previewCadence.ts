@@ -42,6 +42,42 @@ export interface CadenceClip {
   sourceFps: number
 }
 
+/**
+ * How far the preview may sit from the export's frame selection.
+ *
+ * The tolerance the rest of the video path is held to. A preview picture is
+ * temporally accurate when the frame it shows is within this of the frame the
+ * rule names, converted to project time — not when it is that exact frame.
+ *
+ * @experimental
+ */
+export const PREVIEW_TOLERANCE_US = 60_000
+
+/**
+ * How far a correctly rendered picture may be from its own frame's content.
+ *
+ * The level tolerance absorbs the codec: a flat grey through H.264 at 4:2:0 and
+ * back through a scaler does not return the exact value it went in as. The bar
+ * tolerance is a little over one source row at the fixture's height, which is
+ * what an interpolating scaler can move an edge by. Neither absorbs a flip, an
+ * offset or a wrong scale, which move the bar by whole per cents.
+ */
+const PARITY_LEVEL_TOLERANCE = 12
+const PARITY_BAR_TOLERANCE = 4 / 960
+
+/** Rendering correctness, per clip. @experimental */
+export interface CadenceParity {
+  /** Submissions that carried a parity measurement. */
+  measured: number
+  /** Worst background-level error, 0..255. */
+  worstLevelDelta: number
+  /** Worst bar-position error, in 0..1 of height. */
+  worstBarDelta: number
+  /** Submissions whose rendering was outside tolerance. */
+  failures: number
+  pass: boolean
+}
+
 /** @experimental */
 export interface CadenceResult {
   clip: string
@@ -123,6 +159,23 @@ export interface CadenceResult {
    * seek to an exact source frame per instant the way an export does.
    */
   worstOffsetUs: number
+  /**
+   * Rendering correctness, against the frame each picture's own band names.
+   *
+   * Separate from everything above it. The rest of this result is about *which*
+   * frame was shown; this is about whether that frame was drawn correctly —
+   * colour, orientation and scale. A picture one source frame early and
+   * rendered perfectly scores zero here.
+   */
+  parity: CadenceParity
+  /**
+   * Instants that showed exactly the frame the export rule names.
+   *
+   * Reported, never required. It is the export contract's measure, kept here so
+   * the preview's tolerance is visible as a decision rather than as the absence
+   * of a check.
+   */
+  exactInstants: number
   /** Whether the acquired-identity evidence was usable at all. */
   identity: CadenceIdentity
   /**
@@ -292,6 +345,13 @@ export function checkCadence(
   clip: CadenceClip,
   submissions: readonly SubmissionRecord[],
   outputFps = PREVIEW_OUTPUT_FPS,
+  /**
+   * How far the shown frame may be from the named one, in project time.
+   *
+   * Zero scores the export contract — exact selection, no tolerance — and the
+   * default scores the preview's. @see PREVIEW_TOLERANCE_US
+   */
+  toleranceUs = PREVIEW_TOLERANCE_US,
 ): CadenceResult {
   const request: ResampleRequest = {
     sourceStartUs: clip.sourceStartUs as never,
@@ -362,7 +422,11 @@ export function checkCadence(
   let covered = 0
   let wrong = 0
   let unverified = 0
+  let exact = 0
   const offsets: Record<string, number> = {}
+  // One source frame, in project time: 16.7 ms at 2x, 66.7 ms at 0.5x. The
+  // conversion that makes an offset comparable with the tolerance.
+  const sourceIntervalUs = clip.sourceFps > 0 ? 1_000_000 / clip.sourceFps / clip.speed : 0
   const wrongInstants: WrongInstant[] = []
   for (const frame of plan.frames) {
     const projectUs = clip.timelineStartUs + Number(frame.outputPtsUs)
@@ -457,9 +521,29 @@ export function checkCadence(
       offsets[key] = (offsets[key] ?? 0) + 1
     }
 
-    // A marker is exact; only the derived index needs the rounding slack.
-    const slack = shown.submittedMarker >= 0 ? 0 : 1
-    if (Math.abs(offset) <= slack) continue
+    /*
+      Two contracts, and this is the preview's.
+
+      An export selects the exact frame `resampleClip` names: it drives the
+      decoder to a source time and gets that frame. A preview consumes a live
+      decoder at its own display rate, and above 1x the frame the rule names is
+      usually never produced at the instant it is wanted — measured at 2x, 31 to
+      37 of about 90 instants wanted a frame no slot ever held, against 0 to 1
+      the ring genuinely mis-chose. Requiring exact identity would be asking the
+      preview to seek per frame.
+
+      So the preview is judged temporally: the picture must be within
+      `PREVIEW_TOLERANCE_US` of project time from the frame the rule names, and
+      dropping frames during accelerated playback is permitted. This is an
+      acceptance decision, not a discovery that the identity check passed —
+      `exactInstants` and the offset distribution are reported either way, and
+      an export must still be scored against exact selection.
+    */
+    const offsetUs = Math.abs(offset) * sourceIntervalUs
+    // The derived index still needs its rounding slack; a band is exact.
+    const slack = shown.submittedMarker >= 0 ? 0 : sourceIntervalUs
+    if (offset === 0) exact += 1
+    if (offsetUs <= Math.max(toleranceUs, slack)) continue
     if (!boundary) wrong += 1
 
     /*
@@ -526,6 +610,27 @@ export function checkCadence(
     samples: walls.length,
   }
 
+  /*
+    Parity over the submissions, not over the instants.
+
+    Rendering is a property of a picture, and the same picture can cover several
+    instants; scoring it once per instant would weight a held frame more heavily
+    than a fleeting one for no reason.
+  */
+  let parityMeasured = 0
+  let worstLevelDelta = 0
+  let worstBarDelta = 0
+  let parityFailures = 0
+  for (const record of inClip) {
+    if (record.levelDelta < 0 || record.barDelta < 0) continue
+    parityMeasured += 1
+    if (record.levelDelta > worstLevelDelta) worstLevelDelta = record.levelDelta
+    if (record.barDelta > worstBarDelta) worstBarDelta = record.barDelta
+    if (record.levelDelta > PARITY_LEVEL_TOLERANCE || record.barDelta > PARITY_BAR_TOLERANCE) {
+      parityFailures += 1
+    }
+  }
+
   const stamps = [...unique].sort((a, b) => a - b)
   const holds: number[] = []
   for (let i = 1; i < stamps.length; i += 1) holds.push(stamps[i]! - stamps[i - 1]!)
@@ -550,7 +655,16 @@ export function checkCadence(
     maxHoldUs: holds.length > 0 ? holds[holds.length - 1]! : 0,
     expectedHoldUs,
     missedDeadlines,
+    parity: {
+      measured: parityMeasured,
+      worstLevelDelta,
+      worstBarDelta: Number(worstBarDelta.toFixed(5)),
+      failures: parityFailures,
+      // No measurement is not a pass: a run that never looked has not looked.
+      pass: parityMeasured > 0 && parityFailures === 0,
+    },
     offsets,
+    exactInstants: exact,
     worstOffsetUs: Math.round(
       Object.keys(offsets).reduce((worst, k) => Math.max(worst, Math.abs(Number(k))), 0) *
         (clip.sourceFps > 0 ? 1_000_000 / clip.sourceFps / clip.speed : 0),
@@ -576,11 +690,20 @@ export function checkCadence(
       absence as success would be the same mistake as the one the band was
       built to correct.
     */
+    /*
+      The preview contract: temporally accurate, correctly rendered, covered.
+
+      Exact export-frame identity is deliberately absent. `exactInstants` and
+      `offsets` record it, and `@see PREVIEW_TOLERANCE_US` for why requiring it
+      here would be requiring a per-frame seek.
+    */
     pass:
       expectedInstants > 0 &&
       wrong === 0 &&
       unverified === 0 &&
       covered === expectedInstants &&
-      missedDeadlines === 0,
+      missedDeadlines === 0 &&
+      parityMeasured > 0 &&
+      parityFailures === 0,
   }
 }

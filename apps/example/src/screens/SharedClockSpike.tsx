@@ -183,6 +183,8 @@ export function SharedClockSpike() {
       from runs with it on. Never both from one run.
     */
     markerProbe,
+    // Only the generated fixture has content parity can be scored against.
+    markerSourceFrames: markerProject ? MARKER_CLIP.frames : 0,
   })
 
   /*

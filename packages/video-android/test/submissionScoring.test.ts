@@ -48,6 +48,8 @@ const submission = (over: Partial<SubmissionRecord> = {}): SubmissionRecord => (
   acquiredMarker: -1,
   submittedMarker: -1,
   markerFailure: 'unread',
+  levelDelta: -1,
+  barDelta: -1,
   ...over,
 })
 

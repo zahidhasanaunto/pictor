@@ -88,6 +88,9 @@ export interface RingSlot {
    */
   acquiredMarker: number
   acquiredMarkerFailure: string
+  /** Rendering error against the frame this slot's own band names. */
+  acquiredLevelDelta: number
+  acquiredBarDelta: number
   acquiredNs: number
   copiedNs: number
   promotedNs: number
@@ -124,6 +127,16 @@ export interface PresentationRing {
   writesToReferencedSlot: number
   /** Surfaces returned to the pool while an image still viewed them. */
   returnedWhileReferenced: number
+  /**
+   * Which GL context generation this ring's storage belongs to.
+   *
+   * Compared before every draw. A ring whose context has gone holds surfaces
+   * that cannot be drawn on, and drawing into them anyway is undefined —
+   * `ringContextValid` is the check, and `droppedContext` counts what it
+   * refused.
+   */
+  contextEpoch: number
+  droppedContext: number
   /**
    * GPU objects taken and given back.
    *
@@ -207,6 +220,20 @@ const surfacePool: { key: string; bytesEach: number; surfaces: SkSurface[] }[] =
  */
 const poolState = {
   contextToken: '',
+  /*
+    Bumped whenever the token changes.
+
+    A token is a string the host chooses and a comparison is enough to detect a
+    change, but a *lease* has to carry which context it was taken under, and it
+    is handed back long after the change might have happened. A counter is what
+    a ring can hold cheaply and hand back for comparison.
+
+    Starts at zero, which is deliberately the value no valid lease carries: the
+    pool refuses to lease at all until a context has been declared, so an
+    undeclared host gets fresh allocations rather than surfaces from whatever
+    context happened to be current last.
+  */
+  epoch: 0,
   budgetBytes: 48 * 1024 * 1024,
   bytes: 0,
   leased: 0,
@@ -214,6 +241,7 @@ const poolState = {
   evicted: 0,
   invalidated: 0,
   returnedWhileReferenced: 0,
+  returnedStale: 0,
 }
 
 /**
@@ -227,6 +255,7 @@ const poolState = {
 export function setPoolContext(token: string): void {
   'worklet'
   if (poolState.contextToken === token) return
+  poolState.epoch += 1
   for (let i = 0; i < surfacePool.length; i += 1) {
     for (const surface of surfacePool[i]!.surfaces) surface.dispose()
     poolState.invalidated += surfacePool[i]!.surfaces.length
@@ -255,9 +284,15 @@ export function poolStatus(): {
   invalidated: number
   returnedWhileReferenced: number
   contextToken: string
+  /** Which context generation the pool is currently leasing under. */
+  epoch: number
+  /** Surfaces refused because they came back from a dead context. */
+  returnedStale: number
 } {
   'worklet'
   return {
+    epoch: poolState.epoch,
+    returnedStale: poolState.returnedStale,
     idlePooledBytes: poolState.bytes,
     leasedBytes: poolState.leasedBytes,
     budgetBytes: poolState.budgetBytes,
@@ -270,9 +305,16 @@ export function poolStatus(): {
   }
 }
 
+/** Which context generation a lease taken now would belong to. @experimental */
+export function poolEpoch(): number {
+  'worklet'
+  return poolState.epoch
+}
+
 /** Lease surfaces from the pool, or null. Exported for the retention probe. @experimental */
 export function leaseSurfaces(width: number, height: number, count: number): SkSurface[] | null {
   'worklet'
+  if (poolState.contextToken === '') return null
   const key = `${width}x${height}`
   for (let i = 0; i < surfacePool.length; i += 1) {
     if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= count) {
@@ -282,14 +324,37 @@ export function leaseSurfaces(width: number, height: number, count: number): SkS
   return null
 }
 
-/** Give leased surfaces back. @experimental */
-export function returnSurfaces(width: number, height: number, surfaces: SkSurface[]): void {
+/**
+ * Give leased surfaces back, under the context they were leased from.
+ *
+ * A lease that outlived its context is disposed rather than pooled. This is the
+ * half of the contract that could not be enforced by comparing tokens at lease
+ * time: the change happens while the lease is out, and the surface comes back
+ * belonging to a context that no longer exists.
+ *
+ * @experimental
+ */
+export function returnSurfaces(
+  width: number,
+  height: number,
+  surfaces: SkSurface[],
+  epoch: number,
+): void {
   'worklet'
-  returnToPool(width, height, surfaces)
+  returnToPool(width, height, surfaces, epoch)
 }
 
 function takeFromPool(width: number, height: number): SkSurface[] | null {
   'worklet'
+  /*
+    No declared context, no pooling.
+
+    Reusing a surface across an undeclared context boundary is the failure this
+    contract exists to prevent, and "the host has not told us" is not evidence
+    that no boundary was crossed. Refusing costs an allocation; guessing costs a
+    surface drawn on a context that no longer exists.
+  */
+  if (poolState.contextToken === '') return null
   const key = `${width}x${height}`
   for (let i = 0; i < surfacePool.length; i += 1) {
     if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= RING_SLOTS) {
@@ -305,11 +370,25 @@ function takeFromPool(width: number, height: number): SkSurface[] | null {
   return null
 }
 
-function returnToPool(width: number, height: number, surfaces: SkSurface[]): void {
+function returnToPool(
+  width: number,
+  height: number,
+  surfaces: SkSurface[],
+  epoch: number,
+): void {
   'worklet'
   if (surfaces.length === 0) return
-  const key = `${width}x${height}`
   const bytesEach = width * height * 4
+  if (epoch !== poolState.epoch || poolState.contextToken === '') {
+    // Back from a context that is gone. Dispose, and say so rather than
+    // quietly pooling it for the next ring to draw into.
+    for (const surface of surfaces) surface.dispose()
+    poolState.returnedStale += surfaces.length
+    poolState.leased -= surfaces.length
+    poolState.leasedBytes -= surfaces.length * bytesEach
+    return
+  }
+  const key = `${width}x${height}`
   poolState.leased -= surfaces.length
   poolState.leasedBytes -= surfaces.length * bytesEach
   let bucket: { key: string; bytesEach: number; surfaces: SkSurface[] } | null = null
@@ -394,6 +473,8 @@ function emptySlot(): RingSlot {
     texturePtsUs: -1,
     acquiredMarker: -1,
     acquiredMarkerFailure: 'unread',
+    acquiredLevelDelta: -1,
+    acquiredBarDelta: -1,
     acquiredNs: 0,
     copiedNs: 0,
     promotedNs: 0,
@@ -420,6 +501,8 @@ export function emptyPresentationRing(): PresentationRing {
     droppedEpoch: 0,
     droppedResize: 0,
     droppedLate: 0,
+    droppedContext: 0,
+    contextEpoch: 0,
     promotions: 0,
     writesToReferencedSlot: 0,
     returnedWhileReferenced: 0,
@@ -481,6 +564,10 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
       disposeSlot(ring, ring.slots[i]!)
     }
   }
+  // Stamped at allocation, whether the storage came from the pool or fresh:
+  // both belong to the context that is current now, and both have to be given
+  // back under it.
+  ring.contextEpoch = poolState.epoch
   const pooled = takeFromPool(width, height)
   if (pooled !== null) {
     for (let i = 0; i < ring.slots.length; i += 1) {
@@ -529,6 +616,21 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
 }
 
 /** How many slots are not free. @experimental */
+/**
+ * Whether this ring's storage still belongs to the live GL context.
+ *
+ * False after the host declares a different context. The ring must then be
+ * released and rebuilt; nothing may be drawn into surfaces that outlived the
+ * context they were made on.
+ *
+ * @experimental
+ */
+export function ringContextValid(ring: PresentationRing): boolean {
+  'worklet'
+  return ring.contextEpoch === poolState.epoch
+}
+
+/** @experimental */
 export function occupancy(ring: PresentationRing): number {
   'worklet'
   let used = 0
@@ -570,8 +672,22 @@ export function acquireIntoRing(
    * no timing result may be taken from a run with it on.
    */
   readMarker = false,
+  /** The source's frame count, so parity has something to compare against. */
+  sourceFrames = 0,
 ): boolean {
   'worklet'
+  /*
+    Refused outright when the context is gone.
+
+    The surfaces are still non-null and the state machine would happily accept
+    the frame; what it would draw into is storage belonging to a context that no
+    longer exists. Counted separately from every other refusal, because this one
+    means the ring needs rebuilding rather than that it was busy.
+  */
+  if (!ringContextValid(ring)) {
+    ring.droppedContext += 1
+    return false
+  }
   let free = -1
   for (let i = 0; i < ring.slots.length; i += 1) {
     if (ring.slots[i]!.state === SlotState.Free && ring.slots[i]!.surface !== null) {
@@ -640,21 +756,27 @@ export function acquireIntoRing(
     the decoder handed over: a copy that dropped or reordered a frame is
     invisible at the source and plain here.
   */
-  const marker = readSlotMarker(slot.image, ring.width, ring.height, readMarker)
+  const marker = readSlotMarker(slot.image, ring.width, ring.height, readMarker, sourceFrames)
   slot.acquiredMarker = marker.index
   slot.acquiredMarkerFailure = marker.failure
+  slot.acquiredLevelDelta = marker.levelDelta
+  slot.acquiredBarDelta = marker.barDelta
   const used = occupancy(ring)
   if (used > ring.peakOccupancy) ring.peakOccupancy = used
   return true
 }
 
 /**
- * Promote the earliest due frame, in timestamp order.
+ * Promote the newest due frame that is not behind the displayed one.
  *
- * Earliest by project timestamp rather than by arrival, because a queue that
- * promoted out of order would show the picture running backwards at a seam.
- * Anything older than the promoted frame is dropped as late rather than shown
- * after it.
+ * By project timestamp rather than by arrival, because a queue that promoted
+ * out of order would show the picture running backwards at a seam. Anything
+ * older than the promoted frame is dropped as late rather than shown after it.
+ *
+ * This selects from what the ring holds. It is not a guarantee that the frame
+ * the export rule names is the one shown — that frame is often never acquired
+ * during accelerated playback, which is the preview contract's business and not
+ * this function's. @see checkCadence
  *
  * @experimental
  */
@@ -685,17 +807,20 @@ export function promoteDue(ring: PresentationRing, nowNs: number, epoch: number)
     }
     if (slot.dueNs > 0 && nowNs < slot.dueNs) continue
     /*
-      The newest frame that is due, not the oldest.
+      The newest frame that is due and not behind what is displayed, among the
+      frames the ring is holding.
 
-      The shared rule samples the source at each output instant and takes the
-      last frame at or before it, so when several are due the newest is the one
-      it names; showing an older one would be a stale picture by definition.
+      That is the whole policy, and it is deliberately weaker than the export
+      rule. `resampleClip` names an exact source frame for each instant; this
+      chooses the best of what arrived. When the named frame was never acquired
+      the two disagree and nothing here can close the gap — measured, that is
+      the usual case above 1x: 31 to 37 of about 90 instants at 2x wanted a
+      frame no slot ever held, against 0 to 1 the ring genuinely mis-chose.
 
-      Kept because it is what the rule says, not because it fixed anything. It
-      was changed on the theory that it explained the 2x clip's wrong
-      promotions, and it did not: 30 wrong instants before, 29 and 31 after,
-      with the same 23 to 25 attributed to promotion. That failure is still
-      unattributed.
+      Newest rather than oldest because when several are due the later one is
+      the closer picture, and showing an earlier one is stale by definition. It
+      was changed on the theory that it explained the 2x clip and it did not:
+      30 wrong instants before, 29 and 31 after.
     */
     if (best < 0 || slot.ptsUs > ring.slots[best]!.ptsUs) best = i
   }
@@ -764,9 +889,13 @@ export function displayedImage(ring: PresentationRing): SkImage | null {
  *
  * @experimental
  */
-export function readSubmittedMarker(ring: PresentationRing, enabled: boolean): SlotMarker {
+export function readSubmittedMarker(
+  ring: PresentationRing,
+  enabled: boolean,
+  sourceFrames = 0,
+): SlotMarker {
   'worklet'
-  return readSlotMarker(displayedImage(ring), ring.width, ring.height, enabled)
+  return readSlotMarker(displayedImage(ring), ring.width, ring.height, enabled, sourceFrames)
 }
 
 /**
@@ -834,7 +963,7 @@ export function releaseRing(ring: PresentationRing): number {
       ring.surfacesDisposed += 1
     }
   }
-  returnToPool(ring.width, ring.height, surfaces)
+  returnToPool(ring.width, ring.height, surfaces, ring.contextEpoch)
   for (let i = 0; i < ring.slots.length; i += 1) ring.slots[i] = emptySlot()
   ring.width = 0
   ring.height = 0

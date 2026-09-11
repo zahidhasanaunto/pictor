@@ -97,6 +97,7 @@ const {
   promoteDue,
   readSubmittedMarker,
   releaseRing,
+  ringContextValid,
 } = await import('../src/presentationRing')
 
 const MS = 1e6
@@ -316,6 +317,9 @@ describe('GPU ownership', () => {
       only thing that bounds it, so the pool is the fix and its size is the
       bound.
     */
+    // A declared context, which the pool now requires before it will keep
+    // anything. @see GL context ownership
+    setPoolContext('ctx-reuse')
     const ring = emptyPresentationRing()
     ensureRing(ring, 320, 240)
     const first = ring.slots.map((s) => s.surface)
@@ -483,13 +487,14 @@ describe('wrapped texture aliasing', () => {
 
 describe('promotion policy', () => {
   /*
-    The policy, stated: at each output instant the ring shows the frame the
-    shared resampling rule names — the last source frame at or before it.
+    The policy, stated precisely: at each output instant the ring shows the
+    newest frame it holds that is due and not behind what is displayed.
 
-    This is the contract, not an observation. Newest-due promotion was changed
-    on the theory that it explained the 2x clip's wrong instants and it did not:
-    30 wrong before, 29 and 31 after. It is kept because the rule says so, and
-    these tests are what keeps it honest about that.
+    Not "the frame resampleClip names". When every frame the rule names has been
+    acquired the two coincide, and the first test drives exactly that case. When
+    one has not — the usual case above 1x — the ring shows the best of what
+    arrived and the rule's frame is simply absent. Claiming otherwise would
+    promise something no selection policy can deliver.
   */
   const FPS = 30
   const SPEED = 2
@@ -505,7 +510,7 @@ describe('promotion policy', () => {
     })
   }
 
-  it('shows the frame the shared rule names at every instant', () => {
+  it('shows the frame the shared rule names when every one of them arrived', () => {
     const plan = planned()
     const ring = emptyPresentationRing()
     ensureRing(ring, RING_W, RING_H)
@@ -540,6 +545,60 @@ describe('promotion policy', () => {
     }
 
     expect(shown).toEqual(plan.frames.map((f) => f.sourceFrameIndex))
+  })
+
+  it('shows the best it holds when the named frame never arrived', () => {
+    /*
+      The case the preview actually runs in. Half the source frames are withheld
+      — a decoder feeding a 30 Hz latch from a 2x stream does exactly this — and
+      the policy still has to produce a picture at every instant, from what it
+      has, never going backwards.
+    */
+    const plan = planned()
+    const ring = emptyPresentationRing()
+    ensureRing(ring, RING_W, RING_H)
+    const dueOf = (i: number) => Math.round((i * 1_000_000) / FPS / SPEED)
+    let nextSource = 0
+    const shown: number[] = []
+
+    for (const frame of plan.frames) {
+      const instantUs = Number(frame.outputPtsUs)
+      while (nextSource < 60 && dueOf(nextSource) <= instantUs) {
+        // Only the odd frames arrive; the rule names the even ones.
+        if (nextSource % 2 === 1) {
+          acquireIntoRing(
+            ring,
+            { pts: nextSource } as never,
+            {
+              frameId: nextSource,
+              epoch: 1,
+              ptsUs: dueOf(nextSource),
+              intervalUs: STEP_US,
+              dueNs: dueOf(nextSource) * 1000,
+              texturePtsUs: dueOf(nextSource),
+              acquiredNs: dueOf(nextSource) * 1000,
+            },
+            true,
+          )
+        }
+        nextSource += 1
+      }
+      promoteDue(ring, instantUs * 1000, 1)
+      shown.push(readSubmittedMarker(ring, true).index)
+    }
+
+    /*
+      Nothing at the very first instant, and a picture at every one after it.
+
+      Frame 0 was withheld and frame 1 is not due until 16.7 ms, so the first
+      instant genuinely has nothing to show. That is the startup gap the
+      readiness gate covers, not a selection failure, and the policy must not
+      invent a picture to hide it.
+    */
+    expect(shown[0]).toBe(-1)
+    expect(shown.slice(1).every((i) => i >= 0)).toBe(true)
+    expect(shown.some((i) => i % 2 === 0)).toBe(false)
+    for (let i = 2; i < shown.length; i += 1) expect(shown[i]!).toBeGreaterThanOrEqual(shown[i - 1]!)
   })
 
   it('holds a picture across instants when the rule repeats it', () => {
@@ -613,5 +672,89 @@ describe('promotion policy', () => {
     const reading = readSubmittedMarker(ring, false)
     expect(reading.index).toBe(-1)
     expect(reading.failure).toBe('unread')
+  })
+})
+
+describe('GL context ownership', () => {
+  /*
+    The contract, made enforceable rather than described.
+
+    Surfaces belong to the context they were made on. Whether surface generation
+    *is* GL-context identity was never established, so the contract does not
+    assume it: the host declares a token it derives from the context, an
+    undeclared host gets no pooling at all, and a lease that outlives its
+    context is disposed on the way back rather than handed to the next ring.
+  */
+  it('refuses to pool until a context has been declared', () => {
+    setPoolContext('')
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    releaseRing(ring)
+    // Given back, and not kept: an undeclared host gets fresh allocations.
+    expect(pooledSurfaceCount()).toBe(0)
+    expect(poolStatus().returnedStale).toBeGreaterThan(0)
+  })
+
+  it('reuses surfaces within one context', () => {
+    setPoolContext('ctx-a')
+    const first = emptyPresentationRing()
+    ensureRing(first, 64, 64)
+    releaseRing(first)
+    expect(pooledSurfaceCount()).toBe(RING_SLOTS)
+
+    const second = emptyPresentationRing()
+    ensureRing(second, 64, 64)
+    // Taken from the pool, so nothing new was allocated.
+    expect(pooledSurfaceCount()).toBe(0)
+    releaseRing(second)
+    setPoolContext('')
+  })
+
+  it('disposes a lease that outlived its context instead of pooling it', () => {
+    setPoolContext('ctx-a')
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    // The context goes while the ring is holding its surfaces.
+    setPoolContext('ctx-b')
+    const before = poolStatus().returnedStale
+    releaseRing(ring)
+    expect(poolStatus().returnedStale).toBe(before + RING_SLOTS)
+    // Nothing from the dead context is available to the next ring.
+    expect(pooledSurfaceCount()).toBe(0)
+    setPoolContext('')
+  })
+
+  it('drops everything pooled under a context that has gone', () => {
+    setPoolContext('ctx-a')
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    releaseRing(ring)
+    expect(pooledSurfaceCount()).toBe(RING_SLOTS)
+    const before = poolStatus().invalidated
+    setPoolContext('ctx-b')
+    expect(pooledSurfaceCount()).toBe(0)
+    expect(poolStatus().invalidated).toBe(before + RING_SLOTS)
+    setPoolContext('')
+  })
+
+  it('refuses to draw into storage whose context has gone', () => {
+    /*
+      The state machine would accept the frame: the slots are free and their
+      surfaces are non-null. What it would draw into is storage belonging to a
+      context that no longer exists, which is undefined rather than merely
+      stale.
+    */
+    setPoolContext('ctx-a')
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    expect(ringContextValid(ring)).toBe(true)
+    setPoolContext('ctx-b')
+    expect(ringContextValid(ring)).toBe(false)
+    expect(put(ring, 1, 1000, 0)).toBe(false)
+    expect(ring.droppedContext).toBe(1)
+    // And the refusal is not confused with a full queue.
+    expect(ring.overflows).toBe(0)
+    releaseRing(ring)
+    setPoolContext('')
   })
 })

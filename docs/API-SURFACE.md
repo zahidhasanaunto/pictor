@@ -431,7 +431,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-core
 
-246 exported names.
+253 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -490,6 +490,7 @@ only when someone deliberately marks it.
 | `createVideoStore` | function | yes | experimental |
 | `DecodedFrame` | interface | yes | pre-1.0 |
 | `decodeFrameMarker` | function | yes | experimental |
+| `decodeMarkerColumn` | function | yes | experimental |
 | `DEFAULT_DURATION_POLICY` | const | yes | pre-1.0 |
 | `DEFAULT_PHOTO_MICROS` | const | yes | pre-1.0 |
 | `describeIssues` | function | yes | pre-1.0 |
@@ -518,7 +519,13 @@ only when someone deliberately marks it.
 | `JsonObject` | type | yes | pre-1.0 |
 | `JsonValue` | type | yes | pre-1.0 |
 | `layout` | function | yes | pre-1.0 |
+| `MARKER_FRAME` | const | yes | experimental |
+| `MarkerColumnReading` | interface | yes | experimental |
 | `MarkerFailure` | type | yes | experimental |
+| `markerFrameContent` | function | yes | experimental |
+| `MarkerFrameContent` | interface | yes | experimental |
+| `markerParity` | function | yes | experimental |
+| `MarkerParity` | interface | yes | experimental |
 | `MarkerReading` | interface | yes | experimental |
 | `MarkerRegion` | interface | yes | experimental |
 | `MAX_AUTOSCROLL_PX_PER_SECOND` | const | yes | experimental |
@@ -1268,4 +1275,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1189 | 1171 | 0 | 483 | 703 | 3 |
+| 1196 | 1178 | 0 | 483 | 710 | 3 |

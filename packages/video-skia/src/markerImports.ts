@@ -14,5 +14,10 @@
   directives, which is how the other `@pictor/video-core` worklets this package
   already calls — `sceneAt`, `playlistAt` — are reached.
 */
-export { decodeFrameMarker, frameMarkerRegion } from '@pictor/video-core'
+export {
+  decodeFrameMarker,
+  decodeMarkerColumn,
+  frameMarkerRegion,
+  markerParity,
+} from '@pictor/video-core'
 export { AlphaType, ColorType } from '@shopify/react-native-skia'

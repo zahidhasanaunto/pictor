@@ -76,6 +76,16 @@ export interface SubmissionRecord {
   submittedMarker: number
   /** Empty when the band was read; otherwise why it was not. */
   markerFailure: string
+  /**
+   * Rendering error against the frame the submitted band names.
+   *
+   * Background level in 0..255 and bar position in 0..1 of height, both -1 when
+   * not measured. Deliberately scored against the frame that arrived rather
+   * than the frame that was wanted: a picture at the wrong instant, drawn
+   * correctly, is a different defect from the right picture drawn wrongly.
+   */
+  levelDelta: number
+  barDelta: number
 }
 
 /** How many submissions are retained. @experimental */
@@ -243,6 +253,13 @@ export interface ExternalTextureOptions {
    * with this on, and it must stay off in anything but the spike.
    */
   markerProbe?: boolean
+  /**
+   * The source's frame count, for rendering parity.
+   *
+   * Only the marker fixture has one that means anything, so it defaults to
+   * zero and parity is simply not measured. @see markerParity
+   */
+  markerSourceFrames?: number
   /**
    * Hold each frame in owned GPU storage until its intended presentation time.
    *
@@ -463,6 +480,7 @@ export function useExternalTexture(
     enabled = true,
     retainPresentation = false,
     markerProbe = false,
+    markerSourceFrames = 0,
   } = options
   const surfaceGeneration = options.surfaceGeneration ?? (surface ? 1 : 0)
   // The crop is expressed against whatever rectangle the image is drawn into,
@@ -634,7 +652,7 @@ export function useExternalTexture(
           in the storage composition will read. They must agree, and the only
           way to notice when they do not is to ask the picture.
         */
-        const submittedMarker = readSubmittedMarker(ring, markerProbe)
+        const submittedMarker = readSubmittedMarker(ring, markerProbe, markerSourceFrames)
         /*
           One submission record per promotion.
 
@@ -655,6 +673,8 @@ export function useExternalTexture(
           acquiredMarker: ring.displayedMarker,
           submittedMarker: submittedMarker.index,
           markerFailure: submittedMarker.failure,
+          levelDelta: submittedMarker.levelDelta,
+          barDelta: submittedMarker.barDelta,
         }
         submissionWrites.value += 1
       }
@@ -819,12 +839,31 @@ export function useExternalTexture(
       const atNs = frameInfo.timestamp * 1e6
       const frameGeneration = live.field(SampleField.Generation)
       /*
-        The pool's surfaces belong to this surface's graphics context.
+        Which context the pool may keep surfaces for, stated conservatively.
 
-        Stamped from the surface generation, which the host bumps when it
-        installs a new presentation surface. A different token disposes whatever
-        was pooled under the old one rather than handing it back to a context
-        that no longer exists.
+        The token cannot be derived from the GL context itself. Skia owns that
+        context and exposes no identity for it — `updateTexImage` and every
+        allocation happen on its thread, behind `getNativeTextureUnstable` —
+        so there is nothing to ask. Surface generation is *not* that identity
+        either: a new presentation surface may share a context, and a context
+        may in principle be lost without the surface changing.
+
+        So the contract is closed from the other side. The pool keeps surfaces
+        only while this hook is running, foregrounded, on an unchanged
+        presentation surface; anything else empties it, and an empty token
+        refuses to lease at all. Backgrounding is when a context is actually
+        destroyed on this platform, and it is also exactly when reallocating
+        costs nothing.
+
+        Over-invalidation is the deliberate side of this: a new surface that
+        shared a context throws away four reusable allocations. Under-
+        invalidation is what remains — a driver-level context loss with the
+        app foregrounded and the surface unchanged — and it is not detectable
+        here. That is a tracked gap, not a closed one.
+
+        Declared here, while the loop is running; emptied from the effect below
+        when the app leaves the foreground, which is the transition the loop
+        itself does not survive to observe.
       */
       setPoolContext(`surface-${surfaceGeneration}`)
       if (frameGeneration !== lastEpoch.value) {
@@ -856,7 +895,7 @@ export function useExternalTexture(
           // What the texture said it held, from the identity check at the latch.
           texturePtsUs: live.field(SampleField.TexturePtsUs),
           acquiredNs: atNs,
-        }, markerProbe)
+        }, markerProbe, markerSourceFrames)
         ringLive.value = liveRingResources(ring)
         ringOverflows.value = ring.overflows
         ringPeak.value = ring.peakOccupancy
@@ -944,6 +983,26 @@ export function useExternalTexture(
     )
     return () => subscription.remove()
   }, [])
+
+  /*
+    Nothing survives the background.
+
+    Backgrounding is when a graphics context is actually destroyed on this
+    platform, and the frame loop is disarmed across it — so the loop cannot
+    empty the pool itself, because by the time it would notice it is not
+    running. Emptied from here instead, on the runtime that owns the pool.
+
+    An empty token also refuses to lease, so the first frames after a return
+    allocate fresh. That is the cost of the contract and it is charged at the
+    one moment nobody is watching a frame rate.
+  */
+  useEffect(() => {
+    if (foreground) return
+    runOnUI(() => {
+      'worklet'
+      setPoolContext('')
+    })()
+  }, [foreground])
 
   /**
    * Arm or disarm, from the conditions as they are now.

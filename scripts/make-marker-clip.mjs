@@ -18,9 +18,13 @@ import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
 
 const require = createRequire(import.meta.url)
-const { encodeFrameMarker, frameMarkerRegion, FRAME_MARKER_BLOCKS } = require(
-  '../packages/video-core/dist/index.js',
-)
+const {
+  encodeFrameMarker,
+  frameMarkerRegion,
+  markerFrameContent,
+  FRAME_MARKER_BLOCKS,
+  MARKER_FRAME,
+} = require('../packages/video-core/dist/index.js')
 
 const [out = 'marker.mp4', framesArg = '180', fpsArg = '30', wArg = '540', hArg = '960'] =
   process.argv.slice(2)
@@ -55,13 +59,21 @@ const ff = spawn(
 
 const frame = Buffer.alloc(width * height * 3)
 for (let n = 0; n < frames; n += 1) {
-  // A background that moves, so two frames differ everywhere and not only in
-  // the band — a stale picture is visible to a human watching, too.
-  const base = 40 + ((n * 3) % 120)
-  frame.fill(base)
-  const bar = Math.floor((n / frames) * height)
-  for (let y = bar; y < Math.min(height, bar + 6); y += 1) {
-    frame.fill(230, y * width * 3, (y + 1) * width * 3)
+  /*
+    Content that is a known function of the index, from the same definition the
+    decoder reads. A background that moves so two frames differ everywhere and
+    not only in the band, and a bar that walks down the frame so a flipped or
+    mis-scaled picture is visible as geometry rather than as colour.
+  */
+  const content = markerFrameContent(n, frames)
+  frame.fill(content.background)
+  const barY0 = Math.floor(content.barTop * height)
+  // Thickness from the top row, not from the normalised bottom: rounding the
+  // two ends independently makes the bar one row thicker on some frames, and a
+  // parity check that measures its position should not have to model that.
+  const barY1 = barY0 + Math.max(1, Math.round(MARKER_FRAME.barThickness * height))
+  for (let y = barY0; y < Math.min(height, barY1); y += 1) {
+    frame.fill(MARKER_FRAME.barLevel, y * width * 3, (y + 1) * width * 3)
   }
 
   const blocks = encodeFrameMarker(n)

@@ -213,8 +213,15 @@ export {
 
 export {
   decodeFrameMarker,
+  decodeMarkerColumn,
   encodeFrameMarker,
   frameMarkerRegion,
+  markerFrameContent,
+  markerParity,
+  MARKER_FRAME,
+  type MarkerColumnReading,
+  type MarkerFrameContent,
+  type MarkerParity,
   FRAME_MARKER,
   FRAME_MARKER_BLOCKS,
   FRAME_MARKER_RANGE,

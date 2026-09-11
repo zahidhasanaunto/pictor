@@ -3,8 +3,12 @@ import {
   decodeFrameMarker,
   encodeFrameMarker,
   frameMarkerRegion,
+  decodeMarkerColumn,
+  markerFrameContent,
+  markerParity,
   FRAME_MARKER_BLOCKS,
   FRAME_MARKER_RANGE,
+  MARKER_FRAME,
 } from '../src/frameMarker'
 
 /** A band as pixels, at a chosen block size and chosen white/black levels. */
@@ -116,5 +120,77 @@ describe('frame marker', () => {
       const reading = decodeFrameMarker(band.pixels, band.width, band.height)
       expect(reading.index === -1).toBe(reading.failure !== undefined)
     }
+  })
+})
+
+describe('frame content parity', () => {
+  /** A full-height column of frame `index`, as the generator would draw it. */
+  function column(index: number, frames: number, heightPx: number, shift = 0, level = 0) {
+    const width = 8
+    const content = markerFrameContent(index, frames)
+    const pixels = new Uint8Array(width * heightPx * 4)
+    const barY0 = Math.floor((content.barTop + shift) * heightPx)
+    const barY1 = barY0 + Math.max(1, Math.round(MARKER_FRAME.barThickness * heightPx))
+    for (let y = 0; y < heightPx; y += 1) {
+      const inBar = y >= barY0 && y < barY1
+      const value = inBar ? MARKER_FRAME.barLevel : content.background + level
+      for (let x = 0; x < width; x += 1) {
+        const p = (y * width + x) * 4
+        pixels[p] = value
+        pixels[p + 1] = value
+        pixels[p + 2] = value
+        pixels[p + 3] = 255
+      }
+    }
+    return { pixels, width, height: heightPx }
+  }
+
+  it('recovers the background and the bar from one column', () => {
+    const c = column(90, 180, 960)
+    const reading = decodeMarkerColumn(c.pixels, c.width, c.height)
+    const expected = markerFrameContent(90, 180)
+    expect(reading.background).toBe(expected.background)
+    expect(Math.abs(reading.barTop - expected.barTop)).toBeLessThan(1 / 960)
+  })
+
+  it('scores a correctly rendered frame at zero on both axes', () => {
+    const c = column(45, 180, 1920)
+    const parity = markerParity(decodeMarkerColumn(c.pixels, c.width, c.height), 45, 180)
+    expect(parity.ok).toBe(true)
+    expect(parity.levelDelta).toBe(0)
+    expect(parity.barDelta).toBeLessThan(1 / 960)
+  })
+
+  it('separates a colour error from a geometry error', () => {
+    // Wrong levels, right place.
+    const tinted = column(45, 180, 960, 0, 20)
+    const a = markerParity(decodeMarkerColumn(tinted.pixels, tinted.width, tinted.height), 45, 180)
+    expect(a.levelDelta).toBe(20)
+    expect(a.barDelta).toBeLessThan(1 / 960)
+
+    // Right levels, wrong place — a picture offset down the frame.
+    const moved = column(45, 180, 960, 0.1)
+    const b = markerParity(decodeMarkerColumn(moved.pixels, moved.width, moved.height), 45, 180)
+    expect(b.levelDelta).toBe(0)
+    expect(b.barDelta).toBeGreaterThan(0.09)
+  })
+
+  it('measures against the frame the band names, not the one wanted', () => {
+    /*
+      The whole point of the separation. This picture is frame 44 where the rule
+      wanted 46: temporally wrong, and rendered perfectly. Parity must say so.
+    */
+    const c = column(44, 180, 960)
+    const parity = markerParity(decodeMarkerColumn(c.pixels, c.width, c.height), 44, 180)
+    expect(parity.levelDelta).toBe(0)
+    expect(parity.barDelta).toBeLessThan(1 / 960)
+  })
+
+  it('reports not-ok rather than a zero score when there is nothing to compare', () => {
+    const empty = decodeMarkerColumn(new Uint8Array(8), 8, 960)
+    expect(markerParity(empty, 10, 180).ok).toBe(false)
+    // An unread band cannot be scored against any frame.
+    const c = column(10, 180, 960)
+    expect(markerParity(decodeMarkerColumn(c.pixels, c.width, c.height), -1, 180).ok).toBe(false)
   })
 })

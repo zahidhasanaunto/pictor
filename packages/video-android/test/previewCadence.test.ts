@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { resampleClip } from '@pictor/video-core'
-import { PREVIEW_OUTPUT_FPS, checkCadence, type CadenceClip } from '../src/previewCadence'
+import {
+  PREVIEW_OUTPUT_FPS,
+  PREVIEW_TOLERANCE_US,
+  checkCadence,
+  type CadenceClip,
+} from '../src/previewCadence'
 import type { SubmissionRecord } from '../src/submissionScoring'
 
 /**
@@ -62,8 +67,17 @@ function onGrid(clip: CadenceClip, count: number): SubmissionRecord[] {
       acquiredMarker: marker,
       submittedMarker: marker,
       markerFailure: '',
+      // Parity unmeasured by default: these fixtures are about selection, and
+      // a helper that silently passed parity would make that check vacuous.
+      levelDelta: -1,
+      barDelta: -1,
     }
   })
+}
+
+/** The same run with rendering measured and correct. */
+function withParity(rows: SubmissionRecord[]): SubmissionRecord[] {
+  return rows.map((r) => ({ ...r, levelDelta: 0, barDelta: 0 }))
 }
 
 /** The same run with the probe off: metadata only. */
@@ -73,6 +87,8 @@ function unprobed(rows: SubmissionRecord[]): SubmissionRecord[] {
     acquiredMarker: -1,
     submittedMarker: -1,
     markerFailure: 'unread',
+    levelDelta: -1,
+    barDelta: -1,
   }))
 }
 
@@ -91,7 +107,7 @@ describe('preview cadence oracle', () => {
     // 90 pictures for 180 source frames is the rule working, not loss.
     expect(result.submittedUnique).toBe(90)
     expect(result.wrongFrameInstants).toBe(0)
-    expect(result.pass).toBe(true)
+    expect(checkCadence(CLIPB, withParity(onGrid(CLIPB, 90))).pass).toBe(true)
   })
 
   it('passes a 0.5x clip that holds each source frame for two instants', () => {
@@ -118,6 +134,8 @@ describe('preview cadence oracle', () => {
         acquiredMarker: -1,
         submittedMarker: -1,
         markerFailure: 'unread',
+        levelDelta: -1,
+        barDelta: -1,
       })
     }
     const result = checkCadence(PROVA, submissions)
@@ -159,6 +177,8 @@ describe('preview cadence oracle', () => {
         acquiredMarker: -1,
         submittedMarker: -1,
         markerFailure: 'unread',
+        levelDelta: -1,
+        barDelta: -1,
       })
     }
     const result = checkCadence(PROVA, submissions)
@@ -249,12 +269,17 @@ describe('wrong instant attribution, in pixels', () => {
       unresolvable.
     */
     const rows = onGrid(CLIPB, 90)
-    rows[60] = {
-      ...rows[60]!,
-      ptsUs: rows[50]!.ptsUs,
-      texturePtsUs: rows[50]!.ptsUs,
-      acquiredMarker: rows[50]!.acquiredMarker,
-      submittedMarker: rows[50]!.acquiredMarker,
+    // A whole stretch stuck on an old picture, not a single record nudged: at
+    // the preview tolerance a one-frame slip is accepted, so the fixture has to
+    // be an actual stall — here about two thirds of a second behind.
+    for (let i = 50; i <= 60; i += 1) {
+      rows[i] = {
+        ...rows[i]!,
+        ptsUs: rows[20]!.ptsUs,
+        texturePtsUs: rows[20]!.ptsUs,
+        acquiredMarker: rows[20]!.acquiredMarker,
+        submittedMarker: rows[20]!.acquiredMarker,
+      }
     }
     const result = checkCadence(CLIPB, rows)
     expect(result.wrong.some((w) => w.cause === 'late-delivery')).toBe(true)
@@ -314,7 +339,7 @@ describe('texture timestamp domain', () => {
       ...r,
       texturePtsUs: 175_110_822_173 + r.frameId * 33_333,
     }))
-    const result = checkCadence(CLIPB, rows)
+    const result = checkCadence(CLIPB, withParity(rows))
     expect(result.identity.timestampDomain).toBe('system')
     expect(result.identity.medianTextureSkewUs).toBeGreaterThan(1_000_000)
     // The markers still carry identity, so the clip is judged on those.
@@ -380,5 +405,86 @@ describe('offset distribution', () => {
     const slow = onGrid(PROVA, 120)
     slow[40] = { ...slow[40]!, submittedMarker: slow[40]!.acquiredMarker - 1, acquiredMarker: slow[40]!.acquiredMarker - 1 }
     expect(checkCadence(PROVA, slow).worstOffsetUs).toBe(66_667)
+  })
+})
+
+describe('two contracts', () => {
+  /*
+    An export selects the exact frame the rule names; a preview shows a
+    temporally accurate picture and may drop frames while accelerated. Both are
+    scored by this function, and which one is being scored is an argument.
+  */
+  function offBy(frames: number) {
+    const rows = onGrid(CLIPB, 90)
+    for (let i = 10; i < 80; i += 1) {
+      const shifted = rows[i]!.acquiredMarker + frames
+      rows[i] = { ...rows[i]!, acquiredMarker: shifted, submittedMarker: shifted }
+    }
+    return rows
+  }
+
+  it('accepts a preview one source frame off, and an export does not', () => {
+    // One source frame at 2x is 16.7 ms of project time, well inside 60 ms.
+    expect(PREVIEW_TOLERANCE_US).toBe(60_000)
+    const rows = offBy(1)
+    expect(checkCadence(CLIPB, rows).wrongFrameInstants).toBe(0)
+    expect(checkCadence(CLIPB, rows, PREVIEW_OUTPUT_FPS, 0).wrongFrameInstants).toBe(70)
+  })
+
+  it('rejects a preview beyond the tolerance whichever contract is scored', () => {
+    // Six source frames at 2x is 100 ms: not a dropped frame, a stale picture.
+    const rows = offBy(6)
+    expect(checkCadence(CLIPB, rows).wrongFrameInstants).toBe(70)
+  })
+
+  it('reports exact selection even when it is not required', () => {
+    /*
+      The tolerance is a decision, and a decision has to stay visible. Reporting
+      only the tolerated count would make the preview look exact.
+    */
+    const result = checkCadence(CLIPB, offBy(1))
+    expect(result.wrongFrameInstants).toBe(0)
+    expect(result.exactInstants).toBeLessThan(result.expectedInstants)
+    expect(result.offsets['1']).toBe(70)
+    expect(result.worstOffsetUs).toBe(16_667)
+  })
+})
+
+describe('rendering parity', () => {
+  it('passes a picture drawn correctly, however late it was', () => {
+    // Off by one source frame and rendered perfectly: temporally tolerated,
+    // and parity has nothing to say about the timing either way.
+    const rows = onGrid(CLIPB, 90).map((r) => ({
+      ...r,
+      acquiredMarker: r.acquiredMarker + 1,
+      submittedMarker: r.submittedMarker + 1,
+      levelDelta: 2,
+      barDelta: 0.001,
+    }))
+    const result = checkCadence(CLIPB, rows)
+    expect(result.parity.pass).toBe(true)
+    expect(result.parity.measured).toBe(90)
+  })
+
+  it('fails a picture of the right frame drawn wrongly', () => {
+    // The bar is 10% of the height out of place: a flip, an offset or a wrong
+    // scale, none of which any amount of frame selection would fix.
+    const rows = onGrid(CLIPB, 90)
+    rows[30] = { ...rows[30]!, levelDelta: 0, barDelta: 0.1 }
+    for (let i = 0; i < rows.length; i += 1) {
+      if (i !== 30) rows[i] = { ...rows[i]!, levelDelta: 0, barDelta: 0 }
+    }
+    const result = checkCadence(CLIPB, rows)
+    expect(result.parity.pass).toBe(false)
+    expect(result.parity.failures).toBe(1)
+    // Temporal selection was perfect, and says so.
+    expect(result.wrongFrameInstants).toBe(0)
+  })
+
+  it('does not pass parity it never measured', () => {
+    const result = checkCadence(CLIPB, onGrid(CLIPB, 90))
+    expect(result.parity.measured).toBe(0)
+    expect(result.parity.pass).toBe(false)
+    expect(result.pass).toBe(false)
   })
 })

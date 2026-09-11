@@ -51,6 +51,12 @@ export interface SubmissionRecord {
   submittedMarker: number
   /** Empty when the band was read; otherwise why it was not. */
   markerFailure: string
+  /**
+   * Rendering error against the frame the submitted band names: background
+   * level in 0..255, bar position in 0..1 of height. -1 when not measured.
+   */
+  levelDelta: number
+  barDelta: number
 }
 
 /** @experimental */
