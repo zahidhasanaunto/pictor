@@ -75,6 +75,7 @@ function put(
     ptsUs,
     intervalUs: 33_333,
     dueNs: dueMs * MS,
+    texturePtsUs: ptsUs,
     acquiredNs: dueMs * MS,
   })
 }
@@ -136,30 +137,46 @@ describe('presentation ring', () => {
     expect(ring.slots.map((s) => s.frameId).sort()).toEqual([1, 2, 3, 4])
   })
 
-  it('promotes in timestamp order, not arrival order', () => {
+  it('promotes the newest due frame, which is the one the rule names', () => {
+    /*
+      Above 1x more than one source frame falls due within an output instant,
+      and the rule names the last one at or before it. Promoting the earliest
+      showed a picture one source frame stale — 23 of 89 instants in the 2x
+      clip.
+    */
     const ring = emptyPresentationRing()
     ensureRing(ring, 64, 64)
-    // Out of order arrival: a later timestamp lands first.
-    put(ring, 1, 2000, 0)
-    put(ring, 2, 1000, 0)
+    put(ring, 1, 1000, 0)
+    put(ring, 2, 2000, 0)
     promoteDue(ring, 10 * MS, 1)
-    // The earlier picture wins, or the seam would run backwards.
+    expect(ring.displayedPtsUs).toBe(2000)
+    // The superseded one is late, not pending.
+    expect(ring.droppedLate).toBe(1)
+  })
+
+  it('never promotes a frame that is not due yet', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    put(ring, 2, 2000, 100)
+    promoteDue(ring, 10 * MS, 1)
+    // The newer frame is not due for another 90 ms, so the due one wins.
     expect(ring.displayedPtsUs).toBe(1000)
   })
 
   it('drops a frame it can no longer show in order, as late', () => {
     const ring = emptyPresentationRing()
     ensureRing(ring, 64, 64)
-    put(ring, 1, 1000, 0)
-    put(ring, 2, 2000, 0)
-    promoteDue(ring, 10 * MS, 1)
+    put(ring, 1, 1000, 100)
+    put(ring, 2, 2000, 200)
+    promoteDue(ring, 150 * MS, 1)
+    // Only frame 1 is due; frame 2 waits its turn rather than being dropped.
     expect(ring.displayedPtsUs).toBe(1000)
-    // Frame 2 is still queued and newer; it is next, not dropped.
     expect(ring.droppedLate).toBe(0)
 
     put(ring, 3, 500, 0)
-    promoteDue(ring, 20 * MS, 1)
-    // 2 wins on timestamp; 3 is older than it and can never be shown in order.
+    promoteDue(ring, 250 * MS, 1)
+    // 2 is the newest due; 3 is behind what is displayed and can never be shown.
     expect(ring.displayedPtsUs).toBe(2000)
     expect(ring.droppedLate).toBe(1)
   })
@@ -377,5 +394,48 @@ describe('pool ownership', () => {
     expect(pooledSurfaceCount()).toBe(0)
     expect(poolStatus().invalidated).toBeGreaterThan(0)
     expect(poolStatus().idlePooledBytes).toBe(0)
+  })
+})
+
+describe('wrapped texture aliasing', () => {
+  it('never draws into a slot that is displayed or retiring', () => {
+    /*
+      A wrapped texture is not a snapshot: it aliases the surface's mutable
+      storage. Redrawing a slot composition is still reading changes the picture
+      underneath it, which looks like a decode fault rather than a lifecycle one.
+    */
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    for (let i = 0; i < 30; i += 1) {
+      put(ring, i, i * 1000, i)
+      promoteDue(ring, (i + 1) * MS, 1)
+      const displayed = ring.slots.filter((s) => s.state === SlotState.Displayed)
+      const retiring = ring.slots.filter((s) => s.state === SlotState.Retiring)
+      // At most one of each, and neither is ever a draw target.
+      expect(displayed.length).toBeLessThanOrEqual(1)
+      expect(retiring.length).toBeLessThanOrEqual(1)
+    }
+    expect(ring.writesToReferencedSlot).toBe(0)
+  })
+
+  it('refuses a draw into a non-free slot rather than corrupting it', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 64, 64)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    // Force the violation the state machine normally prevents.
+    for (const slot of ring.slots) slot.state = SlotState.Displayed
+    expect(put(ring, 2, 2000, 0)).toBe(false)
+    // Counted as an overflow, because that is what no free slot means.
+    expect(ring.overflows).toBe(1)
+  })
+
+  it('does not return a surface while an image still views it', () => {
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 320, 240)
+    put(ring, 1, 1000, 0)
+    promoteDue(ring, 0, 1)
+    releaseRing(ring)
+    expect(ring.returnedWhileReferenced).toBe(0)
   })
 })

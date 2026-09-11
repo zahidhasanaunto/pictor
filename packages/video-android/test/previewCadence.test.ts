@@ -40,6 +40,8 @@ function onGrid(clip: CadenceClip, count: number): SubmissionRecord[] {
     ptsUs: clip.timelineStartUs + i * step,
     intervalUs: step,
     submittedNs: i * step * 1000,
+    texturePtsUs: clip.timelineStartUs + i * step,
+    slot: i % 4,
     occupancy: 2,
   }))
 }
@@ -78,6 +80,8 @@ describe('preview cadence oracle', () => {
         ptsUs: pts,
         intervalUs: step * 2,
         submittedNs: i * step * 1000,
+        texturePtsUs: pts,
+        slot: i % 4,
         occupancy: 2,
       })
     }
@@ -112,6 +116,8 @@ describe('preview cadence oracle', () => {
         ptsUs: PROVA.timelineStartUs + i * step * 2,
         intervalUs: step * 2,
         submittedNs: i * step * 2000,
+        texturePtsUs: PROVA.timelineStartUs + i * step * 2,
+        slot: i % 4,
         occupancy: 2,
       })
     }
@@ -162,5 +168,79 @@ describe('boundary instants', () => {
     expect(result.leadingExcluded).toBe(0)
     expect(result.trailingExcluded).toBe(0)
     expect(result.pass).toBe(false)
+  })
+})
+
+describe('wrong instant attribution', () => {
+  it('separates a wrong acquisition from a wrong promotion', () => {
+    /*
+      The texture's own timestamp is what tells them apart. If it disagrees with
+      the metadata the frame was recorded under, the pairing was wrong before
+      the ring saw it and no promotion order would have helped.
+    */
+    const rows = onGrid(CLIPB, 90)
+    // Frame 40's texture held something else entirely.
+    rows[40] = { ...rows[40]!, texturePtsUs: rows[40]!.ptsUs + 900_000 }
+    // Frame 60 was paired correctly, and a stale picture is on screen.
+    rows[60] = { ...rows[60]!, ptsUs: rows[50]!.ptsUs, texturePtsUs: rows[50]!.ptsUs }
+
+    const result = checkCadence(CLIPB, rows)
+    const causes = result.wrong.map((w) => w.cause)
+    expect(causes).toContain('wrong-acquisition')
+    expect(result.wrong.some((w) => w.cause !== 'wrong-acquisition')).toBe(true)
+  })
+
+  it('carries the evidence each fault needs', () => {
+    const rows = onGrid(CLIPB, 90)
+    rows[40] = { ...rows[40]!, texturePtsUs: rows[40]!.ptsUs + 900_000 }
+    const entry = checkCadence(CLIPB, rows).wrong.find((w) => w.cause === 'wrong-acquisition')!
+    // Expected from the shared rule, acquired from the texture, submitted from
+    // the ring — the three that have to be compared to place the fault.
+    expect(entry.expectedSourceFrame).toBeGreaterThanOrEqual(0)
+    expect(entry.acquiredTexturePtsUs).toBeGreaterThan(0)
+    expect(entry.slot).toBeGreaterThanOrEqual(0)
+    expect(entry.frameId).toBeGreaterThanOrEqual(0)
+  })
+
+  it('checks the excluded boundary instants rather than dropping them', () => {
+    /*
+      A leading instant is the seam, where the previous clip is still on screen.
+      Excluding it from coverage is right; excluding it from the identity check
+      is how a wrong picture at a clip change goes unseen by both metrics.
+    */
+    const rows = onGrid(CLIPB, 90).slice(5)
+    const result = checkCadence(CLIPB, rows)
+    expect(result.leadingExcluded).toBe(5)
+    const boundary = result.wrong.filter((w) => w.boundary)
+    expect(boundary.length).toBeGreaterThan(0)
+    expect(boundary.every((w) => w.cause === 'uncovered')).toBe(true)
+  })
+})
+
+describe('texture timestamp domain', () => {
+  it('refuses to compare a system-clock timestamp against media time', () => {
+    /*
+      Measured on a Pixel 7: `SurfaceTexture.getTimestamp` returns about
+      175,110,822,173 us — forty-nine hours of uptime — not the frame's
+      presentation time. Assuming the domain called all 300 instants of a
+      correct clip a wrong acquisition.
+    */
+    const rows = onGrid(CLIPB, 90).map((r) => ({
+      ...r,
+      texturePtsUs: 175_110_822_173 + r.frameId * 33_333,
+    }))
+    const result = checkCadence(CLIPB, rows)
+    expect(result.identity.textureInMediaTime).toBe(false)
+    expect(result.identity.medianTextureSkewUs).toBeGreaterThan(1_000_000)
+    // The check falls back rather than flooding: nothing is called a wrong
+    // acquisition on evidence that cannot support it.
+    expect(result.wrong.filter((w) => w.cause === 'wrong-acquisition')).toHaveLength(0)
+    expect(result.pass).toBe(true)
+  })
+
+  it('uses the texture timestamp when it really is media time', () => {
+    const result = checkCadence(CLIPB, onGrid(CLIPB, 90))
+    expect(result.identity.textureInMediaTime).toBe(true)
+    expect(result.identity.medianTextureSkewUs).toBe(0)
   })
 })

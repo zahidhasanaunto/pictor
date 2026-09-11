@@ -318,6 +318,7 @@ export function SharedClockSpike() {
       excursions: submitted.excursions.length,
       pass: submitted.pass,
       cadenceUs: submitted.cadenceUs,
+      frameTimeUs: submitted.frameTimeUs,
       peakOccupancy: submitted.peakOccupancy,
       toleranceUs: submitted.toleranceUs,
     })
@@ -386,7 +387,24 @@ export function SharedClockSpike() {
         sourceFps: 30,
       },
     ]
-    for (const clip of clips) say('SPIKECADENCE', checkCadence(clip, records))
+    for (const clip of clips) {
+      const cadence = checkCadence(clip, records)
+      const { wrong, ...summary } = cadence
+      say('SPIKECADENCE', {
+        ...summary,
+        wrongCount: wrong.length,
+        // By cause, so the fix goes to the right place rather than to the seam
+        // by default.
+        byCause: wrong.reduce<Record<string, number>>((acc, w) => {
+          acc[w.cause] = (acc[w.cause] ?? 0) + 1
+          return acc
+        }, {}),
+        boundaryWrong: wrong.filter((w) => w.boundary).length,
+      })
+      // The evidence for each, capped and with the omission stated.
+      for (let i = 0; i < wrong.length && i < 16; i += 1) say('SPIKEWRONG', wrong[i])
+      if (wrong.length > 16) say('SPIKEWRONG', { omitted: wrong.length - 16 })
+    }
 
     say('SPIKERETAIN', {
       configuration: lifecycle,

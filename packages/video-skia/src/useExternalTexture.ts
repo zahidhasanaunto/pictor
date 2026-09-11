@@ -57,6 +57,10 @@ export interface SubmissionRecord {
   /** How long this frame remains the correct picture, in project time. */
   intervalUs: number
   submittedNs: number
+  /** What the texture reported holding at acquisition. */
+  texturePtsUs: number
+  /** Which ring slot carried it. */
+  slot: number
   occupancy: number
 }
 
@@ -609,6 +613,8 @@ export function useExternalTexture(
           ptsUs: ring.displayedPtsUs,
           intervalUs: ring.displayedIntervalUs,
           submittedNs: ring.displayedSubmittedNs,
+          texturePtsUs: ring.displayedTexturePtsUs,
+          slot: ring.displayedSlot,
           occupancy: occupancy(ring),
         }
         submissionWrites.value += 1
@@ -808,6 +814,8 @@ export function useExternalTexture(
           ptsUs: pts,
           intervalUs,
           dueNs: releaseNs,
+          // What the texture said it held, from the identity check at the latch.
+          texturePtsUs: live.field(SampleField.TexturePtsUs),
           acquiredNs: atNs,
         })
         ringLive.value = liveRingResources(ring)

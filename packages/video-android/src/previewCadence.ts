@@ -101,7 +101,65 @@ export interface CadenceResult {
    * simply shorten the span it was scored over.
    */
   missedDeadlines: number
+  /** Whether the acquired-identity evidence was usable at all. */
+  identity: CadenceIdentity
+  /**
+   * Every instant whose picture was not the one the rule names.
+   *
+   * Including the boundary instants the scored span excludes: those are the
+   * seam, and leaving them out of the identity check is how a wrong picture at
+   * a clip change disappears from both metrics at once.
+   */
+  wrong: WrongInstant[]
   pass: boolean
+}
+
+/** Why an instant showed the wrong picture. @experimental */
+export type WrongInstantCause =
+  /**
+   * The texture did not hold the frame its metadata claimed.
+   *
+   * The pairing was wrong before the ring ever saw it, so no amount of
+   * promotion ordering would have helped.
+   */
+  | 'wrong-acquisition'
+  /** The right frame was acquired, and a different one was on screen. */
+  | 'wrong-promotion'
+  /** The right frame, submitted after the instant it belonged to. */
+  | 'late-delivery'
+  /** No submission covered the instant at all. */
+  | 'uncovered'
+
+/** @experimental */
+export interface WrongInstant {
+  projectUs: number
+  /** From the shared rule: the source frame that belongs at this instant. */
+  expectedSourceFrame: number
+  expectedSourcePtsUs: number
+  /** What was on screen, mapped back through the same speed. */
+  shownSourceFrame: number
+  shownPtsUs: number
+  /** What the texture said it held when that frame was acquired. */
+  acquiredTexturePtsUs: number
+  slot: number
+  frameId: number
+  submittedNs: number
+  cause: WrongInstantCause
+  /** True when the instant lies outside the scored span. */
+  boundary: boolean
+}
+
+/** @experimental */
+export interface CadenceIdentity {
+  /**
+   * Whether the texture timestamp could be compared against media time.
+   *
+   * False on this device, where it is a system-clock value. A wrong acquisition
+   * then cannot be distinguished from a wrong promotion, and the causes say
+   * `wrong-promotion` because that is all the evidence supports.
+   */
+  textureInMediaTime: boolean
+  medianTextureSkewUs: number
 }
 
 /**
@@ -151,6 +209,26 @@ export function checkCadence(
   const inClip = submissions
     .filter((s) => s.ptsUs >= clip.timelineStartUs && s.ptsUs < clip.timelineEndUs)
     .sort((a, b) => a.ptsUs - b.ptsUs)
+
+  /*
+    Is the texture's timestamp even in media time?
+
+    On this device it is not: `SurfaceTexture.getTimestamp` returns a
+    `System.nanoTime`-based value, about forty-nine hours of uptime, in the
+    domain of the release time rather than of the presentation timestamp.
+    Treating it as media time called every instant a wrong acquisition — a
+    broken check reporting a broken pipeline.
+
+    So the domain is tested rather than assumed, and when it does not hold the
+    identity check falls back to the paired metadata and says it could not
+    separate a wrong acquisition from a wrong promotion.
+  */
+  const skews = inClip
+    .filter((s) => s.texturePtsUs >= 0)
+    .map((s) => Math.abs(s.texturePtsUs - s.ptsUs))
+    .sort((a, b) => a - b)
+  const textureInMediaTime =
+    skews.length > 0 && skews[Math.floor(skews.length / 2)]! < 1_000_000
   const unique = new Set(inClip.map((s) => s.ptsUs))
 
   /*
@@ -167,21 +245,44 @@ export function checkCadence(
   let trailingExcluded = 0
   let covered = 0
   let wrong = 0
+  const wrongInstants: WrongInstant[] = []
   for (const frame of plan.frames) {
     const projectUs = clip.timelineStartUs + Number(frame.outputPtsUs)
     if (inClip.length === 0) continue
-    if (projectUs < first) {
-      leadingExcluded += 1
-      continue
-    }
-    if (projectUs > last) {
-      trailingExcluded += 1
-      continue
-    }
-    expectedInstants += 1
+    const boundary = projectUs < first || projectUs > last
+    if (projectUs < first) leadingExcluded += 1
+    else if (projectUs > last) trailingExcluded += 1
+    else expectedInstants += 1
+
     const shown = displayedAt(inClip, projectUs)
-    if (shown === null) continue
-    covered += 1
+    if (shown === null) {
+      /*
+        The boundary instants are checked too.
+
+        They are excluded from the *coverage* arithmetic because the run never
+        reached them, but their identity still matters: a leading instant is the
+        seam, where the previous clip is still on screen, and dropping it from
+        both metrics is how a wrong picture at a clip change goes unseen.
+      */
+      if (boundary) {
+        wrongInstants.push({
+          projectUs,
+          expectedSourceFrame: frame.sourceFrameIndex,
+          expectedSourcePtsUs: Number(frame.sourceTimeUs),
+          shownSourceFrame: -1,
+          shownPtsUs: -1,
+          acquiredTexturePtsUs: -1,
+          slot: -1,
+          frameId: -1,
+          submittedNs: 0,
+          cause: 'uncovered',
+          boundary,
+        })
+      }
+      continue
+    }
+    if (!boundary) covered += 1
+
     /*
       Identity by source frame, not by timestamp.
 
@@ -190,9 +291,49 @@ export function checkCadence(
       compiler applied. A tolerance of one source frame absorbs the rounding
       between the two directions.
     */
-    const shownSourceUs = clip.sourceStartUs + (shown.ptsUs - clip.timelineStartUs) * clip.speed
+    /*
+      What the texture holds, not what the record claims it holds.
+
+      The two are usually the same and the case where they are not is exactly a
+      wrong acquisition: the picture on screen is the texture's content, and
+      scoring the record's timestamp instead would call that instant correct.
+    */
+    const shownProjectUs = textureInMediaTime ? shown.texturePtsUs : shown.ptsUs
+    const shownSourceUs = clip.sourceStartUs + (shownProjectUs - clip.timelineStartUs) * clip.speed
     const shownIndex = Math.floor((shownSourceUs * clip.sourceFps) / 1_000_000)
-    if (Math.abs(shownIndex - frame.sourceFrameIndex) > 1) wrong += 1
+    if (Math.abs(shownIndex - frame.sourceFrameIndex) <= 1) continue
+    if (!boundary) wrong += 1
+
+    /*
+      Three different faults, and they send the fix to three different places.
+
+      The texture's own timestamp is what separates them: if it disagrees with
+      the metadata the frame was recorded under, the pairing was wrong before
+      the ring saw it. If it agrees and a different frame is on screen, the ring
+      chose wrongly. If the right frame is on screen but arrived after its
+      instant, nothing chose wrongly and it was simply late.
+    */
+    const acquired = shown.texturePtsUs
+    const acquiredMatchesRecord =
+      acquired < 0 || Math.abs(acquired - shown.ptsUs) <= Math.max(clip.sourceFps > 0 ? 1_000_000 / clip.sourceFps : 33_333, 16_000)
+    let cause: WrongInstantCause
+    if (textureInMediaTime && !acquiredMatchesRecord) cause = 'wrong-acquisition'
+    else if (shown.submittedNs > 0 && shown.ptsUs < projectUs - outputIntervalUs) cause = 'late-delivery'
+    else cause = 'wrong-promotion'
+
+    wrongInstants.push({
+      projectUs,
+      expectedSourceFrame: frame.sourceFrameIndex,
+      expectedSourcePtsUs: Number(frame.sourceTimeUs),
+      shownSourceFrame: shownIndex,
+      shownPtsUs: shownProjectUs,
+      acquiredTexturePtsUs: acquired,
+      slot: shown.slot,
+      frameId: shown.frameId,
+      submittedNs: shown.submittedNs,
+      cause,
+      boundary,
+    })
   }
 
   const stamps = [...unique].sort((a, b) => a - b)
@@ -219,6 +360,11 @@ export function checkCadence(
     maxHoldUs: holds.length > 0 ? holds[holds.length - 1]! : 0,
     expectedHoldUs,
     missedDeadlines,
+    identity: {
+      textureInMediaTime,
+      medianTextureSkewUs: skews.length > 0 ? skews[Math.floor(skews.length / 2)]! : -1,
+    },
+    wrong: wrongInstants,
     // Every expected instant covered, by the frame the shared rule names, and
     // no picture held past its turn.
     pass:

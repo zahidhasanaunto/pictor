@@ -69,6 +69,14 @@ export interface RingSlot {
   /** How long this frame is the correct picture, in project time. */
   intervalUs: number
   dueNs: number
+  /**
+   * What the texture reported holding when this frame was acquired.
+   *
+   * Carried through to submission so a wrong picture can be separated into a
+   * wrong acquisition and a wrong promotion. Without it the two are the same
+   * number arriving late.
+   */
+  texturePtsUs: number
   acquiredNs: number
   copiedNs: number
   promotedNs: number
@@ -95,6 +103,17 @@ export interface PresentationRing {
   droppedLate: number
   promotions: number
   /**
+   * Draws attempted into a slot that was not Free.
+   *
+   * Must stay zero. A wrapped texture is not a snapshot: it aliases the
+   * surface's mutable storage, so redrawing a slot that composition is still
+   * reading changes the picture on screen underneath it. The state machine
+   * prevents it by construction and this counts any case where it did not.
+   */
+  writesToReferencedSlot: number
+  /** Surfaces returned to the pool while an image still viewed them. */
+  returnedWhileReferenced: number
+  /**
    * GPU objects taken and given back.
    *
    * Counted on the ring rather than in module state: a worklet gets its own
@@ -109,6 +128,9 @@ export interface PresentationRing {
   displayedFrameId: number
   displayedPtsUs: number
   displayedIntervalUs: number
+  displayedTexturePtsUs: number
+  /** Which slot the displayed frame came from. */
+  displayedSlot: number
   displayedSubmittedNs: number
   /** Rises whenever the displayed frame changes, so a consumer can react. */
   submissions: number
@@ -356,6 +378,7 @@ function emptySlot(): RingSlot {
     ptsUs: -1,
     intervalUs: 0,
     dueNs: 0,
+    texturePtsUs: -1,
     acquiredNs: 0,
     copiedNs: 0,
     promotedNs: 0,
@@ -383,6 +406,8 @@ export function emptyPresentationRing(): PresentationRing {
     droppedResize: 0,
     droppedLate: 0,
     promotions: 0,
+    writesToReferencedSlot: 0,
+    returnedWhileReferenced: 0,
     surfacesCreated: 0,
     surfacesDisposed: 0,
     imagesCreated: 0,
@@ -390,6 +415,8 @@ export function emptyPresentationRing(): PresentationRing {
     displayedFrameId: -1,
     displayedPtsUs: -1,
     displayedIntervalUs: 0,
+    displayedTexturePtsUs: -1,
+    displayedSlot: -1,
     displayedSubmittedNs: 0,
     submissions: 0,
   }
@@ -515,6 +542,7 @@ export function acquireIntoRing(
     ptsUs: number
     intervalUs: number
     dueNs: number
+    texturePtsUs: number
     acquiredNs: number
   },
 ): boolean {
@@ -534,6 +562,18 @@ export function acquireIntoRing(
   const slot = ring.slots[free]!
   const surface = slot.surface
   if (surface === null) return false
+  /*
+    Belt and braces on the aliasing rule.
+
+    The search above only considers Free slots, so this cannot fire — which is
+    the point of checking it. A wrapped texture aliases mutable storage, and the
+    failure it would cause is the picture changing underneath composition, which
+    looks like a decode fault rather than a lifecycle one.
+  */
+  if (slot.state !== SlotState.Free) {
+    ring.writesToReferencedSlot += 1
+    return false
+  }
   /*
     Drawn, and nothing else. The slot's image already views this texture.
 
@@ -565,6 +605,7 @@ export function acquireIntoRing(
   slot.ptsUs = frame.ptsUs
   slot.intervalUs = frame.intervalUs
   slot.dueNs = frame.dueNs
+  slot.texturePtsUs = frame.texturePtsUs
   slot.acquiredNs = frame.acquiredNs
   slot.copiedNs = frame.acquiredNs
   const used = occupancy(ring)
@@ -608,12 +649,26 @@ export function promoteDue(ring: PresentationRing, nowNs: number, epoch: number)
       continue
     }
     if (slot.dueNs > 0 && nowNs < slot.dueNs) continue
-    if (best < 0 || slot.ptsUs < ring.slots[best]!.ptsUs) best = i
+    /*
+      The newest frame that is due, not the oldest.
+
+      The shared rule samples the source at each output instant and takes the
+      last frame at or before it, so when several are due the newest is the one
+      it names; showing an older one would be a stale picture by definition.
+
+      Kept because it is what the rule says, not because it fixed anything. It
+      was changed on the theory that it explained the 2x clip's wrong
+      promotions, and it did not: 30 wrong instants before, 29 and 31 after,
+      with the same 23 to 25 attributed to promotion. That failure is still
+      unattributed.
+    */
+    if (best < 0 || slot.ptsUs > ring.slots[best]!.ptsUs) best = i
   }
   if (best < 0) return false
 
-  // Anything still queued and older than the winner is in the same position:
-  // it would have to be shown after a frame that supersedes it.
+  // Anything still queued and older than the winner has been superseded: the
+  // rule chose the later frame for this instant, so these can never be shown in
+  // order and are late rather than pending.
   for (let i = 0; i < ring.slots.length; i += 1) {
     const slot = ring.slots[i]!
     if (i === best || slot.state !== SlotState.Queued) continue
@@ -644,6 +699,8 @@ export function promoteDue(ring: PresentationRing, nowNs: number, epoch: number)
   ring.displayedFrameId = winner.frameId
   ring.displayedPtsUs = winner.ptsUs
   ring.displayedIntervalUs = winner.intervalUs
+  ring.displayedTexturePtsUs = winner.texturePtsUs
+  ring.displayedSlot = best
   ring.displayedSubmittedNs = nowNs
   return true
 }
@@ -711,6 +768,9 @@ export function releaseRing(ring: PresentationRing): number {
       slot.image = null
     }
     if (slot.surface !== null) {
+      // The image was disposed a few lines above; a surface leaving with a
+      // reader still attached would be handed to another ring to draw into.
+      if (slot.image !== null) ring.returnedWhileReferenced += 1
       surfaces.push(slot.surface)
       slot.surface = null
       // Given back by the ring. The pool holds them now, and `pooledSurfaceCount`

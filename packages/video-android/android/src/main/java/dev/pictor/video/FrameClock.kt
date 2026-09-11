@@ -78,7 +78,11 @@ internal object FrameClock {
         const val WINDOW_INDEX = 15
 
         /**
-         * What the texture says it is holding, after `updateTexImage`.
+         * The acquired buffer's own timestamp, after `updateTexImage`.
+         *
+         * Not media time. Measured, this is a `System.nanoTime`-based value in
+         * the same domain as `RELEASE_NS`, so it identifies *which buffer* was
+         * acquired rather than which frame it depicts.
          *
          * The metadata deque is coalesced to its newest entry on every
          * availability callback, so the pairing between "the sample we kept"
@@ -348,11 +352,21 @@ internal object FrameClock {
               way to tell those apart afterwards from the numbers alone.
             */
             if (texturePtsNs > 0L) {
-                val textureUs = texturePtsNs / 1000
-                sample[Field.TEXTURE_PTS_US] = textureUs
-                if (Math.abs(textureUs - sample[Field.PTS_US]) > IDENTITY_TOLERANCE_US) {
-                    mismatched += 1
-                }
+                sample[Field.TEXTURE_PTS_US] = texturePtsNs / 1000
+                /*
+                  Compared against the release time, not the media timestamp.
+
+                  Measured on a Pixel 7, `SurfaceTexture.getTimestamp` returns a
+                  `System.nanoTime`-based value here — 175,110,822,173 us, about
+                  forty-nine hours of uptime — and not the buffer's presentation
+                  time. Comparing it to `PTS_US` counted every single frame as
+                  mismatched, which is a broken check reporting a broken
+                  pipeline. Against `RELEASE_NS` the two share a domain, and the
+                  question it answers is the useful one: is the buffer that was
+                  acquired the one whose release we paired?
+                */
+                val skewUs = Math.abs(texturePtsNs - sample[Field.RELEASE_NS]) / 1000
+                if (skewUs > IDENTITY_TOLERANCE_US) mismatched += 1
             } else {
                 sample[Field.TEXTURE_PTS_US] = -1
                 unverified += 1

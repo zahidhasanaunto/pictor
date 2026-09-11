@@ -42,6 +42,8 @@ const submission = (over: Partial<SubmissionRecord> = {}): SubmissionRecord => (
   ptsUs: 1_000_000,
   intervalUs: 33_333,
   submittedNs: 1000 * MS,
+  texturePtsUs: 1_000_000,
+  slot: 0,
   occupancy: 2,
   ...over,
 })
@@ -140,5 +142,27 @@ describe('epoch boundaries', () => {
     // not advanced, so the sample on the submission's own side is used.
     expect(report.scored).toBe(1)
     expect(report.worstErrorUs).toBeLessThan(200_000)
+  })
+})
+
+describe('frame-time tails', () => {
+  it('reports the tail, not just the median', () => {
+    /*
+      A median at the output interval says nothing about the frame that took
+      four times as long, and that is the frame somebody sees.
+    */
+    const samples = [audio(0, 0), audio(8000, 8_000_000)]
+    const rows: SubmissionRecord[] = []
+    let at = 1000 * MS
+    for (let i = 0; i < 100; i += 1) {
+      // One long gap among ninety-nine even ones.
+      at += (i === 50 ? 150 : 33) * MS
+      rows.push(submission({ frameId: i, ptsUs: 1_000_000 + i * 33_333, submittedNs: at }))
+    }
+    const report = scoreSubmissions(rows, samples)
+    expect(report.frameTimeUs.p50).toBeGreaterThan(30_000)
+    expect(report.frameTimeUs.p50).toBeLessThan(40_000)
+    expect(report.frameTimeUs.max).toBeGreaterThan(140_000)
+    expect(report.frameTimeUs.samples).toBe(99)
   })
 })

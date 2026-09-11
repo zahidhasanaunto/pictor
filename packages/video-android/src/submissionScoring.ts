@@ -35,6 +35,10 @@ export interface SubmissionRecord {
   ptsUs: number
   intervalUs: number
   submittedNs: number
+  /** What the texture reported holding at acquisition. */
+  texturePtsUs: number
+  /** Which ring slot carried it. */
+  slot: number
   occupancy: number
 }
 
@@ -64,6 +68,15 @@ export interface SubmissionReport {
   pass: boolean
   /** Gaps between consecutive submitted timestamps: the delivered cadence. */
   cadenceUs: { median: number; min: number; max: number; samples: number }
+  /**
+   * Wall-clock gaps between consecutive submissions.
+   *
+   * The tail is the point: a median at the output interval says nothing about
+   * the frame that took four times as long, and that frame is the one somebody
+   * sees. Taken from `submittedNs`, which is the instant composition began
+   * consuming each picture.
+   */
+  frameTimeUs: { p50: number; p95: number; p99: number; max: number; samples: number }
   peakOccupancy: number
 }
 
@@ -174,11 +187,19 @@ export function scoreSubmissions(
   }
 
   const gaps: number[] = []
+  const frameTimes: number[] = []
   for (let i = 1; i < scored.length; i += 1) {
     const gap = scored[i]!.ptsUs - scored[i - 1]!.ptsUs
     if (gap > 0) gaps.push(gap)
+    const wall = (scored[i]!.submittedNs - scored[i - 1]!.submittedNs) / 1000
+    if (wall > 0) frameTimes.push(wall)
   }
   gaps.sort((a, b) => a - b)
+  frameTimes.sort((a, b) => a - b)
+  const at = (fraction: number) =>
+    frameTimes.length === 0
+      ? 0
+      : Math.round(frameTimes[Math.min(frameTimes.length - 1, Math.floor(frameTimes.length * fraction))]!)
 
   return {
     toleranceUs,
@@ -193,6 +214,13 @@ export function scoreSubmissions(
       min: gaps.length > 0 ? gaps[0]! : 0,
       max: gaps.length > 0 ? gaps[gaps.length - 1]! : 0,
       samples: gaps.length,
+    },
+    frameTimeUs: {
+      p50: at(0.5),
+      p95: at(0.95),
+      p99: at(0.99),
+      max: frameTimes.length > 0 ? Math.round(frameTimes[frameTimes.length - 1]!) : 0,
+      samples: frameTimes.length,
     },
     peakOccupancy,
   }
