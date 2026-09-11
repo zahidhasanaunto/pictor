@@ -109,3 +109,10 @@ export {
   prepareProgramOverlayExports,
   type OverlayExportPlan,
 } from './overlayExport'
+
+export {
+  RetentionLayer,
+  runRetentionCycle,
+  type RetentionCycleResult,
+  type RetentionLayerValue,
+} from './retentionProbe'

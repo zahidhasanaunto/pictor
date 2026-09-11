@@ -127,6 +127,63 @@ export interface PresentationRing {
 export const RING_SLOTS = 4
 
 /**
+ * Surfaces kept for the life of the process, keyed by size.
+ *
+ * Measured with a three-layer probe on the same GL context: allocating four
+ * offscreen surfaces, drawing into them 120 times and disposing all four grew
+ * graphics memory by 36.2 MB every cycle — one ring's worth — with the handle
+ * count returning to zero each time. `MakeOffscreen` followed by `dispose` does
+ * not give the GPU storage back on this version, and no ordering of the
+ * disposal changed that; two attempts made it much worse.
+ *
+ * So the ring stops allocating per mount. A fixed-size pool is what it always
+ * was conceptually — four slots, reused — and this makes that true across
+ * mounts as well as within one. The cost is bounded by construction: one set of
+ * surfaces per size, for the process.
+ *
+ * Module state is per-runtime, which is correct here: the ring lives entirely
+ * on the UI runtime and a pool on the JS side would be a different pool.
+ *
+ * The risk this accepts, stated: if the GL context is ever destroyed and
+ * rebuilt, pooled surfaces belong to a context that is gone. Nothing in this
+ * app does that today — the Skia context outlives every screen — and a spike is
+ * where that assumption should be tested rather than assumed away.
+ */
+const surfacePool: { key: string; surfaces: SkSurface[] }[] = []
+
+function takeFromPool(width: number, height: number): SkSurface[] | null {
+  'worklet'
+  const key = `${width}x${height}`
+  for (let i = 0; i < surfacePool.length; i += 1) {
+    if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= RING_SLOTS) {
+      return surfacePool[i]!.surfaces.splice(0, RING_SLOTS)
+    }
+  }
+  return null
+}
+
+function returnToPool(width: number, height: number, surfaces: SkSurface[]): void {
+  'worklet'
+  if (surfaces.length === 0) return
+  const key = `${width}x${height}`
+  for (let i = 0; i < surfacePool.length; i += 1) {
+    if (surfacePool[i]!.key === key) {
+      for (const surface of surfaces) surfacePool[i]!.surfaces.push(surface)
+      return
+    }
+  }
+  surfacePool.push({ key, surfaces })
+}
+
+/** Surfaces held by the pool, so a gate can see the bound rather than infer it. @experimental */
+export function pooledSurfaceCount(): number {
+  'worklet'
+  let total = 0
+  for (let i = 0; i < surfacePool.length; i += 1) total += surfacePool[i]!.surfaces.length
+  return total
+}
+
+/**
  * Live surfaces and images. Zero once the ring has been released. @experimental
  */
 export function liveRingResources(ring: PresentationRing): {
@@ -231,6 +288,20 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
       // sequence of resizes cannot stack rings.
       disposeSlot(ring, ring.slots[i]!)
     }
+  }
+  const pooled = takeFromPool(width, height)
+  if (pooled !== null) {
+    for (let i = 0; i < ring.slots.length; i += 1) {
+      ring.slots[i] = emptySlot()
+      ring.slots[i]!.surface = pooled[i]!
+      ring.surfacesCreated += 1
+    }
+    ring.width = width
+    ring.height = height
+    ring.surfaceBytes = width * height * 4 * ring.slots.length
+    ring.displayedFrameId = -1
+    ring.displayedPtsUs = -1
+    return true
   }
   for (let i = 0; i < ring.slots.length; i += 1) {
     const surface = Skia.Surface.MakeOffscreen(width, height)
@@ -473,15 +544,32 @@ export function releaseRing(ring: PresentationRing): number {
   'worklet'
   const released = ring.surfaceBytes
   /*
-    Disposed, not dropped.
+    Snapshots disposed; surfaces returned to the pool.
 
-    Measured before this existed: graphics memory grew about 33 MB per
-    mount/unmount cycle — one ring's worth — because releasing the references
-    only made the GPU objects eligible for collection and nothing was collecting
-    them. `dispose` runs here, on the UI runtime, which is the thread that owns
-    the GL context they were made on.
+    The surfaces are deliberately *not* disposed. Measured, disposing them does
+    not give the GPU storage back — 36.2 MB a cycle with the handle count
+    returning to zero every time — so they are kept and reused, which is the
+    only thing that bounds them. The snapshots are disposed because they are
+    cheap to remake and holding one pins the surface it views.
   */
-  for (let i = 0; i < ring.slots.length; i += 1) disposeSlot(ring, ring.slots[i]!)
+  const surfaces: SkSurface[] = []
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    if (slot.image !== null) {
+      slot.image.dispose()
+      ring.imagesDisposed += 1
+      slot.image = null
+    }
+    if (slot.surface !== null) {
+      surfaces.push(slot.surface)
+      slot.surface = null
+      // Given back by the ring. The pool holds them now, and `pooledSurfaceCount`
+      // is where that bound is reported — conflating the two would let a
+      // growing pool hide inside a ring that looks empty.
+      ring.surfacesDisposed += 1
+    }
+  }
+  returnToPool(ring.width, ring.height, surfaces)
   for (let i = 0; i < ring.slots.length; i += 1) ring.slots[i] = emptySlot()
   ring.width = 0
   ring.height = 0

@@ -866,7 +866,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-skia
 
-77 exported names.
+81 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -928,7 +928,11 @@ only when someone deliberately marks it.
 | `pruneOverlayMeasurements` | function | yes | experimental |
 | `rememberMeasurement` | function | yes | experimental |
 | `rendererForType` | function | yes | experimental |
+| `RetentionCycleResult` | interface | yes | experimental |
+| `RetentionLayer` | const | yes | experimental |
+| `RetentionLayerValue` | type | yes | experimental |
 | `revisionOf` | function | yes | experimental |
+| `runRetentionCycle` | function | yes | experimental |
 | `SampleField` | const | — | pre-1.0 |
 | `sceneOverlayIds` | function | yes | experimental |
 | `SharedRevision` | interface | yes | experimental |
@@ -1255,4 +1259,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1176 | 1158 | 0 | 483 | 690 | 3 |
+| 1180 | 1162 | 0 | 483 | 694 | 3 |

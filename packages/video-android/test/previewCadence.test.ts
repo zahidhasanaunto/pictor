@@ -134,3 +134,33 @@ describe('preview cadence oracle', () => {
     expect(result.pass).toBe(false)
   })
 })
+
+describe('boundary instants', () => {
+  it('names the instants it excluded rather than losing them', () => {
+    /*
+      Why 299 and not 300. The clip's nominal instant count comes from the rule;
+      the ones scored are those inside the span actually submitted. The
+      difference is always at the edges, and both edges mean something: leading
+      instants are the seam, where the previous clip was still on screen, and
+      trailing ones are where the run had already moved on.
+    */
+    const rows = onGrid(CLIPB, 90)
+    // Drop the first and last submission: one instant falls off each end.
+    const result = checkCadence(CLIPB, rows.slice(1, rows.length - 1))
+    expect(result.nominalInstants).toBeGreaterThanOrEqual(89)
+    expect(result.leadingExcluded).toBe(1)
+    expect(result.trailingExcluded).toBeGreaterThanOrEqual(1)
+    // Every instant is accounted for: scored, or named as excluded.
+    expect(result.expectedInstants + result.leadingExcluded + result.trailingExcluded).toBe(
+      result.nominalInstants,
+    )
+  })
+
+  it('accounts for every instant when nothing was submitted', () => {
+    const result = checkCadence(CLIPB, [])
+    expect(result.expectedInstants).toBe(0)
+    expect(result.leadingExcluded).toBe(0)
+    expect(result.trailingExcluded).toBe(0)
+    expect(result.pass).toBe(false)
+  })
+})

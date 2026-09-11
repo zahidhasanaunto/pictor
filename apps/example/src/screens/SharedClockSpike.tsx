@@ -22,11 +22,22 @@ import {
   type CadenceClip,
   type SpikeSample,
 } from '@pictor/video-android'
-import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
-import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
+import {
+  RetentionLayer,
+  runRetentionCycle,
+  useExternalTexture,
+  type ExternalTextureSurface,
+  type RetentionLayerValue,
+} from '@pictor/video-skia'
+import { Canvas, Group, Image as SkiaImage, type SkImage } from '@shopify/react-native-skia'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'
-import { runOnUI, useDerivedValue, useSharedValue } from 'react-native-reanimated'
+import {
+  runOnUI,
+  useDerivedValue,
+  useSharedValue,
+  type SharedValue,
+} from 'react-native-reanimated'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'
 import {
   readSpikeLifecycle,
@@ -712,6 +723,32 @@ export function SharedClockSpike() {
     setNote(`race: A=${outcomes[0]?.ok} B=${outcomes[1]?.ok} C=${outcomes[2]?.ok}`)
   }, [])
 
+  /**
+   * One retention cycle at one layer, on the GL context the ring uses.
+   *
+   * Driven a cycle at a time so graphics memory can be read between them after
+   * the work has settled — and so a growing run can be stopped before it
+   * reaches the multi-gigabyte crash the last experiment produced.
+   */
+  const retentionCycle = useCallback(
+    (layer: RetentionLayerValue) => {
+      runOnUI(
+        (which: RetentionLayerValue, shown: SharedValue<SkImage | null>) => {
+          'worklet'
+          const result = runRetentionCycle(which, FRAME.width, FRAME.height, 120, null, (img) => {
+            // Layer 3's downstream: the same shared value composition reads, so
+            // a retained picture has something real to retain.
+            shown.value = img
+          })
+          shown.value = null
+          console.log('RETENTION ' + JSON.stringify(result))
+        },
+      )(layer, retainedImage)
+      setNote(`retention layer ${layer}`)
+    },
+    [retainedImage],
+  )
+
   const buttons: [string, () => void][] = [
     ['Surface', createSurface],
     // Each configuration needs its own fresh process, so these persist a
@@ -724,6 +761,9 @@ export function SharedClockSpike() {
     ['Seek0', () => run('seek-back', () => spikeSeek(0), 6000)],
     ['Seek20', () => run('seek-fwd', () => spikeSeek(20_000_000), 6000)],
     ['Pause', () => run('pause', () => spikePause(), 2000)],
+    ['L1', () => retentionCycle(RetentionLayer.SurfacesOnly)],
+    ['L2', () => retentionCycle(RetentionLayer.Snapshots)],
+    ['L3', () => retentionCycle(RetentionLayer.Published)],
     ['Report', report],
     ['A>B>C', () => void raceABC()],
     ['Localise', localise],

@@ -40,6 +40,7 @@ const {
   ensureRing,
   invalidateQueued,
   liveRingResources,
+  pooledSurfaceCount,
   occupancy,
   promoteDue,
   releaseRing,
@@ -224,13 +225,31 @@ describe('GPU ownership', () => {
 
   it('does not stack rings across a resize', () => {
     const ring = emptyPresentationRing()
-    ensureRing(ring, 64, 64)
+    ensureRing(ring, 640, 480)
     put(ring, 1, 1000, 0)
-    ensureRing(ring, 128, 128)
-    // The old storage went back before the new storage was taken.
+    ensureRing(ring, 1024, 768)
+    // One ring's worth in hand, whatever the size history.
     expect(liveRingResources(ring).surfaces).toBe(4)
     releaseRing(ring)
     expect(liveRingResources(ring).surfaces).toBe(0)
+  })
+
+  it('reuses pooled surfaces instead of allocating per mount', () => {
+    /*
+      Measured with a three-layer probe on the same GL context: allocating four
+      offscreen surfaces and disposing all four grew graphics memory 36.2 MB a
+      cycle, with the handle count returning to zero every time. Reuse is the
+      only thing that bounds it, so the pool is the fix and its size is the
+      bound.
+    */
+    const ring = emptyPresentationRing()
+    ensureRing(ring, 320, 240)
+    const first = ring.slots.map((s) => s.surface)
+    releaseRing(ring)
+    expect(pooledSurfaceCount()).toBeGreaterThanOrEqual(4)
+    ensureRing(ring, 320, 240)
+    // The same objects come back rather than four new ones.
+    expect(ring.slots.map((s) => s.surface)).toEqual(first)
   })
 
   it('returns to baseline across repeated cycles', () => {

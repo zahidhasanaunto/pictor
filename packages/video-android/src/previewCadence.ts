@@ -45,8 +45,23 @@ export interface CadenceClip {
 /** @experimental */
 export interface CadenceResult {
   clip: string
+  /** Output instants the rule names for the whole clip. */
+  nominalInstants: number
   /** Output instants the rule expects across the span actually covered. */
   expectedInstants: number
+  /**
+   * Instants before the first submission, and after the last.
+   *
+   * Named rather than absorbed. Scoring a clip over its nominal length would
+   * count every instant a run never reached as a missed deadline; excluding
+   * them silently would let a picture that arrived late or stopped early
+   * disappear from coverage instead. They are excluded from the identity check
+   * and reported here, and `leadingExcluded` in particular is the interval
+   * where the previous clip was still on screen — which is the seam, and is
+   * scored by the submission metric rather than by this one.
+   */
+  leadingExcluded: number
+  trailingExcluded: number
   /** Instants where some frame was on screen. */
   coveredInstants: number
   /**
@@ -148,11 +163,21 @@ export function checkCadence(
   const last = inClip.length > 0 ? inClip[inClip.length - 1]!.ptsUs : 0
 
   let expectedInstants = 0
+  let leadingExcluded = 0
+  let trailingExcluded = 0
   let covered = 0
   let wrong = 0
   for (const frame of plan.frames) {
     const projectUs = clip.timelineStartUs + Number(frame.outputPtsUs)
-    if (projectUs < first || projectUs > last) continue
+    if (inClip.length === 0) continue
+    if (projectUs < first) {
+      leadingExcluded += 1
+      continue
+    }
+    if (projectUs > last) {
+      trailingExcluded += 1
+      continue
+    }
     expectedInstants += 1
     const shown = displayedAt(inClip, projectUs)
     if (shown === null) continue
@@ -180,6 +205,9 @@ export function checkCadence(
 
   return {
     clip: clip.name,
+    nominalInstants: plan.frames.length,
+    leadingExcluded,
+    trailingExcluded,
     expectedInstants,
     coveredInstants: covered,
     wrongFrameInstants: wrong,
