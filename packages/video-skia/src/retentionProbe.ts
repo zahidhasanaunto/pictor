@@ -3,11 +3,23 @@ import { Skia, type SkImage, type SkSurface } from '@shopify/react-native-skia'
 /**
  * The probe's own pool, deliberately not the ring's.
  *
- * Calling the ring's lease and return from inside this worklet failed to link —
- * `CppException: undefined is not a function`, the same cross-module worklet
- * failure this codebase has hit before. A probe that shares the subject's pool
- * would also be measuring the subject's bookkeeping, which is the opposite of
- * what a control is for.
+ * A control that shared the subject's pool would also be measuring the
+ * subject's bookkeeping.
+ *
+ * It is also what the linkage allowed. Two specific call paths failed here, and
+ * neither says cross-module worklet calls are unsupported in general —
+ * `ensureRing` calls `promoteDue` and `disposeSlot` across this same boundary
+ * and works:
+ *
+ * - Importing `leaseSurfaces` from `presentationRing` and calling it inside
+ *   this worklet: `CppException: undefined is not a function`.
+ * - `bindSlotImages` declared *after* the `ensureRing` that calls it, in one
+ *   module: the same error, fixed by moving the declaration above its caller.
+ *   Function declarations hoist in JavaScript; the captured worklet reference
+ *   does not.
+ *
+ * Both are about what a worklet captured at definition time, not about module
+ * boundaries as such.
  */
 /*
   Held in an object, not in two bindings.
@@ -68,6 +80,22 @@ export const RetentionLayer = {
   Snapshots: 2,
   /** Snapshots published, so a recorded picture may retain them. */
   Published: 3,
+  /**
+   * No snapshots: each slot's surface texture is wrapped once and reused.
+   *
+   * The candidate. `JsiSkSurface::makeImageSnapshot` calls
+   * `surface->makeImageSnapshot()` unconditionally and then swaps the resulting
+   * `sk_sp<SkImage>` into the wrapper the caller passed in, so the reuse
+   * argument reuses the JS object and nothing else. A fresh snapshot then makes
+   * the next draw a Ganesh copy-on-write, which gives the surface new backing
+   * and leaves the old texture to the resource cache.
+   *
+   * Wrapping the surface's own texture skips both: no snapshot, so no
+   * copy-on-write, and the image is made once per slot rather than once per
+   * frame. Drawing then mutates the texture the image views, which is exactly
+   * what a ring slot wants — a slot is only drawn into while Free.
+   */
+  WrappedTexture: 4,
 } as const
 
 /** @experimental */
@@ -173,7 +201,18 @@ export function runRetentionCycle(
     }
     surface.flush()
 
-    if (layer >= RetentionLayer.Snapshots) {
+    if (layer === RetentionLayer.WrappedTexture) {
+      // Made once per slot, on the first pass, and reused for the rest.
+      if (images[index] === null) {
+        images[index] = Skia.Image.MakeImageFromNativeTextureUnstable(
+          surface.getNativeTextureUnstable(),
+          width,
+          height,
+          false,
+        )
+        snapshotsTaken += 1
+      }
+    } else if (layer >= RetentionLayer.Snapshots) {
       const before = images[index] ?? null
       const snapshot = surface.makeImageSnapshot(undefined, before ?? undefined)
       snapshotsTaken += 1

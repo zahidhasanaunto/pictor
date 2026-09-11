@@ -773,6 +773,7 @@ export function SharedClockSpike() {
     ['L1', () => retentionCycle(RetentionLayer.SurfacesOnly)],
     ['L2', () => retentionCycle(RetentionLayer.Snapshots)],
     ['L3', () => retentionCycle(RetentionLayer.Published)],
+    ['L4', () => retentionCycle(RetentionLayer.WrappedTexture)],
     ['Report', report],
     ['A>B>C', () => void raceABC()],
     ['Localise', localise],

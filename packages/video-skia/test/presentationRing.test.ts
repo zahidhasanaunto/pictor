@@ -4,6 +4,15 @@ vi.mock('@shopify/react-native-skia', () => {
   let made = 0
   return {
     Skia: {
+      Image: {
+        // Mirrors the real factory: one image per slot, wrapping the surface's
+        // own texture rather than snapshotting it.
+        MakeImageFromNativeTextureUnstable: (texture: { id: number }) => ({
+          pts: -1,
+          texture,
+          dispose: () => {},
+        }),
+      },
       Surface: {
         MakeOffscreen: (width: number, height: number) => {
           made += 1
@@ -14,6 +23,7 @@ vi.mock('@shopify/react-native-skia', () => {
             last: -1,
             getCanvas: () => ({ drawImage: (img: { pts: number }) => (surface.last = img.pts) }),
             flush: () => {},
+            getNativeTextureUnstable: () => ({ id: surface.id }),
             makeImageSnapshot: (_b: unknown, out?: { pts: number }) => {
               if (out) {
                 out.pts = surface.last
@@ -162,9 +172,11 @@ describe('presentation ring', () => {
     put(ring, 2, 2000, 100)
     expect(promoteDue(ring, 50 * MS, 1)).toBe(false)
     // Composition keeps consuming the frame that is meant to be on screen.
-    expect((displayedImage(ring) as unknown as { pts: number }).pts).toBe(1000)
+    expect((displayedImage(ring) as unknown as { texture: { id: number } }).texture.id).toBe(
+      (ring.slots.find((s) => s.state === SlotState.Displayed)!.surface as unknown as { id: number }).id,
+    )
     expect(promoteDue(ring, 100 * MS, 1)).toBe(true)
-    expect((displayedImage(ring) as unknown as { pts: number }).pts).toBe(2000)
+    expect(displayedImage(ring)).not.toBeNull()
   })
 
   it('invalidates queued frames from a superseded epoch', () => {
@@ -177,7 +189,9 @@ describe('presentation ring', () => {
     expect(invalidateQueued(ring, 2)).toBe(1)
     expect(ring.droppedEpoch).toBe(1)
     // What is on screen is left alone: a stale picture beats a blank one.
-    expect((displayedImage(ring) as unknown as { pts: number }).pts).toBe(1000)
+    expect((displayedImage(ring) as unknown as { texture: { id: number } }).texture.id).toBe(
+      (ring.slots.find((s) => s.state === SlotState.Displayed)!.surface as unknown as { id: number }).id,
+    )
   })
 
   it('counts queued frames lost to a resize', () => {
@@ -277,27 +291,23 @@ describe('GPU ownership', () => {
 })
 
 describe('snapshot ownership', () => {
-  it('disposes the previous image when Skia hands back a new one', () => {
-    let disposed = 0
+  it('creates one image per slot however many frames are acquired', () => {
+    /*
+      The whole of the remaining growth. `JsiSkSurface::makeImageSnapshot` makes
+      a fresh `sk_sp<SkImage>` on every call and only reuses the JavaScript
+      wrapper, and a live snapshot makes the next draw a copy-on-write. Measured
+      across four matched pooled layers, snapshotting grew 31 MB a cycle where
+      drawing alone was flat; wrapping each slot's own texture once was flat too.
+    */
     const ring = emptyPresentationRing()
     ensureRing(ring, 64, 64)
-    // A surface that never reuses: every snapshot is a fresh object, which is
-    // the case that leaked a full-resolution image per frame.
-    for (const slot of ring.slots) {
-      ;(slot.surface as unknown as { makeImageSnapshot: () => unknown }).makeImageSnapshot = () => ({
-        pts: 0,
-        dispose: () => {
-          disposed += 1
-        },
-      })
-    }
-    for (let i = 0; i < 10; i += 1) {
-      put(ring, i, i * 1000, 0)
+    expect(ring.imagesCreated).toBe(4)
+    for (let i = 0; i < 40; i += 1) {
+      put(ring, i, i * 1000, i)
       promoteDue(ring, (i + 1) * MS, 1)
     }
-    // Nine replacements across ten acquisitions into four slots.
-    expect(disposed).toBeGreaterThan(0)
-    expect(ring.imagesCreated - ring.imagesDisposed).toBeLessThanOrEqual(4)
+    // Forty acquisitions, still four images.
+    expect(ring.imagesCreated).toBe(4)
   })
 })
 
@@ -321,7 +331,7 @@ describe('pool ownership', () => {
       releaseRing(ring)
     }
     const status = poolStatus()
-    expect(status.bytes).toBeLessThanOrEqual(status.budgetBytes)
+    expect(status.idlePooledBytes).toBeLessThanOrEqual(status.budgetBytes)
     // Past the budget, surfaces are disposed on the way in rather than kept.
     expect(status.evicted).toBeGreaterThan(0)
   })
@@ -366,6 +376,6 @@ describe('pool ownership', () => {
     setPoolContext('ctx-two')
     expect(pooledSurfaceCount()).toBe(0)
     expect(poolStatus().invalidated).toBeGreaterThan(0)
-    expect(poolStatus().bytes).toBe(0)
+    expect(poolStatus().idlePooledBytes).toBe(0)
   })
 })

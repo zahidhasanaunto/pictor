@@ -175,6 +175,7 @@ const poolState = {
   budgetBytes: 48 * 1024 * 1024,
   bytes: 0,
   leased: 0,
+  leasedBytes: 0,
   evicted: 0,
   invalidated: 0,
   returnedWhileReferenced: 0,
@@ -202,7 +203,16 @@ export function setPoolContext(token: string): void {
 
 /** What the pool holds and how it is bounded. @experimental */
 export function poolStatus(): {
-  bytes: number
+  /**
+   * Bytes of surface the pool is *holding*, not GPU residency.
+   *
+   * The budget bounds handles. What the GPU has actually reclaimed after a
+   * `dispose` is a separate question and an unresolved one, so these are
+   * reported apart from any graphics-memory reading rather than presented as
+   * the same number.
+   */
+  idlePooledBytes: number
+  leasedBytes: number
   budgetBytes: number
   surfaces: number
   leased: number
@@ -213,7 +223,8 @@ export function poolStatus(): {
 } {
   'worklet'
   return {
-    bytes: poolState.bytes,
+    idlePooledBytes: poolState.bytes,
+    leasedBytes: poolState.leasedBytes,
     budgetBytes: poolState.budgetBytes,
     surfaces: pooledSurfaceCount(),
     leased: poolState.leased,
@@ -252,6 +263,7 @@ function takeFromPool(width: number, height: number): SkSurface[] | null {
       // surface while this ring is drawing into it.
       poolState.bytes -= taken.length * surfacePool[i]!.bytesEach
       poolState.leased += taken.length
+      poolState.leasedBytes += taken.length * surfacePool[i]!.bytesEach
       return taken
     }
   }
@@ -264,6 +276,7 @@ function returnToPool(width: number, height: number, surfaces: SkSurface[]): voi
   const key = `${width}x${height}`
   const bytesEach = width * height * 4
   poolState.leased -= surfaces.length
+  poolState.leasedBytes -= surfaces.length * bytesEach
   let bucket: { key: string; bytesEach: number; surfaces: SkSurface[] } | null = null
   for (let i = 0; i < surfacePool.length; i += 1) {
     if (surfacePool[i]!.key === key) bucket = surfacePool[i]!
@@ -383,6 +396,27 @@ export function emptyPresentationRing(): PresentationRing {
 }
 
 /**
+ * Give each slot one image over its own surface texture, once.
+ *
+ * Made here rather than per frame: this is the whole of the snapshot growth,
+ * and four of these replace a hundred and twenty.
+ */
+function bindSlotImages(ring: PresentationRing, width: number, height: number): void {
+  'worklet'
+  for (let i = 0; i < ring.slots.length; i += 1) {
+    const slot = ring.slots[i]!
+    if (slot.surface === null || slot.image !== null) continue
+    slot.image = Skia.Image.MakeImageFromNativeTextureUnstable(
+      slot.surface.getNativeTextureUnstable(),
+      width,
+      height,
+      false,
+    )
+    ring.imagesCreated += 1
+  }
+}
+
+/**
  * Allocate every slot for this size, once.
  *
  * A resize is a reallocation: Skia surfaces are fixed size, and reusing one at
@@ -411,6 +445,7 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
       ring.slots[i]!.surface = pooled[i]!
       ring.surfacesCreated += 1
     }
+    bindSlotImages(ring, width, height)
     ring.width = width
     ring.height = height
     ring.surfaceBytes = width * height * 4 * ring.slots.length
@@ -440,6 +475,7 @@ export function ensureRing(ring: PresentationRing, width: number, height: number
     ring.slots[i]!.surface = surface
     ring.surfacesCreated += 1
   }
+  bindSlotImages(ring, width, height)
   ring.width = width
   ring.height = height
   ring.surfaceBytes = width * height * 4 * ring.slots.length
@@ -498,30 +534,29 @@ export function acquireIntoRing(
   const slot = ring.slots[free]!
   const surface = slot.surface
   if (surface === null) return false
+  /*
+    Drawn, and nothing else. The slot's image already views this texture.
+
+    No snapshot is taken. `JsiSkSurface::makeImageSnapshot` calls
+    `surface->makeImageSnapshot()` unconditionally and then swaps the resulting
+    `sk_sp<SkImage>` into whatever wrapper was passed in, so the reuse argument
+    reuses the JavaScript object and nothing underneath it — which is why
+    `snapshotsReplaced` sat at zero while memory climbed. A live snapshot then
+    makes the next draw a Ganesh copy-on-write, giving the surface fresh backing
+    and leaving the old texture to the resource cache.
+
+    Measured with four matched pooled layers, five cycles each: drawing alone
+    was flat, drawing plus snapshots grew 31 MB a cycle, publishing them added
+    about 2 MB more, and wrapping the surface's own texture once per slot was
+    flat again — 105,452 KB against 105,664 for draw-only.
+
+    Safe because a slot is only drawn into while Free. Displayed and Retiring
+    slots are never written, so the picture on screen cannot change underneath
+    composition.
+  */
   const started = performance.now()
   surface.getCanvas().drawImage(source, 0, 0)
   surface.flush()
-  /*
-    Reuse the image object, and release one only when Skia replaces it.
-
-    Two variants were measured and both were worse. Disposing the snapshot
-    *before* redrawing the surface — on the theory that copy-on-write was
-    allocating fresh backing — took graphics memory to 2.2 GB after one mount
-    cycle and 4.2 GB after two, and the process died during the third. Dropping
-    the reuse argument and taking a fresh snapshot each frame does the same
-    thing by another route.
-
-    So the reuse form stays. It is not sufficient: the ring still retains far
-    more than its 33 MB of surfaces, and that is recorded as an open defect
-    rather than as a fix.
-  */
-  const before = slot.image
-  slot.image = surface.makeImageSnapshot(undefined, before ?? undefined)
-  if (before !== null && slot.image !== before) {
-    before.dispose()
-    ring.imagesDisposed += 1
-  }
-  if (before === null || slot.image !== before) ring.imagesCreated += 1
   ring.copies += 1
   ring.lastCopyNs = Math.round((performance.now() - started) * 1e6)
   slot.state = SlotState.Queued
