@@ -14,7 +14,7 @@
     "changeset": "changeset",
     "api": "node scripts/api-surface.mjs",
     "api:check": "node scripts/api-surface.mjs --check",
-    "verify": "pnpm build && pnpm api:check && pnpm test && pnpm typecheck && pnpm lint",
+    "verify": "pnpm build && pnpm api:check && pnpm test && pnpm test:android && pnpm typecheck && pnpm lint",
     "test:android": "cd apps/example/android && ./gradlew :pictor_video-android:testReleaseUnitTest"
   },
   "devDependencies": {

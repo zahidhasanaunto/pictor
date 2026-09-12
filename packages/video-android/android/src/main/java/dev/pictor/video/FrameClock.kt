@@ -322,11 +322,77 @@ internal object FrameClock {
     @JvmStatic
     fun take(consumedNs: Long): LongArray? = take(consumedNs, 0L)
 
+    /**
+     * How far a buffer's timestamp may sit from a metadata entry's release time
+     * and still be the same buffer.
+     *
+     * Half a frame at 30 fps. Both are `System.nanoTime` values describing the
+     * same handover, so they agree closely; the tolerance covers the scheduler's
+     * own rounding.
+     */
+    private const val PAIRING_TOLERANCE_NS = 16_000_000L
+
+    /** Latches where the buffer was not the one the claimed metadata described. */
+    @Volatile var repaired: Long = 0; private set
+
     @JvmStatic
     fun take(consumedNs: Long, texturePtsNs: Long): LongArray? {
         takeCalls += 1
         synchronized(lock) {
-            val sample = pending
+            /*
+              Pair with the buffer that was actually latched, not the one that
+              was claimed when availability first fired.
+
+              `markAvailable` claims the newest metadata *at that instant* and
+              `updateTexImage` takes the newest buffer *at its instant*, and
+              between the two more frames can arrive. Measured at startup: the
+              renderer released frames 2 to 7 in a burst, availability claimed
+              frame 2, the latch took frame 7's buffer, and the pair went out
+              as frame 7's pixels labelled 33.3 ms — a wrong picture that every
+              timestamp in the system agreed was right.
+
+              The texture's own timestamp settles it. It is a `System.nanoTime`
+              value on this device, the same domain as `RELEASE_NS`, so the
+              entry describing the latched buffer is the one whose release time
+              it matches. Without a usable timestamp this falls back to the
+              claimed pair, which is the old behaviour.
+            */
+            var sample = pending
+            if (texturePtsNs > 0L) {
+                var best: LongArray? = null
+                var bestSkew = Long.MAX_VALUE
+                val claimed = pending
+                if (claimed != null) {
+                    bestSkew = Math.abs(claimed[Field.RELEASE_NS] - texturePtsNs)
+                    best = claimed
+                }
+                for (entry in metadata) {
+                    val skew = Math.abs(entry[Field.RELEASE_NS] - texturePtsNs)
+                    if (skew < bestSkew) {
+                        bestSkew = skew
+                        best = entry
+                    }
+                }
+                if (best != null && bestSkew <= PAIRING_TOLERANCE_NS && best !== pending) {
+                    /*
+                      The match is ahead of the claimed pair. Everything between
+                      describes a buffer this latch skipped, so it is dropped and
+                      counted rather than shown later out of order.
+                    */
+                    var dropped = if (pending != null) 1 else 0
+                    while (metadata.isNotEmpty() && metadata.first() !== best) {
+                        metadata.removeFirst()
+                        dropped += 1
+                    }
+                    if (metadata.isNotEmpty() && metadata.first() === best) metadata.removeFirst()
+                    coalesced += dropped.toLong()
+                    best[Field.AVAILABLE_NS] = consumedNs
+                    best[Field.COALESCED] = dropped.toLong()
+                    pending = best
+                    sample = best
+                    repaired += 1
+                }
+            }
             if (sample == null) {
                 unpaired += 1
                 return null
@@ -455,6 +521,7 @@ internal object FrameClock {
             // Identity counters too: a static tally that survives a reset makes
             // every test after the first read another test's evidence.
             mismatched = 0
+            repaired = 0
             unverified = 0
             taken = 0
             takeCalls = 0

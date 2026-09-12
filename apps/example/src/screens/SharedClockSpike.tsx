@@ -21,6 +21,7 @@ import {
   type CompositionSpikeState,
   type CadenceClip,
   traceSeam,
+  traceStartup,
   traceSubmission,
   type SpikeSample,
 } from '@pictor/video-android'
@@ -356,6 +357,28 @@ export function SharedClockSpike() {
       seams whether or not this run failed, so a passing run still shows the
       boundary's shape.
     */
+    if (markerProjectRef.current) {
+      /*
+        The first frames, from both sides of the pairing.
+
+        Media3's presentation time and the marker in the pixels are independent
+        claims about the same frame. Joined, they separate "frames 2 to 6 were
+        never produced" from "frame 7 arrived labelled as frame 2", which look
+        the same in a cadence result and need opposite fixes.
+      */
+      const startup = traceStartup(rows, records, {
+        sourceFps: MARKER_CLIP.fps,
+        speed: MARKER_CLIP.speed,
+        count: 10,
+      })
+      say('SPIKESTARTUP', {
+        missing: startup.missingSourceFrames,
+        misassociated: startup.misassociated,
+        invalid: startup.invalid,
+        reason: startup.reason,
+        rows: startup.rows,
+      })
+    }
     for (const at of markerProjectRef.current ? [] : [10_000_000, 13_000_000]) {
       const seam = traceSeam(rows, at)
       say('SPIKESEAMTRACE', {

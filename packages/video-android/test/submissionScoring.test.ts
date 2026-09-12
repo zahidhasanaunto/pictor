@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { scoreSubmissions, traceSeam, traceSubmission, type SubmissionRecord } from '../src/submissionScoring'
+import { scoreSubmissions, traceSeam, traceStartup, traceSubmission, type SubmissionRecord } from '../src/submissionScoring'
 import type { SpikeSample } from '../src/compositionSpike'
 
 /**
@@ -384,5 +384,84 @@ describe('traceSeam', () => {
     const trace = traceSeam(frames({ at: 6, stage: 'graph', byMs: 0 }).slice(0, 2), 10_000_000)
     expect(trace.invalid).toBe(true)
     expect(trace.owner).toBe('unknown')
+  })
+})
+
+describe('traceStartup', () => {
+  /*
+    Two failures that look identical in a cadence result and need opposite
+    fixes: frames never produced, and frames produced under the wrong label.
+  */
+  const CLIP = { sourceFps: 30, speed: 2 }
+  const STEP = 1_000_000 / 30 / 2
+
+  function build(frames: { source: number; marker: number }[]) {
+    const samples: SpikeSample[] = []
+    const records: SubmissionRecord[] = []
+    for (let i = 0; i < frames.length; i += 1) {
+      const f = frames[i]!
+      const at = 1_000_000_000 + i * 33_333_000
+      samples.push({
+        ...audio(0, 0),
+        seq: i,
+        frameId: i,
+        framePtsUs: Math.round(f.source * STEP),
+        frameMetadataNs: at,
+        frameAvailableNs: at + 2_000_000,
+        frameConsumedNs: at + 4_000_000,
+      })
+      records.push(
+        submission({
+          frameId: i,
+          ptsUs: Math.round(f.source * STEP),
+          submittedNs: at + 5_000_000,
+          acquiredNs: at + 4_000_000,
+          dueNs: at + 3_000_000,
+          promotedNs: at + 5_000_000,
+          submittedMarker: f.marker,
+        }),
+      )
+    }
+    return { samples, records }
+  }
+
+  it('names frames the renderer never emitted', () => {
+    // 0, 1, then a jump to 7: the pixels and the labels agree, and five source
+    // frames simply never appeared.
+    const { samples, records } = build(
+      [0, 1, 7, 9, 11].map((n) => ({ source: n, marker: n })),
+    )
+    const trace = traceStartup(samples, records, CLIP)
+    expect(trace.invalid).toBe(false)
+    expect(trace.missingSourceFrames).toEqual([2, 3, 4, 5, 6, 8, 10])
+    expect(trace.misassociated).toEqual([])
+  })
+
+  it('names frames whose pixels disagree with the time they were rendered under', () => {
+    // Every source time was emitted, and one carries another frame's pixels.
+    const { samples, records } = build(
+      [0, 1, 2, 3, 4].map((n) => ({ source: n, marker: n === 2 ? 7 : n })),
+    )
+    const trace = traceStartup(samples, records, CLIP)
+    expect(trace.misassociated).toEqual([2])
+    // Not reported as missing: the renderer did emit that presentation time.
+    expect(trace.missingSourceFrames).not.toContain(2)
+  })
+
+  it('keeps the two sides distinguishable when both are wrong', () => {
+    const { samples, records } = build([
+      { source: 0, marker: 0 },
+      { source: 1, marker: 1 },
+      { source: 7, marker: 9 },
+    ])
+    const trace = traceStartup(samples, records, CLIP)
+    expect(trace.missingSourceFrames).toContain(2)
+    expect(trace.misassociated).toEqual([2])
+  })
+
+  it('refuses rather than inventing a rate', () => {
+    const { samples, records } = build([{ source: 0, marker: 0 }])
+    expect(traceStartup(samples, records, { sourceFps: 0, speed: 2 }).invalid).toBe(true)
+    expect(traceStartup([], [], CLIP).invalid).toBe(true)
   })
 })

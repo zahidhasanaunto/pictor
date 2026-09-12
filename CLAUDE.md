@@ -58,6 +58,12 @@ Run `pnpm verify` before every commit. CI runs the same thing.
 `.d.ts` and `turbo test` does not depend on `build`, so it skips on a fresh
 clone. `verify` builds first and runs `api:check` as its own gate.
 
+`verify` also runs the adapter's Kotlin suite (`test:android`). It did not, and
+a change to `FrameClock`'s identity check left four Kotlin tests red for several
+commits with every JS gate green. **CI does not run it yet** — it has no JDK or
+Android SDK step — so until that is added, the Kotlin suite is covered by the
+local gate only.
+
 Every exported name is a compatibility promise recorded in `docs/API-SURFACE.md`.
 Adding or removing one is a reviewable change — regenerate with `pnpm api` and
 explain the diff. Nothing is labelled `stable` until it is tagged `@stable`

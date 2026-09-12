@@ -554,3 +554,111 @@ export function traceSeam(
   }
   return { atUs, outputGapUs, acquireGapUs, owner, stages, invalid: false, reason: '' }
 }
+
+/** One frame, seen from both sides of the pairing. @experimental */
+export interface StartupRow {
+  frameId: number
+  /** What Media3 said this frame's presentation time was. */
+  renderedPtsUs: number
+  /** What the submission record was written under. The same number, or a bug. */
+  recordedPtsUs: number
+  /** What the pixels say the frame is. Independent of both. */
+  marker: number
+  /** The source frame the marker's own index implies, at this clip's speed. */
+  markerPtsUs: number
+  metadataMs: number
+  consumedMs: number
+  submittedMs: number
+}
+
+/** @experimental */
+export interface StartupTrace {
+  rows: StartupRow[]
+  /**
+   * Frames the renderer never emitted, by source index.
+   *
+   * The discriminator. If the renderer emitted a presentation time and the
+   * pixels under it belong to a different frame, the *association* is wrong. If
+   * it never emitted that time at all, the frame was dropped or never produced.
+   * Those are different defects and the pixels alone cannot tell them apart.
+   */
+  missingSourceFrames: number[]
+  /** Frames whose pixels disagree with the time they were rendered under. */
+  misassociated: number[]
+  invalid: boolean
+  reason: string
+}
+
+/**
+ * The first frames of a clip, from both sides of the pairing at once.
+ *
+ * Media3's presentation time and the marker in the pixels are independent
+ * claims about the same frame. Joined by frame id, they separate "frames 2 to 6
+ * were never produced" from "frame 7's pixels arrived labelled as frame 2" —
+ * which look identical in a cadence result and need opposite fixes.
+ *
+ * @experimental
+ */
+export function traceStartup(
+  samples: readonly SpikeSample[],
+  records: readonly SubmissionRecord[],
+  options: { sourceFps: number; speed: number; count?: number },
+): StartupTrace {
+  const count = options.count ?? 10
+  if (options.sourceFps <= 0 || options.speed <= 0) {
+    return { rows: [], missingSourceFrames: [], misassociated: [], invalid: true, reason: 'no clip rate' }
+  }
+  // One source frame in project time: the unit both sides are compared in.
+  const stepUs = 1_000_000 / options.sourceFps / options.speed
+
+  const byFrame = new Map<number, SpikeSample>()
+  for (const s of samples) {
+    if (s.frameId < 0 || s.frameConsumedNs <= 0) continue
+    const seen = byFrame.get(s.frameId)
+    if (seen === undefined || s.frameConsumedNs < seen.frameConsumedNs) byFrame.set(s.frameId, s)
+  }
+  const ordered = records
+    .filter((r) => r.submittedNs > 0)
+    .sort((a, b) => a.submittedNs - b.submittedNs)
+    .slice(0, count)
+  if (ordered.length === 0) {
+    return { rows: [], missingSourceFrames: [], misassociated: [], invalid: true, reason: 'no submissions' }
+  }
+
+  const base = ordered[0]!.submittedNs
+  const ms = (ns: number) => (ns > 0 ? Math.round((ns - base) / 1e6) : -1)
+  const rows: StartupRow[] = ordered.map((r) => {
+    const s = byFrame.get(r.frameId)
+    return {
+      frameId: r.frameId,
+      renderedPtsUs: s === undefined ? -1 : s.framePtsUs,
+      recordedPtsUs: r.ptsUs,
+      marker: r.submittedMarker,
+      markerPtsUs: r.submittedMarker >= 0 ? Math.round(r.submittedMarker * stepUs) : -1,
+      metadataMs: s === undefined ? -1 : ms(s.frameMetadataNs),
+      consumedMs: s === undefined ? -1 : ms(s.frameConsumedNs),
+      submittedMs: ms(r.submittedNs),
+    }
+  })
+
+  /*
+    Misassociated when the pixels and the rendered time name different frames;
+    missing when the rule's frame never appears as a rendered time at all.
+  */
+  const misassociated: number[] = []
+  const rendered = new Set<number>()
+  for (const row of rows) {
+    if (row.renderedPtsUs >= 0) rendered.add(Math.round(row.renderedPtsUs / stepUs))
+    if (row.marker < 0 || row.renderedPtsUs < 0) continue
+    if (Math.abs(row.markerPtsUs - row.renderedPtsUs) > stepUs / 2) misassociated.push(row.frameId)
+  }
+  const last = rows[rows.length - 1]!
+  const highest = Math.max(
+    last.marker >= 0 ? last.marker : 0,
+    last.renderedPtsUs >= 0 ? Math.round(last.renderedPtsUs / stepUs) : 0,
+  )
+  const missingSourceFrames: number[] = []
+  for (let i = 0; i <= highest; i += 1) if (!rendered.has(i)) missingSourceFrames.push(i)
+
+  return { rows, missingSourceFrames, misassociated, invalid: false, reason: '' }
+}

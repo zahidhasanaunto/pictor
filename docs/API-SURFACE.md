@@ -691,7 +691,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-190 exported names.
+193 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -848,6 +848,8 @@ only when someone deliberately marks it.
 | `StallVerdict` | interface | yes | experimental |
 | `StallWatchdog` | interface | yes | experimental |
 | `StallWatchdogOptions` | interface | yes | experimental |
+| `StartupRow` | interface | yes | experimental |
+| `StartupTrace` | interface | yes | experimental |
 | `stopPreviewForHost` | function | yes | experimental |
 | `SubmissionRecord` | interface | yes | experimental |
 | `SubmissionReport` | interface | yes | experimental |
@@ -873,6 +875,7 @@ only when someone deliberately marks it.
 | `TracePage` | interface | yes | experimental |
 | `TraceRow` | interface | yes | experimental |
 | `traceSeam` | function | yes | experimental |
+| `traceStartup` | function | yes | experimental |
 | `traceSubmission` | function | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
@@ -1281,4 +1284,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1202 | 1184 | 0 | 483 | 716 | 3 |
+| 1205 | 1187 | 0 | 483 | 719 | 3 |

@@ -178,16 +178,24 @@ class FramePairingTest {
 
     @Test
     fun `two queued frames pair with the newest, and the texture agrees`() {
+        val second = now + 43_000_000
         FrameClock.offer(1_000_000, now + 10_000_000)
-        FrameClock.offer(1_033_333, now + 43_000_000)
+        FrameClock.offer(1_033_333, second)
         FrameClock.markAvailable()
 
-        // `updateTexImage` takes the newest queued buffer, and the texture
-        // reports that frame's own timestamp.
-        val sample = FrameClock.take(now, 1_033_333_000L)
+        /*
+          `updateTexImage` takes the newest queued buffer, and the texture
+          reports that buffer's release time.
+
+          The timestamp is in the release domain, not the media one: on a Pixel
+          7 `SurfaceTexture.getTimestamp` returns a `System.nanoTime` value —
+          about forty-eight hours of uptime — and this test used to hand in the
+          presentation time instead, which agreed with nothing.
+        */
+        val sample = FrameClock.take(now, second)
         assertNotNull(sample)
         assertEquals(1_033_333L, sample!![FrameClock.Field.PTS_US])
-        assertEquals(1_033_333L, sample[FrameClock.Field.TEXTURE_PTS_US])
+        assertEquals(second / 1000, sample[FrameClock.Field.TEXTURE_PTS_US])
         assertEquals(0L, FrameClock.mismatched)
     }
 
@@ -196,27 +204,31 @@ class FramePairingTest {
         FrameClock.offer(1_000_000, now + 10_000_000)
         FrameClock.markAvailable()
 
-        // The buffer acquired is a later one whose metadata was coalesced away.
-        val sample = FrameClock.take(now, 1_100_000_000L)
+        // The buffer acquired is a later one whose metadata was coalesced away,
+        // and far enough from anything known that repairing refuses it.
+        val sample = FrameClock.take(now, now + 900_000_000L)
         assertNotNull(sample)
         assertEquals(1L, FrameClock.mismatched)
         // The record carries both, so the disagreement survives into the trace
         // rather than being resolved in favour of one of them here.
         assertEquals(1_000_000L, sample!![FrameClock.Field.PTS_US])
-        assertEquals(1_100_000L, sample[FrameClock.Field.TEXTURE_PTS_US])
+        assertEquals((now + 900_000_000L) / 1000, sample[FrameClock.Field.TEXTURE_PTS_US])
     }
 
     @Test
     fun `an arrival during acquisition stays pending`() {
-        FrameClock.offer(1_000_000, now + 10_000_000)
+        val first = now + 10_000_000
+        val second = now + 43_000_000
+        FrameClock.offer(1_000_000, first)
         FrameClock.markAvailable()
 
-        // A frame lands while the latch is running. It was not taken by it.
-        FrameClock.offer(1_033_333, now + 43_000_000)
+        // A frame lands while the latch is running. It was not taken by it, and
+        // the texture still reports the first buffer's release time.
+        FrameClock.offer(1_033_333, second)
 
-        assertNotNull(FrameClock.take(now, 1_000_000_000L))
+        assertNotNull(FrameClock.take(now, first))
         FrameClock.markAvailable()
-        val next = FrameClock.take(now + 33_000_000, 1_033_333_000L)
+        val next = FrameClock.take(now + 33_000_000, second)
         assertNotNull(next)
         assertEquals(1_033_333L, next!![FrameClock.Field.PTS_US])
         assertEquals(0L, FrameClock.mismatched)
@@ -242,5 +254,75 @@ class FramePairingTest {
         assertEquals(1L, FrameClock.unverified)
         assertEquals(0L, FrameClock.mismatched)
         assertEquals(-1L, sample!![FrameClock.Field.TEXTURE_PTS_US])
+    }
+
+    /*
+      The startup burst, as measured on a Pixel 7.
+
+      The renderer released frames 2 to 7 in a burst; availability fired while
+      only frame 2's metadata existed and claimed it; the latch then took frame
+      7's buffer. The pair went out as frame 7's pixels labelled with frame 2's
+      presentation time, and every timestamp in the system agreed it was right.
+      Only the marker in the pixels disagreed.
+    */
+    @Test
+    fun `the latched buffer decides the pair, not the claimed one`() {
+        val releaseOf = { frame: Long -> now + frame * 16_666_000L }
+        FrameClock.offer(33_333, releaseOf(2))
+        // Availability fires with only frame 2 known, and claims it.
+        FrameClock.markAvailable()
+        // The rest of the burst arrives before anyone latches.
+        for (frame in 3L..7L) FrameClock.offer(frame * 16_666, releaseOf(frame))
+
+        // `updateTexImage` takes the newest buffer: frame 7's.
+        val sample = FrameClock.take(now, releaseOf(7))
+        assertEquals("paired with the buffer actually latched", 7 * 16_666L, pts(sample))
+        assertEquals("and said so", 1L, FrameClock.repaired)
+        assertEquals("the skipped entries are gone", 0, FrameClock.depth())
+    }
+
+    @Test
+    fun `a buffer matching the claimed pair is left alone`() {
+        val release = now + 16_666_000L
+        FrameClock.offer(33_333, release)
+        FrameClock.markAvailable()
+        val sample = FrameClock.take(now, release)
+        assertEquals(33_333L, pts(sample))
+        assertEquals("nothing to repair", 0L, FrameClock.repaired)
+    }
+
+    @Test
+    fun `without a usable texture timestamp the claimed pair still wins`() {
+        // The fallback has to be the old behaviour: a producer that reports no
+        // timestamp must not lose its pairing altogether.
+        FrameClock.offer(33_333, now)
+        FrameClock.markAvailable()
+        FrameClock.offer(66_666, now + 16_666_000L)
+        assertEquals(33_333L, pts(FrameClock.take(now, 0L)))
+        assertEquals(0L, FrameClock.repaired)
+    }
+
+    @Test
+    fun `a timestamp matching nothing does not drag in an unrelated frame`() {
+        // Beyond the tolerance the match is refused rather than taken as the
+        // nearest: a wrong pair chosen confidently is worse than the claimed one.
+        FrameClock.offer(33_333, now)
+        FrameClock.markAvailable()
+        FrameClock.offer(66_666, now + 16_666_000L)
+        assertEquals(33_333L, pts(FrameClock.take(now, now + 5_000_000_000L)))
+        assertEquals(0L, FrameClock.repaired)
+    }
+
+    @Test
+    fun `repairing never moves the pairing backwards`() {
+        // An older entry cannot be chosen: it describes a buffer already
+        // skipped, and showing it would run the picture backwards.
+        FrameClock.offer(33_333, now)
+        FrameClock.offer(66_666, now + 16_666_000L)
+        FrameClock.markAvailable()
+        // The texture reports the older release time; the claimed pair is newer.
+        val sample = FrameClock.take(now, now)
+        assertEquals("the newer claimed pair stands", 66_666L, pts(sample))
+        assertEquals(0L, FrameClock.repaired)
     }
 }
