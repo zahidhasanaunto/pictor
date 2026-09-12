@@ -223,9 +223,11 @@ export {
 } from './spikeExcursions'
 export {
   PREVIEW_OUTPUT_FPS,
+  PREVIEW_TOLERANCE_US,
   checkCadence,
   type CadenceClip,
   type CadenceResult,
+  type Verdict,
 } from './previewCadence'
 export {
   scoreSubmissions,

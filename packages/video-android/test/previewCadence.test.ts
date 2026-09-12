@@ -551,3 +551,74 @@ describe('unverified instants stay in the denominator', () => {
     expect(result.pass).toBe(false)
   })
 })
+
+describe('identity is judged as of the instant', () => {
+  /*
+    A frame that arrives after an instant was not on screen at it. Crediting it
+    anyway makes a late pipeline look punctual, and the later the frame the
+    better the score — which is backwards.
+  */
+  it('does not let a late arrival rescue the instant it missed', () => {
+    const rows = onGrid(CLIPB, 90)
+    const wanted = rows[40]!
+    // The right frame, handed to composition a second and a half too late.
+    rows[40] = { ...wanted, submittedNs: wanted.submittedNs + 1_500_000_000 }
+    // Clean before the delay, and not after it: the same pixels, handed over
+    // too late to have been on screen when they were wanted.
+    expect(checkCadence(CLIPB, onGrid(CLIPB, 90)).wrongFrameInstants).toBe(0)
+    const wrong = checkCadence(CLIPB, rows).wrong.filter((w) => !w.boundary)
+    expect(wrong.length).toBeGreaterThan(0)
+    // Every wrong instant shows an *older* picture, never the late arrival.
+    for (const w of wrong) expect(w.submittedMarker).toBeLessThan(w.expectedSourceFrame)
+  })
+
+  it('still credits a frame submitted before its instant', () => {
+    // Early is not late: a frame handed over ahead of its instant is on screen
+    // when the instant arrives.
+    const rows = onGrid(CLIPB, 90)
+    rows[40] = { ...rows[40]!, submittedNs: rows[40]!.submittedNs - 10_000_000 }
+    expect(checkCadence(CLIPB, rows).wrongFrameInstants).toBe(0)
+  })
+})
+
+describe('a run that measured nothing is invalid', () => {
+  /*
+    Not a failing measurement — the absence of one. Three device runs once
+    reported `wrong=0, worstOffset=0.0 ms` because a shifted button left the
+    probe off, and a boolean could not tell that from a clean run.
+  */
+  it('returns invalid with the probe off, never pass', () => {
+    const result = checkCadence(CLIPB, unprobed(onGrid(CLIPB, 90)))
+    expect(result.verdict).toBe('invalid')
+    expect(result.verdictReason).toContain('pixels')
+    expect(result.pass).toBe(false)
+  })
+
+  it('returns invalid when nothing was submitted', () => {
+    const result = checkCadence(CLIPB, [])
+    expect(result.verdict).toBe('invalid')
+    expect(result.verdictReason).toBe('no instants covered')
+  })
+
+  it('returns invalid when parity was never measured', () => {
+    // Markers read, so identity is fine; rendering was simply not looked at.
+    const result = checkCadence(CLIPB, onGrid(CLIPB, 90))
+    expect(result.identity.pixelIdentity).toBe(true)
+    expect(result.verdict).toBe('invalid')
+    expect(result.verdictReason).toContain('parity')
+  })
+
+  it('separates a measured failure from an unmeasured one', () => {
+    const rows = withParity(onGrid(CLIPB, 90))
+    rows[40] = { ...rows[40]!, submittedMarker: rows[0]!.submittedMarker, acquiredMarker: rows[0]!.submittedMarker }
+    const result = checkCadence(CLIPB, rows)
+    expect(result.verdict).toBe('fail')
+    expect(result.verdictReason).toContain('wrong')
+  })
+
+  it('passes only when everything was measured and clean', () => {
+    const result = checkCadence(CLIPB, withParity(onGrid(CLIPB, 90)))
+    expect(result.verdict).toBe('pass')
+    expect(result.verdictReason).toBe('')
+  })
+})

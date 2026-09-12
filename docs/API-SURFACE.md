@@ -691,7 +691,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-193 exported names.
+195 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -790,6 +790,7 @@ only when someone deliberately marks it.
 | `preparePreviewMix` | function | yes | experimental |
 | `PREVIEW_DRIFT_TOLERANCE_US` | const | yes | experimental |
 | `PREVIEW_OUTPUT_FPS` | const | yes | experimental |
+| `PREVIEW_TOLERANCE_US` | const | yes | experimental |
 | `PreviewAudioBinding` | interface | yes | experimental |
 | `PreviewAudioDecision` | interface | yes | experimental |
 | `previewAudioDiagnostics` | const | yes | experimental |
@@ -882,6 +883,7 @@ only when someone deliberately marks it.
 | `usePreviewAudio` | function | yes | experimental |
 | `UsePreviewAudioOptions` | interface | yes | experimental |
 | `useVideoSurface` | function | yes | experimental |
+| `Verdict` | type | yes | experimental |
 | `VideoExportRejected` | class | yes | experimental |
 | `VideoSurface` | interface | yes | experimental |
 | `VideoSurfaceHandle` | interface | yes | experimental |
@@ -1284,4 +1286,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1205 | 1187 | 0 | 483 | 719 | 3 |
+| 1207 | 1189 | 0 | 483 | 721 | 3 |

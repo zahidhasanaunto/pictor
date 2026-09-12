@@ -453,6 +453,9 @@ export function SharedClockSpike() {
       unpaired: submitted.unpaired,
       worstErrorUs: submitted.worstErrorUs,
       excursions: submitted.excursions.length,
+      // Three outcomes, not two: a score computed from nothing is not a pass.
+      verdict: submitted.verdict,
+      verdictReason: submitted.verdictReason,
       pass: submitted.pass,
       cadenceUs: submitted.cadenceUs,
       frameTimeUs: submitted.frameTimeUs,
@@ -536,8 +539,10 @@ export function SharedClockSpike() {
         sourceFps: 30,
       },
         ]
+    const verdicts: string[] = []
     for (const clip of clips) {
       const cadence = checkCadence(clip, records)
+      verdicts.push(cadence.verdict)
       const { wrong, ...summary } = cadence
       /*
         A sample of the wrong instants, not just their count.
@@ -596,6 +601,25 @@ export function SharedClockSpike() {
       for (let i = 0; i < wrong.length && i < 16; i += 1) say('SPIKEWRONG', wrong[i])
       if (wrong.length > 16) say('SPIKEWRONG', { omitted: wrong.length - 16 })
     }
+    /*
+      One verdict for the run, so the two halves cannot be read apart.
+
+      A submission score passes on metadata alone, and a run with the probe off
+      scores it happily while establishing nothing about which picture was
+      shown. Invalid dominates: a run that did not measure identity did not
+      measure acceptance, whatever its synchronisation figure says.
+    */
+    const worst = verdicts.includes('invalid')
+      ? 'invalid'
+      : verdicts.includes('fail') || submitted.verdict !== 'pass'
+        ? 'fail'
+        : 'pass'
+    say('SPIKEACCEPT', {
+      verdict: worst,
+      clips: verdicts,
+      submission: submitted.verdict,
+      reason: submitted.verdictReason,
+    })
 
     say('SPIKERETAIN', {
       configuration: lifecycle,

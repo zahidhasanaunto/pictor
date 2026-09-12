@@ -93,6 +93,15 @@ export interface SubmissionReport {
   excursions: ScoredSubmission[]
   worstErrorUs: number
   pass: boolean
+  /**
+   * What this run established, as three outcomes.
+   *
+   * A score computed from nothing is not a pass. Zero scored submissions means
+   * the run did not observe playback, and that has to be distinguishable from
+   * a run that observed it and found it clean.
+   */
+  verdict: 'pass' | 'fail' | 'invalid'
+  verdictReason: string
   /** Gaps between consecutive submitted timestamps: the delivered cadence. */
   cadenceUs: { median: number; min: number; max: number; samples: number }
   /**
@@ -236,6 +245,13 @@ export function scoreSubmissions(
     worstErrorUs: Math.round(worstErrorUs),
     // No submissions is not a pass: a run that showed nothing was not judged.
     pass: scored.length > 0 && excursions.length === 0,
+    verdict: scored.length === 0 ? 'invalid' : excursions.length === 0 ? 'pass' : 'fail',
+    verdictReason:
+      scored.length === 0
+        ? 'no submissions scored'
+        : excursions.length === 0
+          ? ''
+          : `${excursions.length} excursions, worst ${Math.round(worstErrorUs / 1000)} ms`,
     cadenceUs: {
       median: gaps.length > 0 ? gaps[Math.floor(gaps.length / 2)]! : 0,
       min: gaps.length > 0 ? gaps[0]! : 0,

@@ -65,6 +65,20 @@ export const PREVIEW_TOLERANCE_US = 60_000
 const PARITY_LEVEL_TOLERANCE = 12
 const PARITY_BAR_TOLERANCE = 4 / 960
 
+/**
+ * What a run established, as three outcomes rather than two.
+ *
+ * `invalid` is not a soft failure — it is the absence of a measurement, and it
+ * must never be reachable by a run that simply had the probe switched off. A
+ * boolean cannot say that: `false` reads as "measured and wrong", and three
+ * device runs once reported `wrong=0, worstOffset=0.0 ms` because a shifted
+ * button meant nothing was scorable at all. That was a clean pass by absence of
+ * evidence and one paste from being reported as a fix working.
+ *
+ * @experimental
+ */
+export type Verdict = 'pass' | 'fail' | 'invalid'
+
 /** Rendering correctness, per clip. @experimental */
 export interface CadenceParity {
   /** Submissions that carried a parity measurement. */
@@ -176,6 +190,15 @@ export interface CadenceResult {
    * of a check.
    */
   exactInstants: number
+  /**
+   * What this run established. @see Verdict
+   *
+   * `pass` only when identity was read from pixels, parity was measured, and
+   * both were clean. Anything unmeasured is `invalid`.
+   */
+  verdict: Verdict
+  /** Why, when the verdict is not a pass. */
+  verdictReason: string
   /** Whether the acquired-identity evidence was usable at all. */
   identity: CadenceIdentity
   /**
@@ -334,13 +357,40 @@ export const PREVIEW_OUTPUT_FPS = 30
  * before" rule `resampleClip` samples the source with, because a nearest-match
  * would credit a frame that had not been shown yet.
  */
+/**
+ * The picture on screen at an instant — as of that instant.
+ *
+ * Selected by when it was submitted, not only by what time it claims. Choosing
+ * the greatest `ptsUs` at or before the instant let a frame submitted long
+ * afterwards be credited to it: the screen showed something older at the time,
+ * and the late arrival made the instant correct retroactively. A frame that had
+ * not been handed to composition yet was not on screen, whatever its timestamp
+ * says.
+ *
+ * The instant's wall-clock time is derived from the clip's first submission and
+ * the project rate, which is 1x for the composition — the same assumption the
+ * audio pairing documents and relies on.
+ */
 function displayedAt(
   submissions: readonly SubmissionRecord[],
   projectUs: number,
+  anchor: { offsetNs: number } | null,
 ): SubmissionRecord | null {
+  /*
+    Half an output interval of slack.
+
+    A frame submitted a few milliseconds after an instant's nominal wall time
+    was on screen for effectively all of it; excluding it would charge the
+    estimate's own resolution to the pipeline.
+  */
+  const atNs =
+    anchor === null ? Number.MAX_SAFE_INTEGER : projectUs * 1000 + anchor.offsetNs + 16_667_000
   let best: SubmissionRecord | null = null
   for (const s of submissions) {
-    if (s.ptsUs <= projectUs && (best === null || s.ptsUs > best.ptsUs)) best = s
+    if (s.ptsUs > projectUs) continue
+    // Not yet submitted when the instant passed: it was not the picture.
+    if (s.submittedNs > atNs) continue
+    if (best === null || s.submittedNs > best.submittedNs) best = s
   }
   return best
 }
@@ -420,6 +470,24 @@ export function checkCadence(
   */
   const first = inClip.length > 0 ? inClip[0]!.ptsUs : 0
   const last = inClip.length > 0 ? inClip[inClip.length - 1]!.ptsUs : 0
+  /*
+    The offset between project time and the wall clock, taken as a median.
+
+    Not from the first submission: the marker clip's first record is a pre-roll
+    frame latched 13.9 seconds before anyone pressed play, and anchoring on it
+    put every instant's estimated wall time 13.9 seconds early — so almost every
+    later record read as "not submitted yet" and 88 of 90 instants came back
+    wrong. A median ignores that outlier, and at project rate 1x the offset is a
+    constant, so one number describes the whole clip.
+  */
+  const clockOffsets = inClip
+    .filter((r) => r.submittedNs > 0)
+    .map((r) => r.submittedNs - r.ptsUs * 1000)
+    .sort((a, b) => a - b)
+  const anchor =
+    clockOffsets.length > 0
+      ? { offsetNs: clockOffsets[Math.floor(clockOffsets.length / 2)]! }
+      : null
 
   let expectedInstants = 0
   let leadingExcluded = 0
@@ -441,7 +509,7 @@ export function checkCadence(
     else if (projectUs > last) trailingExcluded += 1
     else expectedInstants += 1
 
-    const shown = displayedAt(inClip, projectUs)
+    const shown = displayedAt(inClip, projectUs, anchor)
     if (shown === null) {
       /*
         The boundary instants are checked too.
@@ -668,6 +736,41 @@ export function checkCadence(
   const missedDeadlines = holds.filter((h) => h > expectedHoldUs * 1.5).length
   holds.sort((a, b) => a - b)
 
+  /*
+    Nothing measured is not a failing measurement.
+
+    Checked before anything is judged: a run with no submissions, no readable
+    band, or no parity reading has established nothing about this clip, and
+    saying `fail` would be as wrong as saying `pass`.
+  */
+  let verdict: Verdict = 'pass'
+  let verdictReason = ''
+  if (expectedInstants === 0) {
+    verdict = 'invalid'
+    verdictReason = 'no instants covered'
+  } else if (!pixelIdentity) {
+    verdict = 'invalid'
+    verdictReason = 'identity not read from pixels'
+  } else if (parityMeasured === 0) {
+    verdict = 'invalid'
+    verdictReason = 'rendering parity not measured'
+  } else if (unverified > 0) {
+    verdict = 'invalid'
+    verdictReason = `${unverified} instants unverified`
+  } else if (wrong > 0) {
+    verdict = 'fail'
+    verdictReason = `${wrong} wrong instants`
+  } else if (covered !== expectedInstants) {
+    verdict = 'fail'
+    verdictReason = `${expectedInstants - covered} instants uncovered`
+  } else if (missedDeadlines > 0) {
+    verdict = 'fail'
+    verdictReason = `${missedDeadlines} missed deadlines`
+  } else if (parityFailures > 0) {
+    verdict = 'fail'
+    verdictReason = `${parityFailures} parity failures`
+  }
+
   return {
     clip: clip.name,
     nominalInstants: plan.frames.length,
@@ -726,13 +829,8 @@ export function checkCadence(
       `offsets` record it, and `@see PREVIEW_TOLERANCE_US` for why requiring it
       here would be requiring a per-frame seek.
     */
-    pass:
-      expectedInstants > 0 &&
-      wrong === 0 &&
-      unverified === 0 &&
-      covered === expectedInstants &&
-      missedDeadlines === 0 &&
-      parityMeasured > 0 &&
-      parityFailures === 0,
+    pass: verdict === 'pass',
+    verdict,
+    verdictReason,
   }
 }
