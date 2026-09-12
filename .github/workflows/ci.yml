@@ -15,6 +15,34 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
+      - run: pnpm api:check
       - run: pnpm test
       - run: pnpm typecheck
       - run: pnpm lint
+
+  # The adapter's Kotlin suite, which the JS gates cannot see.
+  #
+  # A change to FrameClock's identity check left four of these red across
+  # several commits while every JS gate stayed green, because `verify` did not
+  # run them and neither did CI. Separate job rather than part of `verify`: it
+  # needs a JDK and the Android SDK, and a JS-only contributor should not wait
+  # on a toolchain they are not touching.
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+      # The Gradle project lives under the example app and resolves the React
+      # Native and Expo Gradle plugins from node_modules, so the install is a
+      # prerequisite rather than a convenience.
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:android

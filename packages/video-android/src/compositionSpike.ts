@@ -39,6 +39,16 @@ export interface CompositionSpikeItem {
 
 /** @experimental */
 export interface CompositionSpikeSpec {
+  /**
+   * Hold the shared clock at each clip boundary.
+   *
+   * Off, and measured off for a reason: with `playWhenReady` false
+   * `CompositionPlayer` does not advance across an item boundary, so the
+   * incoming frame the hold waits for is never produced and the hold runs to
+   * its bound. Holding the clock and preparing the next stream are mutually
+   * exclusive on this player.
+   */
+  seamHold?: boolean
   items: CompositionSpikeItem[]
   /** The prepared mix. Empty plays the picture with no sound at all. */
   mixUri: string
@@ -85,6 +95,18 @@ export interface CompositionSpikeState {
   readinessFailure?: string | null
   /** How long the last hold lasted before playback was released. */
   holdMs?: number
+  /**
+   * Wall-clock milliseconds spent holding the clock at each clip boundary.
+   *
+   * Listed, never averaged. Each entry is a pause the person sees: the decoder
+   * is torn down and rebuilt at a boundary and the clock waits rather than the
+   * picture falling behind it. **This is not seamless playback**, which is why
+   * it is reported apart from every synchronisation figure.
+   */
+  seamHoldMs?: number[]
+  /** Holds that reached their bound without a correctly associated frame. */
+  seamHoldTimeouts?: number
+  seamHoldActive?: boolean
   atNs?: number
   positionUs?: number
   playing?: boolean

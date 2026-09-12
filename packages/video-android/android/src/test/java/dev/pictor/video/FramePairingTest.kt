@@ -325,4 +325,71 @@ class FramePairingTest {
         assertEquals("the newer claimed pair stands", 66_666L, pts(sample))
         assertEquals(0L, FrameClock.repaired)
     }
+
+    private fun associated(sample: LongArray?) = sample?.get(FrameClock.Field.ASSOCIATION)
+
+    /*
+      A fallback pairing is a guess, and has to travel as one.
+
+      The claimed metadata with whatever buffer happened to be latched is
+      exactly the shape that put frame 7's pixels under frame 2's timestamp.
+      Keeping it is right — a producer without timestamps still needs a picture
+      — but nothing may gate readiness or judge identity on it.
+    */
+    @Test
+    fun `a missing texture timestamp yields an unverified pair`() {
+        FrameClock.offer(33_333, now + 10_000_000)
+        FrameClock.markAvailable()
+        val sample = FrameClock.take(now, 0L)
+        assertEquals("the picture still pairs", 33_333L, pts(sample))
+        assertEquals("but not verifiably", 0L, associated(sample))
+        assertEquals(1L, FrameClock.unassociated)
+    }
+
+    @Test
+    fun `a timestamp matching nothing yields an unverified pair`() {
+        FrameClock.offer(33_333, now + 10_000_000)
+        FrameClock.markAvailable()
+        val sample = FrameClock.take(now, now + 5_000_000_000L)
+        assertEquals(33_333L, pts(sample))
+        assertEquals(0L, associated(sample))
+        assertEquals(1L, FrameClock.unassociated)
+    }
+
+    @Test
+    fun `two candidates equally close yield an unverified pair`() {
+        // Both inside the window and the same distance away: neither can be
+        // claimed, and picking the nearer by a nanosecond is a coin toss.
+        val middle = now + 20_000_000
+        FrameClock.offer(33_333, middle - 5_000_000)
+        FrameClock.markAvailable()
+        FrameClock.offer(66_666, middle + 5_000_000)
+        val sample = FrameClock.take(now, middle)
+        assertEquals("unverified rather than guessed", 0L, associated(sample))
+        assertEquals(1L, FrameClock.unassociated)
+    }
+
+    @Test
+    fun `a clear match is verified`() {
+        val release = now + 10_000_000
+        FrameClock.offer(33_333, release)
+        FrameClock.markAvailable()
+        FrameClock.offer(66_666, release + 33_000_000)
+        val sample = FrameClock.take(now, release)
+        assertEquals(33_333L, pts(sample))
+        assertEquals(1L, associated(sample))
+        assertEquals(0L, FrameClock.unassociated)
+    }
+
+    @Test
+    fun `a repaired pair is verified, because it was matched`() {
+        val releaseOf = { frame: Long -> now + frame * 16_666_000L }
+        FrameClock.offer(33_333, releaseOf(2))
+        FrameClock.markAvailable()
+        for (frame in 3L..7L) FrameClock.offer(frame * 16_666, releaseOf(frame))
+        val sample = FrameClock.take(now, releaseOf(7))
+        assertEquals(7 * 16_666L, pts(sample))
+        assertEquals(1L, associated(sample))
+        assertEquals(0L, FrameClock.unassociated)
+    }
 }

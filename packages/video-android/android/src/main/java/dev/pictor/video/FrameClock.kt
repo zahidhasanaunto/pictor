@@ -48,7 +48,7 @@ internal object FrameClock {
     const val CAPACITY = 32
 
     /** Fields of one canonical sample, in the order [take] returns them. */
-    const val FIELDS = 17
+    const val FIELDS = 18
 
     /** Indices into the returned array. Mirrored in `pictor_videosurface.cpp`. */
     object Field {
@@ -93,6 +93,21 @@ internal object FrameClock {
          * difference between a late frame and a mislabelled one.
          */
         const val TEXTURE_PTS_US = 16
+
+        /**
+         * Whether this sample's pixels and its timestamps are the same frame.
+         *
+         * 1 when the latched buffer's own timestamp matched a metadata entry
+         * inside the pairing window, and matched exactly one. 0 otherwise: no
+         * timestamp from the producer, no candidate close enough, or two
+         * candidates equally close.
+         *
+         * A 0 is not a small error. It means the pair is a guess — the claimed
+         * metadata with whatever buffer happened to be latched — which is the
+         * shape that put frame 7's pixels under frame 2's presentation time.
+         * Nothing may gate readiness or judge frame identity on one.
+         */
+        const val ASSOCIATION = 17
     }
 
     private val lock = Any()
@@ -332,6 +347,18 @@ internal object FrameClock {
      */
     private const val PAIRING_TOLERANCE_NS = 16_000_000L
 
+    /**
+     * How much closer the best candidate must be than the next.
+     *
+     * Below this the two are indistinguishable and neither can be claimed. A
+     * quarter of the pairing window: wide enough that ordinary jitter still
+     * resolves, narrow enough that two frames a whole interval apart do.
+     */
+    private const val AMBIGUITY_MARGIN_NS = 4_000_000L
+
+    /** Latches whose pixels could not be tied to any metadata entry. */
+    @Volatile var unassociated: Long = 0; private set
+
     /** Latches where the buffer was not the one the claimed metadata described. */
     @Volatile var repaired: Long = 0; private set
 
@@ -358,9 +385,11 @@ internal object FrameClock {
               claimed pair, which is the old behaviour.
             */
             var sample = pending
+            var associated = false
             if (texturePtsNs > 0L) {
                 var best: LongArray? = null
                 var bestSkew = Long.MAX_VALUE
+                var runnerUp = Long.MAX_VALUE
                 val claimed = pending
                 if (claimed != null) {
                     bestSkew = Math.abs(claimed[Field.RELEASE_NS] - texturePtsNs)
@@ -369,11 +398,25 @@ internal object FrameClock {
                 for (entry in metadata) {
                     val skew = Math.abs(entry[Field.RELEASE_NS] - texturePtsNs)
                     if (skew < bestSkew) {
+                        runnerUp = bestSkew
                         bestSkew = skew
                         best = entry
+                    } else if (skew < runnerUp) {
+                        runnerUp = skew
                     }
                 }
-                if (best != null && bestSkew <= PAIRING_TOLERANCE_NS && best !== pending) {
+                /*
+                  Unique, or it is not an association.
+
+                  Two entries equally close to the latched timestamp cannot both
+                  describe it, and picking the nearer by a nanosecond is a coin
+                  toss dressed as a measurement. Ambiguity is reported as
+                  unverified, like absence.
+                */
+                if (best != null && bestSkew <= PAIRING_TOLERANCE_NS && runnerUp - bestSkew >= AMBIGUITY_MARGIN_NS) {
+                    associated = true
+                }
+                if (associated && best != null && best !== pending) {
                     /*
                       The match is ahead of the claimed pair. Everything between
                       describes a buffer this latch skipped, so it is dropped and
@@ -386,7 +429,7 @@ internal object FrameClock {
                     }
                     if (metadata.isNotEmpty() && metadata.first() === best) metadata.removeFirst()
                     coalesced += dropped.toLong()
-                    best[Field.AVAILABLE_NS] = consumedNs
+                    best!![Field.AVAILABLE_NS] = consumedNs
                     best[Field.COALESCED] = dropped.toLong()
                     pending = best
                     sample = best
@@ -406,6 +449,16 @@ internal object FrameClock {
             }
             pending = null
             taken += 1
+            /*
+              Stamped on every sample, including the ones that fell back.
+
+              The fallback keeps the claimed pair so a producer without
+              timestamps still gets a picture, but it is a guess and has to
+              travel as one: readiness will not release on it and the identity
+              gates will not count it.
+            */
+            sample[Field.ASSOCIATION] = if (associated) 1L else 0L
+            if (!associated) unassociated += 1
             sample[Field.ID] = nextId++
             sample[Field.CONSUMED_NS] = consumedNs
             sample[Field.POSITION_AT_CONSUMPTION_US] = PlaybackAnchor.positionAt(consumedNs)
@@ -522,6 +575,7 @@ internal object FrameClock {
             // every test after the first read another test's evidence.
             mismatched = 0
             repaired = 0
+            unassociated = 0
             unverified = 0
             taken = 0
             takeCalls = 0

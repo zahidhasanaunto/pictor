@@ -350,6 +350,19 @@ export function SharedClockSpike() {
     const records = submissions.value.filter((r) => r !== null && r !== undefined)
     const submitted = scoreSubmissions(records, rows)
     /*
+      The holds, reported on their own.
+
+      A hold is a pause, not synchronisation, and it must not be folded into
+      any sync figure. Listed individually because an average would make two
+      150 ms stalls read like steady playback.
+    */
+    const holds = spikeState()
+    say('SPIKEHOLD', {
+      holdsMs: holds.seamHoldMs ?? [],
+      timeouts: holds.seamHoldTimeouts ?? 0,
+      active: holds.seamHoldActive ?? false,
+    })
+    /*
       Both clip boundaries, traced through the four stamps.
 
       The acquisition gap says delivery stopped; only the renderer's own

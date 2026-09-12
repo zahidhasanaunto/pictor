@@ -60,9 +60,9 @@ clone. `verify` builds first and runs `api:check` as its own gate.
 
 `verify` also runs the adapter's Kotlin suite (`test:android`). It did not, and
 a change to `FrameClock`'s identity check left four Kotlin tests red for several
-commits with every JS gate green. **CI does not run it yet** — it has no JDK or
-Android SDK step — so until that is added, the Kotlin suite is covered by the
-local gate only.
+commits with every JS gate green. CI runs it too, as a separate `android` job
+with a JDK and the Android SDK — separate because a JS-only change should not
+wait on a toolchain it does not touch.
 
 Every exported name is a compatibility promise recorded in `docs/API-SURFACE.md`.
 Adding or removing one is a reviewable change — regenerate with `pnpm api` and

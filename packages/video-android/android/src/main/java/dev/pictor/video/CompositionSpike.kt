@@ -204,6 +204,103 @@ internal object CompositionSpike {
     private const val READINESS_TIMEOUT_NS = 3_000_000_000L
 
     /**
+     * The clip boundaries, in composition time, and the hold that covers them.
+     *
+     * ## Why a hold at all
+     *
+     * Measured on a Pixel 7: at each boundary the video decoder is released and
+     * a new one allocated and initialised — 126 ms from `videoDecoderReleased`
+     * at mediaPos 9.90 to `videoDecoderInitialized` at 10.02 — and nothing
+     * reaches the renderer's output for 119 to 168 ms. `videoPrewarmingEnabled`
+     * is on by default, `createSecondaryRenderer` is gated on it, the internal
+     * ExoPlayer enables dynamic scheduling, and two decoders are created at
+     * startup, so prewarming is configured and running. It still does not carry
+     * this boundary, and the boundary has no format excuse: the two clips are
+     * both H.264 High, 1080x1920, yuv420p, level 40, 30 fps.
+     *
+     * So the clock waits instead of the picture falling behind it. **This is a
+     * playback pause, not seamless playback**, and its wall-clock duration is
+     * reported separately from synchronisation for exactly that reason.
+     *
+     * ## Armed before the boundary, not after it
+     *
+     * Noticing the missing frame afterwards is the reactive delay this
+     * replaces. The hold arms when the position crosses `seam - SEAM_ARM_LEAD`,
+     * which pauses the shared clock while the player goes on preparing.
+     */
+    @Volatile private var seamTargetsUs: LongArray = LongArray(0)
+
+    /**
+     * Off, because the hold does not work on this player.
+     *
+     * Measured twice, at both arming positions. Pausing at `seam - 250 ms` and
+     * pausing exactly on the boundary both ran to the 2 s bound and reported a
+     * timeout: with `playWhenReady` false `CompositionPlayer` does not advance
+     * across an item boundary, so the incoming frame the hold waits for is
+     * never produced. Holding the clock and waiting for the new stream are
+     * mutually exclusive here.
+     *
+     * The mechanism is kept, disabled, with its bound and its cancellation
+     * intact — the negative result is worth more than the deleted code, and a
+     * player that does prepare while paused would make it work unchanged. Set
+     * `"seamHold": true` in the spec to run it.
+     */
+    @Volatile private var seamHoldEnabled = false
+
+    /** Seams already held for, so a hold arms once per boundary per pass. */
+    private val seamsHeld = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
+
+    @Volatile private var seamHoldTargetUs = -1L
+    @Volatile private var seamHoldStartedNs = 0L
+
+    /**
+     * The boundary this pass has committed to holding at, before reaching it.
+     *
+     * Two phases, because one does not work. Pausing at `seam - lead` was tried
+     * and deadlocked: with the clock stopped short of the boundary the player
+     * never crosses it, so the frame the hold is waiting for is never produced,
+     * and the hold ran to its 2 s bound and reported a timeout — which is the
+     * bound doing its job, and a negative result.
+     *
+     * So the decision is made early and the pause lands on the boundary. The
+     * transition starts, the decoder is torn down and rebuilt, and what waits
+     * is the clock rather than the picture's place in it.
+     */
+    @Volatile private var seamArmedUs = -1L
+
+    /** Completed holds, as wall-clock milliseconds. Reported, never averaged in. */
+    private val seamHoldMs = java.util.concurrent.CopyOnWriteArrayList<Long>()
+
+    @Volatile var seamHoldTimeouts = 0L
+        private set
+
+    /**
+     * How far before a boundary the hold arms.
+     *
+     * Longer than the measured 168 ms worst gap, so the pause begins before the
+     * preparation it is covering rather than inside it.
+     */
+    private const val SEAM_ARM_LEAD_US = 250_000L
+
+    /** A hold that has not resolved by here is reported, never released blind. */
+    private const val SEAM_HOLD_TIMEOUT_NS = 2_000_000_000L
+
+    /** Declare the boundaries this composition will cross. */
+    fun setSeamTargets(targets: LongArray) {
+        seamTargetsUs = targets
+        seamsHeld.clear()
+        seamHoldTargetUs = -1
+        seamArmedUs = -1
+        seamHoldMs.clear()
+    }
+
+    /** Drop any hold in flight. Pause, seek, background and teardown all do. */
+    private fun cancelSeamHold() {
+        seamHoldTargetUs = -1
+        seamArmedUs = -1
+    }
+
+    /**
      * Arm a hold for the epoch that just began.
      *
      * Start and seek both enter preparing. The intent is untouched: a hold is
@@ -235,6 +332,15 @@ internal object CompositionSpike {
         // Latched, not merely offered: the consumer sets this after
         // `updateTexImage` returned a new timestamp.
         if (frame[FrameClock.Field.CONSUMED_NS] <= 0L) return false
+        /*
+          The pixels and the timestamp must be the same frame.
+
+          Readiness releases transport on the claim "this frame is the one we
+          asked for", and a fallback pairing cannot support it: the timestamp is
+          the claimed metadata and the pixels are whatever was latched. Starting
+          on one is how playback showed frame 7 at frame 2's instant.
+        */
+        if (frame[FrameClock.Field.ASSOCIATION] != 1L) return false
         val pts = frame[FrameClock.Field.PTS_US]
         if (pts < 0L) return false
         /*
@@ -247,6 +353,17 @@ internal object CompositionSpike {
           actually needs is a frame showing *this* epoch's position — the same
           test for a start, a seek and a resume.
         */
+        /*
+          A seam hold wants the frame *after* the boundary, exactly.
+
+          The ordinary backward tolerance exists because a seek lands on the
+          preceding sample. At a seam the target is an exact known boundary, and
+          the outgoing clip's last frame sits one interval before it — inside
+          that tolerance. Releasing on it would end the hold on the picture the
+          hold exists to move past.
+        */
+        if (seamHoldTargetUs >= 0) return pts >= seamHoldTargetUs
+
         return pts >= epochTargetUs - FRAME_MATCH_BACK_US &&
             pts <= epochTargetUs + FRAME_MATCH_AHEAD_US
     }
@@ -335,9 +452,53 @@ internal object CompositionSpike {
               re-arms between them would be acting on a hold that no longer
               exists.
             */
+            /*
+              Arm the seam hold before the boundary, on the player's own thread.
+
+              Same thread that reads the clock and issues the transport call, so
+              the crossing and the pause cannot be separated by a hop. A hold
+              already in flight, or a transport the person has paused, arms
+              nothing.
+            */
+            if (seamHoldEnabled && seamHoldTargetUs < 0 && releasePending.not() && intentPlaying && p.isPlaying) {
+                val positionUs = p.currentPosition * 1000
+                if (seamArmedUs < 0) {
+                    for (seam in seamTargetsUs) {
+                        if (seamsHeld.containsKey(seam)) continue
+                        if (positionUs < seam - SEAM_ARM_LEAD_US || positionUs >= seam) continue
+                        seamsHeld[seam] = true
+                        seamArmedUs = seam
+                        PreviewTrace.record("spike.seamArm") {
+                            JSONObject().put("seamUs", seam).put("atUs", positionUs)
+                        }
+                        break
+                    }
+                }
+                if (seamArmedUs >= 0 && positionUs >= seamArmedUs) {
+                    /*
+                      On the boundary, not before it. The clock stops here and
+                      the outgoing picture stays on screen because nothing
+                      replaces it; the transition is already under way.
+                    */
+                    seamHoldTargetUs = seamArmedUs
+                    seamHoldStartedNs = System.nanoTime()
+                    seamArmedUs = -1
+                    runCatching { p.pause() }
+                    armRelease(seamHoldTargetUs)
+                    PreviewTrace.record("spike.seamHold") {
+                        JSONObject().put("seamUs", seamHoldTargetUs).put("atUs", positionUs)
+                    }
+                }
+            }
             if (releasePending && intentPlaying) {
                 val waitedNs = System.nanoTime() - releaseArmedNs
+                val holding = seamHoldTargetUs >= 0
+                val limitNs = if (holding) SEAM_HOLD_TIMEOUT_NS else READINESS_TIMEOUT_NS
                 if (firstFrameReady()) {
+                    if (holding) {
+                        seamHoldMs.add((System.nanoTime() - seamHoldStartedNs) / 1_000_000)
+                        seamHoldTargetUs = -1
+                    }
                     releasePending = false
                     releasedAtNs = System.nanoTime()
                     releases += 1
@@ -351,7 +512,18 @@ internal object CompositionSpike {
                         JSONObject().put("waitedMs", waitedNs / 1_000_000)
                     }
                     runCatching { p.play() }
-                } else if (waitedNs > READINESS_TIMEOUT_NS) {
+                } else if (waitedNs > limitNs) {
+                    if (holding) {
+                        /*
+                          A hold that never resolves is a defect, and resuming
+                          blind would hide it behind the excursion it causes.
+                          Reported, and the transport is left for the person to
+                          restart rather than started on an unverified frame.
+                        */
+                        seamHoldTimeouts += 1
+                        seamHoldMs.add((System.nanoTime() - seamHoldStartedNs) / 1_000_000)
+                        seamHoldTargetUs = -1
+                    }
                     // Bounded, and reported rather than released blind: a hold
                     // that never resolves is a defect, and starting anyway
                     // would hide it behind the excursion it causes.
@@ -430,6 +602,16 @@ internal object CompositionSpike {
             .put("releases", releases)
             .put("readinessTimeouts", readinessTimeouts)
             .put("readinessFailure", readinessFailure ?: JSONObject.NULL)
+            /*
+              Hold durations, listed rather than summarised.
+
+              Each is a wall-clock pause the person sees. An average would make
+              two 150 ms stalls read like steady playback, and none of this is
+              synchronisation — it is the price paid to keep synchronisation.
+            */
+            .put("seamHoldMs", org.json.JSONArray(seamHoldMs.toList()))
+            .put("seamHoldTimeouts", seamHoldTimeouts)
+            .put("seamHoldActive", seamHoldTargetUs >= 0)
             .put("epochTargetUs", epochTargetUs)
             .put(
                 "holdMs",
@@ -511,6 +693,28 @@ internal object CompositionSpike {
             if (clips.isEmpty()) {
                 return JSONObject().put("ok", false).put("error", "no items").toString()
             }
+
+            /*
+              The boundaries, from the same spec the composition is built from.
+
+              Each item occupies its trimmed source length divided by its speed,
+              and the seams are the running total. Taken from here rather than
+              asked of the player: the player reports where it *is*, and the
+              hold has to arm before it gets there.
+
+              The last boundary is the end of the composition and is not a seam;
+              nothing follows it to prepare.
+            */
+            val seams = ArrayList<Long>(itemsJson.length())
+            var at = 0L
+            for (i in 0 until itemsJson.length()) {
+                val item = itemsJson.getJSONObject(i)
+                val speed = item.optDouble("speed", 1.0).takeIf { it > 0 } ?: 1.0
+                at += ((item.optLong("endUs") - item.optLong("startUs")) / speed).toLong()
+                if (i < itemsJson.length() - 1) seams.add(at)
+            }
+            seamHoldEnabled = spec.optBoolean("seamHold", false)
+            setSeamTargets(seams.toLongArray())
 
             val sequences = ArrayList<EditedMediaItemSequence>(2)
             sequences.add(EditedMediaItemSequence.Builder(clips).build())
@@ -660,11 +864,15 @@ internal object CompositionSpike {
         // happen, not race it.
         intentPlaying = false
         releasePending = false
+        cancelSeamHold()
         FrameClock.setStreaming(false)
         it.pause()
     }
 
     fun seek(positionUs: Long): String = onPlayer {
+        // A seek supersedes any hold: the boundary it was covering is no longer
+        // where playback is going.
+        cancelSeamHold()
         seekStartedNs = System.nanoTime()
         seekReadyNs = 0
         // A new epoch: frames still in flight belong to the position being left.
