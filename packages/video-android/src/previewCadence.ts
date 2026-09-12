@@ -211,10 +211,13 @@ export interface CadenceResult {
  */
 export type WrongInstantCause =
   /**
-   * The expected frame's pixels never reached any slot in this clip.
+   * The expected frame's pixels were not in the ring when the instant needed
+   * them.
    *
    * Nothing downstream could have shown it. The fault is decode, acquisition or
-   * the copy into the ring.
+   * the copy into the ring — and the test is by that instant, not by the end of
+   * the clip, because every frame arrives eventually and a clip-global check
+   * would charge a frame that had simply not arrived yet to selection.
    */
   | 'not-delivered'
   /**
@@ -243,9 +246,11 @@ export type WrongInstantCause =
   /**
    * The right frame, submitted after the instant it belonged to.
    *
-   * Kept separate because its evidence is independent of the disputed pairing:
-   * it compares the ring's own submission time and project timestamp, neither
-   * of which comes from the texture.
+   * Only reachable without pixel identity. When the marker is readable, a frame
+   * matching the rule makes the instant correct however late it was submitted,
+   * so lateness stops being an identity fault and becomes a frame-time one.
+   * Its evidence — the ring's own submission time and project timestamp — is
+   * independent of the disputed pairing, which is why it survives there.
    */
   | 'late-delivery'
   /** No submission covered the instant at all. */
@@ -565,12 +570,36 @@ export function checkCadence(
       stays a separate cause rather than folding into the unresolved one.
     */
     const late = shown.submittedNs > 0 && shown.ptsUs < projectUs - outputIntervalUs
+    /*
+      Available *by this instant*, not somewhere in the clip.
+
+      A clip-global check answers the wrong question: every frame arrives
+      eventually, so nothing is ever "not delivered" and a picture that simply
+      had not arrived yet is charged to selection. What decides the fault is
+      whether the named frame was in the ring when the instant needed it.
+    */
+    const hadItByThen = inClip.some(
+      (r) =>
+        r.acquiredMarker === frame.sourceFrameIndex &&
+        r.acquiredNs > 0 &&
+        r.acquiredNs <= shown.submittedNs,
+    )
+    /*
+      Three outcomes in pixels, and only three.
+
+      With identity read from the picture, "the right frame submitted late"
+      cannot produce a wrong instant: if the marker matches the rule's frame the
+      instant is correct, whenever it was submitted. So the pixel path asks only
+      whether the storage changed, whether the frame was there to show, and
+      whether something else was shown instead. `late-delivery` belongs to the
+      timestamp path, where identity is inferred from when a frame was recorded
+      rather than from what it contains.
+    */
     let cause: WrongInstantCause
     if (shown.submittedMarker >= 0) {
       if (shown.acquiredMarker >= 0 && shown.submittedMarker !== shown.acquiredMarker) {
         cause = 'storage-aliased'
-      } else if (late) cause = 'late-delivery'
-      else if (!delivered.has(frame.sourceFrameIndex)) cause = 'not-delivered'
+      } else if (!hadItByThen) cause = 'not-delivered'
       else cause = 'wrong-selection'
     } else if (late) cause = 'late-delivery'
     else cause = 'wrong-submitted-identity'

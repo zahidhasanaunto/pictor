@@ -49,6 +49,15 @@ export interface CompositionSpikeSpec {
    * exclusive on this player.
    */
   seamHold?: boolean
+  /**
+   * Prepare the incoming item with an explicit seek while the clock is held.
+   *
+   * Only meaningful with `seamHold`. Pausing natural traversal and seeking to a
+   * target are different operations: the seek path resets the renderers, which
+   * is what makes a paused player produce a frame, and is the same path the
+   * existing seek readiness already passes on.
+   */
+  seamSeek?: boolean
   items: CompositionSpikeItem[]
   /** The prepared mix. Empty plays the picture with no sound at all. */
   mixUri: string

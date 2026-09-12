@@ -241,6 +241,25 @@ describe('boundary instants', () => {
 })
 
 describe('wrong instant attribution, in pixels', () => {
+  it('charges a frame that had not arrived yet to delivery, not selection', () => {
+    /*
+      Measured at startup: the instant at 100 ms wants source frame 6 and shows
+      frame 1, and frame 6 does arrive later in the clip. A clip-global check
+      calls that a selection fault, which sends the fix to the ring; by that
+      instant the frame was simply not there.
+    */
+    const rows = onGrid(CLIPB, 90)
+    const wanted = rows[40]!.acquiredMarker
+    // The instant shows a much older picture, and the frame it wanted arrives
+    // only well after the instant has passed.
+    rows[40] = { ...rows[40]!, acquiredMarker: rows[0]!.acquiredMarker, submittedMarker: rows[0]!.acquiredMarker }
+    rows[70] = { ...rows[70]!, acquiredMarker: wanted }
+    const wrong = checkCadence(CLIPB, rows).wrong.filter((w) => !w.boundary)
+    expect(wrong).toHaveLength(1)
+    expect(wrong[0]!.cause).toBe('not-delivered')
+    expect(wrong[0]!.submittedMarker).toBe(rows[0]!.acquiredMarker)
+  })
+
   it('separates a frame never delivered from one delivered and not chosen', () => {
     /*
       The distinction the timestamps could not make. Both instants show the
@@ -252,7 +271,8 @@ describe('wrong instant attribution, in pixels', () => {
     // Instant 40 shows an older frame, while the one it wanted is in the ring
     // on the next slot: the pixels were available and a different frame won.
     rows[40] = { ...rows[40]!, acquiredMarker: rows[20]!.acquiredMarker, submittedMarker: rows[20]!.acquiredMarker }
-    rows[41] = { ...rows[41]!, acquiredMarker: wanted40 }
+    // Delivered *before* the instant, so the pixels were there to choose.
+    rows[39] = { ...rows[39]!, acquiredMarker: wanted40 }
     // Instant 60 shows a frame nothing ever acquired, and its own never arrived.
     rows[60] = { ...rows[60]!, acquiredMarker: 999, submittedMarker: 999 }
 
@@ -271,24 +291,17 @@ describe('wrong instant attribution, in pixels', () => {
     expect(result.wrong.some((w) => w.cause === 'storage-aliased')).toBe(true)
   })
 
-  it('keeps late delivery on evidence that does not come from the texture', () => {
+  it('keeps late delivery for the path with no pixel identity', () => {
     /*
       Its two terms are the ring's own submission time and project timestamp, so
       it survives the timestamp-domain problem that made the other causes
       unresolvable.
     */
-    const rows = onGrid(CLIPB, 90)
-    // A whole stretch stuck on an old picture, not a single record nudged: at
-    // the preview tolerance a one-frame slip is accepted, so the fixture has to
-    // be an actual stall — here about two thirds of a second behind.
+    // Probe off, so identity comes from timestamps: that is the only path where
+    // "the right frame, submitted late" can still make an instant wrong.
+    const rows = unprobed(onGrid(CLIPB, 90))
     for (let i = 50; i <= 60; i += 1) {
-      rows[i] = {
-        ...rows[i]!,
-        ptsUs: rows[20]!.ptsUs,
-        texturePtsUs: rows[20]!.ptsUs,
-        acquiredMarker: rows[20]!.acquiredMarker,
-        submittedMarker: rows[20]!.acquiredMarker,
-      }
+      rows[i] = { ...rows[i]!, ptsUs: rows[20]!.ptsUs, texturePtsUs: rows[20]!.ptsUs }
     }
     const result = checkCadence(CLIPB, rows)
     expect(result.wrong.some((w) => w.cause === 'late-delivery')).toBe(true)
@@ -310,7 +323,7 @@ describe('wrong instant attribution, in pixels', () => {
     const wanted = rows[40]!.acquiredMarker
     const shown = rows[20]!.acquiredMarker
     rows[40] = { ...rows[40]!, acquiredMarker: shown, submittedMarker: shown }
-    rows[41] = { ...rows[41]!, acquiredMarker: wanted }
+    rows[39] = { ...rows[39]!, acquiredMarker: wanted }
     const entry = checkCadence(CLIPB, rows).wrong.find((w) => w.cause === 'wrong-selection')!
     // Expected from the shared rule, read from the slot, read from the picture
     // handed over — the three that place the fault.
@@ -494,6 +507,47 @@ describe('rendering parity', () => {
     const result = checkCadence(CLIPB, onGrid(CLIPB, 90))
     expect(result.parity.measured).toBe(0)
     expect(result.parity.pass).toBe(false)
+    expect(result.pass).toBe(false)
+  })
+})
+
+describe('unverified instants stay in the denominator', () => {
+  /*
+    An instant whose identity could not be established is not an instant that
+    did not happen. Dropping it would shrink the denominator and make a run
+    that proved nothing look like a run that proved everything.
+  */
+  it('counts them as covered and expected, and names them', () => {
+    const rows = unprobed(onGrid(CLIPB, 90)).map((r) => ({
+      ...r,
+      texturePtsUs: 175_110_822_173 + r.frameId * 33_333,
+    }))
+    const result = checkCadence(CLIPB, rows)
+    expect(result.expectedInstants).toBeGreaterThan(80)
+    expect(result.coveredInstants).toBe(result.expectedInstants)
+    expect(result.identity.identityUnverified).toBe(result.expectedInstants)
+    // Not counted as wrong either: unknown is its own answer.
+    expect(result.wrongFrameInstants).toBe(0)
+    expect(result.pass).toBe(false)
+  })
+
+  it('keeps a partly unverified run honest about both halves', () => {
+    const rows = onGrid(CLIPB, 90).map((r, i) =>
+      i % 2 === 0
+        ? r
+        : {
+            ...r,
+            submittedMarker: -1,
+            acquiredMarker: -1,
+            markerFailure: 'illegible',
+            texturePtsUs: 175_110_822_173,
+          },
+    )
+    const result = checkCadence(CLIPB, rows)
+    expect(result.identity.identityUnverified).toBeGreaterThan(0)
+    expect(result.identity.markersFailed).toBeGreaterThan(0)
+    // The verified half is still scored; the unverified half is still counted.
+    expect(result.coveredInstants).toBe(result.expectedInstants)
     expect(result.pass).toBe(false)
   })
 })

@@ -126,6 +126,17 @@ export function SharedClockSpike() {
   const [markerProbe, setMarkerProbe] = useState(false)
   const [markerProject, setMarkerProject] = useState(false)
   /*
+    The seam experiment, armed by hand and off by default.
+
+    Pausing at the boundary alone deadlocks — twice measured, 2022 ms and 2007
+    ms to the bound — because `CompositionPlayer` does not traverse an item
+    boundary while paused. Seeking to the incoming item's own start is a
+    different operation and is worth exactly one bounded test, so it is a switch
+    rather than a default.
+  */
+  const seamSeekRef = useRef(false)
+  const [seamSeek, setSeamSeek] = useState(false)
+  /*
     Mirrored in a ref because the callbacks that read it do not depend on it.
 
     `start` and the cadence report are `useCallback`s with deliberately narrow
@@ -683,6 +694,9 @@ export function SharedClockSpike() {
       { uri: mix.uri, durationUs: Number(program.durationUs) },
       resolveSource,
     )
+    const armed = seamSeekRef.current
+      ? { ...spec, seamHold: true, seamSeek: true }
+      : spec
     if (lifecycle === 'production') {
       /*
         Control 1: the production player on the production surface.
@@ -734,7 +748,7 @@ export function SharedClockSpike() {
       mixDurationUs: spec.mixDurationUs,
       unsupported,
     })
-    const started = spikeStart(spec)
+    const started = spikeStart(armed)
     say('SPIKE', { stage: 'start', ...started })
     setNote(started.ok === true ? 'started' : `start failed: ${String(started.error)}`)
   }, [])
@@ -1057,6 +1071,14 @@ export function SharedClockSpike() {
         setNote('surface gate run')
       },
     ],
+    [
+      'Seam',
+      () =>
+        setSeamSeek((on) => {
+          seamSeekRef.current = !on
+          return !on
+        }),
+    ],
     ['Probe', () => setMarkerProbe((on) => !on)],
     ['Report', report],
     ['A>B>C', () => void raceABC()],
@@ -1112,6 +1134,7 @@ export function SharedClockSpike() {
         {note}
         {markerProject ? ' · marker clip' : ''}
         {markerProbe ? ' · probe (stalls)' : ''}
+        {seamSeek ? ' · seam seek (pauses)' : ''}
       </Text>
     </View>
   )

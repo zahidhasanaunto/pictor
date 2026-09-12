@@ -241,11 +241,41 @@ internal object CompositionSpike {
      * mutually exclusive here.
      *
      * The mechanism is kept, disabled, with its bound and its cancellation
-     * intact — the negative result is worth more than the deleted code, and a
-     * player that does prepare while paused would make it work unchanged. Set
+     * intact — the negative result is worth more than the deleted code. Set
      * `"seamHold": true` in the spec to run it.
+     *
+     * **Diagnostics only, and not a candidate for production.** Both variants
+     * were measured and neither meets the gate: pausing alone deadlocks, and
+     * the seek variant prepares but leaves the run worse than doing nothing.
+     * It is preserved as evidence of what was tried, not as an alternative
+     * waiting for a different player.
      */
     @Volatile private var seamHoldEnabled = false
+
+    /**
+     * Prepare the incoming item with an explicit seek, rather than only pausing.
+     *
+     * Pausing natural traversal and explicitly preparing a seek target are not
+     * the same operation. `CompositionPlayer.handleSeek` calls
+     * `CompositionPlayerInternal.startSeek`, then `ExoPlayer.seekTo` on each
+     * sequence, then resets the packet release control and releases the
+     * aggregator's frames before `endSeek` — and `ExoPlayer.seekTo` resets the
+     * renderers' positions, which is the path that makes a paused seek produce
+     * a frame. It is the same path the existing seek readiness already uses and
+     * passes on.
+     *
+     * So the seam is held by seeking to the incoming item's own compiled start,
+     * which is where the clock already is: no timeline time is skipped, and the
+     * retained picture keeps the outgoing frame on screen while it happens.
+     *
+     * It works, and it is worse. Measured over both boundaries: two holds of
+     * 241 ms and 180 ms, no timeouts, released on verified incoming frames — so
+     * paused preparation is real. But the boundary's output gap grew from 156
+     * and 119 ms to 330 and 262 ms, the seek itself triggering further decoder
+     * initialisations, and the submission gate went from one excursion at 67 ms
+     * to two at 208.6 ms. The hold covers less of the gap than it adds.
+     */
+    @Volatile private var seamSeekEnabled = false
 
     /** Seams already held for, so a hold arms once per boundary per pass. */
     private val seamsHeld = java.util.concurrent.ConcurrentHashMap<Long, Boolean>()
@@ -485,6 +515,19 @@ internal object CompositionSpike {
                     seamArmedUs = -1
                     runCatching { p.pause() }
                     armRelease(seamHoldTargetUs)
+                    if (seamSeekEnabled) {
+                        /*
+                          The same seek the readiness gate already survives, to
+                          the position the clock is already at. Frames in flight
+                          belong to the outgoing item, so the epoch moves with
+                          it; the picture on screen is the ring's retained one
+                          and is not disturbed.
+                        */
+                        epoch += 1
+                        epochAtNs = System.nanoTime()
+                        FrameClock.bump()
+                        runCatching { p.seekTo(seamHoldTargetUs / 1000) }
+                    }
                     PreviewTrace.record("spike.seamHold") {
                         JSONObject().put("seamUs", seamHoldTargetUs).put("atUs", positionUs)
                     }
@@ -714,6 +757,7 @@ internal object CompositionSpike {
                 if (i < itemsJson.length() - 1) seams.add(at)
             }
             seamHoldEnabled = spec.optBoolean("seamHold", false)
+            seamSeekEnabled = spec.optBoolean("seamSeek", false)
             setSeamTargets(seams.toLongArray())
 
             val sequences = ArrayList<EditedMediaItemSequence>(2)
