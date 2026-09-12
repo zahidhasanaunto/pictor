@@ -17,7 +17,6 @@ import {
 } from './previewMix'
 import {
   decidePreviewAudio,
-  PREVIEW_DRIFT_TOLERANCE_US,
   type PreviewAudioStatus,
 } from './previewAudioSession'
 
@@ -64,18 +63,30 @@ export interface PreviewAudioBinding {
   lastPrepareMs: number | null
   /** Where that time went. Null for a cached mix. */
   lastProfile: unknown
-  play(atUs: number): void
-  pause(): void
-  seek(toUs: number): void
-  setRate(rate: number): void
+  /*
+    `play`, `pause`, `seek`, `setRate` and `checkDrift` were here.
+
+    They were the second half of a two-player preview: this hook played the
+    prepared mix on its own player while the video player played the picture,
+    and `checkDrift` compared them and corrected past a tolerance. The preview
+    now plays both from one composition on one clock, so there is no second
+    position to compare and nothing to correct — the correction was a seek, and
+    a seek at a clip seam cost the decode it was trying to cover.
+
+    What is left is preparation: compile the program, produce the file, and say
+    whether it is ready. The composition opens it. @see useCompositionPlayback
+  */
   /**
-   * Compare the players and correct past the tolerance.
+   * The prepared mix, for a composition that carries the sound itself.
    *
-   * Takes no arguments: both positions are read natively, on one clock, at one
-   * instant. Passing a position measured on this side would put a bridge hop
-   * between the two things being compared.
+   * Null until one matching the document exists. The preview plays audio and
+   * video from one composition on one clock, so what this hook contributes is
+   * the prepared program — the file and how long it runs — rather than a second
+   * player to keep in step with the first. `play`, `pause`, `seek`, `setRate`
+   * and `checkDrift` are what is left of that second player and are no longer
+   * part of the preview path.
    */
-  checkDrift(): number | null
+  mix: { uri: string; durationUs: number } | null
   /** Cancel, release the player and drop the mix. */
   release(): void
 }
@@ -91,6 +102,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
   const [readyKey, setReadyKeyState] = useState<string | null>(null)
   const [lastPrepareMs, setLastPrepareMsState] = useState<number | null>(null)
   const [lastProfile, setLastProfileState] = useState<unknown>(null)
+  const [mix, setMix] = useState<{ uri: string; durationUs: number } | null>(null)
 
   /*
     Every publication goes through one seam. Five setters scattered across
@@ -130,7 +142,13 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
    */
   const wanted = useMemo(() => {
     if (!enabled || project.audio.length === 0) {
-      return { key: '', programJson: '', urisJson: '', unresolved: [] as string[] }
+      return {
+        key: '',
+        programJson: '',
+        urisJson: '',
+        durationUs: 0,
+        unresolved: [] as string[],
+      }
     }
     const program = compileAudioMixProgram(project)
     const resolved = resolveMixSources(project, program, (s, c) => resolveSource.current(s, c))
@@ -140,6 +158,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
       key: resolved.unresolved.length > 0 ? '' : previewMixKey(programJson, urisJson),
       programJson,
       urisJson,
+      durationUs: Number(program.durationUs),
       unresolved: resolved.unresolved,
     }
   }, [project, enabled])
@@ -219,6 +238,14 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
         setStatus('failed')
         return
       }
+      /*
+        Published for the composition, which is what plays it.
+
+        The duration comes from the compiled program rather than from the file:
+        it is the length the mix was trimmed to, and taking it from the compiler
+        keeps it on the same side of the boundary as every other timing value.
+      */
+      setMix({ uri: result.uri, durationUs: Number(wanted.durationUs) })
       setReadyKey(result.key)
       // Bounded: keep the one being played and let the rest go.
       sweepPreviewMixes([result.key])
@@ -236,65 +263,15 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     setStatus,
   ])
 
-  const play = useCallback(
-    (atUs: number) => {
-      if (!decision.canPlay || decision.status !== 'ready') return
-      const native = requireNative()
-      // Seek before play, and both stamped: a start for a superseded mix is
-      // dropped by native rather than played half a second late.
-      native.previewAudioSeek(atUs, epoch.current)
-      native.previewAudioPlay(epoch.current)
-    },
-    [decision.canPlay, decision.status],
-  )
+  /*
+    The second player's transport lived here: `play`, `pause`, `seek`,
+    `setRate` and `checkDrift`.
 
-  const pause = useCallback(() => {
-    try {
-      // Through the coordinator, so a stall hold in flight is abandoned rather
-      // than released into playback the person has just stopped.
-      requireNative().previewSyncStop('pause')
-    } catch {
-      // Nothing loaded. Pausing what is not playing is not an error.
-    }
-  }, [])
-
-  const seek = useCallback((toUs: number) => {
-    try {
-      requireNative().previewAudioSeek(toUs, epoch.current)
-    } catch {
-      // As above.
-    }
-  }, [])
-
-  const setRate = useCallback((rate: number) => {
-    try {
-      // Preview rate only. Clip speed is already compiled into the mix, so
-      // applying it here would apply it twice.
-      requireNative().previewAudioSetRate(rate)
-    } catch {
-      // As above.
-    }
-  }, [])
-
-  /**
-   * Compare the players and correct the mix past the tolerance.
-   *
-   * The comparison happens natively, where both anchors are already published
-   * on one clock. An earlier version did it here and was never wired to a
-   * caller at all — measured, a clip seam left the mix 240 ms ahead of the
-   * picture and it stayed there, because nothing was watching.
-   */
-  const checkDrift = useCallback((): number | null => {
-    if (decision.status !== 'ready') return null
-    try {
-      const result = JSON.parse(
-        requireNative().previewDriftCheck(options.toleranceUs ?? PREVIEW_DRIFT_TOLERANCE_US),
-      ) as { ok?: boolean; driftUs?: number }
-      return result.ok === true && typeof result.driftUs === 'number' ? result.driftUs : null
-    } catch {
-      return null
-    }
-  }, [decision.status, options.toleranceUs])
+    Deleted with the architecture that needed them. The preview plays the mix
+    from the composition, on the same clock as the picture, so there is no
+    second position to seek, rate or compare. `previewSyncStop` survives in
+    `release` because a preparation in flight still has to be abandoned.
+  */
 
   const release = useCallback(() => {
     cancelPreviewMix()
@@ -307,6 +284,7 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     }
     preparingKey.current = null
     setReadyKey(null)
+    setMix(null)
   }, [setReadyKey])
 
   /* Backgrounding and unmount both stop work and give the player back. */
@@ -319,11 +297,9 @@ export function usePreviewAudio(options: UsePreviewAudioOptions): PreviewAudioBi
     ready: decision.status === 'ready',
     lastPrepareMs,
     lastProfile,
-    play,
-    pause,
-    seek,
-    setRate,
-    checkDrift,
+    // Null until a mix matching the document is ready, so a composition built
+    // from it is never built from a stale one.
+    mix: decision.status === 'ready' ? mix : null,
     release,
   }
 }

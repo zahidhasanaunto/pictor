@@ -691,7 +691,7 @@ only when someone deliberately marks it.
 
 ## @pictor/video-android
 
-195 exported names.
+199 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -708,6 +708,8 @@ only when someone deliberately marks it.
 | `checkCadence` | function | yes | experimental |
 | `classifyExcursions` | function | yes | experimental |
 | `classifyStall` | function | yes | experimental |
+| `CompositionPlayback` | type | yes | experimental |
+| `CompositionPlaybackState` | interface | yes | experimental |
 | `CompositionSpikeItem` | interface | yes | experimental |
 | `compositionSpikeSpec` | function | yes | experimental |
 | `CompositionSpikeSpec` | interface | yes | experimental |
@@ -878,6 +880,8 @@ only when someone deliberately marks it.
 | `traceSeam` | function | yes | experimental |
 | `traceStartup` | function | yes | experimental |
 | `traceSubmission` | function | yes | experimental |
+| `useCompositionPlayback` | function | yes | experimental |
+| `UseCompositionPlaybackOptions` | interface | yes | experimental |
 | `useMedia3Playback` | function | yes | experimental |
 | `UseMedia3PlaybackOptions` | interface | yes | experimental |
 | `usePreviewAudio` | function | yes | experimental |
@@ -1286,4 +1290,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1207 | 1189 | 0 | 483 | 721 | 3 |
+| 1211 | 1193 | 0 | 483 | 725 | 3 |

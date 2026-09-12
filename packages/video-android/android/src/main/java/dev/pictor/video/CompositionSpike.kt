@@ -64,6 +64,20 @@ import org.json.JSONObject
  * no second interpretation of the project here, which is the invariant that
  * made the relaxation in the first place tolerable.
  */
+/*
+  The preview's transport, and no longer only a spike.
+
+  Built as one, measured as one, and accepted for v1 by watching it: the object
+  keeps its name because the native bridge method names are generated from the
+  TurboModule spec and renaming them is churn without a reader — the editor
+  reaches this through `useCompositionPlayback` and never sees the word. The
+  rename is a tracked follow-up.
+
+  Transport and ownership — `start`, `claim`, `play`, `pause`, `seek`,
+  `release` — are production paths and are no longer gated on diagnostics. The
+  measurement surface still is: `drain` returns nothing without diagnostics,
+  because a release build has no reason to retain per-frame samples.
+*/
 internal object CompositionSpike {
 
     /** A constant speed for one clip. The compiler decided it; this carries it. */
@@ -162,7 +176,6 @@ internal object CompositionSpike {
 
     /** Claim the next request id. The host does this before it starts preparing. */
     fun claim(): String {
-        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         return JSONObject().put("ok", true).put("requestId", claimed.incrementAndGet()).toString()
     }
 
@@ -701,7 +714,6 @@ internal object CompositionSpike {
      *   exactly as `playlistOf()` produced it.
      */
     fun start(context: Context, specJson: String): String {
-        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         return try {
             val spec = JSONObject(specJson)
             val itemsJson = spec.getJSONArray("items")
@@ -959,7 +971,6 @@ internal object CompositionSpike {
     }
 
     private fun onPlayer(block: (CompositionPlayer) -> Unit): String {
-        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
         val p = player ?: return JSONObject().put("ok", false).put("error", "not started").toString()
         main.post { runCatching { block(p) }.onFailure { lastError = it.message } }
         return JSONObject().put("ok", true).toString()

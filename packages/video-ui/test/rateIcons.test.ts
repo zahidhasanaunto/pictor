@@ -93,7 +93,9 @@ describe('the screen picks the icon from the rate, not a fixed list', () => {
   it('gives every rail item an icon', () => {
     const text = screen()
     const withoutIcon = railItemsWithoutIcon(text)
-    expect(withoutIcon).toEqual(['fixtures'])
+    // Both diagnostics-only: `fixtures` loads the bundled clips, `music` the
+    // bundled audio bed. Neither ships, and neither is part of the rail.
+    expect(withoutIcon).toEqual(['fixtures', 'music'])
   })
 })
 

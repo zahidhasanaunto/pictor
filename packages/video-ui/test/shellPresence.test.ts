@@ -133,10 +133,14 @@ describe('the elements the screenshot comparison found absent', () => {
       that follows. It reported three good items as iconless; see
       `railItemScan.ts`.
 
-      The diagnostics-only Fixtures entry is the documented exception.
+      The diagnostics-only entries are the documented exceptions. `fixtures`
+      loads the bundled clips and `music` the bundled audio bed: both are
+      compiled out of a shipped build, and neither has an icon because neither
+      is part of the product's rail. A third one appearing here is a question,
+      not a formality.
     */
     const withoutIcon = railItemsWithoutIcon(text)
-    expect(withoutIcon).toEqual(['fixtures'])
+    expect(withoutIcon).toEqual(['fixtures', 'music'])
   })
 })
 

@@ -74,6 +74,13 @@ export {
 } from './useVideoSurface'
 
 export {
+  useCompositionPlayback,
+  type CompositionPlayback,
+  type CompositionPlaybackState,
+  type UseCompositionPlaybackOptions,
+} from './useCompositionPlayback'
+
+export {
   useMedia3Playback,
   type Media3Playback,
   type UseMedia3PlaybackOptions,

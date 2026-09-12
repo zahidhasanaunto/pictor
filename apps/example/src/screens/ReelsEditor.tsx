@@ -17,6 +17,7 @@ import {
   acceptAudioSource,
   availablePreviewRates,
   clipDuration,
+  createAudioItem,
   createVideoClip,
   formatMicros,
   layout,
@@ -38,7 +39,7 @@ import {
   usePreviewAudio,
   Media3,
   createAndroidThumbnailProvider,
-  useMedia3Playback,
+  useCompositionPlayback,
   useVideoSurface,
   videoSurfaceSlot,
 } from '@pictor/video-android'
@@ -639,9 +640,42 @@ function Editor(props: { previewAudioEnabled: boolean }) {
     height: SURFACE.height,
   })
 
-  const playback = useMedia3Playback({
+  /*
+    The audio program, prepared before the composition that carries it.
+
+    Declared above the transport because the transport now consumes it: the
+    composition is built from the video playlist and this mix together, and a
+    hook cannot read a binding declared below it.
+  */
+  const previewAudio = usePreviewAudio({
+    enabled: props.previewAudioEnabled,
+    project,
+    resolveSource: (source) => {
+      const descriptor = source as { kind?: string; uri?: string } | null
+      return descriptor?.kind === 'uri' && typeof descriptor.uri === 'string'
+        ? descriptor.uri
+        : null
+    },
+  })
+
+  const playback = useCompositionPlayback({
     project,
     playheadUs,
+    /*
+      The prepared audio program, carried by the composition rather than played
+      beside it.
+
+      One clock: the mix is an audio-only sequence next to the video sequence,
+      so there is nothing for the picture to drift against. What used to be a
+      second player and a drift correction is now a file name.
+    */
+    mix: previewAudio.mix,
+    resolveSource: (source) => {
+      const descriptor = source as { kind?: string; uri?: string } | null
+      return descriptor?.kind === 'uri' && typeof descriptor.uri === 'string'
+        ? descriptor.uri
+        : null
+    },
     // The generation, not a boolean: the playlist is reconciled against the
     // surface that is live now, whenever either side moves.
     surfaceGeneration,
@@ -1342,16 +1376,6 @@ function Editor(props: { previewAudioEnabled: boolean }) {
    * The same resolver the exporter is given, so both agree about which file a
    * span means.
    */
-  const previewAudio = usePreviewAudio({
-    enabled: props.previewAudioEnabled,
-    project,
-    resolveSource: (source) => {
-      const descriptor = source as { kind?: string; uri?: string } | null
-      return descriptor?.kind === 'uri' && typeof descriptor.uri === 'string'
-        ? descriptor.uri
-        : null
-    },
-  })
 
   /*
     The preview mix's own words, in the log.
@@ -1360,6 +1384,46 @@ function Editor(props: { previewAudioEnabled: boolean }) {
     which file — is what a developer needs and does not belong on screen. A host
     logging its own failures is not a diagnostics flag.
   */
+  /*
+    The transport's own position, sampled on a timer.
+
+    Diagnostics only. The on-screen readout is driven by a shared value and its
+    accessibility node updates on its own schedule — a dump takes seconds and
+    reports a playhead that has already moved, which is indistinguishable from
+    one that never moved at all.
+  */
+  const readPosition = playback.positionUs
+  useEffect(() => {
+    if (!DIAGNOSTICS) return
+    /*
+      Depends on the reader, not on the binding.
+
+      `playback` is a fresh object every render, so an interval keyed on it was
+      cleared and rebuilt before it could ever tick and the log stayed empty —
+      which reads exactly like a transport that never moved. `positionUs` is a
+      stable callback.
+    */
+    const id = setInterval(() => {
+      console.log('PREVIEWPOS ' + JSON.stringify({ at: readPosition() }))
+    }, 500)
+    return () => clearInterval(id)
+  }, [readPosition])
+
+  useEffect(() => {
+    if (!DIAGNOSTICS) return
+    console.log(
+      'PREVIEWPATH ' +
+        JSON.stringify({
+          surfaceGeneration,
+          items: playback.items.length,
+          unsupported: playback.unsupported.length,
+          mix: previewAudio.mix === null ? null : previewAudio.mix.uri.slice(-20),
+          ready: playback.state?.ready ?? null,
+          position: playback.state?.positionUs ?? null,
+        }),
+    )
+  }, [surfaceGeneration, playback.items.length, playback.unsupported.length, previewAudio.mix, playback.state])
+
   useEffect(() => {
     console.log(
       'PREVIEWAUDIO ' +
@@ -1385,15 +1449,12 @@ function Editor(props: { previewAudioEnabled: boolean }) {
     Measured without it: crossing a clip seam left the mix about 240 ms ahead
     of the picture and it stayed there, because the video player stalls through
     the decoder switch and the mix does not.
-  */
-  const previewReady = previewAudio.ready
-  const previewCheckDrift = previewAudio.checkDrift
-  useEffect(() => {
-    if (!playback.playing || !previewReady) return
-    const id = setInterval(() => previewCheckDrift(), 500)
-    return () => clearInterval(id)
-  }, [playback.playing, previewReady, previewCheckDrift])
 
+    Gone, with the second player it corrected. The composition carries the mix
+    as a sequence beside the video on one clock; the seam still costs a picture
+    — 119 to 168 ms of held frame, watched and accepted for v1 — but the sound
+    does not run away from it, because there is no second clock to run on.
+  */
   /*
     Editing while playing stops playback.
 
@@ -1406,7 +1467,6 @@ function Editor(props: { previewAudioEnabled: boolean }) {
   useEffect(() => {
     if (!previewCanPlay && playback.playing) {
       playback.pause()
-      previewAudio.pause()
     }
   }, [previewCanPlay, playback, previewAudio])
 
@@ -1474,6 +1534,27 @@ function Editor(props: { previewAudioEnabled: boolean }) {
     // to 1× is visible; leaving a rate the player has silently clamped is not.
     if (!rates.includes(previewRate)) applyRate(1)
   }, [rates, previewRate, applyRate])
+
+  /*
+    A bundled music bed, for gates that need sound without a picker.
+
+    Diagnostics only, like the video fixtures beside it and for the same
+    reasons: it is an app resource rather than a gallery file, so a check that
+    needs audio needs no picker, no permission and captures nothing of anyone's.
+    Without it the mix, the fade rebuilds and the mixed export cannot be
+    exercised at all on this screen.
+  */
+  const addMusicFixture = useCallback(() => {
+    editor.dispatch({
+      type: 'audio/add',
+      item: createAudioItem(
+        'music',
+        { kind: 'uri', uri: 'android.resource://dev.pictor.example/raw/music_a' },
+        { duration: 30_000_000 as never, hasAudio: true },
+        { start: 0, sourceIn: 0, sourceOut: 16_000_000, gain: 0.6, fadeIn: 1_000_000, fadeOut: 2_000_000 },
+      ),
+    })
+  }, [editor])
 
   const addFixtures = useCallback(() => {
     editor.transact(() => {
@@ -1695,7 +1776,12 @@ function Editor(props: { previewAudioEnabled: boolean }) {
       icon: <IconClips size={20} color={THEME.text} />,
       onPress: () => setClipListOpen(true),
     },
-    ...(DIAGNOSTICS ? [{ id: 'fixtures', label: 'Fixtures', onPress: addFixtures }] : []),
+    ...(DIAGNOSTICS
+      ? [
+          { id: 'fixtures', label: 'Fixtures', onPress: addFixtures },
+          { id: 'music', label: 'Music', onPress: addMusicFixture },
+        ]
+      : []),
     // Audio and text are rail placeholders for the same reason the utility rows
     // are: their absence changes the rail's shape, and a shipped editor that
     // grows two icons later looks like a different product. Off, and honest.
@@ -2032,7 +2118,6 @@ function Editor(props: { previewAudioEnabled: boolean }) {
               onPress={() => {
                 if (playback.playing) {
                   playback.pause()
-                  previewAudio.pause()
                   return
                 }
                 // Refused rather than played without its music. An old or
@@ -2044,10 +2129,6 @@ function Editor(props: { previewAudioEnabled: boolean }) {
                 // otherwise it sits at the end until the first poll catches up.
                 const intent = playback.play()
                 if (intent.seekToUs !== null) clock.set(intent.seekToUs)
-                // Both players, one position. `play` seeks before starting, so
-                // the mix begins where the picture is rather than where it
-                // last stopped.
-                previewAudio.play(intent.seekToUs ?? playheadUs)
               }}
             />
             <Glyph
