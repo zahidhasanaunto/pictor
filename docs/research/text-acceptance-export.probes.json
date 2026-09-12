@@ -1,0 +1,10 @@
+{
+  "width": 1080, "height": 1920,
+  "probes": [
+    { "atS": 0.5, "source": "apps/example/fixtures/clipa.mp4", "sourceAtS": 0.5, "expect": "clean" },
+    { "atS": 5,   "source": "apps/example/fixtures/clipa.mp4", "sourceAtS": 5,   "expect": "clean" },
+    { "atS": 9,   "source": "apps/example/fixtures/clipa.mp4", "sourceAtS": 9,   "expect": "overlay" },
+    { "atS": 11,  "source": "apps/example/fixtures/clipb.mp4", "sourceAtS": 1,   "expect": "overlay" },
+    { "atS": 13,  "source": "apps/example/fixtures/clipb.mp4", "sourceAtS": 3,   "expect": "overlay" }
+  ]
+}

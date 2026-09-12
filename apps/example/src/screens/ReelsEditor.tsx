@@ -438,6 +438,24 @@ function Editor(props: { previewAudioEnabled: boolean }) {
             "prepared once and drawn twice" are otherwise indistinguishable from
             outside, and the first is a defect while the second is the point.
           */
+          /*
+            What the program actually asked for, beside what was staged.
+
+            A staged raster and a drawn segment are not the same as an overlay
+            whose span covers the frames anyone looks at. One interactive export
+            staged a resource, logged a draw, and produced pixels identical to
+            its source — which the plan alone could not explain.
+          */
+          console.log(
+            'OVERLAYSPANS ' +
+              JSON.stringify(
+                project.overlays.map((o) => ({
+                  id: o.id,
+                  start: o.start,
+                  durationUs: (o as { durationUs?: number }).durationUs,
+                })),
+              ),
+          )
           console.log(
             'OVERLAYPLAN ' +
               JSON.stringify({
