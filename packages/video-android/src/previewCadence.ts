@@ -1,4 +1,5 @@
 import { resampleClip, type ResampleRequest } from '@pictor/video-core'
+import type { SpikeSample } from './compositionSpike'
 import type { SubmissionRecord } from './submissionScoring'
 
 /**
@@ -99,6 +100,26 @@ export interface CadenceResult {
   nominalInstants: number
   /** Output instants the rule expects across the span actually covered. */
   expectedInstants: number
+  /**
+   * Instants that could not be placed on the wall clock.
+   *
+   * No bracketing pair of player-clock samples inside one segment — the
+   * transport was paused or seeking across them. Counted and excluded from
+   * scoring rather than placed by extrapolation.
+   */
+  unplaceableInstants: number
+  /**
+   * How far the frame-derived clock sits from the player's, in microseconds.
+   *
+   * A diagnostic, never the anchor. Positive means pictures are handed over
+   * later than the project time they carry — the pipeline's systematic
+   * presentation delay.
+   *
+   * Anchoring on the frame-derived value would subtract this from every
+   * measurement and call a uniformly late pipeline punctual, which is why
+   * instants are placed from the player's clock and this is only reported.
+   */
+  frameDerivedOffsetUs: number
   /**
    * Instants before the first submission, and after the last.
    *
@@ -358,6 +379,65 @@ export const PREVIEW_OUTPUT_FPS = 30
  * would credit a frame that had not been shown yet.
  */
 /**
+ * When an instant of project time happened, on the monotonic clock.
+ *
+ * Built from the player's own reported position paired with the monotonic time
+ * it was read at — two values the pump records together and neither derived
+ * from a frame. That independence is the point: an offset computed from
+ * submission records folds any systematic presentation delay into the anchor,
+ * so a pipeline uniformly late looks punctual to itself.
+ *
+ * Segmented by epoch and by whether the transport was running. A pause or a
+ * seek breaks the correspondence between project time and the wall clock
+ * entirely, and interpolating across one would place an instant at a moment
+ * that never occurred. Instants with no bracketing pair inside a single segment
+ * return null rather than a guess.
+ */
+function wallClockAt(
+  samples: readonly SpikeSample[],
+  projectUs: number,
+  intervalUs: number,
+): number | null {
+  let before: SpikeSample | null = null
+  let after: SpikeSample | null = null
+  for (const s of samples) {
+    if (!s.playing || s.positionUs < 0 || s.atNs <= 0) continue
+    if (s.positionUs <= projectUs && (before === null || s.positionUs > before.positionUs)) before = s
+    if (s.positionUs >= projectUs && (after === null || s.positionUs < after.positionUs)) after = s
+  }
+  /*
+    One interval past the last sample, and no further.
+
+    The final instant of a clip has nothing after it to bracket with, and
+    refusing it would make every real run end in an unplaceable instant and
+    report `invalid`. Extrapolating one interval at the project rate is exact
+    enough for a span that short; beyond it the transport may have stopped and
+    there is no evidence either way.
+  */
+  if (after === null) {
+    if (before === null || projectUs - before.positionUs > intervalUs) return null
+    return before.atNs + (projectUs - before.positionUs) * 1000
+  }
+  /*
+    And one interval before the first sample, symmetrically.
+
+    An instant can land just ahead of the earliest reading — the output grid and
+    the poller are not aligned, and the grid's rounding puts one instant of a
+    clip on the wrong side of it. The same bound applies: inside an interval the
+    project rate places it exactly, beyond it there is no evidence.
+  */
+  if (before === null) {
+    if (after.positionUs - projectUs > intervalUs) return null
+    return after.atNs - (after.positionUs - projectUs) * 1000
+  }
+  // Different segments: a pause or a seek sits between them.
+  if (before.epoch !== after.epoch) return null
+  if (after.positionUs === before.positionUs) return before.atNs
+  const t = (projectUs - before.positionUs) / (after.positionUs - before.positionUs)
+  return before.atNs + t * (after.atNs - before.atNs)
+}
+
+/**
  * The picture on screen at an instant — as of that instant.
  *
  * Selected by when it was submitted, not only by what time it claims. Choosing
@@ -374,22 +454,25 @@ export const PREVIEW_OUTPUT_FPS = 30
 function displayedAt(
   submissions: readonly SubmissionRecord[],
   projectUs: number,
-  anchor: { offsetNs: number } | null,
+  atNs: number | null,
+  intervalNs: number,
 ): SubmissionRecord | null {
   /*
-    Half an output interval of slack.
+    One output interval of slack, because an instant is an interval.
 
-    A frame submitted a few milliseconds after an instant's nominal wall time
-    was on screen for effectively all of it; excluding it would charge the
-    estimate's own resolution to the pipeline.
+    An output instant is not a point in time — it is the span during which its
+    picture should be on screen. A frame handed over anywhere inside that span
+    was shown for part of it, and excluding it would charge the grid's own
+    resolution to the pipeline. A frame arriving after the span has closed was
+    never on screen for it, which is the case this rule exists to exclude.
   */
-  const atNs =
-    anchor === null ? Number.MAX_SAFE_INTEGER : projectUs * 1000 + anchor.offsetNs + 16_667_000
+  if (atNs === null) return null
+  const deadlineNs = atNs + intervalNs
   let best: SubmissionRecord | null = null
   for (const s of submissions) {
     if (s.ptsUs > projectUs) continue
     // Not yet submitted when the instant passed: it was not the picture.
-    if (s.submittedNs > atNs) continue
+    if (s.submittedNs > deadlineNs) continue
     if (best === null || s.submittedNs > best.submittedNs) best = s
   }
   return best
@@ -407,6 +490,13 @@ export function checkCadence(
    * default scores the preview's. @see PREVIEW_TOLERANCE_US
    */
   toleranceUs = PREVIEW_TOLERANCE_US,
+  /**
+   * The player's own clock, paired with monotonic time.
+   *
+   * Where instants are placed on the wall clock. Empty means no instant can be
+   * placed, and the result is `invalid` rather than scored against a guess.
+   */
+  samples: readonly SpikeSample[] = [],
 ): CadenceResult {
   const request: ResampleRequest = {
     sourceStartUs: clip.sourceStartUs as never,
@@ -471,23 +561,38 @@ export function checkCadence(
   const first = inClip.length > 0 ? inClip[0]!.ptsUs : 0
   const last = inClip.length > 0 ? inClip[inClip.length - 1]!.ptsUs : 0
   /*
-    The offset between project time and the wall clock, taken as a median.
+    The frame-derived offset, kept only as a cross-check.
 
-    Not from the first submission: the marker clip's first record is a pre-roll
-    frame latched 13.9 seconds before anyone pressed play, and anchoring on it
-    put every instant's estimated wall time 13.9 seconds early — so almost every
-    later record read as "not submitted yet" and 88 of 90 instants came back
-    wrong. A median ignores that outlier, and at project rate 1x the offset is a
-    constant, so one number describes the whole clip.
+    It was the anchor once, and it should not have been: an offset computed from
+    submission records folds any systematic presentation delay into itself, so a
+    pipeline uniformly late measures as punctual. Instants are placed from the
+    player's own clock instead, and this is reported beside it — a growing
+    difference between the two *is* the presentation delay, which is worth
+    seeing rather than absorbing.
   */
   const clockOffsets = inClip
     .filter((r) => r.submittedNs > 0)
     .map((r) => r.submittedNs - r.ptsUs * 1000)
     .sort((a, b) => a - b)
-  const anchor =
-    clockOffsets.length > 0
-      ? { offsetNs: clockOffsets[Math.floor(clockOffsets.length / 2)]! }
-      : null
+  const playerOffsets = samples
+    .filter((s) => s.playing && s.atNs > 0 && s.positionUs >= 0)
+    .map((s) => s.atNs - s.positionUs * 1000)
+    .sort((a, b) => a - b)
+  /*
+    The difference between the two clocks, not either one's absolute value.
+
+    Both are monotonic-minus-project offsets and both are dominated by uptime —
+    reported raw, one read as 203,687 seconds, which says nothing. What is worth
+    seeing is how far apart they sit: the player says when a moment of project
+    time occurred, the frames say when a picture for it was handed over, and the
+    gap is the pipeline's systematic presentation delay. Anchoring on the frames
+    would subtract exactly that and call the result punctual.
+  */
+  const frameDerivedOffsetNs =
+    clockOffsets.length > 0 && playerOffsets.length > 0
+      ? clockOffsets[Math.floor(clockOffsets.length / 2)]! -
+        playerOffsets[Math.floor(playerOffsets.length / 2)]!
+      : 0
 
   let expectedInstants = 0
   let leadingExcluded = 0
@@ -495,6 +600,7 @@ export function checkCadence(
   let covered = 0
   let wrong = 0
   let unverified = 0
+  let unplaceable = 0
   let exact = 0
   const offsets: Record<string, number> = {}
   // One source frame, in project time: 16.7 ms at 2x, 66.7 ms at 0.5x. The
@@ -509,7 +615,10 @@ export function checkCadence(
     else if (projectUs > last) trailingExcluded += 1
     else expectedInstants += 1
 
-    const shown = displayedAt(inClip, projectUs, anchor)
+    const instantNs = wallClockAt(samples, projectUs, outputIntervalUs)
+    if (instantNs === null && !boundary) unplaceable += 1
+    const shown =
+      instantNs === null ? null : displayedAt(inClip, projectUs, instantNs, outputIntervalUs * 1000)
     if (shown === null) {
       /*
         The boundary instants are checked too.
@@ -754,6 +863,9 @@ export function checkCadence(
   } else if (parityMeasured === 0) {
     verdict = 'invalid'
     verdictReason = 'rendering parity not measured'
+  } else if (unplaceable > 0) {
+    verdict = 'invalid'
+    verdictReason = `${unplaceable} instants could not be placed on the clock`
   } else if (unverified > 0) {
     verdict = 'invalid'
     verdictReason = `${unverified} instants unverified`
@@ -796,6 +908,8 @@ export function checkCadence(
       pass: parityMeasured > 0 && parityFailures === 0,
     },
     offsets,
+    unplaceableInstants: unplaceable,
+    frameDerivedOffsetUs: Math.round(frameDerivedOffsetNs / 1000),
     exactInstants: exact,
     worstOffsetUs: Math.round(
       Object.keys(offsets).reduce((worst, k) => Math.max(worst, Math.abs(Number(k))), 0) *

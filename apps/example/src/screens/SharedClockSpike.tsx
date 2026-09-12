@@ -14,6 +14,8 @@ import {
   spikeSeek,
   spikeStart,
   spikeState,
+  PREVIEW_OUTPUT_FPS,
+  PREVIEW_TOLERANCE_US,
   checkCadence,
   classifyExcursions,
   scoreSubmissions,
@@ -541,7 +543,7 @@ export function SharedClockSpike() {
         ]
     const verdicts: string[] = []
     for (const clip of clips) {
-      const cadence = checkCadence(clip, records)
+      const cadence = checkCadence(clip, records, PREVIEW_OUTPUT_FPS, PREVIEW_TOLERANCE_US, rows)
       verdicts.push(cadence.verdict)
       const { wrong, ...summary } = cadence
       /*
