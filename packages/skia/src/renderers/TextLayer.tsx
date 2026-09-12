@@ -1,4 +1,4 @@
-import { type TextLayerData } from '@pictor/core'
+import { type TextLayerData } from '@pictor-sdk/core'
 import { Group, Paragraph, RoundedRect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'

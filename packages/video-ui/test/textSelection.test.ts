@@ -5,7 +5,7 @@ import {
   previewPointToProject,
   selectionForTap,
 } from '../src/textSelection'
-import { createVideoProject, type VideoProject } from '@pictor/video-core'
+import { createVideoProject, type VideoProject } from '@pictor-sdk/video-core'
 
 /**
  * Selection, without a device.

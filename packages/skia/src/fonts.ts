@@ -1,4 +1,4 @@
-import { type EditorRegistry } from '@pictor/core'
+import { type EditorRegistry } from '@pictor-sdk/core'
 import { Skia, type SkTypefaceFontProvider } from '@shopify/react-native-skia'
 import { sourceToUri } from './assets'
 

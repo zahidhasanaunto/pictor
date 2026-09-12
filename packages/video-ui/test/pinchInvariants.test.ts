@@ -1,4 +1,4 @@
-import { clampZoom, MAX_PX_PER_SECOND, MIN_PX_PER_SECOND } from '@pictor/video-core'
+import { clampZoom, MAX_PX_PER_SECOND, MIN_PX_PER_SECOND } from '@pictor-sdk/video-core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   idleArena,

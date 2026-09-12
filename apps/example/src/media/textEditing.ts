@@ -1,14 +1,14 @@
 import { Skia } from '@shopify/react-native-skia'
 import { GATE_DEFERRED, GATE_REJECTING, composeFaces } from './textFaces'
-import { createSkiaFontStore, type FontStore } from '@pictor/skia'
-import type { OverlayRasterSink } from '@pictor/video-skia'
+import { createSkiaFontStore, type FontStore } from '@pictor-sdk/skia'
+import type { OverlayRasterSink } from '@pictor-sdk/video-skia'
 import {
   createFontCatalog,
   createTextOverlayRenderer,
   type FontCatalogAdapter,
   type TextOverlayRenderer,
-} from '@pictor/video-text'
-import { createOverlayRegistry, type OverlayRegistry } from '@pictor/video-skia'
+} from '@pictor-sdk/video-text'
+import { createOverlayRegistry, type OverlayRegistry } from '@pictor-sdk/video-skia'
 
 /**
  * The host's font graph, constructed once.
@@ -29,7 +29,7 @@ import { createOverlayRegistry, type OverlayRegistry } from '@pictor/video-skia'
  *
  * Only `loadTypeface`. Reading bytes and making a typeface is the platform's
  * work; everything about *state* — pending, ready, missing, generations,
- * revisions — is in `@pictor/skia`'s store and is tested without a GPU.
+ * revisions — is in `@pictor-sdk/skia`'s store and is tested without a GPU.
  */
 
 /** The faces this app offers. The system face is added by the store itself. */
@@ -143,7 +143,7 @@ export function createTextEditing(
     /*
       Where export rasters go.
 
-      Owned by `@pictor/video-android`, the same package whose native reader
+      Owned by `@pictor-sdk/video-android`, the same package whose native reader
       consumes them: this app supplies bytes, never a destination, and acquires
       no filesystem dependency for it. Without a sink the renderer refuses to
       rasterise at all, which is what an export of a text project used to hit.

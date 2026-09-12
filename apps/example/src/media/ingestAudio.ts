@@ -1,5 +1,5 @@
-import type { AudioProbe, MediaSource } from '@pictor/video-core'
-import type { ingestManagedSource, probeAudioSource } from '@pictor/video-android'
+import type { AudioProbe, MediaSource } from '@pictor-sdk/video-core'
+import type { ingestManagedSource, probeAudioSource } from '@pictor-sdk/video-android'
 import { describeAudioPick, type PickedAudio } from './pickAudio'
 
 /**

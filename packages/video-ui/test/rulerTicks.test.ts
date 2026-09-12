@@ -1,4 +1,4 @@
-import { MICROS_PER_SECOND } from '@pictor/video-core'
+import { MICROS_PER_SECOND } from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   MAX_TICKS,

@@ -4,7 +4,7 @@ import {
   type VideoClip,
   type VideoProject,
   type VideoStore,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

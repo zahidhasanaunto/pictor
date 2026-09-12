@@ -2,7 +2,7 @@
  * Types for the API-surface generator.
  *
  * Hand-written because the generator is plain ESM run by `node`, not a compiled
- * package — but its parsing is unit-tested from `@pictor/core`, so the tests
+ * package — but its parsing is unit-tested from `@pictor-sdk/core`, so the tests
  * need a contract to check against.
  */
 

@@ -32,7 +32,7 @@ export const AndroidVideoPlayer = {
 export function requireNative() {
   if (!Native) {
     throw new Error(
-      '@pictor/video-android: the native module is not installed. It is Android-only and requires minSdkVersion 29.',
+      '@pictor-sdk/video-android: the native module is not installed. It is Android-only and requires minSdkVersion 29.',
     )
   }
   return Native

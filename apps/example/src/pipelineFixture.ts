@@ -4,7 +4,7 @@ import {
   type Perspective,
   type TiltShift,
   type Tinting,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 
 /**
  * Fixture and case matrix for the composed-pipeline device check.

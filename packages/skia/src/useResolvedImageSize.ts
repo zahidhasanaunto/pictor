@@ -1,4 +1,4 @@
-import { type Size, useEditorStore } from '@pictor/core'
+import { type Size, useEditorStore } from '@pictor-sdk/core'
 import { useEffect, useState } from 'react'
 import { selectResolvedSize, type ResolvedSizeState } from './math/imageSize'
 import { createRenderer } from './renderer'

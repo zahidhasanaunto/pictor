@@ -1,5 +1,5 @@
-import { MICROS_PER_SECOND } from '@pictor/video-core'
-import type { OverlayLane } from '@pictor/video-core'
+import { MICROS_PER_SECOND } from '@pictor-sdk/video-core'
+import type { OverlayLane } from '@pictor-sdk/video-core'
 
 /**
  * Where a text bar sits on the track.

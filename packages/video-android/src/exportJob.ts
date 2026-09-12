@@ -1,4 +1,4 @@
-import { VideoExportCancelled } from '@pictor/video-core'
+import { VideoExportCancelled } from '@pictor-sdk/video-core'
 
 /**
  * One export at a time, settled exactly once, cancellable anywhere.

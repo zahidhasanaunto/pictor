@@ -1,4 +1,4 @@
-import { compileAudioMixProgram } from '@pictor/video-core'
+import { compileAudioMixProgram } from '@pictor-sdk/video-core'
 import {
   AndroidVideoPlayer,
   compositionSpikeSpec,
@@ -26,14 +26,14 @@ import {
   traceStartup,
   traceSubmission,
   type SpikeSample,
-} from '@pictor/video-android'
+} from '@pictor-sdk/video-android'
 import {
   RetentionLayer,
   runRetentionCycle,
   useExternalTexture,
   type ExternalTextureSurface,
   type RetentionLayerValue,
-} from '@pictor/video-skia'
+} from '@pictor-sdk/video-skia'
 import { Canvas, Group, Image as SkiaImage, type SkImage } from '@shopify/react-native-skia'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState, Pressable, StyleSheet, Text, View } from 'react-native'

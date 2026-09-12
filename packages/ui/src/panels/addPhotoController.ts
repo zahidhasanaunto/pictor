@@ -5,7 +5,7 @@ import {
   type InsertableImage,
   type InsertImageOptions,
   type InsertImageTransaction,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 
 /**
  * Acquiring photos from the host, then inserting them.

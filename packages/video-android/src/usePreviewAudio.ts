@@ -3,7 +3,7 @@ import {
   type ExportSourceContext,
   type MediaSource,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 import { publishState } from './previewAudioDiagnostics'

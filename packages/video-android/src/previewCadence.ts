@@ -1,4 +1,4 @@
-import { resampleClip, type ResampleRequest } from '@pictor/video-core'
+import { resampleClip, type ResampleRequest } from '@pictor-sdk/video-core'
 import type { SpikeSample } from './compositionSpike'
 import type { SubmissionRecord } from './submissionScoring'
 

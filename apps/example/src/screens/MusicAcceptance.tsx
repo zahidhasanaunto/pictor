@@ -1,4 +1,4 @@
-import { VideoProvider } from '@pictor/video-core'
+import { VideoProvider } from '@pictor-sdk/video-core'
 import {
   muteSourceAudio,
   Media3,
@@ -6,8 +6,8 @@ import {
   previewCodecLedger,
   previewFramePipeline,
   setPreviewParts,
-} from '@pictor/video-android'
-import { frameLoopTransitions } from '@pictor/video-skia'
+} from '@pictor-sdk/video-android'
+import { frameLoopTransitions } from '@pictor-sdk/video-skia'
 import React, { useEffect, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { createMusicAcceptanceProject } from '../media/musicAcceptanceFixture'

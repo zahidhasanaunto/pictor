@@ -1,4 +1,4 @@
-import type { MediaMetadata } from '@pictor/video-core'
+import type { MediaMetadata } from '@pictor-sdk/video-core'
 
 /**
  * Getting video off the device, in one place, with nothing swallowed.

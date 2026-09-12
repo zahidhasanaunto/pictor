@@ -1,4 +1,4 @@
-import { type Size } from '@pictor/core'
+import { type Size } from '@pictor-sdk/core'
 
 /**
  * Natural sizes measured by the text renderer, for hit-testing and selection.

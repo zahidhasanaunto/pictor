@@ -4,7 +4,7 @@ import {
   createVideoProject,
   createVideoStore,
   projectDuration,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it, vi } from 'vitest'
 import { advancePlayhead, type PlayheadAnchor } from '../src/useAnimatedPlayhead'
 import { scrubTimeAt } from '../src/useTimelineGestures'

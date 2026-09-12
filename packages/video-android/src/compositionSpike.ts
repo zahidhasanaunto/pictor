@@ -1,4 +1,4 @@
-import { playlistOf, type VideoProject } from '@pictor/video-core'
+import { playlistOf, type VideoProject } from '@pictor-sdk/video-core'
 import { requireNative } from './player'
 
 /**

@@ -1,4 +1,4 @@
-import { createId, type EditorStore, type Stroke } from '@pictor/core'
+import { createId, type EditorStore, type Stroke } from '@pictor-sdk/core'
 import { type GestureMetrics } from './controller'
 
 /** The active brush: kind, colour and width. Width is a fraction of document width. */

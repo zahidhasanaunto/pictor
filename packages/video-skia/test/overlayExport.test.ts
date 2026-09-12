@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { VideoScene } from '@pictor/video-core'
+import type { VideoScene } from '@pictor-sdk/video-core'
 import {
   describeResourceProblem,
   prepareOverlayExports,

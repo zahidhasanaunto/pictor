@@ -13,13 +13,13 @@ import {
   type EditorStore,
   type Layer,
   type Transform,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 
 /**
  * Orchestration tests for the Story interaction layer.
  *
- * The gesture *geometry* is covered by pure tests in @pictor/core; these
+ * The gesture *geometry* is covered by pure tests in @pictor-sdk/core; these
  * exercise what the surface does with the results — how many history entries a
  * gesture produces, what a drop on the delete target does, whether a tool
  * session can be cancelled, and that locked layers stay out of it.

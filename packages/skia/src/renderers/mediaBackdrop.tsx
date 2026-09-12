@@ -4,7 +4,7 @@ import {
   type ImageLayerData,
   type MediaBackground,
   type Size,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { Group, Image as SkiaImage, Skia, TileMode, type SkPaint } from '@shopify/react-native-skia'
 import React from 'react'
 import {
@@ -13,7 +13,7 @@ import {
   backgroundFillGeometry,
 } from '../math/mediaBackground'
 import { type AssetCache } from '../assets'
-import { type EditorRegistry } from '@pictor/core'
+import { type EditorRegistry } from '@pictor-sdk/core'
 
 /**
  * The derived media backdrop: a blurred, darkened, desaturated cover copy of

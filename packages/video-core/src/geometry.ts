@@ -9,7 +9,7 @@ import { type VideoClip } from './types'
  * point: a timeline's arithmetic is small, wrong in ways that are invisible
  * until a gesture feels off, and impossible to test through a rendered
  * component. Trim clamping, pinch focus and autoscroll are all here rather than
- * in a gesture handler, so `@pictor/video-ui` composes them and does not
+ * in a gesture handler, so `@pictor-sdk/video-ui` composes them and does not
  * reinvent them, and so a host writing its own timeline gets them for free.
  *
  * **Pixels exist here and in renderers, nowhere else.** The document stays in

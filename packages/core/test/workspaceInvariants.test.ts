@@ -12,7 +12,7 @@ import { describe, expect, it } from 'vitest'
  * library can be installed at all. A grep in a review catches them once; a test
  * catches them every time.
  *
- * These live in `@pictor/core` because it is the only package whose test
+ * These live in `@pictor-sdk/core` because it is the only package whose test
  * environment is plain Node with no React Native shims, so a filesystem sweep
  * of the whole workspace can run here and nowhere else.
  */
@@ -63,14 +63,14 @@ describe('invariant 5 — the core packages import nothing from React Native or 
     expect(offenders).toEqual([])
   })
 
-  it('keeps @pictor/video-core independent of @pictor/core', () => {
+  it('keeps @pictor-sdk/video-core independent of @pictor-sdk/core', () => {
     // Two separate document models. Coupling them would make a video project
     // drag in the image editor, and would put one package's schema changes on
     // the other's release schedule.
     const offenders: string[] = []
     for (const file of sourcesOf('video-core')) {
       for (const spec of imports(file)) {
-        if (spec.startsWith('@pictor/')) offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
+        if (spec.startsWith('@pictor-sdk/')) offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
       }
     }
     expect(offenders).toEqual([])
@@ -78,7 +78,7 @@ describe('invariant 5 — the core packages import nothing from React Native or 
 
   it('gives video-core no runtime dependencies, and react only as an optional peer', () => {
     // React arrived with the timeline editor's store bindings, and it is
-    // optional for the same reason it is optional in @pictor/core: the document
+    // optional for the same reason it is optional in @pictor-sdk/core: the document
     // model has to remain usable — and testable — with no React at all.
     // Anything beyond react here would mean the pure package had acquired a
     // real dependency, which is the thing this guards.
@@ -97,7 +97,7 @@ describe('invariant 5 — the core packages import nothing from React Native or 
 
 describe('the video UI package stays a UI package', () => {
   it('depends on video-core and React Native, never on Skia or an adapter', () => {
-    // @pictor/video-ui draws a timeline out of React Native views over pure
+    // @pictor-sdk/video-ui draws a timeline out of React Native views over pure
     // arithmetic. A Skia dependency would make it a renderer, and an adapter
     // dependency would make installing it drag in native code — the two things
     // that would stop a host from replacing it or using it with another
@@ -105,8 +105,8 @@ describe('the video UI package stays a UI package', () => {
     const pkg = JSON.parse(readFileSync(join(ROOT, 'packages/video-ui/package.json'), 'utf8'))
     expect(pkg.dependencies ?? {}).toEqual({})
     const peers = Object.keys(pkg.peerDependencies ?? {})
-    expect(peers).toContain('@pictor/video-core')
-    expect(peers.filter((p) => p.startsWith('@pictor/'))).toEqual(['@pictor/video-core'])
+    expect(peers).toContain('@pictor-sdk/video-core')
+    expect(peers.filter((p) => p.startsWith('@pictor-sdk/'))).toEqual(['@pictor-sdk/video-core'])
     expect(peers).not.toContain('@shopify/react-native-skia')
   })
 
@@ -115,8 +115,8 @@ describe('the video UI package stays a UI package', () => {
     for (const file of sourcesOf('video-ui')) {
       for (const spec of imports(file)) {
         if (spec.startsWith('@shopify/react-native-skia')) offenders.push(`${file} → ${spec}`)
-        if (spec.startsWith('@pictor/video-android')) offenders.push(`${file} → ${spec}`)
-        if (spec.startsWith('@pictor/video-skia')) offenders.push(`${file} → ${spec}`)
+        if (spec.startsWith('@pictor-sdk/video-android')) offenders.push(`${file} → ${spec}`)
+        if (spec.startsWith('@pictor-sdk/video-skia')) offenders.push(`${file} → ${spec}`)
       }
     }
     expect(offenders).toEqual([])
@@ -230,7 +230,7 @@ describe('invariant 4 — native code lives only in separately installed adapter
         ...manifest.peerDependencies,
       } as Record<string, string>
       for (const name of Object.keys(declared)) {
-        if (ADAPTERS.some((a) => name === `@pictor/${a}`)) offenders.push(`${pkg} → ${name}`)
+        if (ADAPTERS.some((a) => name === `@pictor-sdk/${a}`)) offenders.push(`${pkg} → ${name}`)
       }
     }
     expect(offenders).toEqual([])
@@ -271,7 +271,7 @@ describe('invariant 6 — Skia, Reanimated and Gesture Handler are peers, never 
     for (const file of sourcesOf(pkg)) {
       for (const spec of imports(file)) {
         const name = spec.startsWith('@') ? spec.split('/').slice(0, 2).join('/') : spec.split('/')[0]!
-        if (shared.includes(name) || name.startsWith('@pictor/')) used.add(name)
+        if (shared.includes(name) || name.startsWith('@pictor-sdk/')) used.add(name)
       }
     }
     for (const name of used) expect(peers).toContain(name)
@@ -353,7 +353,7 @@ describe('invariant 3 — the command set is closed', () => {
     expect(switches).toEqual(['packages/core/src/history.ts', 'packages/core/src/reducer.ts'])
   })
 
-  it('has no command handling outside @pictor/core', () => {
+  it('has no command handling outside @pictor-sdk/core', () => {
     // A branch in the renderer or the UI would be a second reducer by another
     // name, and would make a document's meaning depend on which package saw it.
     const offenders: string[] = []
@@ -399,7 +399,7 @@ describe('the example app is a host, not part of the library', () => {
     const offenders: string[] = []
     for (const file of walk(join(ROOT, 'apps/example/src')).filter((f) => /\.tsx?$/.test(f))) {
       for (const spec of imports(file)) {
-        if (spec.includes('packages/') || /^@pictor\/[^/]+\//.test(spec)) {
+        if (spec.includes('packages/') || /^@pictor-sdk\/[^/]+\//.test(spec)) {
           offenders.push(`${file.slice(ROOT.length + 1)} → ${spec}`)
         }
       }
@@ -446,28 +446,28 @@ describe('the working tree matches the committed API surface', () => {
   })
 })
 
-describe('@pictor/ui is optional, and provably so', () => {
+describe('@pictor-sdk/ui is optional, and provably so', () => {
   const HEADLESS = join(ROOT, 'apps/example/src/screens/Headless.tsx')
 
-  it('the headless screen builds an editor without importing @pictor/ui', () => {
+  it('the headless screen builds an editor without importing @pictor-sdk/ui', () => {
     // CLAUDE.md's definition of done for v0.1: one screen rebuilds a minimal
     // editor from core hooks plus <EditorCanvas/> alone. Asserted here rather
     // than believed, because the day it quietly imports a panel is the day the
     // "replace any part of the UI" claim stops being true.
     //
     // Checked against the imports rather than the raw text — the file mentions
-    // @pictor/ui in a comment saying it does not import it.
-    expect(imports(HEADLESS)).not.toContain('@pictor/ui')
+    // @pictor-sdk/ui in a comment saying it does not import it.
+    expect(imports(HEADLESS)).not.toContain('@pictor-sdk/ui')
   })
 
   it('and does it with the public entry points only', () => {
     const specifiers = imports(HEADLESS)
-    expect(specifiers).toContain('@pictor/core')
-    expect(specifiers).toContain('@pictor/skia')
-    expect(specifiers.filter((s) => s.startsWith('@pictor/'))).toEqual([
-      '@pictor/core',
-      '@pictor/luts-classic',
-      '@pictor/skia',
+    expect(specifiers).toContain('@pictor-sdk/core')
+    expect(specifiers).toContain('@pictor-sdk/skia')
+    expect(specifiers.filter((s) => s.startsWith('@pictor-sdk/'))).toEqual([
+      '@pictor-sdk/core',
+      '@pictor-sdk/luts-classic',
+      '@pictor-sdk/skia',
     ])
   })
 
@@ -477,7 +477,7 @@ describe('@pictor/ui is optional, and provably so', () => {
     // rendering concerns and the "one time-aware composition path" boundary is
     // no longer being decided in video-core.
     const specifiers = imports(join(ROOT, 'apps/example/src/screens/HeadlessVideo.tsx'))
-    expect(specifiers.filter((s) => s.startsWith('@pictor/'))).toEqual(['@pictor/video-core'])
+    expect(specifiers.filter((s) => s.startsWith('@pictor-sdk/'))).toEqual(['@pictor-sdk/video-core'])
   })
 
   it('every editor slot can be replaced or removed', () => {

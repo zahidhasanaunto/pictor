@@ -7,7 +7,7 @@ import {
   type LutRef,
   type Renderer,
   type StickerLayerData,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { drawAsImage, ImageFormat, type SkImage } from '@shopify/react-native-skia'
 import { type ReactNode } from 'react'
 import { createAssetCache, type AssetCache } from './assets'

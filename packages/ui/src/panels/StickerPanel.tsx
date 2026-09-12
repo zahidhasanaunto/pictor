@@ -1,4 +1,4 @@
-import { createId, useEditor, type Size } from '@pictor/core'
+import { createId, useEditor, type Size } from '@pictor-sdk/core'
 import React from 'react'
 import { Image, Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'

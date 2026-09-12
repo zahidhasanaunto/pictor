@@ -15,8 +15,8 @@ export default defineConfig({
       'react-native-worklets': stub('worklets'),
       'react-native': stub('react-native'),
       '@shopify/react-native-skia': stub('skia'),
-      '@pictor/skia': stub('skia'),
-      '@pictor/core': new URL('../core/src/index.ts', import.meta.url).pathname,
+      '@pictor-sdk/skia': stub('skia'),
+      '@pictor-sdk/core': new URL('../core/src/index.ts', import.meta.url).pathname,
     },
   },
 })

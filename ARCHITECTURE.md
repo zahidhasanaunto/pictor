@@ -3,12 +3,12 @@
 ## Package graph
 
 ```
-@pictor/core ──(peer: react)──────────────┐
+@pictor-sdk/core ──(peer: react)──────────────┐
      ▲                                    │
      │ types, hooks, dispatch             │
-@pictor/skia ──(peer: RN, skia)──── @pictor/ui ──(peer: RN, reanimated, gesture-handler)
+@pictor-sdk/skia ──(peer: RN, skia)──── @pictor-sdk/ui ──(peer: RN, reanimated, gesture-handler)
      ▲
-@pictor/luts-classic (assets only, depends on core types)
+@pictor-sdk/luts-classic (assets only, depends on core types)
 apps/example (Expo) consumes all
 ```
 
@@ -28,7 +28,7 @@ The image layer carries the color pipeline: `{ lut?: {id,intensity}, adjustments
 - Selection and `activeTool` are **ephemeral UI state** in the store, outside the document, excluded from history and serialization.
 - Tool sheets use `beginBatch → edits → endBatch`; `cancelBatch` restores the opening document without creating an undo entry.
 
-## Rendering pipeline (@pictor/skia)
+## Rendering pipeline (@pictor-sdk/skia)
 
 ```
 <EditorCanvas>                       exportDocument(doc, spec)
@@ -50,7 +50,7 @@ The image layer carries the color pipeline: `{ lut?: {id,intensity}, adjustments
 - **Export:** `Skia.Surface.MakeOffscreen(w, h)` at document size × `spec.scale`, same `renderDocument`, `makeImageSnapshot().encodeToBytes()`. Clamp by `maxDimension`. Never snapshot the on-screen view.
 - **Text fill (known-hard):** `perLine` rounded highlight requires Paragraph line metrics → build one rounded-rect path per line with corner joins between adjacent lines of different width. Prototype first (IMPLEMENTATION Phase 2 spike). If metrics are insufficient, fall back to `solid` block fill for v0.1 and keep `perLine` experimental.
 
-## Gestures (@pictor/ui, reusable from @pictor/skia helpers)
+## Gestures (@pictor-sdk/ui, reusable from @pictor-sdk/skia helpers)
 
 Pan/pinch/rotate composed on the UI thread (Gesture Handler + Reanimated shared values). During gesture: write to shared values only; on end: `beginBatch → layer/transform → endBatch`. Snapping: rotation ±0/90/180 within 4°, center guides at x/y = 0.5; haptic on snap (via optional callback prop — no haptics dependency in the library). Hit-testing: inverse-transform the touch into layer space, default bbox, per-type override (`draw` tests stroke distance).
 
@@ -63,7 +63,7 @@ same `renderDocument`; it is committed to normalized document geometry before ex
 
 `createEditor({ profile, plugins })` builds a registry: layerTypes, tools, luts, fonts. Built-ins are themselves a plugin (`corePlugin`) registered first — proves the API is sufficient. Duplicate type/tool ids throw at init. Profiles select and order tools/luts/adjustments; UI renders from the profile, never from hardcoded lists.
 
-## Default UI (@pictor/ui)
+## Default UI (@pictor-sdk/ui)
 
 Slot-based: `<Editor>` composes `TopBar / CanvasStage / ToolRail / ToolPanelHost / FilterStrip / AdjustmentSlider / LayerHandles`, each overridable via a `slots` prop and all built on public hooks. Theming via a token object (colors, radii, spacing, font) on context — no style props on individual components.
 

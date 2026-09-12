@@ -6,7 +6,7 @@ not know what a platform's picker returns, and must not grow code that guesses.
 
 ## What the adapters require
 
-`@pictor/video-android` opens whatever URI it is given with Media3, and
+`@pictor-sdk/video-android` opens whatever URI it is given with Media3, and
 `ThumbnailDecoder` opens the same URI with `MediaMetadataRetriever`. Both need
 the URI to be:
 

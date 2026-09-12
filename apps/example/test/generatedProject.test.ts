@@ -26,7 +26,7 @@ describeGenerated('the generated Android project carries what the config asked f
   const read = (path: string) => readFileSync(join(ANDROID, path), 'utf8')
 
   it('has the adapter minimum SDK', () => {
-    // From `@pictor/video-android`'s config plugin. Was a hand edit, which a
+    // From `@pictor-sdk/video-android`'s config plugin. Was a hand edit, which a
     // clean prebuild silently removed.
     const properties = read('gradle.properties')
     const match = properties.match(/^android\.minSdkVersion=(\d+)$/m)

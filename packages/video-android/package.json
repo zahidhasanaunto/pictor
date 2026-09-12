@@ -1,7 +1,7 @@
 {
-  "name": "@pictor/video-android",
+  "name": "@pictor-sdk/video-android",
   "version": "0.1.0",
-  "description": "Optional Android video playback adapter for Pictor. Requires Android API 26+.",
+  "description": "Optional Android video playback and export adapter for Pictor. Requires Android API 29+.",
   "license": "MIT",
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
@@ -12,9 +12,16 @@
     "src",
     "!android/build",
     "!android/.cxx",
-    "CMakeLists.txt",
     "app.plugin.js",
-    "plugin"
+    "plugin",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!src/**/__tests__/**",
+    "!dist/**/*.test.*",
+    "react-native.config.js",
+    "!android/src/test",
+    "!android/.gradle"
   ],
   "scripts": {
     "build": "tsup",
@@ -22,7 +29,7 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@pictor/video-core": "workspace:^",
+    "@pictor-sdk/video-core": "workspace:^",
     "react-native": ">=0.76.0",
     "@shopify/react-native-skia": ">=2.0.0",
     "react": ">=18.0.0",
@@ -30,7 +37,7 @@
     "react-native-reanimated": ">=3.16.0"
   },
   "devDependencies": {
-    "@pictor/video-core": "workspace:*",
+    "@pictor-sdk/video-core": "workspace:*",
     "react-native": "^0.81.0",
     "tsup": "^8.0.0",
     "typescript": "^5.8.3",
@@ -58,5 +65,18 @@
     "react-native-reanimated": {
       "optional": true
     }
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/video-android"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
   }
 }

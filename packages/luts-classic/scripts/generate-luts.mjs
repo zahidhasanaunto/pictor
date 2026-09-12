@@ -1,5 +1,5 @@
 // Generates the 12 classic LUT strips as 512×512 PNGs (64³ cube, 8×8 tiles;
-// tile = blue slice, x = red, y = green — must match @pictor/skia lutTexel).
+// tile = blue slice, x = red, y = green — must match @pictor-sdk/skia lutTexel).
 // Zero dependencies: minimal PNG encoder over node:zlib.
 import { deflateSync } from 'node:zlib'
 import { writeFileSync, mkdirSync } from 'node:fs'

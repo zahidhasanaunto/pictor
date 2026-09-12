@@ -12,7 +12,7 @@ import {
   type Layer,
   type TextLayerData,
   type TextSpan,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 
 /**

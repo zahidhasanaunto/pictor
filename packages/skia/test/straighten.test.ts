@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { straightenCoverScale } from '../src/math/straighten'
-import { coverScale, rotationMatrix } from '@pictor/core'
+import { coverScale, rotationMatrix } from '@pictor-sdk/core'
 
 describe('straighten cover scale', () => {
   it('no rotation → no zoom', () => {

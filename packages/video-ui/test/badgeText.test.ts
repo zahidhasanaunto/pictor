@@ -1,4 +1,4 @@
-import { clipDuration, createVideoClip, type VideoClip } from '@pictor/video-core'
+import { clipDuration, createVideoClip, type VideoClip } from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import { IDLE_TRIM, badgeText, type TrimVisual } from '../src/trimVisual'
 

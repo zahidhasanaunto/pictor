@@ -20,7 +20,7 @@ import { type VideoProject } from '../types'
  * A thin `useSyncExternalStore` layer over {@link createVideoStore}, deliberately
  * — everything here is a selector or a callback, and the model underneath stays
  * usable and testable without React. `react` is an **optional** peer, matching
- * `@pictor/core`: importing this package does not require it.
+ * `@pictor-sdk/core`: importing this package does not require it.
  *
  * The hooks select narrowly. A timeline strip re-rendering because the playhead
  * moved is the difference between a scrub that tracks the finger and one that

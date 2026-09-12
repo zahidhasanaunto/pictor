@@ -1,4 +1,4 @@
-import { createVideoClip, type VideoClip } from '@pictor/video-core'
+import { createVideoClip, type VideoClip } from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   filmstripRange,

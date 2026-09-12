@@ -1,4 +1,4 @@
-import { type Rect, type Size } from '@pictor/core'
+import { type Rect, type Size } from '@pictor-sdk/core'
 
 /**
  * Pure crop math for the Crop tool (unit-tested in Node).

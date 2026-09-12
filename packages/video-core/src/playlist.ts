@@ -17,7 +17,7 @@ import { type MediaSource, type VideoClip, type VideoProject } from './types'
  * test, rather than being written twice in Kotlin and TypeScript.
  *
  * Nothing in this file knows what a player is. It maps a project to a
- * description of a playlist; `@pictor/video-android` turns that into
+ * description of a playlist; `@pictor-sdk/video-android` turns that into
  * `MediaItem`s.
  *
  * @experimental

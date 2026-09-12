@@ -1,5 +1,5 @@
-import { deleteTargetFromProfile, useEditor } from '@pictor/core'
-import { useCanvasMetrics } from '@pictor/skia'
+import { deleteTargetFromProfile, useEditor } from '@pictor-sdk/core'
+import { useCanvasMetrics } from '@pictor-sdk/skia'
 import React from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { useTheme } from '../theme'

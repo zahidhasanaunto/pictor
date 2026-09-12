@@ -1,5 +1,5 @@
-import { baseImageLayer, useEditor, useLuts, type ImageLayerData, type LutRef } from '@pictor/core'
-import { useRenderer } from '@pictor/skia'
+import { baseImageLayer, useEditor, useLuts, type ImageLayerData, type LutRef } from '@pictor-sdk/core'
+import { useRenderer } from '@pictor-sdk/skia'
 import { Canvas, Image as SkiaImage, type SkImage } from '@shopify/react-native-skia'
 import React, { useEffect, useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'

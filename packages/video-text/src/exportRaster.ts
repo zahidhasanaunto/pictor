@@ -1,5 +1,5 @@
-import type { Rect, Size } from '@pictor/video-core'
-import type { TextFillBox } from '@pictor/skia'
+import type { Rect, Size } from '@pictor-sdk/video-core'
+import type { TextFillBox } from '@pictor-sdk/skia'
 import type { SkParagraph } from '@shopify/react-native-skia'
 
 /**

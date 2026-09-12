@@ -5,8 +5,8 @@ import {
   ACCEPTANCE_SEAMS,
   ACCEPTANCE_SPANS,
 } from '../src/media/textAcceptanceSpans'
-import { assignOverlayLanes, overlayLaneCount, spanContains } from '@pictor/video-core'
-import type { VideoOverlay } from '@pictor/video-core'
+import { assignOverlayLanes, overlayLaneCount, spanContains } from '@pictor-sdk/video-core'
+import type { VideoOverlay } from '@pictor-sdk/video-core'
 
 /**
  * The acceptance document must contain the cases the gate names.

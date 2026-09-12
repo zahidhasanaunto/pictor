@@ -332,7 +332,7 @@ export function isOverDeleteTarget(
  * `interaction.layers.selectionChrome: false`: there is no selected-then-act
  * step to visualise, and handles on the base photo would be misleading.
  *
- * Separate from the render-time rule in `@pictor/skia`, which additionally
+ * Separate from the render-time rule in `@pictor-sdk/skia`, which additionally
  * suppresses chrome on export — this answers only "does this editor use
  * chrome at all", which is a profile question and so belongs in core.
  */

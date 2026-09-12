@@ -3,8 +3,8 @@ import {
   createVideoProject,
   type VideoOverlay,
   type VideoProject,
-} from '@pictor/video-core'
-import { createTextOverlay } from '@pictor/video-text'
+} from '@pictor-sdk/video-core'
+import { createTextOverlay } from '@pictor-sdk/video-text'
 import { FIXTURE_CLIPS, SPANS } from './textTrackSpans'
 
 /**

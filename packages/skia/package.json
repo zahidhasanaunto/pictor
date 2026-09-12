@@ -1,5 +1,5 @@
 {
-  "name": "@pictor/skia",
+  "name": "@pictor-sdk/skia",
   "version": "0.1.0",
   "description": "Skia renderer for the Pictor photo editor: canvas, layer renderers, LUT + adjustment pipeline, export.",
   "license": "MIT",
@@ -19,7 +19,12 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!src/**/__tests__/**",
+    "!dist/**/*.test.*"
   ],
   "scripts": {
     "build": "tsup",
@@ -27,16 +32,29 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@pictor/core": "workspace:^",
+    "@pictor-sdk/core": "workspace:^",
     "@shopify/react-native-skia": ">=1.5.0",
     "react": ">=18.0.0",
     "react-native": ">=0.76.0"
   },
   "devDependencies": {
-    "@pictor/core": "workspace:*",
+    "@pictor-sdk/core": "workspace:*",
     "@shopify/react-native-skia": "^2.0.0",
     "@types/react": "^19.0.0",
     "react": "^19.1.0",
     "react-native": "^0.81.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/skia"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
   }
 }

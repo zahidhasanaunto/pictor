@@ -1,4 +1,4 @@
-// Monorepo-aware Metro config: watch the workspace root so the @pictor/*
+// Monorepo-aware Metro config: watch the workspace root so the @pictor-sdk/*
 // packages resolve from source, and force ONE copy of react and the native
 // peer libraries. With pnpm, each workspace package has its own symlinked
 // node_modules — without this, Metro can bundle two `react`s (hook errors)

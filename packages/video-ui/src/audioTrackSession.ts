@@ -11,7 +11,7 @@ import {
   type AudioItem,
   type AudioSpan,
   type VideoCommand,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * Turning a settled audio gesture into exactly one command.
@@ -31,7 +31,7 @@ import {
  *
  * ## Nothing here re-decides a bound
  *
- * Every clamp comes from `@pictor/video-core`, so a nudge action and a drag
+ * Every clamp comes from `@pictor-sdk/video-core`, so a nudge action and a drag
  * cannot disagree about where a boundary is. This module chooses the command;
  * it does not choose the value.
  *

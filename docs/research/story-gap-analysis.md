@@ -1,6 +1,6 @@
 # Story interaction — capability and gap analysis
 
-Audit of `@pictor/core`, `@pictor/skia`, `@pictor/ui` and `apps/example`
+Audit of `@pictor-sdk/core`, `@pictor-sdk/skia`, `@pictor-sdk/ui` and `apps/example`
 against the behaviour recorded in [`story-editor-ux.md`](./story-editor-ux.md)
 and the Milestone 1 requirements.
 
@@ -63,7 +63,7 @@ untouched.
 
 **Geometry lives in core.** All gesture math — composition, focal zoom,
 clamping, resistance, snapping with hysteresis, delete-target hit testing — is
-pure, normalized and Node-testable in `@pictor/core`. `@pictor/ui` owns only
+pure, normalized and Node-testable in `@pictor-sdk/core`. `@pictor-sdk/ui` owns only
 Gesture Handler wiring and presentation. This keeps the split the architecture
 already mandates and makes the required tests pure geometry tests.
 
@@ -89,7 +89,7 @@ research doc.
 
 | Question | Finding |
 | --- | --- |
-| How is the base image distinguished? | Bottom-most layer that is an `image` — index `0` with `type === 'image'`. `isDirectManipulationLayer` encodes exactly that, and `@pictor/ui`'s `useBaseImageLayer` finds the same layer for the filter/adjust/crop tools. |
+| How is the base image distinguished? | Bottom-most layer that is an `image` — index `0` with `type === 'image'`. `isDirectManipulationLayer` encodes exactly that, and `@pictor-sdk/ui`'s `useBaseImageLayer` finds the same layer for the filter/adjust/crop tools. |
 | Why is it excluded from overlay gestures? | `STORY_PROFILE.interaction.layers.excludeBaseImage = true`. Without it, dragging anywhere on the canvas would move the photo, because the base image covers every point and would win every hit test. |
 | What can be reused from Post crop? | The *shape* of `CropGestureSurface`: shared-value pan/pinch/rotate, focal zoom, rubber-band resistance, `withTiming` settle, double-tap zoom, rotation-aware bounds. Its bounds/resistance maths is re-derived inline in the worklet rather than shared with core, and it re-bases only when all recognizers end — so it still carries the pointer-transition jump that Milestone 1 fixed for overlays. It is reused as a *model*, not extended in place, so the Post surface is not destabilised. |
 | Can the existing model represent Story media positioning? | **Yes, with no public document-type change.** Position, zoom and rotation are exactly `Transform.{x, y, scale, rotation}` on the base image layer. `crop` and `straighten` stay untouched: Story positioning is not cropping — the canvas clips, and the source is never rewritten. |
@@ -113,8 +113,8 @@ research doc.
    the second double-tap returns toward the initial fit.
 6. A media session is exactly one undo entry; a no-op session is none; Cancel
    restores the pre-session state exactly; undo/redo cross the session as a unit.
-7. All gesture geometry is pure and unit-tested in `@pictor/core`; routing lives
-   in `@pictor/ui` and is tested without the example; `apps/example` contains no
+7. All gesture geometry is pure and unit-tested in `@pictor-sdk/core`; routing lives
+   in `@pictor-sdk/ui` and is tested without the example; `apps/example` contains no
    geometry, rendering, history or gesture logic.
 8. Post documents render and behave exactly as before.
 
@@ -129,7 +129,7 @@ photos.
 **Transient representation.** The same mechanism Milestone 1 proved: shared
 values on the UI thread, published through `previewTransforms` so the preview
 re-renders without React state, with a single `layer/transform` written when the
-gesture settles. Pure maths lives in `@pictor/core` (`storyMedia.ts`); the UI
+gesture settles. Pure maths lives in `@pictor-sdk/core` (`storyMedia.ts`); the UI
 thread runs a worklet twin that a parity test pins to core across an input grid,
 because a worklet may only call other worklets and core cannot carry the
 directive.
@@ -161,7 +161,7 @@ a panel, so opening it captures the pre-session document, Done commits one undo
 entry, Cancel and unmount roll back, and switching tools cannot leave a batch
 open.
 
-**Routing.** Precedence is explicit and lives in `@pictor/ui`, decided by the
+**Routing.** Precedence is explicit and lives in `@pictor-sdk/ui`, decided by the
 active tool: `media` → base-media surface only; `draw` → drawing owns the
 surface; otherwise → overlay hit-testing, which already excludes the base image
 via `excludeBaseImage`. Overlay *image* layers stay eligible overlays because

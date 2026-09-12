@@ -4,7 +4,7 @@ import {
   createVideoProject,
   type ExportSourceContext,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * What the exporter refuses, and what it hands to native.

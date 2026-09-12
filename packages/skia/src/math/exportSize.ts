@@ -1,4 +1,4 @@
-import { type ExportSpec, type Size } from '@pictor/core'
+import { type ExportSpec, type Size } from '@pictor-sdk/core'
 
 /** The output size an export will actually produce, after `maxDimension` clamping. */
 export interface ResolvedExportSize {

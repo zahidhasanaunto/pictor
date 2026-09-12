@@ -7,7 +7,7 @@ import {
   projectDuration,
   MICROS_PER_SECOND,
   type TimelineViewport,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

@@ -2,7 +2,7 @@ import {
   type EditorRegistry,
   type Layer,
   type LayerRenderContext,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { type ReactNode } from 'react'
 import { type AssetCache } from '../assets'
 import { type FontStore } from '../fonts'

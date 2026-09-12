@@ -10,7 +10,7 @@ import {
   resolveVideoScene,
   type OverlayTransformDraft,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { createOverlayMeasurementCache, revisionOf, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'

@@ -1,4 +1,4 @@
-import { type TextLayerData } from '@pictor/core'
+import { type TextLayerData } from '@pictor-sdk/core'
 import {
   PaintStyle,
   Skia,

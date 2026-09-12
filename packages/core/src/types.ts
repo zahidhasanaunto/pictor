@@ -1,5 +1,5 @@
 /**
- * @pictor/core — pure TypeScript. No react-native, no @shopify/react-native-skia.
+ * @pictor-sdk/core — pure TypeScript. No react-native, no @shopify/react-native-skia.
  * This file is the contract, seeded from `editor-core.types.ts` (CLAUDE.md
  * invariant 7). Additive changes only; changing or removing existing shapes
  * requires explicit approval.
@@ -754,7 +754,7 @@ export const STORY_PROFILE: EditorProfile = {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Renderer contract (@pictor/skia implements this)
+// Renderer contract (@pictor-sdk/skia implements this)
 // ─────────────────────────────────────────────────────────────
 
 /**
@@ -789,7 +789,7 @@ export interface Renderer<TNode = unknown> {
 }
 
 // ─────────────────────────────────────────────────────────────
-// Headless API (@pictor/core react bindings implement this)
+// Headless API (@pictor-sdk/core react bindings implement this)
 // ─────────────────────────────────────────────────────────────
 
 /**

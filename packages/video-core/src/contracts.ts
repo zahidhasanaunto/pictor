@@ -5,7 +5,7 @@ import { type MediaMetadata, type MediaSource, type Size, type VideoProject } fr
  * What this package needs from the outside, declared and never implemented.
  *
  * Decoding a video frame, keeping a playback clock and encoding a file all
- * require platform code. `@pictor/video-core` has none and must keep none — so
+ * require platform code. `@pictor-sdk/video-core` has none and must keep none — so
  * it states the shape of each capability and takes it as an argument.
  *
  * That is what lets the timeline be tested in plain Node against fakes, and

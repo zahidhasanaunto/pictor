@@ -6,7 +6,7 @@ import {
   useVideoStore,
   type ThumbnailProvider,
   type VideoClip,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import React, { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   Image,
@@ -45,7 +45,7 @@ import { SCRIM, TYPE } from './tokens'
  * the order it started from. Opening and closing this sheet touch no history at
  * all, which is what lets Done be the only control.
  *
- * `@pictor/video-core` remains able to roll back, and the session is exported,
+ * `@pictor-sdk/video-core` remains able to roll back, and the session is exported,
  * so a host that wants a Cancel or an in-track drag can build one. This
  * component is the measured default, not the only arrangement.
  *

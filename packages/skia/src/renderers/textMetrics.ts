@@ -1,4 +1,4 @@
-import { type TextLayerData, type TextSpan } from '@pictor/core'
+import { type TextLayerData, type TextSpan } from '@pictor-sdk/core'
 
 /**
  * The document-pixel numbers a text span renders with.

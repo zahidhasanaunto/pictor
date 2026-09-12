@@ -1,4 +1,4 @@
-import type { TextLayerData } from '@pictor/core'
+import type { TextLayerData } from '@pictor-sdk/core'
 
 /**
  * What a text overlay's payload must contain, checked without drawing anything.
@@ -17,7 +17,7 @@ import type { TextLayerData } from '@pictor/core'
 /**
  * Is this opaque payload a text overlay's data?
  *
- * **Validation lives here, at the renderer boundary.** `@pictor/video-skia`
+ * **Validation lives here, at the renderer boundary.** `@pictor-sdk/video-skia`
  * never inspects `overlay.data` — it cannot, because `data` is an open
  * `JsonValue` and only the renderer claiming a type knows what shape it should
  * be. Rejecting here turns a malformed payload into an `invalid` measurement

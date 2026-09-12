@@ -4,8 +4,8 @@ import {
   useEditor,
   type ImageLayerData,
   type LuxState,
-} from '@pictor/core'
-import { useLuxAnalysis } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { useLuxAnalysis } from '@pictor-sdk/skia'
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'

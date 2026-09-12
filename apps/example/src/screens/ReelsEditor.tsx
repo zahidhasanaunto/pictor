@@ -34,7 +34,7 @@ import {
   trimOverlayEnd,
   trimOverlayStart,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import {
   usePreviewAudio,
   Media3,
@@ -42,12 +42,12 @@ import {
   useCompositionPlayback,
   useVideoSurface,
   videoSurfaceSlot,
-} from '@pictor/video-android'
+} from '@pictor-sdk/video-android'
 import {
   useComposedVideoFrame,
   useExternalTexture,
   type ExternalTextureSurface,
-} from '@pictor/video-skia'
+} from '@pictor-sdk/video-skia'
 import {
   audioFadeCycleCommand,
   AUDIO_FADE_STEP_US,
@@ -111,15 +111,15 @@ import {
   createRevealCoordinator,
   monotonicNow,
   type VideoToolItem,
-} from '@pictor/video-ui'
-import { clampZoom } from '@pictor/video-core'
+} from '@pictor-sdk/video-ui'
+import { clampZoom } from '@pictor-sdk/video-core'
 import {
   EMPHASIS,
   TYPE,
   editorLayout,
   rectStyle,
   transportLayout,
-} from '@pictor/video-ui'
+} from '@pictor-sdk/video-ui'
 import { Canvas, Picture } from '@shopify/react-native-skia'
 import { GestureDetector } from 'react-native-gesture-handler'
 import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
@@ -144,12 +144,12 @@ import {
   createMediaStoreSaver,
   shareSavedMedia,
   sweepPendingMediaSaves,
-} from '@pictor/video-android'
+} from '@pictor-sdk/video-android'
 import { useVideoPicker } from '../media/useVideoPicker'
 import { useAudioPicker } from '../media/useAudioPicker'
 import { createTextEditing, releaseDeferredFace, type TextEditing } from '../media/textEditing'
-import { createOverlayStagingSink, sweepOverlayStaging } from '@pictor/video-android'
-import { prepareProgramOverlayExports } from '@pictor/video-skia'
+import { createOverlayStagingSink, sweepOverlayStaging } from '@pictor-sdk/video-android'
+import { prepareProgramOverlayExports } from '@pictor-sdk/video-skia'
 import { GATE_DEFERRED, GATE_REJECTING } from '../media/textFaces'
 import { createResourceOwner } from '../media/disposableGraph'
 import {
@@ -157,7 +157,7 @@ import {
   createTextOverlay,
   duplicateTextOverlay,
   type TextDraft,
-} from '@pictor/video-text'
+} from '@pictor-sdk/video-text'
 
 /** The host's palette. Pictor's own colours; nothing sampled from anywhere. */
 const THEME: TimelineTheme = {
@@ -986,7 +986,7 @@ function Editor(props: { previewAudioEnabled: boolean }) {
    * Each one is a whole command through the existing reducer branches —
    * `overlay/move` for a move, `overlay/trim` for an edge, `overlay/add` for a
    * duplicate, `overlay/remove` for a delete. The clamps come from
-   * `@pictor/video-core`, which is also what the gestures use, so a nudge and a
+   * `@pictor-sdk/video-core`, which is also what the gestures use, so a nudge and a
    * drag cannot disagree about where a boundary is.
    */
   const nudgeTextOverlay = useCallback(
@@ -1193,7 +1193,7 @@ function Editor(props: { previewAudioEnabled: boolean }) {
    * The host supplies the shared playhead and four callbacks. It does not
    * decide what a touch means, where the slop threshold is, or which of scrub,
    * trim, tap and zoom a given drag turns out to be — all of that is
-   * `@pictor/video-ui`'s, which is the point of the package.
+   * `@pictor-sdk/video-ui`'s, which is the point of the package.
    */
   const gestures = useTimelineGestures({
     widthPx: trackWidth,
@@ -1261,7 +1261,7 @@ function Editor(props: { previewAudioEnabled: boolean }) {
    * app needs no broad media permission and never sees anything the user did
    * not choose. Normalisation from the platform's asset shape to Pictor's
    * `{ kind: 'uri', uri }` happens in `pickVideos`, at the host boundary: no
-   * `@pictor/*` package may depend on a picker.
+   * `@pictor-sdk/*` package may depend on a picker.
    *
    * Failures are shown rather than swallowed. A press awaits and routes the
    * outcome; there is no path where a rejected promise leaves a dead button.
@@ -2571,7 +2571,7 @@ function Preview(props: {
     /*
       The host's own renderer and the resources it prepared.
 
-      `@pictor/video-skia` never looks inside either: it finds the renderer that
+      `@pictor-sdk/video-skia` never looks inside either: it finds the renderer that
       claims `'text'` and hands back the resource the scene named. That is what
       keeps the text renderer opt-in and this screen's choice.
     */

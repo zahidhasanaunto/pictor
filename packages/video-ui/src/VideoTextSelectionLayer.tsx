@@ -2,7 +2,7 @@ import React, { useMemo } from 'react'
 import { StyleSheet, View } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS, useSharedValue, type SharedValue } from 'react-native-reanimated'
-import type { VideoProject, VideoTransform } from '@pictor/video-core'
+import type { VideoProject, VideoTransform } from '@pictor-sdk/video-core'
 import {
   commitOverlayTransform,
   draftOverlayTransform,

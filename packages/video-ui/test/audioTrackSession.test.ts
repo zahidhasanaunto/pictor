@@ -17,13 +17,13 @@ import {
   type AudioItem,
   type Micros,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * One gesture, one command, one Undo step.
  *
  * The failure this guards against is not a wrong value — the clamps live in
- * `@pictor/video-core` and are tested there. It is a drag that dispatches
+ * `@pictor-sdk/video-core` and are tested there. It is a drag that dispatches
  * *twice*, so Undo takes two presses and the state in between is one the
  * document should never hold.
  */

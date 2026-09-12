@@ -1,4 +1,4 @@
-import type { Micros } from '@pictor/video-core'
+import type { Micros } from '@pictor-sdk/video-core'
 
 /**
  * Where the ruler's marks go, as arithmetic.

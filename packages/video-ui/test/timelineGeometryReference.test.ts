@@ -9,7 +9,7 @@ import {
   type ClipPlacement,
   type VideoClip,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import { filmstripTranslate, filmstripWidth } from '../src/trimFilmstrip'
 import { trimBounds } from '../src/trimSession'

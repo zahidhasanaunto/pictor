@@ -3,7 +3,7 @@ import type {
   ExportSourceContext,
   MediaSource,
   VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * Turning a compiled mix program's spans into files to decode.

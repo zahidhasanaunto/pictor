@@ -1,5 +1,5 @@
 {
-  "name": "@pictor/video-skia",
+  "name": "@pictor-sdk/video-skia",
   "version": "0.1.0",
   "description": "Time-aware Skia presentation for Pictor video. Zero native code.",
   "license": "MIT",
@@ -9,7 +9,12 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!src/**/__tests__/**",
+    "!dist/**/*.test.*"
   ],
   "scripts": {
     "build": "tsup",
@@ -17,15 +22,15 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@pictor/video-android": "workspace:^",
+    "@pictor-sdk/video-android": "workspace:^",
     "@shopify/react-native-skia": ">=2.0.0",
     "react": ">=18.0.0",
     "react-native": ">=0.76.0",
     "react-native-reanimated": ">=3.0.0",
-    "@pictor/video-core": "workspace:^"
+    "@pictor-sdk/video-core": "workspace:^"
   },
   "devDependencies": {
-    "@pictor/video-android": "workspace:*",
+    "@pictor-sdk/video-android": "workspace:*",
     "@shopify/react-native-skia": "^2.0.0",
     "@types/react": "^19.0.0",
     "react": "19.1.4",
@@ -34,6 +39,19 @@
     "tsup": "^8.0.0",
     "typescript": "^5.8.3",
     "vitest": "^2.0.0",
-    "@pictor/video-core": "workspace:*"
+    "@pictor-sdk/video-core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/video-skia"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
   }
 }

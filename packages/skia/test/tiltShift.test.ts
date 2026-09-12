@@ -1,4 +1,4 @@
-import { normalizeTiltShift, tiltShiftBlurAt, tiltShiftUniforms, type TiltShift } from '@pictor/core'
+import { normalizeTiltShift, tiltShiftBlurAt, tiltShiftUniforms, type TiltShift } from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { TILT_SHIFT_SHADER_SOURCE } from '../src/shaders/tiltShift'
 
@@ -6,7 +6,7 @@ import { TILT_SHIFT_SHADER_SOURCE } from '../src/shaders/tiltShift'
  * The shader's mask, re-implemented in TypeScript from its own source.
  *
  * Core cannot import SkSL and the GPU cannot be reached from vitest, so the
- * mask exists twice: once in `@pictor/core` for hit-testing and controls, once
+ * mask exists twice: once in `@pictor-sdk/core` for hit-testing and controls, once
  * in the shader for rendering. This is the parity check that keeps them equal —
  * the same duplication the repo already holds in step for its worklet twins.
  *

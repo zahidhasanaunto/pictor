@@ -1,6 +1,6 @@
-import type { Size } from '@pictor/core'
-import { snapRasterBounds } from '@pictor/video-core'
-import { layoutTextParagraph, textMetricsFor, type TextFillBox } from '@pictor/skia'
+import type { Size } from '@pictor-sdk/core'
+import { snapRasterBounds } from '@pictor-sdk/video-core'
+import { layoutTextParagraph, textMetricsFor, type TextFillBox } from '@pictor-sdk/skia'
 import { textVisualBounds } from './exportRaster'
 import { validateTextOverlayData } from './textData'
 import { faceIdentityMismatch, type FontCatalog } from './fontCatalog'
@@ -8,7 +8,7 @@ import { faceIdentityMismatch, type FontCatalog } from './fontCatalog'
 // Re-exported from its old home so a caller that had it here still does. The
 // definition moved to keep the data path free of the drawing path.
 export { validateTextOverlayData } from './textData'
-import type { VideoOverlay } from '@pictor/video-core'
+import type { VideoOverlay } from '@pictor-sdk/video-core'
 import type {
   OverlayExportContext,
   OverlayExportPreparation,
@@ -16,7 +16,7 @@ import type {
   OverlayRasterSink,
   OverlayRenderContext,
   OverlayRenderer,
-} from '@pictor/video-skia'
+} from '@pictor-sdk/video-skia'
 import {
   AlphaType,
   ColorType,
@@ -30,7 +30,7 @@ import { makeMutable, type SharedValue } from 'react-native-reanimated'
 /**
  * Text as a video overlay — an **opt-in** renderer a host supplies.
  *
- * Nothing in `@pictor/video-skia` knows this exists. `composeVideoFrame`
+ * Nothing in `@pictor-sdk/video-skia` knows this exists. `composeVideoFrame`
  * resolves which overlays are on screen and hands each to whatever claims its
  * type; this claims `'text'`. A host that wants no text never constructs it and
  * never pays for it.
@@ -121,7 +121,7 @@ export interface TextOverlayRenderer extends OverlayRenderer {
    * The prepared resources, by overlay id.
    *
    * Handed to `composeVideoFrame` as part of the scene's resource table. The
-   * entries are opaque to `@pictor/video-skia`: it looks one up by the id the
+   * entries are opaque to `@pictor-sdk/video-skia`: it looks one up by the id the
    * scene named and gives it straight back to this renderer.
    */
   resources(): Readonly<Record<string, unknown>>

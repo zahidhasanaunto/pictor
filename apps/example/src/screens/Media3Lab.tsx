@@ -7,7 +7,7 @@
  * involvement there is, and none of it is per frame.
  *
  * The transform and texture description come from `useExternalTexture` in
- * `@pictor/video-skia`. They are deliberately *not* reimplemented here: a
+ * `@pictor-sdk/video-skia`. They are deliberately *not* reimplemented here: a
  * worklet-marked helper imported across a package boundary is not linked at the
  * call site, and the answer to that is a hook whose worklet is compiled inside
  * the package, not a copy of its arithmetic.
@@ -24,8 +24,8 @@ import {
   type Media3State,
   type Phase,
   type PhaseState,
-} from '@pictor/video-android'
-import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
+} from '@pictor-sdk/video-android'
+import { useExternalTexture, type ExternalTextureSurface } from '@pictor-sdk/video-skia'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'

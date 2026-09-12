@@ -1,4 +1,4 @@
-import { useEditor, useTools, type ToolPanelProps } from '@pictor/core'
+import { useEditor, useTools, type ToolPanelProps } from '@pictor-sdk/core'
 import React, { useEffect, useRef, type ComponentType } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useTheme } from './theme'

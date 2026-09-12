@@ -187,8 +187,8 @@ export function inventory(load) {
   const totals = { names: 0, documented: 0, byStability: {} }
 
   for (const pkg of PACKAGES) {
-    const dts = load(`@pictor/${pkg}`)
-    if (!dts) throw new Error(`missing built types for @pictor/${pkg} — run \`pnpm build\` first`)
+    const dts = load(`@pictor-sdk/${pkg}`)
+    if (!dts) throw new Error(`missing built types for @pictor-sdk/${pkg} — run \`pnpm build\` first`)
     const names = [...exportedNames(dts)].sort((a, b) => a.localeCompare(b))
     const rows = names.map((name) => describe(name, dts, load))
 
@@ -198,7 +198,7 @@ export function inventory(load) {
       totals.byStability[r.stability] = (totals.byStability[r.stability] ?? 0) + 1
     }
 
-    lines.push(`## @pictor/${pkg}`, '')
+    lines.push(`## @pictor-sdk/${pkg}`, '')
     lines.push(`${rows.length} exported names.`, '')
     lines.push('| name | kind | documented | stability |', '| --- | --- | --- | --- |')
     for (const r of rows) {
@@ -221,7 +221,7 @@ export function inventory(load) {
 
 /** Read a workspace package's built types, or `null` for anything else. */
 function loadWorkspaceTypes(specifier) {
-  const match = /^@pictor\/([\w-]+)$/.exec(specifier)
+  const match = /^@pictor-sdk\/([\w-]+)$/.exec(specifier)
   if (!match || !PACKAGES.includes(match[1])) return null
   const path = join(ROOT, 'packages', match[1], 'dist/index.d.ts')
   return existsSync(path) ? readFileSync(path, 'utf8') : null

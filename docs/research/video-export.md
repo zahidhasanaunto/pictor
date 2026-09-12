@@ -63,7 +63,7 @@ give up.
 
 ## What already exists
 
-`@pictor/video-core` declared the export seam a long time ago and never filled
+`@pictor-sdk/video-core` declared the export seam a long time ago and never filled
 it — `VideoExportSpec`, `VideoExportProgress`, `VideoExporter`, and
 `VideoRuntime.exporter?`. The shapes are already right and V3 should not need to
 change them:
@@ -174,9 +174,9 @@ before it has an encoder attached.
 | V3.2b | Clip opacity | ✅ **Done.** Multiplies into the caller's alpha; opacity 1 bit-exact against a null control; opacity 0 reveals the stage |
 | V3.3b | Shared scene resolver | ✅ **Done.** Resolver owns all project semantics; preview interprets scenes and imports no resolver |
 | V3.3c | Native scene interpreter spike | ✅ **Passed.** `clear` + identity video on Transformer's GL thread, bit-identical to the frozen control, no Skia linked, +1.09 MB APK |
-| V3.3d | Scene-program segment transport | ✅ **Done.** Compiler in `@pictor/video-core`, native validation and binary-search selection, two-source export over one program. Per-frame window identity at export remains unverifiable — no signal exists |
+| V3.3d | Scene-program segment transport | ✅ **Done.** Compiler in `@pictor-sdk/video-core`, native validation and binary-search selection, two-source export over one program. Per-frame window identity at export remains unverifiable — no signal exists |
 | V3.2c | Overlay boundary | ✅ **Done.** Resolver in the composition, interpretation in an injected `OverlayRenderer` with a mandatory project-space measure phase. Synthetic renderer only |
-| V3.2d | Text renderer | ✅ **Done.** `@pictor/video-text`, opt-in, over the image editor's extracted paragraph primitives. Layout at project width; prepared on JS, painted on the UI runtime |
+| V3.2d | Text renderer | ✅ **Done.** `@pictor-sdk/video-text`, opt-in, over the image editor's extracted paragraph primitives. Layout at project width; prepared on JS, painted on the UI runtime |
 | V3.3 | GL gate: Skia draws into a Transformer `GlEffect` | ❌ **Architecture C rejected.** The re-encode floor is measured and the threshold frozen at max delta 0, but Transformer's per-export GL thread and EGL context cannot synchronously invoke the existing composition — so "Skia composes inside a GlEffect" would mean rewriting it in C++ |
 | V3.4 | Compose in that effect; encode a real project | Exported frames match preview frames at the same timestamps |
 | V3.5 | Audio: speed, mute, mixing | Pitch preserved at 0.5× and 2×; a muted clip is silent |
@@ -279,7 +279,7 @@ Overlays are the next thing the composition would grow, and they are the first
 thing it **cannot resolve on its own**. `VideoOverlay.type` is deliberately an
 open string and `VideoOverlay.data` is `JsonValue` — "opaque payload, interpreted
 by whatever renders this overlay type". A host may register a poll sticker, a
-price tag, a watermark. `@pictor/video-skia` cannot know what any of them mean.
+price tag, a watermark. `@pictor-sdk/video-skia` cannot know what any of them mean.
 
 So the rule for V3.2c, before a line of it is written:
 
@@ -693,7 +693,7 @@ stabilise.
 - Cadence: **fails at every rate except 1x**
 
 **Transform rendering does not begin.** The cadence rule is already frozen in
-`@pictor/video-core` (`resampleClip`, `planClipShards`) with tests written before
+`@pictor-sdk/video-core` (`resampleClip`, `planClipShards`) with tests written before
 any backend existed, so whatever implements it is measured against the contract
 rather than describing itself. What remains is a backend that can emit a planned
 number of output frames per input frame — a custom `GlShaderProgram` — which is
@@ -1295,7 +1295,7 @@ non-finite origin.
 
 ## V3.4c2 — text as a portable resource
 
-`@pictor/video-text` rasterises its **already-prepared** paragraph — the same
+`@pictor-sdk/video-text` rasterises its **already-prepared** paragraph — the same
 `layoutTextParagraph` output preview draws — into a transparent bitmap, and hands
 the bytes to an injected `OverlayRasterSink`. The package does no path, directory
 or checksum work and imports no adapter; the host owns all of that.
@@ -1390,7 +1390,7 @@ asked at.
 ## V3.4e — `createMedia3VideoExporter`, experimental and unwired
 
 Nothing constructs it for you. It is not on `VideoRuntime`, not behind Next, and
-not reachable from `@pictor/video-ui` — a host builds it explicitly, which is
+not reachable from `@pictor-sdk/video-ui` — a host builds it explicitly, which is
 what makes the surface reviewable before anything depends on it.
 
 ### The project is interpreted once, in TypeScript
@@ -1406,8 +1406,8 @@ Everything the adapter cannot do itself is **injected**: `resolveSource` turns a
 opaque `MediaSource` into a URI without the exporter ever inspecting a
 descriptor, and `prepareOverlays` wraps the host's registry, resources and raster
 sink. Injecting the whole overlay step rather than its three inputs is what keeps
-`@pictor/video-android` free of a renderer dependency — importing
-`@pictor/video-skia` pulled real Skia into a package whose job is to talk to
+`@pictor-sdk/video-android` free of a renderer dependency — importing
+`@pictor-sdk/video-skia` pulled real Skia into a package whose job is to talk to
 Media3, and made it untestable in Node.
 
 ### It refuses rather than approximating
@@ -1766,8 +1766,8 @@ until this is found**, and says so.
 ## Decisions taken
 
 1. **`media3-transformer` and `media3-effect` are approved**, as Android library
-   dependencies of the optional `@pictor/video-android` adapter only, pinned to
-   `1.9.4` through the existing `ext.media3Version`. No `@pictor/*` JS package
+   dependencies of the optional `@pictor-sdk/video-android` adapter only, pinned to
+   `1.9.4` through the existing `ext.media3Version`. No `@pictor-sdk/*` JS package
    gains a dependency and no Expo SDK 54 pin moves. **They are added when V3.3
    begins, not before** — V3.1 and V3.2 must not need them, and if a slice
    reaches for them early that is a signal the composition is not actually
@@ -1789,7 +1789,7 @@ until this is found**, and says so.
    library that does it because a field was unset is doing it on the host's
    behalf without the host having said so.
 
-3. **The composition function lives in `@pictor/video-skia`** — it has the Skia
+3. **The composition function lives in `@pictor-sdk/video-skia`** — it has the Skia
    peer and the texture helpers, and a new package would buy nothing. The boring
    option.
 
@@ -3694,7 +3694,7 @@ face arrives. There is no cheaper key that can see the difference.
 Selection resolves the scene through **the same resolver the compositor uses**,
 at the same instant, and inverts the same matrix against the same measured size:
 
-- `hitTestOverlays` (new, in `@pictor/video-core`, pure — no Skia, no RN) takes
+- `hitTestOverlays` (new, in `@pictor-sdk/video-core`, pure — no Skia, no RN) takes
   `SceneOverlay[]` and a size lookup, and inverts `translate → 2×2 → centre`.
 - the size lookup is `renderer.measuredSize(id)`, which reads the prepared entry
   `draw` paints from.
@@ -4171,11 +4171,11 @@ TypeError: Object is not a function
 
 The gesture worklets called `moveOverlaySpan`, `trimOverlayStart`,
 `trimOverlayEnd` and `commitOverlaySpan` — all `'worklet'` functions, all in
-`@pictor/video-core`. A `'worklet'` function from another package is **not
+`@pictor-sdk/video-core`. A `'worklet'` function from another package is **not
 linked at the call site**, and on the UI runtime that is a fatal exception, not
 something a `try` can catch.
 
-This was already written down. `trackTranslateX` lives in `@pictor/video-ui`,
+This was already written down. `trackTranslateX` lives in `@pictor-sdk/video-ui`,
 duplicating a single line of arithmetic, and its comment says exactly why:
 
 > Written out rather than calling `usToPx` because it runs in a worklet, and a
@@ -4203,7 +4203,7 @@ that cannot be done without duplicating them.
 
 Both packages resolve to `./src/index.ts` under React Native, so this is not
 simply "the built output was not workletized" — the same shape
-(app → `@pictor/video-ui`) is what 2b's transform gestures use, and those were
+(app → `@pictor-sdk/video-ui`) is what 2b's transform gestures use, and those were
 verified working on device. The asymmetry is not fully explained, and the track
 is now structured so it cannot matter there.
 
@@ -4299,8 +4299,8 @@ implemented in the one place that is supposed to be replaceable.
 
 Fixed by moving rather than by narrowing the test:
 
-- `TextSelectionLayer` and `textSelection.ts` moved into `@pictor/video-ui` as
-  `VideoTextSelectionLayer`. It depends only on `@pictor/video-core`, so this
+- `TextSelectionLayer` and `textSelection.ts` moved into `@pictor-sdk/video-ui` as
+  `VideoTextSelectionLayer`. It depends only on `@pictor-sdk/video-core`, so this
   adds no dependency and does not touch the rule that `video-ui` must never
   import `video-text`.
 - Commands are now built by the library. `overlayTransformCommand` and
@@ -4311,7 +4311,7 @@ Fixed by moving rather than by narrowing the test:
 - Both fixtures build overlays through `createTextOverlay` instead of assembling
   literals, so the default span, the identity transform and the minimum duration
   are decided in one place.
-- `OverlayTransformDraft` is now a named type in `@pictor/video-core`, used by
+- `OverlayTransformDraft` is now a named type in `@pictor-sdk/video-core`, used by
   the resolver, the composition and the host. Three inline copies of one shape
   is how one of them grows a field the others lack.
 
@@ -4319,8 +4319,8 @@ The fixture's arrangement tables were split into `textTrackSpans.ts` so they can
 still be asserted in Node: reaching `createTextOverlay` pulls `video-text`'s
 entry point, which loads native Skia at import time. Several attempts to alias
 Skia to a stub in vitest failed, and the reason is worth recording — pnpm
-symlinks `node_modules/@pictor/*` into `packages/*`, and Vite resolves the link
-**before** matching `server.deps.inline`, so a rule written against `@pictor/`
+symlinks `node_modules/@pictor-sdk/*` into `packages/*`, and Vite resolves the link
+**before** matching `server.deps.inline`, so a rule written against `@pictor-sdk/`
 matches nothing. Splitting the data was simpler and better than winning that
 argument. The arrangement is checked in Node; that the builder carries it into a
 document is settled on the device, where every bar reports its own start and
@@ -4542,7 +4542,7 @@ export).
 
 **What exists already.** The native side is done: `OverlayResources.kt` reads a
 raw byte sidecar per overlay, validates its length and CRC32, and composites it.
-`prepareProgramOverlayExports` in `@pictor/video-skia` already walks the compiled
+`prepareProgramOverlayExports` in `@pictor-sdk/video-skia` already walks the compiled
 program, deduplicates by overlay, and prepares each exactly once across
 segments — which is one of this gate's own requirements, satisfied in advance.
 The text renderer's `prepareExport` already rasterises to premultiplied RGBA and
@@ -4561,7 +4561,7 @@ Two ways to close it, and they are not equivalent:
    It also needs a genuinely synchronous write; most React Native filesystem
    APIs are promise-based, so this may not be satisfiable at all without the
    newer synchronous file APIs.
-2. **A sink in `@pictor/video-android`.** The natural home: the adapter that
+2. **A sink in `@pictor-sdk/video-android`.** The natural home: the adapter that
    *reads* these sidecars natively is the one that should write them, it needs
    no new npm dependency, and native code in a separately installable adapter is
    exactly what invariant 4 permits. It is real native work — a JSI synchronous
@@ -4574,7 +4574,7 @@ rather than worked around.
 
 ### The sink, wired
 
-`@pictor/video-android` now owns an `OverlayRasterSink` backed by a JSI
+`@pictor-sdk/video-android` now owns an `OverlayRasterSink` backed by a JSI
 synchronous staging primitive (committed separately). The host passes it to the
 text renderer and wires `prepareOverlays`/`releaseResources` into the exporter.
 

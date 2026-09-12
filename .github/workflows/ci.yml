@@ -45,4 +45,5 @@ jobs:
       # Native and Expo Gradle plugins from node_modules, so the install is a
       # prerequisite rather than a convenience.
       - run: pnpm install --frozen-lockfile
+      - run: pnpm --filter example exec expo prebuild --platform android --no-install
       - run: pnpm test:android

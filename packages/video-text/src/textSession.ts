@@ -1,6 +1,6 @@
-import type { TextLayerData, TextSpan } from '@pictor/core'
-import { MIN_CLIP_MICROS, VIDEO_IDENTITY, createVideoId } from '@pictor/video-core'
-import type { Micros, VideoOverlay, VideoTransform } from '@pictor/video-core'
+import type { TextLayerData, TextSpan } from '@pictor-sdk/core'
+import { MIN_CLIP_MICROS, VIDEO_IDENTITY, createVideoId } from '@pictor-sdk/video-core'
+import type { Micros, VideoOverlay, VideoTransform } from '@pictor-sdk/video-core'
 import { validateTextOverlayData } from './textData'
 
 /**
@@ -93,7 +93,7 @@ export interface CreateTextOverlayInput {
  */
 export function createTextOverlay(input: CreateTextOverlayInput): VideoOverlay {
   if (isBlankText(input.text)) {
-    throw new Error('@pictor/video-text: refusing to create a text overlay from blank text')
+    throw new Error('@pictor-sdk/video-text: refusing to create a text overlay from blank text')
   }
   const data: TextLayerData = {
     spans: [{ ...DEFAULT_TEXT_SPAN, ...defined(input.span), text: input.text }],
@@ -131,7 +131,7 @@ export function readTextData(overlay: VideoOverlay): TextLayerData | null {
 function requireData(overlay: VideoOverlay): TextLayerData {
   const data = readTextData(overlay)
   if (data === null) {
-    throw new Error('@pictor/video-text: this overlay carries no valid text data')
+    throw new Error('@pictor-sdk/video-text: this overlay carries no valid text data')
   }
   return data
 }
@@ -153,7 +153,7 @@ const asPatch = (data: TextLayerData): OverlayPatch => ({
  */
 export function withText(overlay: VideoOverlay, text: string): OverlayPatch {
   if (isBlankText(text)) {
-    throw new Error('@pictor/video-text: refusing to blank a text overlay')
+    throw new Error('@pictor-sdk/video-text: refusing to blank a text overlay')
   }
   const data = requireData(overlay)
   const first = data.spans[0]!

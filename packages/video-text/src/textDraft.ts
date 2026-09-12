@@ -1,5 +1,5 @@
-import type { TextLayerData, TextSpan } from '@pictor/core'
-import type { Micros, VideoOverlay } from '@pictor/video-core'
+import type { TextLayerData, TextSpan } from '@pictor-sdk/core'
+import type { Micros, VideoOverlay } from '@pictor-sdk/video-core'
 import {
   SYSTEM_FACE,
   faceById,

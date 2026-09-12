@@ -22,8 +22,8 @@ import type { TimelineTheme } from './components'
  *
  * It holds no draft, no catalog and no store. The host owns those — built once
  * and injected — and this renders what it is given and reports what was
- * pressed. That is what keeps `@pictor/video-ui` free of a dependency on
- * `@pictor/video-text`, and it is also what makes the sheet testable without
+ * pressed. That is what keeps `@pictor-sdk/video-ui` free of a dependency on
+ * `@pictor-sdk/video-text`, and it is also what makes the sheet testable without
  * fonts, a renderer or a device.
  *
  * ## Dismissal never edits

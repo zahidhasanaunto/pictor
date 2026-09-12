@@ -69,7 +69,7 @@ const GATE_FIXTURE_FILES = [
     `prova`/`provb` encode the frame in a mean colour, which recovers an index
     from a whole frame and only while the ramp is monotonic. `markerclip` writes
     the index as a band of high-contrast blocks — two references then twelve
-    bits, decoded by `@pictor/video-core`'s `decodeFrameMarker` — so one narrow
+    bits, decoded by `@pictor-sdk/video-core`'s `decodeFrameMarker` — so one narrow
     strip read back off the GPU names the frame exactly, through decode,
     scaling and composition.
 

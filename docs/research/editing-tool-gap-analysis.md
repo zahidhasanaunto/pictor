@@ -100,7 +100,7 @@ LuxAnalysis  = { shadowLift, highlightRecovery, ... }   // normalized, serializa
 LuxAnalyzer  = (stats: ImageStatistics) => LuxAnalysis  // pure, injectable
 ```
 
-`@pictor/skia` supplies the histogram/statistics gathering and an analyzer built
+`@pictor-sdk/skia` supplies the histogram/statistics gathering and an analyzer built
 on it; a host may inject its own. Core stays renderer-free.
 
 **Stored result.** The document holds **both** the scalar intensity and the

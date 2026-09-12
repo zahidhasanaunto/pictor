@@ -6,7 +6,7 @@ import {
   type VideoExportResult,
   type VideoExporter,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vitest'

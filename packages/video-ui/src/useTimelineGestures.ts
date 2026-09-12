@@ -9,7 +9,7 @@ import {
   useVideoStore,
   type Micros,
   type VideoClip,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Gesture, type ComposedGesture } from 'react-native-gesture-handler'
 import {

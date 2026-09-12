@@ -11,7 +11,7 @@
 
   The Skia enums are plain numbers and cross into a worklet by value.
   `decodeFrameMarker` and `frameMarkerRegion` carry their own `worklet`
-  directives, which is how the other `@pictor/video-core` worklets this package
+  directives, which is how the other `@pictor-sdk/video-core` worklets this package
   already calls — `sceneAt`, `playlistAt` — are reached.
 */
 export {
@@ -19,5 +19,5 @@ export {
   decodeMarkerColumn,
   frameMarkerRegion,
   markerParity,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 export { AlphaType, ColorType } from '@shopify/react-native-skia'

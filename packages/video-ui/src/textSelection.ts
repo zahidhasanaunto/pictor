@@ -6,7 +6,7 @@ import {
   type SceneOverlay,
   type Size,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * Turning a tap on the preview into an overlay selection.

@@ -194,7 +194,7 @@ span, `[min(t, t+s), min + |s|]`, gives the identity here and still carries a
 1088→1080 alignment crop when there is one.
 
 Both findings — this and `glProtected` being a number — live in
-`@pictor/video-skia/externalTexture.ts` with unit tests, not only in prose. Note
+`@pictor-sdk/video-skia/externalTexture.ts` with unit tests, not only in prose. Note
 that a worklet-marked helper imported *across packages* is not linked at the
 call site and dies with "undefined is not a function", so the example screen
 carries a commented copy of the arithmetic; the tests are what pin it.

@@ -1,4 +1,4 @@
-import type { SceneCommand, Size, VideoScene } from '@pictor/video-core'
+import type { SceneCommand, Size, VideoScene } from '@pictor-sdk/video-core'
 import {
   revisionOf,
   type OverlayRenderer, rendererForType, type OverlayExportResource, type OverlayRegistry,

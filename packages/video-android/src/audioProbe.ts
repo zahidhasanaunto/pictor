@@ -1,10 +1,10 @@
-import type { AudioProbe } from '@pictor/video-core'
+import type { AudioProbe } from '@pictor-sdk/video-core'
 import { requireNative } from './player'
 
 /**
  * Reading what a picked audio file actually contains.
  *
- * The structural half of {@link AudioProbe} lives in `@pictor/video-core`,
+ * The structural half of {@link AudioProbe} lives in `@pictor-sdk/video-core`,
  * which has no decoder and never will; this is the adapter that can answer it.
  * A host calls this once, before adding, and passes the result to
  * `acceptAudioSource`.

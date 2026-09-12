@@ -1,4 +1,4 @@
-import { type Stroke } from '@pictor/core'
+import { type Stroke } from '@pictor-sdk/core'
 import React from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { DEFAULT_BRUSH } from '../gestures/DrawingSurface'

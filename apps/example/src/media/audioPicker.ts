@@ -16,7 +16,7 @@ import type { AudioPickerLaunch } from './pickAudio'
  *
  * ## Why the dependency stops here
  *
- * `expo-document-picker` is the **host's** choice. No `@pictor/*` package
+ * `expo-document-picker` is the **host's** choice. No `@pictor-sdk/*` package
  * depends on it: `createAudioPicker` takes the launch function as an argument,
  * so the library boundary stays a plain structural type and a test can supply
  * its own.

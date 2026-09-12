@@ -3,7 +3,7 @@ import {
   createVideoProject,
   type VideoClip,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   ANNOUNCE_GAP_MS,

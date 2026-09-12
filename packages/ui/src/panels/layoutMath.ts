@@ -1,4 +1,4 @@
-import { type Size, type Transform } from '@pictor/core'
+import { type Size, type Transform } from '@pictor-sdk/core'
 
 /** The bundled multi-photo arrangements, by cell count and split direction. */
 export type LayoutPreset = '1' | '2v' | '2h' | '3v' | '4grid'

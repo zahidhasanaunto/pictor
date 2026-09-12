@@ -1,4 +1,4 @@
-import { type EditorPlugin } from '@pictor/core'
+import { type EditorPlugin } from '@pictor-sdk/core'
 
 /**
  * The host owns the font catalog — Pictor ships none.

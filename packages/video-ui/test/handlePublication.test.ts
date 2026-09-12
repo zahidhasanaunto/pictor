@@ -4,7 +4,7 @@ import {
   createVideoProject,
   layout as layoutClips,
   type TimelineViewport,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   TRIM_HANDLE_WIDTH,

@@ -2,7 +2,7 @@
  * The fixture's arrangement, as plain data.
  *
  * Split from the builder so it can be asserted in Node. The builder imports
- * `@pictor/video-text` for `createTextOverlay`, and that package's entry point
+ * `@pictor-sdk/video-text` for `createTextOverlay`, and that package's entry point
  * carries the renderer, which loads native Skia at import time — unreachable
  * from a test runner. The arrangement is the part worth pinning: a gate run
  * against a document arranged differently from its description would report on

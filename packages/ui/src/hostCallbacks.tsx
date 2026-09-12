@@ -1,4 +1,4 @@
-import { type InsertableImage } from '@pictor/core'
+import { type InsertableImage } from '@pictor-sdk/core'
 import React, { createContext, useContext, useRef } from 'react'
 
 /**

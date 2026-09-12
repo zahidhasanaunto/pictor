@@ -6,13 +6,13 @@ import {
   type Thumbnail,
   type ThumbnailProvider,
   type ThumbnailRequest,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { requireNative } from './player'
 
 /**
  * `ThumbnailProvider` over Media3's retriever, with the core policy on top.
  *
- * The division is the point: `@pictor/video-core` owns deduplication, the
+ * The division is the point: `@pictor-sdk/video-core` owns deduplication, the
  * bounded cache and visible-range ordering, all of which are pure; this file
  * owns the part that needs a codec. A host that writes its own provider — for a
  * remote thumbnail service, say — reuses the policy and replaces only this.
@@ -61,7 +61,7 @@ export function createAndroidThumbnailProvider(
       if (typeof uri === 'string') return uri
     }
     throw new Error(
-      `@pictor/video-android: a thumbnail source is not a URI. Normalise host media to { kind: 'uri', uri } first. Received: ${JSON.stringify(source)}`,
+      `@pictor-sdk/video-android: a thumbnail source is not a URI. Normalise host media to { kind: 'uri', uri } first. Received: ${JSON.stringify(source)}`,
     )
   }
 

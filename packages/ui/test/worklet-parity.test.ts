@@ -6,7 +6,7 @@ import {
   type LayerGestureInput,
   type ResolvedLayerGestureConfig,
   type Transform,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import {
   composeLayerGestureUI,

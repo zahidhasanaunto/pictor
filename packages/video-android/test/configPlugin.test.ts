@@ -104,7 +104,7 @@ describe('the plugin is wired up where a prebuild will find it', () => {
 
   it('is listed by the example, which is what exercises it', () => {
     const app = JSON.parse(readFileSync(join(root, 'apps/example/app.json'), 'utf8'))
-    expect(app.expo.plugins).toContain('@pictor/video-android')
+    expect(app.expo.plugins).toContain('@pictor-sdk/video-android')
   })
 
   /**

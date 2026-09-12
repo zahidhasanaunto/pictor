@@ -6,7 +6,7 @@ import {
   MUSIC_SEAMS,
   MUSIC_SPANS,
 } from '../src/media/musicAcceptanceSpans'
-import { assignAudioLanes, compileAudioMixProgram, gainAt } from '@pictor/video-core'
+import { assignAudioLanes, compileAudioMixProgram, gainAt } from '@pictor-sdk/video-core'
 import { createMusicAcceptanceProject } from '../src/media/musicAcceptanceFixture'
 
 /**

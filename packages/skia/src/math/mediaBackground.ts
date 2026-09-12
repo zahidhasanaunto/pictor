@@ -1,4 +1,4 @@
-import { type MediaBackground, type Size } from '@pictor/core'
+import { type MediaBackground, type Size } from '@pictor-sdk/core'
 
 /**
  * Pure maths for the derived Story background — the cover-fill drawn behind

@@ -1,4 +1,4 @@
-import { MIN_CLIP_MICROS, type VideoClip } from '@pictor/video-core'
+import { MIN_CLIP_MICROS, type VideoClip } from '@pictor-sdk/video-core'
 import { trimBounds } from './trimSession'
 import { TIMELINE_DIAGNOSTICS } from './timelineCounters'
 import type { TrimVisual, TrimVisualValue } from './trimVisual'

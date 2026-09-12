@@ -1,4 +1,4 @@
-import type { VideoExportDestination } from '@pictor/video-core'
+import type { VideoExportDestination } from '@pictor-sdk/video-core'
 
 /**
  * Where the file goes, and what is refused before anything is encoded.

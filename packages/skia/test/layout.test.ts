@@ -1,4 +1,4 @@
-import { createDocument, IDENTITY, layerBoxPx, type Layer } from '@pictor/core'
+import { createDocument, IDENTITY, layerBoxPx, type Layer } from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { layerPixelSize, placeLayer } from '../src/math/layout'
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { estimateTextSize, type TextLayerData, type TextSpan } from '@pictor/core'
+import { estimateTextSize, type TextLayerData, type TextSpan } from '@pictor-sdk/core'
 import { fontFamiliesFor, hasVisibleText, textMetricsFor } from '../src/renderers/textMetrics'
 
 const span = (over: Partial<TextSpan> = {}): TextSpan => ({

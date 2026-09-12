@@ -3,8 +3,8 @@ import {
   mediaConfigFromProfile,
   useEditor,
   type ImageLayerData,
-} from '@pictor/core'
-import { preferResolvedSize, useResolvedImageSize } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { preferResolvedSize, useResolvedImageSize } from '@pictor-sdk/skia'
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useBaseMediaLayer } from '../gestures/StoryMediaGestureSurface'

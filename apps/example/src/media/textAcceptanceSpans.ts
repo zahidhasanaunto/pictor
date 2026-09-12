@@ -2,7 +2,7 @@
  * The Text acceptance document's arrangement, as plain data.
  *
  * Split from the builder so it can be asserted in Node — the builder reaches
- * `@pictor/video-text`, whose entry point loads native Skia. The arrangement is
+ * `@pictor-sdk/video-text`, whose entry point loads native Skia. The arrangement is
  * the part worth pinning: an acceptance run against a document arranged
  * differently from its description reports on cases nobody exercised.
  *

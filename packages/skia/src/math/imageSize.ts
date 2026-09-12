@@ -1,4 +1,4 @@
-import { type Size } from '@pictor/core'
+import { type Size } from '@pictor-sdk/core'
 
 /**
  * A decoded size together with the source it was decoded from.

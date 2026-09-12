@@ -13,7 +13,7 @@ export default defineConfig({
     'react-native-reanimated',
     'react-native-worklets',
     'react-native-gesture-handler',
-    '@pictor/core',
-    '@pictor/skia',
+    '@pictor-sdk/core',
+    '@pictor-sdk/skia',
   ],
 })

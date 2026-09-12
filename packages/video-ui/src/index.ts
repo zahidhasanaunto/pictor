@@ -1,14 +1,14 @@
 /**
- * `@pictor/video-ui` — customizable timeline components for Pictor video.
+ * `@pictor-sdk/video-ui` — customizable timeline components for Pictor video.
  *
- * Built only on the public headless API of `@pictor/video-core`, exactly as
- * `@pictor/ui` is built on `@pictor/core`. Every component takes render props
+ * Built only on the public headless API of `@pictor-sdk/video-core`, exactly as
+ * `@pictor-sdk/ui` is built on `@pictor-sdk/core`. Every component takes render props
  * and style props, and none of them is required: a host that wants its own
  * timeline uses the hooks, the geometry and the interaction functions directly
  * and drops this package entirely.
  *
  * Zero native code and no Skia dependency — the timeline is React Native views
- * over pure arithmetic. Video *composition* is `@pictor/video-skia`'s job, and
+ * over pure arithmetic. Video *composition* is `@pictor-sdk/video-skia`'s job, and
  * playback belongs to whichever adapter the host installed: the transport calls
  * back rather than driving a player itself.
  *

@@ -11,8 +11,8 @@ import {
   type DeleteTarget,
   type LayerSnapState,
   type Transform,
-} from '@pictor/core'
-import { preferMeasuredSize, useCanvasMetrics, useRenderer } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { preferMeasuredSize, useCanvasMetrics, useRenderer } from '@pictor-sdk/skia'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'

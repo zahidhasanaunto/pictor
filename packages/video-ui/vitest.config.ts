@@ -13,7 +13,7 @@ export default defineConfig({
       'react-native-gesture-handler': stub('gesture-handler'),
       'react-native-reanimated': stub('reanimated'),
       'react-native': stub('react-native'),
-      '@pictor/video-core': new URL('../video-core/src/index.ts', import.meta.url).pathname,
+      '@pictor-sdk/video-core': new URL('../video-core/src/index.ts', import.meta.url).pathname,
     },
   },
 })

@@ -12,7 +12,7 @@ import { type MediaSource, type Size } from './types'
  * every adapter — while the decoding lives in the adapter that has a codec.
  *
  * **This package never decodes.** {@link ThumbnailProvider} is implemented by
- * `@pictor/video-android` and injected; core states the shape and the policy.
+ * `@pictor-sdk/video-android` and injected; core states the shape and the policy.
  *
  * @experimental
  */
@@ -20,7 +20,7 @@ import { type MediaSource, type Size } from './types'
 /**
  * The part of `AbortSignal` this contract uses.
  *
- * Structural rather than the DOM type: `@pictor/video-core` must build and test
+ * Structural rather than the DOM type: `@pictor-sdk/video-core` must build and test
  * in plain Node with no DOM lib, and a real `AbortSignal` satisfies this
  * shape. Callers pass the standard one; the contract does not require it to
  * exist.

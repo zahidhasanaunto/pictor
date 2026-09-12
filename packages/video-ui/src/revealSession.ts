@@ -1,4 +1,4 @@
-import { clampMicros, type Micros } from '@pictor/video-core'
+import { clampMicros, type Micros } from '@pictor-sdk/video-core'
 import { countEvent } from './timelineCounters'
 
 /**

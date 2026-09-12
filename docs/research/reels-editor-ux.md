@@ -238,7 +238,7 @@ Captured mid-gesture with a slow drag on the track.
 **The mapping is inverted, and it is confirmed rather than assumed.** Dragging
 the track *right* by 340 px moved the position from 0:16 to 0:12 — backwards.
 The track follows the finger one-to-one and time moves against it, which is what
-`panToTime` in `@pictor/video-core` implements and what its sign test pins.
+`panToTime` in `@pictor-sdk/video-core` implements and what its sign test pins.
 
 | | behaviour |
 | --- | --- |
@@ -353,10 +353,10 @@ defaults.
 
 | Package | Owns | Must not contain |
 | --- | --- | --- |
-| `@pictor/video-core` | Timeline geometry, commands, history, the store | React Native, Skia, native code |
-| `@pictor/video-ui` | The shell, timeline, gestures, slots, animations | Skia, any adapter, any player |
-| `@pictor/video-android` | Media3 playback and thumbnails | Geometry, UI, gestures |
-| `@pictor/video-skia` | Composing the video texture and overlays | Playback, timeline logic |
+| `@pictor-sdk/video-core` | Timeline geometry, commands, history, the store | React Native, Skia, native code |
+| `@pictor-sdk/video-ui` | The shell, timeline, gestures, slots, animations | Skia, any adapter, any player |
+| `@pictor-sdk/video-android` | Media3 playback and thumbnails | Geometry, UI, gestures |
+| `@pictor-sdk/video-skia` | Composing the video texture and overlays | Playback, timeline logic |
 | `apps/example` | Picker integration, theme, slot overrides | Everything else |
 
 ### Primitives

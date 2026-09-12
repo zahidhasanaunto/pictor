@@ -1,4 +1,4 @@
-import { type ShapeLayerData } from '@pictor/core'
+import { type ShapeLayerData } from '@pictor-sdk/core'
 import { Group, Path, Rect, RoundedRect, Oval } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'

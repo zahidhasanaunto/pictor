@@ -4,7 +4,7 @@ import {
   useEditor,
   type ColorTint,
   type ImageLayerData,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import React, { useState } from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'

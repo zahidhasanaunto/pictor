@@ -8,7 +8,7 @@ import {
   type Micros,
   type TimelineViewport,
   type VideoClip,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * What each gesture means, as pure functions of a viewport and a position.
@@ -82,7 +82,7 @@ export interface TrimDrag {
  * return to where it started.
  *
  * The result is a `clip/trim` patch, already clamped by
- * `@pictor/video-core`'s `trimTo` — the four constraints are not restated here.
+ * `@pictor-sdk/video-core`'s `trimTo` — the four constraints are not restated here.
  *
  * @experimental
  */

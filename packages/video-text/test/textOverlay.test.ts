@@ -1,6 +1,6 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest'
-import type { TextLayerData } from '@pictor/core'
-import type { VideoOverlay } from '@pictor/video-core'
+import type { TextLayerData } from '@pictor-sdk/core'
+import type { VideoOverlay } from '@pictor-sdk/video-core'
 
 /**
  * The text overlay renderer, against a recording fake of Skia's paragraph API.
@@ -19,7 +19,7 @@ import type { VideoOverlay } from '@pictor/video-core'
 /** Layout calls the renderer made, with the width each was laid out at. */
 const layouts: Array<{ docWidth: number; data: TextLayerData; stroke: boolean }> = []
 
-vi.mock('@pictor/skia', () => ({
+vi.mock('@pictor-sdk/skia', () => ({
   textMetricsFor: (span: { fontSize: number }, data: TextLayerData, docWidth: number) => ({
     fontSize: span.fontSize * docWidth,
     ...(data.stroke ? { strokeWidth: data.stroke.width * docWidth } : {}),

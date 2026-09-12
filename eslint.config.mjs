@@ -20,11 +20,11 @@ export default tseslint.config(
     }
   },
   {
-    // @pictor/ui may import only public entry points of sibling packages (IMPLEMENTATION Phase 4)
+    // @pictor-sdk/ui may import only public entry points of sibling packages (IMPLEMENTATION Phase 4)
     files: ['packages/ui/src/**/*.{ts,tsx}'],
     rules: {
       'no-restricted-imports': ['error', { patterns: [
-        { group: ['@pictor/core/*', '@pictor/skia/*', '**/packages/core/*', '**/packages/skia/*'], message: 'Import only from public package entry points.' }
+        { group: ['@pictor-sdk/core/*', '@pictor-sdk/skia/*', '**/packages/core/*', '**/packages/skia/*'], message: 'Import only from public package entry points.' }
       ]}]
     }
   }

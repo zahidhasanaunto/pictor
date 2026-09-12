@@ -7,8 +7,8 @@ import {
   type ImageLayerData,
   type Layer,
   type Transform,
-} from '@pictor/core'
-import { preferResolvedSize, useCanvasMetrics, useResolvedImageSize } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { preferResolvedSize, useCanvasMetrics, useResolvedImageSize } from '@pictor-sdk/skia'
 import React, { useCallback, useEffect, useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'

@@ -1,5 +1,5 @@
-import { NO_SNAP, type LayerSnapState } from '@pictor/core'
-import { type PreviewLayerTransform } from '@pictor/skia'
+import { NO_SNAP, type LayerSnapState } from '@pictor-sdk/core'
+import { type PreviewLayerTransform } from '@pictor-sdk/skia'
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react'
 
 /**

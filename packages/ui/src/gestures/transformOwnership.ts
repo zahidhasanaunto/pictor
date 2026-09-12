@@ -1,4 +1,4 @@
-import { isSameTransform, type Transform } from '@pictor/core'
+import { isSameTransform, type Transform } from '@pictor-sdk/core'
 
 /**
  * Who owns a layer's live transform: the gesture surface, or the document.

@@ -8,7 +8,7 @@ import { type VideoCommand, type VideoProject } from './types'
 /**
  * The timeline editor's state container: read, subscribe, dispatch.
  *
- * Framework-agnostic, like `@pictor/core`'s editor store and for the same
+ * Framework-agnostic, like `@pictor-sdk/core`'s editor store and for the same
  * reason — the model has to be usable, and testable, without React. The React
  * bindings are a thin `useSyncExternalStore` layer over this.
  *

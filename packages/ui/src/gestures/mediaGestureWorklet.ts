@@ -1,7 +1,7 @@
-import { type ResolvedMediaConfig } from '@pictor/core'
+import { type ResolvedMediaConfig } from '@pictor-sdk/core'
 
 /**
- * UI-thread twin of `composeMediaGesture` from @pictor/core.
+ * UI-thread twin of `composeMediaGesture` from @pictor-sdk/core.
  *
  * DECISION: the same deliberate duplication as `layerGestureWorklet`. Core must
  * stay free of Reanimated and must run in plain Node, so it cannot carry a

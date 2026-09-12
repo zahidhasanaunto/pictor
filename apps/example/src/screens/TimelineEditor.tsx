@@ -22,20 +22,20 @@ import {
   useVideoProject,
   VideoProvider,
   type MediaMetadata,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import {
   AndroidVideoPlayer,
   createAndroidThumbnailProvider,
   thumbnailCounters,
   useMedia3Playback,
-} from '@pictor/video-android'
-import { useExternalTexture, type ExternalTextureSurface } from '@pictor/video-skia'
+} from '@pictor-sdk/video-android'
+import { useExternalTexture, type ExternalTextureSurface } from '@pictor-sdk/video-skia'
 import {
   VideoThumbnailStrip,
   VideoTimeline,
   VideoTransport,
   type TimelineTheme,
-} from '@pictor/video-ui'
+} from '@pictor-sdk/video-ui'
 import { Canvas, Group, Image as SkiaImage } from '@shopify/react-native-skia'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
@@ -117,7 +117,7 @@ function Editor() {
   const [status, setStatus] = useState('idle')
 
   // Created once, released on unmount. The provider is injected into the
-  // timeline rather than constructed by it — that is what keeps @pictor/video-ui
+  // timeline rather than constructed by it — that is what keeps @pictor-sdk/video-ui
   // free of native code.
   const provider = useMemo(() => createAndroidThumbnailProvider(), [])
   useEffect(() => () => provider.release(), [provider])

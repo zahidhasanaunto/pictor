@@ -1,4 +1,4 @@
-import type { Micros } from '@pictor/video-core'
+import type { Micros } from '@pictor-sdk/video-core'
 import React, { useMemo } from 'react'
 import { StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import Animated, { useAnimatedStyle, type SharedValue } from 'react-native-reanimated'

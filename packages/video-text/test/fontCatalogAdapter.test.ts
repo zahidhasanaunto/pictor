@@ -1,4 +1,4 @@
-import type { TextLayerData } from '@pictor/core'
+import type { TextLayerData } from '@pictor-sdk/core'
 import { describe, expect, it, vi } from 'vitest'
 import { createFontCatalog, type FontStoreLike } from '../src/fontCatalogAdapter'
 import { SYSTEM_FACE } from '../src/fontCatalog'
@@ -13,7 +13,7 @@ import type { FontFace, FontStatus } from '../src/fontCatalog'
  * snapshot meaning what was true at its revision rather than what is true now.
  */
 
-vi.mock('@pictor/skia', () => ({
+vi.mock('@pictor-sdk/skia', () => ({
   textMetricsFor: (span: { fontSize: number }, _d: TextLayerData, docWidth: number) => ({
     fontSize: span.fontSize * docWidth,
   }),

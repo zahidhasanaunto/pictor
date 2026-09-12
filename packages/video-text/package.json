@@ -1,5 +1,5 @@
 {
-  "name": "@pictor/video-text",
+  "name": "@pictor-sdk/video-text",
   "version": "0.1.0",
   "description": "Opt-in text overlay renderer for Pictor video. Reuses the image editor's paragraph layout.",
   "license": "MIT",
@@ -9,7 +9,12 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!src/**/__tests__/**",
+    "!dist/**/*.test.*"
   ],
   "scripts": {
     "build": "tsup",
@@ -17,19 +22,19 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@pictor/core": "workspace:^",
-    "@pictor/skia": "workspace:^",
-    "@pictor/video-core": "workspace:^",
-    "@pictor/video-skia": "workspace:^",
+    "@pictor-sdk/core": "workspace:^",
+    "@pictor-sdk/skia": "workspace:^",
+    "@pictor-sdk/video-core": "workspace:^",
+    "@pictor-sdk/video-skia": "workspace:^",
     "@shopify/react-native-skia": ">=2.0.0",
     "react-native": ">=0.76.0",
     "react-native-reanimated": ">=3.0.0"
   },
   "devDependencies": {
-    "@pictor/core": "workspace:*",
-    "@pictor/skia": "workspace:*",
-    "@pictor/video-core": "workspace:*",
-    "@pictor/video-skia": "workspace:*",
+    "@pictor-sdk/core": "workspace:*",
+    "@pictor-sdk/skia": "workspace:*",
+    "@pictor-sdk/video-core": "workspace:*",
+    "@pictor-sdk/video-skia": "workspace:*",
     "@shopify/react-native-skia": "^2.0.0",
     "react": "19.1.4",
     "react-native": "^0.81.0",
@@ -37,5 +42,18 @@
     "typescript": "^5.8.3",
     "vitest": "^2.0.0",
     "react-native-reanimated": "~4.1.1"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/video-text"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
   }
 }

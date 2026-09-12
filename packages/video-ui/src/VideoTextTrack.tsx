@@ -27,7 +27,7 @@ import {
   trimOverlayStart,
   type VideoOverlay,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { textTrackIntentAt, type TextTrackIntent } from './textTrackSession'
 import { textBarRects, type TextBarRect } from './textTrackGeometry'
 import { trackTranslateX } from './useTimelineGestures'
@@ -66,7 +66,7 @@ import type { TimelineTheme } from './components'
  * A live retime, in **pixels**.
  *
  * Deliberately not a span. Turning a drag into a start and a duration means
- * applying the timing rules, and those live in `@pictor/video-core` where the
+ * applying the timing rules, and those live in `@pictor-sdk/video-core` where the
  * reducer's clamps are — a package whose worklets this one cannot call. So the
  * UI runtime carries the one thing it can compute alone, the finger's
  * displacement, and the span is derived once on the JS runtime when the
@@ -227,7 +227,7 @@ export function VideoTextTrack(props: VideoTextTrackProps) {
    *
    * Every timing rule is applied here — this is the only place that knows what
    * a drag *means*, and it is deliberately not on the UI thread. The clamps and
-   * the no-op decision come from `@pictor/video-core`, so a nudge action and a
+   * the no-op decision come from `@pictor-sdk/video-core`, so a nudge action and a
    * drag cannot disagree about where a boundary is.
    */
   const settle = (overlayId: string, kind: 'move' | 'trim', edge: string, deltaPx: number) => {

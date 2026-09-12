@@ -1,4 +1,4 @@
-import { defaultLuxAnalyzer, type ImageStatistics, type LuxAnalysis, type LuxAnalyzer } from '@pictor/core'
+import { defaultLuxAnalyzer, type ImageStatistics, type LuxAnalysis, type LuxAnalyzer } from '@pictor-sdk/core'
 import { AlphaType, ColorType, Skia, type SkImage } from '@shopify/react-native-skia'
 import { luminanceHistogram, LUX_HISTOGRAM_BUCKETS } from './math/histogram'
 

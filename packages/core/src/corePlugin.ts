@@ -12,7 +12,7 @@ import {
 /**
  * The five built-in layer types and built-in tool ids, registered through the
  * same plugin API third parties use. Core is render-free (invariant 5), so
- * `render` here is a placeholder returning null — @pictor/skia supplies the
+ * `render` here is a placeholder returning null — @pictor-sdk/skia supplies the
  * actual renderers for these types (custom plugin types bring their own).
  */
 export const corePlugin: EditorPlugin = {

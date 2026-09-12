@@ -4,7 +4,7 @@ const passthrough = ({ children }: { children?: React.ReactNode }) =>
 export const Canvas = passthrough
 export const Image = passthrough
 export type SkImage = unknown
-// @pictor/skia surface used by ui
+// @pictor-sdk/skia surface used by ui
 export const EditorCanvas = passthrough
 export const useCanvasMetrics = () => null
 export const useRenderer = () => {

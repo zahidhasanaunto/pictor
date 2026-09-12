@@ -1,4 +1,4 @@
-import { createVideoClip, type VideoClip } from '@pictor/video-core'
+import { createVideoClip, type VideoClip } from '@pictor-sdk/video-core'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'

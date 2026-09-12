@@ -1,4 +1,4 @@
-import { useVideoSelection, useVideoStore } from '@pictor/video-core'
+import { useVideoSelection, useVideoStore } from '@pictor-sdk/video-core'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import { runOnJS } from 'react-native-reanimated'

@@ -1,4 +1,4 @@
-import type { Micros, VideoClip } from '@pictor/video-core'
+import type { Micros, VideoClip } from '@pictor-sdk/video-core'
 
 /**
  * Source time ↔ filmstrip position. One mapping, used by every part of a trim.

@@ -16,7 +16,7 @@ index 1662ae5..3aa83e5 100644
    useVideoSelection,
 +  type VideoClip,
    type VideoProject,
- } from '@pictor/video-core'
+ } from '@pictor-sdk/video-core'
  import {
 @@ -79,8 +81,17 @@ import {
    type GestureProbe as TimelineGestureProbe,
@@ -34,8 +34,8 @@ index 1662ae5..3aa83e5 100644
 +  filmstripTranslate,
 +  filmstripWidth,
    type VideoToolItem,
- } from '@pictor/video-ui'
- import { clampZoom } from '@pictor/video-core'
+ } from '@pictor-sdk/video-ui'
+ import { clampZoom } from '@pictor-sdk/video-core'
 @@ -167,6 +178,32 @@ const GESTURE_BAR = 0
   */
  const DIAGNOSTICS = false

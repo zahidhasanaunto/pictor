@@ -1,4 +1,4 @@
-import { formatMicros } from '@pictor/video-core'
+import { formatMicros } from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   IDLE_TRIM,
@@ -15,7 +15,7 @@ import {
 /**
  * The UI runtime's copies, checked against the originals.
  *
- * A worklet cannot call into `@pictor/video-core` — the package has no
+ * A worklet cannot call into `@pictor-sdk/video-core` — the package has no
  * Reanimated dependency and must not gain one — so the badge's formatter is a
  * twin. Measured on a Pixel 7 before it existed: calling the original from an
  * animated prop crashed the process with "Object is not a function".

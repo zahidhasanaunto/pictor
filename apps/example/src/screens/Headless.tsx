@@ -1,6 +1,6 @@
 /**
  * Headless demo (CLAUDE.md definition of done): a minimal editor UI built
- * using ONLY @pictor/core hooks + <EditorCanvas/>. No @pictor/ui import —
+ * using ONLY @pictor-sdk/core hooks + <EditorCanvas/>. No @pictor-sdk/ui import —
  * proving the default UI is genuinely optional.
  */
 import {
@@ -9,9 +9,9 @@ import {
   EditorProvider,
   useEditor,
   useLuts,
-} from '@pictor/core'
-import { lutsClassic } from '@pictor/luts-classic'
-import { EditorCanvas } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { lutsClassic } from '@pictor-sdk/luts-classic'
+import { EditorCanvas } from '@pictor-sdk/skia'
 import React, { useMemo, useState } from 'react'
 import { Button, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'

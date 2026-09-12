@@ -1,4 +1,4 @@
-import { VideoProvider, createVideoProject } from '@pictor/video-core'
+import { VideoProvider, createVideoProject } from '@pictor-sdk/video-core'
 import React from 'react'
 import { StyleSheet, Text, View } from 'react-native'
 import { ReelsEditor } from './ReelsEditor'

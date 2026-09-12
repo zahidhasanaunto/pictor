@@ -5,7 +5,7 @@ import * as ui from '../src/index'
 /**
  * Which image each panel edits.
  *
- * The semantics live in `@pictor/core` and are tested there against documents.
+ * The semantics live in `@pictor-sdk/core` and are tested there against documents.
  * What is asserted here is the *wiring*: that every panel meaning "the current
  * image" uses the pinned target, that the two capabilities which are genuinely
  * about the base photo say so explicitly rather than inheriting it by accident,

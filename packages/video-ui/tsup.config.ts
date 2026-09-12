@@ -11,6 +11,6 @@ export default defineConfig({
     'react-native',
     'react-native-reanimated',
     'react-native-gesture-handler',
-    '@pictor/video-core',
+    '@pictor-sdk/video-core',
   ],
 })

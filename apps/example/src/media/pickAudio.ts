@@ -7,7 +7,7 @@
  * a screen nobody is looking at. See `pickVideos.ts` for why those rules exist;
  * they were paid for once already.
  *
- * This is **host code**. No `@pictor/*` package imports a picker or learns what
+ * This is **host code**. No `@pictor-sdk/*` package imports a picker or learns what
  * a `content://` URI is.
  *
  * ## What this does *not* decide

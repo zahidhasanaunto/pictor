@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { createDocumentFromSource, createEditorStore, POST_PROFILE } from '@pictor/core'
+import { createDocumentFromSource, createEditorStore, POST_PROFILE } from '@pictor-sdk/core'
 import { rendererForStore } from '../src/rendererStore'
 
 function makeStore() {

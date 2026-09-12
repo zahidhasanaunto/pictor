@@ -1,4 +1,4 @@
-import { type StickerLayerData } from '@pictor/core'
+import { type StickerLayerData } from '@pictor-sdk/core'
 import { BlendColor, Group, Image as SkiaImage, Paint, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'

@@ -8,7 +8,7 @@ import {
   MAX_TILT_RADIUS,
   type ImageLayerData,
   type TiltShift,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import React from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'

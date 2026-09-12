@@ -1,4 +1,4 @@
-import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/video-core'
+import { createVideoClip, createVideoProject, type VideoProject } from '@pictor-sdk/video-core'
 
 /**
  * One clip, at 2x, whose every frame says which frame it is.
@@ -15,7 +15,7 @@ import { createVideoClip, createVideoProject, type VideoProject } from '@pictor/
  *
  * So the identity moves into the picture. `scripts/make-marker-clip.mjs`
  * generates `raw/markerclip.mp4` — 180 frames at 30 fps, each carrying its own
- * index as a band of blocks encoded by `@pictor/video-core`'s
+ * index as a band of blocks encoded by `@pictor-sdk/video-core`'s
  * `encodeFrameMarker` — and the probe reads that band back out of the ring slot
  * and out of the picture handed to composition. Which frame was shown is then a
  * fact about pixels rather than an inference from the association under test.

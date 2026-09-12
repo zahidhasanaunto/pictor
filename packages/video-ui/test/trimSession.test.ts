@@ -7,7 +7,7 @@ import {
   projectDuration,
   type VideoClip,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it, vi } from 'vitest'
 import { createTrimSession, trimBounds, trimDraftAt, type TrimAnchor } from '../src/trimSession'
 

@@ -1,11 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
-import { type Command, type InsertableImage } from '@pictor/core'
+import { type Command, type InsertableImage } from '@pictor-sdk/core'
 import {
   createAddPhotoController,
   InvalidImageResultError,
 } from '../src/panels/addPhotoController'
 import { BUILTIN_PANELS, resolvePanel } from '../src/ToolPanelHost'
-import { STORY_PROFILE, POST_PROFILE } from '@pictor/core'
+import { STORY_PROFILE, POST_PROFILE } from '@pictor-sdk/core'
 
 const photo = (n: number): InsertableImage => ({
   source: `file:///photo-${n}.jpg`,

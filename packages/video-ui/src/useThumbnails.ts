@@ -6,7 +6,7 @@ import {
   type MediaSource,
   type ThumbnailProvider,
   type VisibleRange,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { useEffect, useRef, useState } from 'react'
 import { TIMELINE_DIAGNOSTICS, countEvent, countLevel } from './timelineCounters'
 
@@ -15,7 +15,7 @@ import { TIMELINE_DIAGNOSTICS, countEvent, countLevel } from './timelineCounters
  *
  * The provider is **injected**, never constructed here: this package has no
  * native code and must not acquire any, so a host that installs
- * `@pictor/video-android` passes its provider in and a host that does not gets
+ * `@pictor-sdk/video-android` passes its provider in and a host that does not gets
  * an empty strip rather than a crash.
  *
  * Requests are abandoned when the effect re-runs, which happens on every scroll

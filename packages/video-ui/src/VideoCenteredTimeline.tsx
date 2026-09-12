@@ -14,7 +14,7 @@ import {
   type Span,
   type ThumbnailProvider,
   type TimelineViewport,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import React, { useCallback, useMemo, useState, type ReactNode } from 'react'
 import { StyleSheet, TextInput, View, type StyleProp, type ViewStyle } from 'react-native'
 import Animated, {
@@ -106,7 +106,7 @@ import {
  * The track scrolls beneath a line fixed at the horizontal centre — measured on
  * the reference at x 539 px against a 205.5 dp centre. Everything positional
  * therefore derives from one number, the playhead time, through
- * `centeredScrollPx` in `@pictor/video-core`; this component owns no arithmetic
+ * `centeredScrollPx` in `@pictor-sdk/video-core`; this component owns no arithmetic
  * of its own, which is what lets the awkward parts (the half-viewport padding,
  * the inverted pan mapping) be tested in Node.
  *

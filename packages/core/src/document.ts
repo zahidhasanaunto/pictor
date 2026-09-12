@@ -36,7 +36,7 @@ export function createDocument(init: Partial<EditorDocument> & { size: Size }): 
  * that would push an unexplained entry onto the undo stack. `intrinsic` is
  * therefore a hint only. The renderer draws with the decoded image's real
  * size, and anything computing geometry from it should do the same via
- * `preferResolvedSize`/`useResolvedImageSize` in `@pictor/skia`. Pass a real
+ * `preferResolvedSize`/`useResolvedImageSize` in `@pictor-sdk/skia`. Pass a real
  * size when the host knows it, so the first frame is laid out correctly.
  */
 export function createDocumentFromSource(

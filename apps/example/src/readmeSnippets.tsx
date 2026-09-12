@@ -3,11 +3,11 @@
  * (IMPLEMENTATION Phase 5). If the README drifts from the API, this file
  * breaks the typecheck.
  */
-import { EditorProvider, useEditor, useLuts, type EditorPlugin, type EditorProfile, type LutDefinition } from '@pictor/core'
-import { lutsClassic } from '@pictor/luts-classic'
+import { EditorProvider, useEditor, useLuts, type EditorPlugin, type EditorProfile, type LutDefinition } from '@pictor-sdk/core'
+import { lutsClassic } from '@pictor-sdk/luts-classic'
 import * as ImagePicker from 'expo-image-picker'
-import { EditorCanvas } from '@pictor/skia'
-import { Editor, POST_PROFILE } from '@pictor/ui'
+import { EditorCanvas } from '@pictor-sdk/skia'
+import { Editor, POST_PROFILE } from '@pictor-sdk/ui'
 import React from 'react'
 import { Pressable, Text } from 'react-native'
 

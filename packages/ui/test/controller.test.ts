@@ -5,7 +5,7 @@ import {
   IDENTITY,
   POST_PROFILE,
   type Layer,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it, vi } from 'vitest'
 import { createGestureController } from '../src/gestures/controller'
 

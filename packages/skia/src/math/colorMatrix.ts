@@ -9,7 +9,7 @@
  * it changes rendered output and is a breaking change. Matrix-stage order:
  *   exposure → brightness → contrast → saturation → warmth → tint → fade
  */
-import { type Adjustments } from '@pictor/core'
+import { type Adjustments } from '@pictor-sdk/core'
 
 export type ColorMatrix = number[] // 20 entries
 

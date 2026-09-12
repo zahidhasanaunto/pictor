@@ -3,7 +3,7 @@
 What the **pinned** stack can actually do, established by reading the installed
 source rather than the documentation. Companion to
 [`ARCHITECTURE.md`](../../ARCHITECTURE.md); the timeline model it plays is
-`@pictor/video-core`, closed in Video M1.
+`@pictor-sdk/video-core`, closed in Video M1.
 
 **Purpose.** Decide the adapter architecture before writing it, and record what
 was rejected and why. One finding changes what M2 can promise, so it is stated
@@ -214,7 +214,7 @@ Clip audio is muted via `setVolume(0)`.
 
 ### C. A Pictor-owned native adapter
 
-Write `@pictor/video-decoder-android` (and an Apple twin) exposing
+Write `@pictor-sdk/video-decoder-android` (and an Apple twin) exposing
 `frameAt(sourceTime)` and a readable audio clock — `MediaCodec` plus `AudioTrack`
 on Android, `AVPlayer` on iOS.
 
@@ -229,15 +229,15 @@ on Android, `AVPlayer` on iOS.
 ## Proposed package architecture
 
 Independent of the clock decision, so it does not have to be revisited when that
-is made. Three new packages, none of which touches `@pictor/video-core`.
+is made. Three new packages, none of which touches `@pictor-sdk/video-core`.
 
 ```
-@pictor/video-skia        time-aware composition. Zero native. Peer: Skia.
+@pictor-sdk/video-skia        time-aware composition. Zero native. Peer: Skia.
                           renderVideoFrame(project, time, frames) — the ONE
                           function preview and export both call.
-@pictor/video-playback    decoder, clock, lifecycle, frame cache. Optional,
+@pictor-sdk/video-playback    decoder, clock, lifecycle, frame cache. Optional,
                           separately installed. Native only via its own peers.
-@pictor/video-ui          controls. Public APIs only. (M3 — not this milestone.)
+@pictor-sdk/video-ui          controls. Public APIs only. (M3 — not this milestone.)
 ```
 
 - **`renderVideoFrame` is the single render path.** It takes a project, a time,
@@ -265,8 +265,8 @@ is made. Three new packages, none of which touches `@pictor/video-core`.
 | --- | --- |
 | `expo-video`'s `VideoView` for preview | It renders into its own native view. Frames cannot reach the Skia canvas, so overlays could not composite over video and preview would stop being export — invariant 1. Usable only as a clock, and `expo-audio` is the smaller dependency for that |
 | Decoding in JS (WASM/`mp4box`) | Rules out hardware decode, puts frame work on the JS thread, and contradicts the brief |
-| Making `@pictor/video-core` aware of frames | It must run in plain Node. Frames are `SkImage`; the contracts already keep them the adapter's business |
-| Extending `@pictor/skia`'s `renderDocument` to video | Two document models with different time semantics behind one function. `video-skia` keeps the split the packages already have |
+| Making `@pictor-sdk/video-core` aware of frames | It must run in plain Node. Frames are `SkImage`; the contracts already keep them the adapter's business |
+| Extending `@pictor-sdk/skia`'s `renderDocument` to video | Two document models with different time semantics behind one function. `video-skia` keeps the split the packages already have |
 | Using `useVideo` directly in `video-skia` | It owns a clock, a loop and a looping policy, and assumes one video. A timeline needs frames from the clip under the playhead and a seam handover; `Skia.Video` is the right level to build on |
 | Frame cache in the example | The brief forbids it, and rightly: the example is a host |
 

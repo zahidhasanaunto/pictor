@@ -5,7 +5,7 @@ import {
   MICROS_PER_SECOND,
   MIN_CLIP_MICROS,
   type TimelineViewport,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   applyAutoscroll,

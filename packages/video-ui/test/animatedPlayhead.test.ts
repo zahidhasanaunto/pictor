@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { usToPx } from '@pictor/video-core'
+import { usToPx } from '@pictor-sdk/video-core'
 import {
   MAX_AHEAD_MS,
   advancePlayhead,

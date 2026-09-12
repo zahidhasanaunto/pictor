@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage'
-import type { PreviewParts } from '@pictor/video-android'
+import type { PreviewParts } from '@pictor-sdk/video-android'
 
 /**
  * The bisect configuration, persisted so a fresh process can apply it.

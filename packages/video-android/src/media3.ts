@@ -1,4 +1,4 @@
-import { type PlaylistResult } from '@pictor/video-core'
+import { type PlaylistResult } from '@pictor-sdk/video-core'
 import { requireNative } from './player'
 
 /**
@@ -309,7 +309,7 @@ export const Media3 = {
   /**
    * Replace the playlist from a project's playable windows.
    *
-   * Takes the `PlaylistResult` straight from `@pictor/video-core` so the
+   * Takes the `PlaylistResult` straight from `@pictor-sdk/video-core` so the
    * project → window mapping has exactly one definition, tested there as a
    * round trip.
    * The sources must already be URI strings; this adapter does not interpret a
@@ -333,7 +333,7 @@ export const Media3 = {
     // genuinely wants the playable remainder must ask for it.
     if (playlist.unsupported.length > 0 && options.allowDivergence !== true) {
       throw new Error(
-        '@pictor/video-android: refusing to build a playlist that would diverge from the ' +
+        '@pictor-sdk/video-android: refusing to build a playlist that would diverge from the ' +
           `timeline. ${playlist.unsupported.length} clip(s) cannot play:\n` +
           playlist.unsupported.map((u) => `  · ${u.message}`).join('\n') +
           '\nPass { allowDivergence: true } to play the remainder anyway.',
@@ -407,6 +407,6 @@ function uriOf(source: unknown): string {
     if (typeof uri === 'string') return uri
   }
   throw new Error(
-    `@pictor/video-android: a clip's source is not a URI. Normalise host media to { kind: 'uri', uri } before opening a project. Received: ${JSON.stringify(source)}`,
+    `@pictor-sdk/video-android: a clip's source is not a URI. Normalise host media to { kind: 'uri', uri } before opening a project. Received: ${JSON.stringify(source)}`,
   )
 }

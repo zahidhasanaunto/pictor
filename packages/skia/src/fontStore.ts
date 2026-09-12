@@ -1,4 +1,4 @@
-import type { EditorRegistry, FontDefinition } from '@pictor/core'
+import type { EditorRegistry, FontDefinition } from '@pictor-sdk/core'
 
 /**
  * Which faces exist, and whether the renderer can draw each one *now*.

@@ -13,7 +13,7 @@ import {
   stopPreviewForHost,
   summariseOffsets,
   summarisePhases,
-} from '@pictor/video-android'
+} from '@pictor-sdk/video-android'
 import React, { useCallback, useRef, useState } from 'react'
 import { Pressable, StyleSheet, Text, View } from 'react-native'
 

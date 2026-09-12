@@ -1,6 +1,6 @@
 # CLAUDE.md — Pictor
 
-> Working name "Pictor" (`@pictor/*` scope) — verify npm availability before first publish; renaming is a find-replace, do it before v0.1 if needed.
+> Public name "Pictor", npm scope `@pictor-sdk/*`. All package imports, peer dependencies and Expo plugin entries use this scope.
 
 ## What this is
 
@@ -17,8 +17,8 @@ Violating any of these requires stopping and asking the user first.
    The relaxation is from "same drawing implementation" to "same scene, conformant backends", and it is not a convenience. The V3.3 gate established that Media3 creates a fresh GL thread and EGL context per export, that the Reanimated UI runtime offers no synchronous entry from an arbitrary native thread, and that a Skia context made for Transformer's EGL context would have to be released on a thread Media3 destroys. "Skia composes inside a `GlEffect`" therefore meant reimplementing the composition in C++ — the second renderer this invariant exists to prevent, wearing its name. See the V3.3 section of `README.md`.
 2. **Normalized spatial coordinates; integer media time.** Documents store spatial values in 0..1 units relative to document size. Pixels exist only inside renderers and gesture translation. Video timelines store integer microseconds or rational frame time — never floating-point seconds.
 3. **Closed command sets.** All image mutations go through the image `Command` union and reducer; all video mutations go through the video command union and reducer. Plugins never add reducer branches; they patch data through declared generic patch commands.
-4. **Native code is adapter-only.** `@pictor/core`, `@pictor/skia`, `@pictor/ui`, `@pictor/video-core`, `@pictor/video-skia` and `@pictor/video-ui` contain no podspec, Gradle code, config plugin or native module. Native decoding/encoding is permitted only in separately installable `@pictor/video-*` adapter packages. The existing image packages must never acquire a native dependency, and video-native adapters must never become mandatory dependencies of core, Skia or UI packages.
-5. **Core packages import nothing from React Native or Skia.** `@pictor/core` and `@pictor/video-core` must run and be fully testable in plain Node.
+4. **Native code is adapter-only.** `@pictor-sdk/core`, `@pictor-sdk/skia`, `@pictor-sdk/ui`, `@pictor-sdk/video-core`, `@pictor-sdk/video-skia` and `@pictor-sdk/video-ui` contain no podspec, Gradle code, config plugin or native module. Native decoding/encoding is permitted only in separately installable `@pictor-sdk/video-*` adapter packages. The existing image packages must never acquire a native dependency, and video-native adapters must never become mandatory dependencies of core, Skia or UI packages.
+5. **Core packages import nothing from React Native or Skia.** `@pictor-sdk/core` and `@pictor-sdk/video-core` must run and be fully testable in plain Node.
 6. **Skia, Reanimated, Gesture Handler are peerDependencies** everywhere. Never dependencies.
 7. **The types contract.** `packages/core/src/types.ts` is the source of truth (seeded from `editor-core.types.ts`). Additive changes are fine; changing or removing existing shapes requires explicit user approval in the session.
 8. **No IG trademarks.** No "instagram" in package names or exports; no Meta filter names (Clarendon, Juno, etc.) for LUTs. Invent our own names.
@@ -84,4 +84,4 @@ AR/face effects, cutout/segmentation stickers, `customShader` execution, collabo
 
 ## Definition of done (v0.1)
 
-Post profile end-to-end in the example app: pick photo → LUT filter strip with cached live thumbnails → 13 adjustments → crop/rotate/straighten → export JPEG at document resolution → export pixels match preview (see IMPLEMENTATION.md §Tests). Headless: the example app includes one screen that rebuilds a minimal editor UI using only `@pictor/core` hooks + `<EditorCanvas/>`, proving `@pictor/ui` is optional.
+Post profile end-to-end in the example app: pick photo → LUT filter strip with cached live thumbnails → 13 adjustments → crop/rotate/straighten → export JPEG at document resolution → export pixels match preview (see IMPLEMENTATION.md §Tests). Headless: the example app includes one screen that rebuilds a minimal editor UI using only `@pictor-sdk/core` hooks + `<EditorCanvas/>`, proving `@pictor-sdk/ui` is optional.

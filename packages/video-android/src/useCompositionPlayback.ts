@@ -6,7 +6,7 @@ import {
   type PlayIntent,
   type UnsupportedSource,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import {
   compositionSpikeSpec,
   type CompositionSpikeState,

@@ -1,4 +1,4 @@
-import { useVideoProject, useVideoSelection, type VideoClip } from '@pictor/video-core'
+import { useVideoProject, useVideoSelection, type VideoClip } from '@pictor-sdk/video-core'
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
   Modal,

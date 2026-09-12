@@ -7,6 +7,6 @@ export default defineConfig({
     coverage: { provider: 'v8', include: ['src/**'] },
   },
   resolve: {
-    alias: { '@pictor/core': new URL('../core/src/index.ts', import.meta.url).pathname },
+    alias: { '@pictor-sdk/core': new URL('../core/src/index.ts', import.meta.url).pathname },
   },
 })

@@ -6,7 +6,7 @@ import {
   STORY_PROFILE,
   type Layer,
   type Size,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import {
   backgroundBlurSigma,

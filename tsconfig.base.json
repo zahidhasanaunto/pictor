@@ -19,19 +19,19 @@
     "declaration": true,
     "noEmit": true,
     "paths": {
-      "@pictor/core": [
+      "@pictor-sdk/core": [
         "./packages/core/src/index.ts"
       ],
-      "@pictor/skia": [
+      "@pictor-sdk/skia": [
         "./packages/skia/src/index.ts"
       ],
-      "@pictor/ui": [
+      "@pictor-sdk/ui": [
         "./packages/ui/src/index.ts"
       ],
-      "@pictor/luts-classic": [
+      "@pictor-sdk/luts-classic": [
         "./packages/luts-classic/src/index.ts"
       ],
-      "@pictor/video-core": [
+      "@pictor-sdk/video-core": [
         "./packages/video-core/src/index.ts"
       ]
     }

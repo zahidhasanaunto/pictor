@@ -1,9 +1,9 @@
-import { type ResolvedLayerGestureConfig } from '@pictor/core'
+import { type ResolvedLayerGestureConfig } from '@pictor-sdk/core'
 
 /**
- * UI-thread twin of `composeLayerGesture` from @pictor/core.
+ * UI-thread twin of `composeLayerGesture` from @pictor-sdk/core.
  *
- * DECISION: the gesture math exists twice on purpose. @pictor/core must stay
+ * DECISION: the gesture math exists twice on purpose. @pictor-sdk/core must stay
  * free of Reanimated (invariant 5) and must run in plain Node, so it cannot
  * carry a `'worklet'` directive; but the preview has to recompute the
  * transform on the UI thread every frame, which requires a worklet. Rather
@@ -119,7 +119,7 @@ export function composeLayerGestureUI(
  * UI-thread twin of `isOverDeleteTarget`.
  *
  * Same reason as above: a worklet may only call other worklets, and
- * @pictor/core cannot carry the directive. Held to core by the parity test.
+ * @pictor-sdk/core cannot carry the directive. Held to core by the parity test.
  */
 export function isOverDeleteTargetUI(
   x: number,

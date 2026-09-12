@@ -12,10 +12,11 @@
     "lint": "eslint .",
     "example": "pnpm --filter example start",
     "changeset": "changeset",
+    "release:pack": "node scripts/release-pack.mjs",
     "api": "node scripts/api-surface.mjs",
     "api:check": "node scripts/api-surface.mjs --check",
     "verify": "pnpm build && pnpm api:check && pnpm test && pnpm test:android && pnpm typecheck && pnpm lint",
-    "test:android": "cd apps/example/android && ./gradlew :pictor_video-android:testReleaseUnitTest"
+    "test:android": "cd apps/example/android && ./gradlew :pictor-sdk_video-android:testReleaseUnitTest"
   },
   "devDependencies": {
     "@changesets/cli": "^2.29.0",

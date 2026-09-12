@@ -1,4 +1,4 @@
-import { clipDuration, formatMicros, type Micros, type VideoClip, type VideoProject } from '@pictor/video-core'
+import { clipDuration, formatMicros, type Micros, type VideoClip, type VideoProject } from '@pictor-sdk/video-core'
 
 /**
  * What a screen reader is told about the timeline, and what it can do to it.

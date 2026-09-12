@@ -5,7 +5,7 @@ import {
   useVideoPlayhead,
   useVideoProject,
   useVideoSelection,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import React, { type ReactNode } from 'react'
 import { Pressable, StyleSheet, Text, View, type StyleProp, type ViewStyle } from 'react-native'
 import { resolveTheme, type TimelineTheme } from './components'
@@ -20,7 +20,7 @@ import { resolveTheme, type TimelineTheme } from './components'
  * Playback itself is **not** owned here. This package has no player and no
  * native dependency; the host wires `onPlay`/`onPause`/`onRate` to whichever
  * adapter it installed. That is what keeps the timeline usable with any
- * backend, and what keeps `@pictor/video-ui` free of Media3.
+ * backend, and what keeps `@pictor-sdk/video-ui` free of Media3.
  *
  * @experimental
  */

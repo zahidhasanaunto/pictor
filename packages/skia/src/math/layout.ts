@@ -3,7 +3,7 @@
  * Everything in here maps NORMALIZED document space (0..1 of doc width /
  * height) to pixels and back.
  */
-import { type EditorDocument, type Layer, type Size, type Transform } from '@pictor/core'
+import { type EditorDocument, type Layer, type Size, type Transform } from '@pictor-sdk/core'
 
 /**
  * Displayed size of a layer in document pixels, before rotation.

@@ -8,7 +8,7 @@ import {
   type ThumbnailProvider,
   type TimelineViewport,
   type VideoClip,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import React, { type ReactNode } from 'react'
 import { PLAYHEAD_Z } from './trimVisual'
 import { Image, StyleSheet, View, type StyleProp, type ViewStyle } from 'react-native'
@@ -27,7 +27,7 @@ import { useThumbnails } from './useThumbnails'
  * third-party product.
  *
  * These are React Native views over pure arithmetic. Video composition lives in
- * `@pictor/video-skia`; this package has no Skia dependency at all.
+ * `@pictor-sdk/video-skia`; this package has no Skia dependency at all.
  *
  * @experimental
  */

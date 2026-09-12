@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { decidePreviewAudio, previewAudioNeeded } from '../src/previewAudioSession'
-import { createAudioItem, createVideoClip, createVideoProject, type Micros } from '@pictor/video-core'
+import { createAudioItem, createVideoClip, createVideoProject, type Micros } from '@pictor-sdk/video-core'
 
 /**
  * The rules that decide what a person hears.

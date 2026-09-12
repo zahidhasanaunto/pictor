@@ -13,7 +13,7 @@ import { type Adjustments, type LuxAnalysis, type LuxState } from './types'
  *
  * Core owns the *contract* and the default analyzer, because the analysis is
  * pure arithmetic over a histogram. Core cannot **gather** that histogram —
- * that needs decoded pixels — so `@pictor/skia` supplies the statistics, and a
+ * that needs decoded pixels — so `@pictor-sdk/skia` supplies the statistics, and a
  * host may inject its own analyzer.
  *
  * @experimental
@@ -147,10 +147,10 @@ const MAX_STRETCH = 2
 /** The same restraint applied to the shadow/highlight rolloff. */
 const TONAL_STRENGTH = 0.5
 
-/** `contrastMatrix` in @pictor/skia: gain = 1 + 0.6·v about 0.5. */
+/** `contrastMatrix` in @pictor-sdk/skia: gain = 1 + 0.6·v about 0.5. */
 const CONTRAST_PER_UNIT = 0.6
 
-/** `brightnessMatrix` in @pictor/skia: offset = 0.25·v. */
+/** `brightnessMatrix` in @pictor-sdk/skia: offset = 0.25·v. */
 const BRIGHTNESS_PER_UNIT = 0.25
 
 const clamp01 = (v: number) => (Number.isFinite(v) ? Math.min(1, Math.max(0, v)) : 0)

@@ -1,4 +1,4 @@
-import { createRegistry, POST_PROFILE } from '@pictor/core'
+import { createRegistry, POST_PROFILE } from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { classicLuts, lutsClassic } from '../src'
 

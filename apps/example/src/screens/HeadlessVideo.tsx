@@ -1,6 +1,6 @@
 /**
  * Headless video demo: a whole timeline built, edited, scrubbed and serialized
- * with `@pictor/video-core` alone — no Skia, no `@pictor/ui`, no player.
+ * with `@pictor-sdk/video-core` alone — no Skia, no `@pictor-sdk/ui`, no player.
  *
  * That is the point of the screen. Video M1 delivers the timeline model before
  * anything can draw it, so the only honest demonstration is one that shows the
@@ -28,7 +28,7 @@ import {
   type VideoCommand,
   type VideoHistory,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import React, { useMemo, useReducer, useRef, useState } from 'react'
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native'
 
@@ -102,7 +102,7 @@ export function HeadlessVideo() {
     <ScrollView style={styles.root} contentContainerStyle={styles.content}>
       <Text style={styles.h1}>Headless video timeline</Text>
       <Text style={styles.note}>
-        @pictor/video-core only — no renderer, no player, no native module.
+        @pictor-sdk/video-core only — no renderer, no player, no native module.
       </Text>
 
       <Text style={styles.h2}>Layout</Text>

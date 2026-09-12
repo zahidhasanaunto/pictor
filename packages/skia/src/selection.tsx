@@ -3,7 +3,7 @@ import {
   layerNaturalSize,
   type EditorDocument,
   type EditorRegistry,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { preferMeasuredSize, type TextMeasureStore } from './textMeasureStore'
 import { Circle, DashPathEffect, Group, Rect } from '@shopify/react-native-skia'
 import React, { type ReactNode } from 'react'

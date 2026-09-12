@@ -24,7 +24,7 @@ import {
   type AudioItem,
   type VideoCommand,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import {
   audioDragTo,
   audioSpanCommand,
@@ -77,7 +77,7 @@ import type { TimelineTheme } from './components'
  * A live retime, in **pixels**.
  *
  * Deliberately not a span. Turning a drag into a window means applying the
- * timing rules, and those live in `@pictor/video-core` — a package whose
+ * timing rules, and those live in `@pictor-sdk/video-core` — a package whose
  * worklets this one cannot call. So the UI runtime carries the finger's
  * displacement and the span is derived once, on the JS runtime, at release.
  *

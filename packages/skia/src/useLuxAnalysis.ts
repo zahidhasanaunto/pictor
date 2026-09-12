@@ -1,4 +1,4 @@
-import { luxAnalysisEquals, useEditorStore, type LuxAnalysis, type LuxAnalyzer } from '@pictor/core'
+import { luxAnalysisEquals, useEditorStore, type LuxAnalysis, type LuxAnalyzer } from '@pictor-sdk/core'
 import { useEffect, useState } from 'react'
 import { analyzeLux } from './luxAnalysis'
 import { createRenderer } from './renderer'

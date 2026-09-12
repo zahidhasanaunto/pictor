@@ -1,4 +1,4 @@
-import { type EditorPlugin, type LutDefinition } from '@pictor/core'
+import { type EditorPlugin, type LutDefinition } from '@pictor-sdk/core'
 
 import aurora from '../assets/aurora.png'
 import copper from '../assets/copper.png'
@@ -36,7 +36,7 @@ export const classicLuts: LutDefinition[] = [
 /**
  * An optional pack of LUT filters, registered like any other plugin.
  *
- * Separate from `@pictor/ui` so a consumer inherits no colour taste they did
+ * Separate from `@pictor-sdk/ui` so a consumer inherits no colour taste they did
  * not ask for, and can ship their own pack in its place. The names are our own
  * — no filter here is a reproduction of anyone else's recipe.
  */

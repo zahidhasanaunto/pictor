@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { FIXTURE_CLIPS, SPANS } from '../src/media/textTrackSpans'
-import { assignOverlayLanes, overlayLaneCount, spanContains } from '@pictor/video-core'
-import type { VideoOverlay } from '@pictor/video-core'
+import { assignOverlayLanes, overlayLaneCount, spanContains } from '@pictor-sdk/video-core'
+import type { VideoOverlay } from '@pictor-sdk/video-core'
 
 /**
  * The fixture is only useful if it contains the cases it claims.
@@ -16,7 +16,7 @@ import type { VideoOverlay } from '@pictor/video-core'
  * here, from the same tables the builder consumes.
  *
  * The **construction** is not. `createTextTrackFixture` calls
- * `createTextOverlay`, and reaching it pulls `@pictor/video-text`'s entry point,
+ * `createTextOverlay`, and reaching it pulls `@pictor-sdk/video-text`'s entry point,
  * which loads native Skia at import time and cannot run in Node. That the
  * builder faithfully carries these spans into a document is settled on the
  * device, where every bar reports its own start and duration back.

@@ -1,4 +1,4 @@
-import { compileAudioMixProgram, type VideoProject } from '@pictor/video-core'
+import { compileAudioMixProgram, type VideoProject } from '@pictor-sdk/video-core'
 
 /**
  * Deciding what a preview should be doing about audio.

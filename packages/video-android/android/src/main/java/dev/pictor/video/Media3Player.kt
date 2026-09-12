@@ -621,7 +621,7 @@ internal class Media3Player private constructor(
                   window*, so a consumer comparing it against a global time sees
                   it reset at every seam — measured as a 9.8 s apparent offset
                   when the trace first read it. The same cumulative sum
-                  `windowToProjectTime` performs in `@pictor/video-core`, kept
+                  `windowToProjectTime` performs in `@pictor-sdk/video-core`, kept
                   here so a reader on another thread can convert without the
                   project.
                 */
@@ -676,7 +676,7 @@ internal class Media3Player private constructor(
             return
         }
         val requested = speed * userRate
-        // Clamped to the same range `composeRate` uses in @pictor/video-core.
+        // Clamped to the same range `composeRate` uses in @pictor-sdk/video-core.
         // The two must agree: if the player quietly refused a rate the timeline
         // still counted at, the picture would advance at one speed while the
         // playhead moved at another — a drift that reads as a broken clock and
@@ -858,7 +858,7 @@ internal class Media3Player private constructor(
         /** Clipping start, clipping end, speed, muted — per playlist entry. */
         private const val FIELDS_PER_ITEM = 4
 
-        /** Mirrors MIN/MAX_PLAYBACK_RATE in @pictor/video-core. */
+        /** Mirrors MIN/MAX_PLAYBACK_RATE in @pictor-sdk/video-core. */
         private const val MIN_RATE = 0.1f
         private const val MAX_RATE = 10f
 

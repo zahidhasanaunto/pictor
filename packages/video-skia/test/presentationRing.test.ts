@@ -4,7 +4,7 @@ import {
   encodeFrameMarker,
   frameMarkerRegion,
   resampleClip,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /** The marker band for one index, at whatever size the probe asks for. */
 function paintBand(index: number): Uint8Array {

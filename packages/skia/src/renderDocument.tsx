@@ -2,7 +2,7 @@ import {
   type EditorDocument,
   type EditorRegistry,
   type Layer,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'

@@ -1,4 +1,4 @@
-import { availablePreviewRates, composeRate } from '@pictor/video-core'
+import { availablePreviewRates, composeRate } from '@pictor-sdk/video-core'
 import { railItemsWithoutIcon } from './railItemScan'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'

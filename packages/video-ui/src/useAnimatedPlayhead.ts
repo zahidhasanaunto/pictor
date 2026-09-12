@@ -4,7 +4,7 @@ import {
   useSharedValue,
   type SharedValue,
 } from 'react-native-reanimated'
-import type { Micros } from '@pictor/video-core'
+import type { Micros } from '@pictor-sdk/video-core'
 
 /**
  * The playhead as a UI-thread value, advanced between measured samples.
@@ -46,7 +46,7 @@ import type { Micros } from '@pictor/video-core'
  * decides where a line is drawn.
  *
  * The arithmetic is exported from this module rather than from
- * `@pictor/video-core`, where playback arithmetic otherwise lives, for one
+ * `@pictor-sdk/video-core`, where playback arithmetic otherwise lives, for one
  * mechanical reason: a `'worklet'` function called across a package boundary is
  * not linked at the call site and fails at runtime. It is tested directly, from
  * the same module the worklet uses, so there is still only one implementation.

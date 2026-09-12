@@ -148,7 +148,7 @@ export function paintOrder<T>(items: readonly T[], isSelected: (item: T) => bool
  * `formatMicros`, as a worklet.
  *
  * The badge updates on the UI runtime while a drag is in flight, and
- * `@pictor/video-core` is deliberately free of Reanimated, so its formatter
+ * `@pictor-sdk/video-core` is deliberately free of Reanimated, so its formatter
  * cannot be called from there — attempting it crashes the process with
  * "Object is not a function", which is how this twin came to exist.
  *

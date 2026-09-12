@@ -23,7 +23,7 @@ import {
   type VideoExportSpec,
   type VideoExporter,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import NativePictorVideoModule from './NativePictorVideo'
 
 /** The turbo module, or a failure that says so rather than a null dereference. */
@@ -43,7 +43,7 @@ function nativeModule(): NonNullable<typeof NativePictorVideoModule> {
  * every one of those paths.
  *
  * Nothing constructs it for you. It is not on `VideoRuntime`, not behind the
- * editor's Next button, and not reachable from `@pictor/video-ui` — a host
+ * editor's Next button, and not reachable from `@pictor-sdk/video-ui` — a host
  * builds it explicitly, which is what keeps the surface reviewable. Wiring it
  * to a button is Slice 5's job, not this file's.
  *
@@ -76,7 +76,7 @@ function nativeModule(): NonNullable<typeof NativePictorVideoModule> {
 /**
  * An overlay raster, described structurally.
  *
- * Deliberately not imported from `@pictor/video-skia`. The adapter has no
+ * Deliberately not imported from `@pictor-sdk/video-skia`. The adapter has no
  * opinion about how an overlay is rendered — that is the whole point of the
  * boundary — and importing the renderer would drag Skia into a package whose
  * job is to talk to Media3. What it needs is the shape of a descriptor, which
@@ -130,7 +130,7 @@ export interface Media3ExporterOptions {
    *
    * The host wires its registry, its prepared resources and its raster sink
    * behind this — typically `prepareProgramOverlayExports` from
-   * `@pictor/video-skia`. Injecting the whole step rather than its three inputs
+   * `@pictor-sdk/video-skia`. Injecting the whole step rather than its three inputs
    * is what keeps this package free of a renderer dependency, and it is the same
    * reason `resolveSource` is injected rather than a media library being.
    *

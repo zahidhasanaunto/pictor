@@ -31,7 +31,7 @@ import type { PickerLaunch } from './pickVideos'
  *
  * ## Why the dependency stops here
  *
- * `expo-image-picker` is the **host's** choice. No `@pictor/*` package may
+ * `expo-image-picker` is the **host's** choice. No `@pictor-sdk/*` package may
  * depend on it, and `createVideoPicker` takes the launch function as an
  * argument, so the library boundary stays a plain structural type and a test can
  * supply its own.

@@ -7,7 +7,7 @@ import {
   useVideoProject,
   type SessionRestore,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { AppState, type AppStateStatus } from 'react-native'
@@ -29,7 +29,7 @@ import { AppState, type AppStateStatus } from 'react-native'
  *
  * The document and the playhead are persisted. The selection, the active
  * gesture and any open history batch are not: see `session.ts` in
- * `@pictor/video-core` for why each of those is deliberately dropped.
+ * `@pictor-sdk/video-core` for why each of those is deliberately dropped.
  *
  * ## Restore happens before the first render of an editor
  *
@@ -61,7 +61,7 @@ const SESSION_KEY = 'pictor.example.session.v1'
  * Durable storage for the example.
  *
  * `@react-native-async-storage/async-storage` belongs to **this app**, not to
- * any `@pictor/*` package: persistence is a host's decision, and a library that
+ * any `@pictor-sdk/*` package: persistence is a host's decision, and a library that
  * chose one would force it on every consumer. The abstraction above is the
  * seam — a host swapping in MMKV, a file, or its own document store changes
  * nothing else.

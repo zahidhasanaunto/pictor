@@ -16,7 +16,7 @@ import {
   type ResolvedMediaConfig,
   type Size,
   type Transform,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import {
   composeMediaGestureUI,

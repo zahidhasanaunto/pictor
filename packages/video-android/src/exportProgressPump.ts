@@ -1,4 +1,4 @@
-import type { VideoExportProgress } from '@pictor/video-core'
+import type { VideoExportProgress } from '@pictor-sdk/video-core'
 import type { ExportStage } from './exportJob'
 import {
   STALL_GRACE_MS,

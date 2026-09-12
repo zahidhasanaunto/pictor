@@ -1,4 +1,4 @@
-import type { EditorRegistry, EditorStore } from '@pictor/core'
+import type { EditorRegistry, EditorStore } from '@pictor-sdk/core'
 
 // One renderer per editor store, so every <EditorCanvas/> and every panel of
 // the same editor (filter thumbnails, eyedropper) share asset and thumbnail

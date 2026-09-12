@@ -1,4 +1,4 @@
-import { smoothStroke, type DrawLayerData, type Stroke } from '@pictor/core'
+import { smoothStroke, type DrawLayerData, type Stroke } from '@pictor-sdk/core'
 import { BlendMode as SkBlendMode, Blur, Group, Path, Skia, type SkPath } from '@shopify/react-native-skia'
 import React from 'react'
 import { type SkiaRenderContext } from './types'

@@ -1,5 +1,5 @@
-import { useEditor, useEditorStore } from '@pictor/core'
-import { samplePixelColor, useCanvasMetrics, useRenderer } from '@pictor/skia'
+import { useEditor, useEditorStore } from '@pictor-sdk/core'
+import { samplePixelColor, useCanvasMetrics, useRenderer } from '@pictor-sdk/skia'
 import React, { useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'

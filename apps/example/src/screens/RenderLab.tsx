@@ -4,10 +4,10 @@ import {
   POST_PROFILE,
   useEditor,
   useLuts,
-} from '@pictor/core'
-import { lutsClassic } from '@pictor/luts-classic'
-import { EditorCanvas } from '@pictor/skia'
-import { EditorGestures } from '@pictor/ui'
+} from '@pictor-sdk/core'
+import { lutsClassic } from '@pictor-sdk/luts-classic'
+import { EditorCanvas } from '@pictor-sdk/skia'
+import { EditorGestures } from '@pictor-sdk/ui'
 import React, { useMemo, useState } from 'react'
 import { Button, Image, ScrollView, StyleSheet, Text, View } from 'react-native'
 import { pickPhoto, type PickedPhoto } from '../samplePhoto'

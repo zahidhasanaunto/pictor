@@ -1,5 +1,5 @@
 {
-  "name": "@pictor/video-ui",
+  "name": "@pictor-sdk/video-ui",
   "version": "0.1.0",
   "description": "Customizable React Native timeline components for Pictor video, built entirely on the public headless API.",
   "license": "MIT",
@@ -19,7 +19,12 @@
   },
   "files": [
     "dist",
-    "src"
+    "src",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!src/**/__tests__/**",
+    "!dist/**/*.test.*"
   ],
   "scripts": {
     "build": "tsup",
@@ -27,18 +32,31 @@
     "typecheck": "tsc --noEmit"
   },
   "peerDependencies": {
-    "@pictor/video-core": "workspace:^",
+    "@pictor-sdk/video-core": "workspace:^",
     "react": ">=18.0.0",
     "react-native": ">=0.76.0",
     "react-native-gesture-handler": ">=2.20.0",
     "react-native-reanimated": ">=3.16.0"
   },
   "devDependencies": {
-    "@pictor/video-core": "workspace:*",
+    "@pictor-sdk/video-core": "workspace:*",
     "@types/react": "^19.0.0",
     "react": "^19.1.0",
     "react-native": "^0.81.0",
     "react-native-gesture-handler": "^2.28.0",
     "react-native-reanimated": "^4.1.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/video-ui"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
   }
 }

@@ -1,4 +1,4 @@
-import { VIDEO_IDENTITY, createVideoStore, type VideoProject } from '@pictor/video-core'
+import { VIDEO_IDENTITY, createVideoStore, type VideoProject } from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   placeOverlay,

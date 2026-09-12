@@ -39,19 +39,19 @@ Gesture composition (pan/pinch/rotate on UI thread, commit-on-end with batch), h
 
 ## Phase 4 — Default UI: Post profile (3–4 days)
 
-`@pictor/ui`: `<Editor>` with slots, TopBar (cancel/undo/redo/next), Filter tab (thumbnail strip, second-tap intensity slider), Adjust tab (tool grid + centered slider with detent), Crop tool (aspect presets from profile, rotate, straighten dial), theme tokens, export flow with progress.
+`@pictor-sdk/ui`: `<Editor>` with slots, TopBar (cancel/undo/redo/next), Filter tab (thumbnail strip, second-tap intensity slider), Adjust tab (tool grid + centered slider with detent), Crop tool (aspect presets from profile, rotate, straighten dial), theme tokens, export flow with progress.
 
-**Tests:** slot override snapshot tests (replace TopBar, editor still functions); UI dispatches only public commands (lint rule: `@pictor/ui` may import only public entry points). Manual: full IG-style post edit flow in example app.
+**Tests:** slot override snapshot tests (replace TopBar, editor still functions); UI dispatches only public commands (lint rule: `@pictor-sdk/ui` may import only public entry points). Manual: full IG-style post edit flow in example app.
 
 ## Phase 5 — v0.1 hardening (2 days)
 
-Headless demo screen in example (minimal custom UI, no `@pictor/ui` import), README examples compile as typechecked snippets, TSDoc on all public exports, `@experimental` tags, changeset + publish dry-run, demo GIF recorded from example app.
+Headless demo screen in example (minimal custom UI, no `@pictor-sdk/ui` import), README examples compile as typechecked snippets, TSDoc on all public exports, `@experimental` tags, changeset + publish dry-run, demo GIF recorded from example app.
 
 **v0.1 ships when:** CLAUDE.md "Definition of done" checklist passes + all CI green + `npm publish --dry-run` clean for the four packages.
 
 ## Phase 6 — Story canvas (v0.2, ~2 weeks)
 
-Text layer (fonts via plugin, fill/stroke/shadow, alignment, edit-in-place), draw layer (pen/marker/neon/highlighter/eraser, stroke smoothing), sticker layer (static + animated), z-order UI, drag-to-delete, eyedropper (pixel read from snapshot), layout grids, drafts (serialize to consumer-provided storage callback), STORY_PROFILE in `@pictor/ui`.
+Text layer (fonts via plugin, fill/stroke/shadow, alignment, edit-in-place), draw layer (pen/marker/neon/highlighter/eraser, stroke smoothing), sticker layer (static + animated), z-order UI, drag-to-delete, eyedropper (pixel read from snapshot), layout grids, drafts (serialize to consumer-provided storage callback), STORY_PROFILE in `@pictor-sdk/ui`.
 
 **Tests:** stroke smoothing + distance hit-test units; text measure units; draft round-trip including custom plugin layers; manual story-composition checklist in example app.
 

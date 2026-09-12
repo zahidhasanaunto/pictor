@@ -6,7 +6,7 @@ import {
   playlistOf,
   serializeSession,
   trimTo,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it, vi } from 'vitest'
 
 /**

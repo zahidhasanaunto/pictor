@@ -3,7 +3,7 @@ import {
   resolveTargetImageLayer,
   useEditor,
   type Layer,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { useRef } from 'react'
 
 /**

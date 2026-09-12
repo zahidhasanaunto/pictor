@@ -1,9 +1,9 @@
-import type { AudioProbe, MediaSource } from '@pictor/video-core'
+import type { AudioProbe, MediaSource } from '@pictor-sdk/video-core'
 import {
   ingestManagedSource,
   probeAudioSource,
   releaseManagedSource,
-} from '@pictor/video-android'
+} from '@pictor-sdk/video-android'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { audioPickerUnavailable, launchAudioLibrary } from './audioPicker'
 import {
@@ -20,7 +20,7 @@ import { ingestPickedAudio, unwindManagedAudio } from './ingestAudio'
  *
  * Acquisition and probing, and nothing else. Whether the file may join the
  * project — the formats, the room at the playhead, the trim — is
- * `acceptAudioSource`'s decision, in `@pictor/video-core`, because that is
+ * `acceptAudioSource`'s decision, in `@pictor-sdk/video-core`, because that is
  * product policy and a host does not get to have its own copy of it.
  *
  * So this hands back a `{ source, probe }` pair and the screen dispatches. The

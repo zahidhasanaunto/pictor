@@ -8,7 +8,7 @@ import {
   playlistOf,
   windowToProjectTime,
   type VideoStore,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createSpeedSession, durationAtSpeed, type SpeedSession } from '../src/speedSession'
 

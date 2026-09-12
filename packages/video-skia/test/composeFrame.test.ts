@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { createVideoProject, resolveVideoScene } from '@pictor/video-core'
-import type { VideoClip, VideoOverlay, VideoProject, VideoScene } from '@pictor/video-core'
+import { createVideoProject, resolveVideoScene } from '@pictor-sdk/video-core'
+import type { VideoClip, VideoOverlay, VideoProject, VideoScene } from '@pictor-sdk/video-core'
 import type { SkCanvas, SkImage } from '@shopify/react-native-skia'
 import {
   applySceneMatrix,
@@ -19,7 +19,7 @@ import type { OverlayRenderer } from '../src/overlays'
  *
  * It receives a scene something else resolved and executes it. Everything about
  * *which* clip, *where*, *how opaque* and *in what order* is settled by
- * `resolveVideoScene` and asserted in `@pictor/video-core`; what is asserted
+ * `resolveVideoScene` and asserted in `@pictor-sdk/video-core`; what is asserted
  * here is that this executes the result faithfully and decides nothing.
  *
  * The scenes below are produced by the real resolver rather than hand-written,
@@ -449,7 +449,7 @@ describe('the package boundary holds', () => {
     // The invariant, made a source gate: a second interpreter cannot exist if
     // this file cannot reach the functions that interpret.
     const imports = code.match(/^import[\s\S]*?from '[^']+'/gm) ?? []
-    const core = imports.filter((line) => line.includes('@pictor/video-core'))
+    const core = imports.filter((line) => line.includes('@pictor-sdk/video-core'))
     for (const line of core) {
       expect(line, 'video-core imports must be types only').toMatch(/^import type/)
     }

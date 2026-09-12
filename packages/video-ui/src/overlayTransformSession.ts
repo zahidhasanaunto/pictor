@@ -44,7 +44,7 @@ export interface OverlayTransform {
  * The bound `checkTransform` enforces on normalised placement.
  *
  * Mirrored rather than imported because this runs in a worklet and
- * `@pictor/video-core`'s validator is not worklet-safe. Kept identical on
+ * `@pictor-sdk/video-core`'s validator is not worklet-safe. Kept identical on
  * purpose; a gesture that allowed more would produce documents that fail their
  * own validation.
  */

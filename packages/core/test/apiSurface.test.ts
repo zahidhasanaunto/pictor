@@ -92,11 +92,11 @@ describe('stabilityOf', () => {
 describe('reExports', () => {
   it('maps the exported name to the name to look up at the source', () => {
     // `export { A as B }` must be resolved in the source as A, not B.
-    const dts = `export { A as B, C, type D } from '@pictor/core'`
+    const dts = `export { A as B, C, type D } from '@pictor-sdk/core'`
     const map = reExports(dts)
-    expect(map.get('B')).toEqual({ from: '@pictor/core', original: 'A' })
-    expect(map.get('C')).toEqual({ from: '@pictor/core', original: 'C' })
-    expect(map.get('D')).toEqual({ from: '@pictor/core', original: 'D' })
+    expect(map.get('B')).toEqual({ from: '@pictor-sdk/core', original: 'A' })
+    expect(map.get('C')).toEqual({ from: '@pictor-sdk/core', original: 'C' })
+    expect(map.get('D')).toEqual({ from: '@pictor-sdk/core', original: 'D' })
   })
 
   it('ignores a local export block with no source', () => {
@@ -105,7 +105,7 @@ describe('reExports', () => {
 })
 
 describe('describe — re-exports are resolved, never credited blindly', () => {
-  const forwarding = `export { Thing } from '@pictor/core'`
+  const forwarding = `export { Thing } from '@pictor-sdk/core'`
 
   it('inherits documentation and stability from the source declaration', () => {
     const source = `
@@ -114,7 +114,7 @@ declare const Thing: number;
 `
     expect(describeName('Thing', forwarding, () => source)).toEqual({
       name: 'Thing',
-      kind: 'const via @pictor/core',
+      kind: 'const via @pictor-sdk/core',
       documented: 'yes (at source)',
       stability: 'experimental',
     })
@@ -146,7 +146,7 @@ declare const Thing: number;
   })
 
   it('resolves through an alias to the original name', () => {
-    const aliased = `export { Original as Renamed } from '@pictor/core'`
+    const aliased = `export { Original as Renamed } from '@pictor-sdk/core'`
     const source = `
 /** Documented at its real name. */
 declare const Original: number;
@@ -160,7 +160,7 @@ declare const Original: number;
     const dts = `
 /** The local one. @stable */
 declare const Thing: number;
-export { Thing } from '@pictor/core';
+export { Thing } from '@pictor-sdk/core';
 `
     expect(describeName('Thing', dts, () => `declare const Thing: number;`)).toMatchObject({
       kind: 'const',

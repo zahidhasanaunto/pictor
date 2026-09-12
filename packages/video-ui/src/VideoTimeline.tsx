@@ -11,7 +11,7 @@ import {
   type ThumbnailProvider,
   type TimelineViewport,
   type VideoClip,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import React, { useCallback, useMemo, useRef, useState, type ReactNode } from 'react'
 import { StyleSheet, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'

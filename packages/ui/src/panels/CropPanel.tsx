@@ -6,7 +6,7 @@ import {
   useEditorStore,
   type FlipAxis,
   type ImageLayerData,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import React from 'react'
 import { Pressable, ScrollView, Text, View } from 'react-native'
 import { useTheme } from '../theme'

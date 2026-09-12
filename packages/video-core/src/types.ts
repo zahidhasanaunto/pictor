@@ -1,5 +1,5 @@
 /**
- * @pictor/video-core — the timeline contract.
+ * @pictor-sdk/video-core — the timeline contract.
  *
  * Pure TypeScript. No React Native, no Skia, no native code: this must run and
  * be fully testable in plain Node, so a host can build, validate and serialize
@@ -24,8 +24,8 @@ export interface Size {
  *
  * Deliberately the same shape and meaning as the image editor's `Transform`,
  * so a host that knows one knows the other — but declared separately rather
- * than imported, because `@pictor/video-core` must not depend on
- * `@pictor/core`.
+ * than imported, because `@pictor-sdk/video-core` must not depend on
+ * `@pictor-sdk/core`.
  */
 export interface VideoTransform {
   /** Centre, 0..1 of the canvas. */

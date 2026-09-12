@@ -3,7 +3,7 @@
   A clip that says which frame it is.
 
   Every frame carries its own index as a band of blocks across the top, encoded
-  by `@pictor/video-core`'s `encodeFrameMarker` and read back by its
+  by `@pictor-sdk/video-core`'s `encodeFrameMarker` and read back by its
   `decodeFrameMarker`. One codec, so a mismatch on device is a mismatch in the
   pipeline rather than in two hand-written halves of a test.
 

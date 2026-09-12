@@ -5,9 +5,9 @@ import {
   useEditor,
   type EditorDocument,
   type ImageLayerData,
-} from '@pictor/core'
-import { lutsClassic } from '@pictor/luts-classic'
-import { useRenderer, type SkiaRenderer } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { lutsClassic } from '@pictor-sdk/luts-classic'
+import { useRenderer, type SkiaRenderer } from '@pictor-sdk/skia'
 import { AlphaType, ColorType, drawAsImage } from '@shopify/react-native-skia'
 import React, { useMemo, useState } from 'react'
 import { Button, ScrollView, StyleSheet, Text, View } from 'react-native'

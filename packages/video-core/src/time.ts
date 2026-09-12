@@ -89,7 +89,7 @@ export function clampMicros(value: number, min: Micros, max: Micros): Micros {
  * model holds microseconds.
  */
 /*
-  Duplicated on the UI runtime as `formatMicrosWorklet` in `@pictor/video-ui`,
+  Duplicated on the UI runtime as `formatMicrosWorklet` in `@pictor-sdk/video-ui`,
   because a worklet cannot call into this package and the trim badge updates
   while a drag is in flight. Change one, change the other; `trimVisual.test.ts`
   holds them together. See "Duplicated boundary logic" in README.md.

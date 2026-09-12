@@ -4,7 +4,7 @@ import {
   STORY_PROFILE,
   type DrawLayerData,
   type Layer,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { createDrawController } from '../src/gestures/drawController'
 import { cellToTransformPatch, layoutCells } from '../src/panels/layoutMath'

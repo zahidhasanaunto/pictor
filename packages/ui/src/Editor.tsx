@@ -8,8 +8,8 @@ import {
   type ExportSpec,
   type InsertableImage,
   type Size,
-} from '@pictor/core'
-import { EditorCanvas } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { EditorCanvas } from '@pictor-sdk/skia'
 import React, { useState, type ComponentType, type ReactNode } from 'react'
 import { View } from 'react-native'
 import { GestureHandlerRootView } from 'react-native-gesture-handler'

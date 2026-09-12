@@ -4,7 +4,7 @@ import {
   createVideoStore,
   playlistOf,
   projectDuration,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 
 /**

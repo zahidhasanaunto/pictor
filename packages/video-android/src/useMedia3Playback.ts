@@ -9,7 +9,7 @@ import {
   type PlaylistItem,
   type UnsupportedSource,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { AppState } from 'react-native'
 import { Media3, type Media3State } from './media3'
@@ -76,7 +76,7 @@ export interface Media3Playback {
    * Start or resume playback, replaying from zero when there is nothing left.
    *
    * Returns what it decided, so a host can show it or count it. See
-   * `playIntent` in `@pictor/video-core` for why the end is a special case.
+   * `playIntent` in `@pictor-sdk/video-core` for why the end is a special case.
    */
   play(): PlayIntent
   pause(): void
@@ -436,7 +436,7 @@ export function useMedia3Playback(options: UseMedia3PlaybackOptions): Media3Play
   /**
    * Play, replaying from the start if there is nothing left to play.
    *
-   * The decision is `playIntent` in `@pictor/video-core`, not an `if` here: it
+   * The decision is `playIntent` in `@pictor-sdk/video-core`, not an `if` here: it
    * is the same question a host's own transport has to answer, and two answers
    * would eventually disagree. Read fresh from the player rather than from
    * `state`, which only re-renders on a change of meaning and can be a poll

@@ -1,6 +1,34 @@
 # Pictor
 
-**An Instagram-grade photo editor for React Native, built on Skia. Headless core, swappable UI, zero native code.**
+**A composable photo and video editor for React Native, built on Skia. Headless core, swappable UI, and an optional Android-native video adapter.**
+
+## Public packages — 0.1.0
+
+The public npm scope is **`@pictor-sdk`**, not the original development scope `@pictor`.
+All nine packages start at `0.1.0`. APIs remain experimental before 1.0.
+
+```sh
+pnpm add @pictor-sdk/core @pictor-sdk/skia @pictor-sdk/ui
+# Optional image filters
+pnpm add @pictor-sdk/luts-classic
+# Optional Android video editing, text and export
+pnpm add @pictor-sdk/video-core @pictor-sdk/video-android @pictor-sdk/video-skia @pictor-sdk/video-ui @pictor-sdk/video-text
+```
+
+Install the declared native peers once in the host. The reference host uses Expo 54,
+React Native 0.81 / New Architecture, React 19.1, Skia 2.2.12, Reanimated 4.1 and
+Worklets 0.5.1. The optional video adapter requires **Android API 29+**, an Expo
+config plugin entry `"@pictor-sdk/video-android"`, and a rebuilt native app; it is
+not an Expo Go module and does not implement iOS video.
+
+Image editing, Android text/music video export and shared-clock preview have been
+accepted on Pixel 7. The observed startup/seam preview imperfections were explicitly
+accepted for v1; this is not a strict 60 ms transition-gate pass. Cross-device encoder
+compatibility, automated identity coverage and store/project-replacement retention
+remain follow-ups. Hosts must own one long-lived session/store above editor navigation.
+
+See [release and contributor setup](docs/RELEASING.md). The milestone notes below
+are historical implementation records, not the current release checklist.
 
 Pictor is a library, not an app. Drop in the default editor and get a polished post/story-style editing experience, or throw the UI away and build your own on the same headless core — filters, adjustments, crop, text, stickers, and drawing all keep working.
 
@@ -29,7 +57,7 @@ exists, how it is built, and what was actually verified.
 | 8 | Public customization & library-boundary audit | ✅ Complete |
 | 9 | Story multi-photo & extended zoom-out | ✅ Complete |
 | 10 | Production hardening & package release | Planned |
-| V1 | Video timeline core (`@pictor/video-core`) | ✅ Complete, hardened |
+| V1 | Video timeline core (`@pictor-sdk/video-core`) | ✅ Complete, hardened |
 | V2 | Video playback foundation | Researched and spiked |
 | V2B | Android native playback adapter | ✅ Complete. Media3 ExoPlayer into a persistent external-OES texture; encoded-pixel proof; custom backend retired |
 | M3 | Multi-clip timeline editor | ✅ Complete. Playback hardening closed: orientation, surface lifecycle and the exception storm all fixed and measured |
@@ -37,20 +65,20 @@ exists, how it is built, and what was actually verified.
 | M4.1 | Core editor stabilization | ✅ Complete. Everything automatable passed, and the human gates were confirmed at the device: both trim handles, left-edge frames tracking the trim, timeline pinch, overall feel, and 0.5×/2× audio quality |
 | M4.2 | Instagram visual fidelity | ✅ Complete. Every element in the reference is built; six states audited on fixtures within 0.6 dp, with no clipping and no crash. One accessibility defect found and recorded: the timeline's clips expose no accessibility node |
 | M4.3 | Video editor accessibility | Open. The timeline's clips expose no accessibility node, so a screen reader cannot select, trim, reorder or delete a clip. Kept separate from V3 deliberately |
-| V3 | Video export | In progress. **V3.1 through V3.2d complete**, V3.3 gate started and not passed: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor/video-text`. Transformer dependencies deliberately not added until V3.3 |
+| V3 | Video export | In progress. **V3.1 through V3.2d complete**, V3.3 gate started and not passed: `composeVideoFrame` extracted and profiled, `timeUs` authoritative via `activeAt`, clip transform and opacity applied, wrong-window frames refused at seams. overlay boundary built, and text overlays land as the opt-in `@pictor-sdk/video-text`. Transformer dependencies deliberately not added until V3.3 |
 
 ### 1. Foundation & Post editor — complete
 
 **Capabilities.** Document model, filters, 13 adjustments, crop/rotate/straighten,
 full-resolution export, headless hooks, and a slot-based default UI.
 
-**Implementation.** `@pictor/core` owns the document model, the pure reducer for the closed
+**Implementation.** `@pictor-sdk/core` owns the document model, the pure reducer for the closed
 `Command` union, history with gesture batching and a 100-entry cap, serialization with
 `schemaVersion` migrations, the plugin registry, and the `useSyncExternalStore` bindings —
-all in plain TypeScript that runs in Node. `@pictor/skia` owns the single render path:
+all in plain TypeScript that runs in Node. `@pictor-sdk/skia` owns the single render path:
 `<EditorCanvas/>` and offscreen export both call the same `renderDocument`, differing only
-by `scale` and `isExport`. `@pictor/ui` composes the default editor from public hooks only,
-and `@pictor/luts-classic` ships 12 original looks as generated strips.
+by `scale` and `isExport`. `@pictor-sdk/ui` composes the default editor from public hooks only,
+and `@pictor-sdk/luts-classic` ships 12 original looks as generated strips.
 
 **Key decisions.** One render path so preview is export; all geometry normalized 0..1 so no
 pixel value reaches the document; plugins own an opaque layer `data` payload and never add
@@ -68,7 +96,7 @@ a modern social photo editor.
 image filters evaluate in the layer's local space, which was established on-device with a
 UV-visualising shader rather than assumed. Straighten zooms to cover so rotation cannot
 expose background wedges, and the renderer's layer size is the same formula core uses for
-hit-testing and selection chrome. The crop surface in `@pictor/ui` runs focal pinch and
+hit-testing and selection chrome. The crop surface in `@pictor-sdk/ui` runs focal pinch and
 bounded pan through Reanimated shared values on the UI thread, with contain/cover minimum
 scale, rubber-band resistance, a bounded settle, focal double-tap zoom, rotation-aware pan
 bounds, an active thirds grid, and transactional Cancel/Done.
@@ -81,8 +109,8 @@ bounds, an active thirds grid, and transactional Cancel/Done.
 **Capabilities.** Text and sticker layers are grabbed and transformed directly, with
 alignment guides, right-angle snapping, and drag-to-delete.
 
-**Implementation.** The gesture geometry is pure normalized maths in `@pictor/core`
-(`composeLayerGesture`, snapping with hysteresis, delete-target hit testing). `@pictor/ui`
+**Implementation.** The gesture geometry is pure normalized maths in `@pictor-sdk/core`
+(`composeLayerGesture`, snapping with hysteresis, delete-target hit testing). `@pictor-sdk/ui`
 owns only the Gesture Handler wiring: grab the top-most layer under the finger with no
 select-then-drag step, re-base the gesture frame whenever the pointer count changes so
 lifting a finger cannot jump, and write the document exactly once per gesture — not at all
@@ -124,7 +152,7 @@ from the gate at all — so the correct repair was to remove nothing.
 
 ### Duplicated boundary logic — a register
 
-The UI runtime cannot call into `@pictor/core` or `@pictor/video-core`: those
+The UI runtime cannot call into `@pictor-sdk/core` or `@pictor-sdk/video-core`: those
 packages have no Reanimated dependency and must not gain one. Where a gesture
 genuinely needs a rule at display cadence, the rule is duplicated as a worklet —
 and every such twin is listed here, because a duplicate that nobody is tracking
@@ -135,8 +163,8 @@ test against the original, and changing either side means changing both.**
 
 | Twin | Original | Parity test |
 |---|---|---|
-| `composeLayerGesture` worklet in `@pictor/ui` | `@pictor/core` | `worklet-parity.test.ts`, across a grid of inputs |
-| `formatMicrosWorklet` in `@pictor/video-ui` | `formatMicros` in `@pictor/video-core` | `trimVisual.test.ts`, ~460 values plus every padding boundary |
+| `composeLayerGesture` worklet in `@pictor-sdk/ui` | `@pictor-sdk/core` | `worklet-parity.test.ts`, across a grid of inputs |
+| `formatMicrosWorklet` in `@pictor-sdk/video-ui` | `formatMicros` in `@pictor-sdk/video-core` | `trimVisual.test.ts`, ~460 values plus every padding boundary |
 
 `formatMicrosWorklet` exists because the trim badge updates on the UI runtime
 while a drag is in flight. Calling the original from an animated prop crashes
@@ -168,7 +196,7 @@ file called `.jpeg` that Skia cannot decode. HEIF/HEIC support therefore remains
 **decoder-dependent and must not be assumed** — see
 [Image inputs and normalization](#image-inputs-and-normalization).
 
-Failure *visibility* is library-level, in `@pictor/skia`. A failed source is recorded rather
+Failure *visibility* is library-level, in `@pictor-sdk/skia`. A failed source is recorded rather
 than retried on every render, and is surfaced as an `AssetLoadError` — carrying the failing
 URI, with data URIs summarised rather than inlined — through `<EditorCanvas onError>` and
 `<Editor onError>`. Reporting is **once per cache lifetime**, so a remount or a re-run
@@ -176,7 +204,7 @@ effect cannot repeat it, while a failure raised before anything subscribed still
 first subscriber. `invalidate()` is **generation-safe**: a load already in flight is
 superseded rather than allowed to write its result back, and a retry starts fresh work.
 
-**Verified.** 101 tests in `@pictor/skia`, including once-per-lifetime announcement,
+**Verified.** 101 tests in `@pictor-sdk/skia`, including once-per-lifetime announcement,
 remount, and invalidate-while-pending cases. Pixel 7 release APK: clean launch, picker with
 no permission prompt, cloud photo renders, JPEG export, and a deliberately undecodable
 source producing a reported `AssetLoadError`.
@@ -212,7 +240,7 @@ double-tap zoom move it inside rotation-aware bounds with rubber-band resistance
 and a bounded settle. Where it does not cover the canvas, a background derived
 from the photo itself fills the rest. The whole adjustment is one tool session.
 
-**Implementation.** The geometry is pure normalized maths in `@pictor/core`
+**Implementation.** The geometry is pure normalized maths in `@pictor-sdk/core`
 (`storyMedia.ts`), kept separate from the overlay gesture model because the two
 want different behaviour — overlays snap to guides and roam freely, base media
 has a composition baseline and bounds. Fit-to-width needed no new document
@@ -221,14 +249,14 @@ simply `scale = 1` and everything is expressed in the transform the layer
 already has. Intrinsic pixels stay inputs, so a 5000 px source never puts a
 pixel value into the document.
 
-`@pictor/skia` draws the background inside `renderImageLayer` — a blurred,
+`@pictor-sdk/skia` draws the background inside `renderImageLayer` — a blurred,
 darkened, desaturated cover copy of the *same* decoded image, with no second
 layer and no second asset. Because it is inside `renderDocument` it is in the
 export by construction rather than being a preview-only effect, and its blur
 sigma and geometry are document-space, which is what keeps preview and export
 identical.
 
-`@pictor/ui` owns only the wiring: a surface that re-bases the gesture frame on
+`@pictor-sdk/ui` owns only the wiring: a surface that re-bases the gesture frame on
 every pointer-count change (so lifting a finger cannot jump), a UI-thread
 worklet twin of core held to it by a parity grid, and a pure
 `resolveGestureSurface` that states the precedence — media, draw and crop each
@@ -382,12 +410,12 @@ document exactly; a draft left blank leaves nothing behind. Selecting an existin
 text layer and tapping Text edits *that* layer, preserving its id and transform.
 The whole session is one undo entry.
 
-**Package ownership.** `@pictor/core` owns the decisions that can stay pure:
+**Package ownership.** `@pictor-sdk/core` owns the decisions that can stay pure:
 whether opening the tool edits or creates, what a draft looks like, whether a
 value counts as blank, immutable span patching, the normalized size range and
-the font-choice list. It gained no React Native or Skia import. `@pictor/skia`
+the font-choice list. It gained no React Native or Skia import. `@pictor-sdk/skia`
 owns rendering only — the composer uses the *normal* text renderer, so there is
-no editing renderer. `@pictor/ui` owns the composer, the keyboard choreography,
+no editing renderer. `@pictor-sdk/ui` owns the composer, the keyboard choreography,
 the session controller and gesture routing. `apps/example` owns only the font
 catalog; it has no keyboard listener, session controller, batching, layer rules,
 routing or size maths.
@@ -527,8 +555,8 @@ family and want one cover calculation.
 **Slice 2 — reset and flip.** Both closed gaps where the library already had the
 capability but no default UI reached it.
 
-*Ownership.* `@pictor/core` owns the semantics as pure helpers —
-`adjustmentResetPatch`, `hasAdjustment`, `flipPatch`, `isFlipped`. `@pictor/ui`
+*Ownership.* `@pictor-sdk/core` owns the semantics as pure helpers —
+`adjustmentResetPatch`, `hasAdjustment`, `flipPatch`, `isFlipped`. `@pictor-sdk/ui`
 owns the controls. No schema change: reset clears a key that was always optional,
 and flip uses `Transform.flipX/flipY`, which have been in the contract since the
 first release. Per the agreed policy, **no `SCHEMA_VERSION` bump** — the
@@ -573,10 +601,10 @@ the overlay chrome rather than this slice.
 highlights *up* and a well-exposed one's *down* — so a fixed curve cannot be
 right, and Pictor reproduces that behaviour.
 
-*Ownership.* `@pictor/core` owns the contract and the arithmetic:
+*Ownership.* `@pictor-sdk/core` owns the contract and the arithmetic:
 `LuxAnalysis`, `LuxState`, `ImageStatistics`, `LuxAnalyzer`,
 `defaultLuxAnalyzer`, `luxAdjustments`, `effectiveAdjustments`. It cannot
-*gather* the statistics — that needs decoded pixels — so `@pictor/skia` supplies
+*gather* the statistics — that needs decoded pixels — so `@pictor-sdk/skia` supplies
 them (`imageStatistics`, `analyzeLux`, `useLuxAnalysis`), and a host may inject
 its own analyzer. Core stays free of React Native and Skia.
 
@@ -700,7 +728,7 @@ have added — the swatch palette — is exactly what the constraints forbid cop
 Pictor's eight swatches are its own, muted rather than pure, because a fully
 saturated cast at any usable strength reads as a colour error.
 
-*Ownership.* `@pictor/core` owns the contract and all the meaning —
+*Ownership.* `@pictor-sdk/core` owns the contract and all the meaning —
 `ColorTint`, `Tinting`, `parseHexColor`, `isInertTint`, `needsTinting`,
 `tintUniform`, `tintingUniforms`, `tintPatch`. The renderer only hands the
 resulting numbers to a shader.
@@ -739,7 +767,7 @@ by 1/255 elsewhere.
 *Tests.* 22 new (632 total). Hex parsing including the null-on-typo rule; inert
 detection; monotonicity and clamping of strength; that setting one end produces
 byte-identical uniforms to setting it alone; serialization round-trip; that
-clearing one end deletes its key and leaves the other intact. In `@pictor/skia`,
+clearing one end deletes its key and leaves the other intact. In `@pictor-sdk/skia`,
 that the effects pass runs for a tint even when every adjustment is at rest, that
 it still skips for an inert one, and that the shader declares every uniform the
 pipeline sets and guards each cast separately.
@@ -895,7 +923,7 @@ Perspective has no canvas gesture — the panel is the only way to set it.
 
 **Slice 1 — enforcement.** The invariants in `CLAUDE.md` held by discipline.
 Discipline does not survive a hurried afternoon, and three of them — zero native
-code, `@pictor/core` importing nothing from React Native or Skia, shared
+code, `@pictor-sdk/core` importing nothing from React Native or Skia, shared
 runtimes as peers rather than dependencies — are the reasons the library can be
 installed at all. They are now tests.
 
@@ -920,19 +948,19 @@ branch in the renderer would be a second reducer by another name.
 
 *Validated by breaking it.* A check that cannot fail is worthless, so each was
 confirmed against a deliberate violation: importing `react-native` into core, a
-runtime dependency added to a package, a `cmd.type` branch in `@pictor/ui`, and
+runtime dependency added to a package, a `cmd.type` branch in `@pictor-sdk/ui`, and
 an undeclared export. All four were caught, and the tree restored clean.
 
 **Slice 2 — shrinking the surface.** 387 exported names became **345**, by
 removing 42 that describe *how* a stage computes rather than what the library
 offers: the colour-matrix maths, the SkSL sources, the per-pass gates, the LUT
 texel arithmetic, the text-layout internals, the histogram helpers, and in
-`@pictor/ui` the worklet twins, the slider's detent maths, the built-in panel
+`@pictor-sdk/ui` the worklet twins, the slider's detent maths, the built-in panel
 registry and the composer's keyboard arithmetic. A consumer who wants the effect
 has `buildColorPipelineFilter`; every removed name's tests import it by path, so
 nothing was lost.
 
-`@pictor/ui` was pruned far more conservatively than `@pictor/skia`, and
+`@pictor-sdk/ui` was pruned far more conservatively than `@pictor-sdk/skia`, and
 deliberately. Its panels, gesture surfaces and controls are exported **so they
 can be picked apart** — that is the package's entire purpose — so a broad surface
 there is a feature, not a leak. Only helpers that describe one component's
@@ -946,7 +974,7 @@ justified by role.
 
 **Slice 3 — the customization claim, enforced.** The library promises any part
 of the UI can be replaced. Three tests now hold it to that: the example's
-headless screen must build a working editor **without importing `@pictor/ui`**
+headless screen must build a working editor **without importing `@pictor-sdk/ui`**
 (checked against its imports, since the file mentions the package in a comment
 saying it does not import it); it must use public entry points only; and every
 member of `EditorSlots` must accept `| null`, so a host can swap a slot or drop
@@ -961,7 +989,7 @@ document survives a missing plugin; why `UnresolvedAssetsError` throws instead o
 exporting a placeholder; why haptics are a callback rather than a behaviour.
 
 One generator fix fell out of it. `POST_PROFILE` and `STORY_PROFILE` are
-re-exported from `@pictor/core` by `@pictor/ui`, so they have no local
+re-exported from `@pictor-sdk/core` by `@pictor-sdk/ui`, so they have no local
 declaration to attach a comment to — an IDE resolves through to core and shows
 the real doc, but the inventory called them undocumented. It now recognises a
 pure re-export and records where the name is defined instead, which is more
@@ -1063,7 +1091,7 @@ formula; free repositioning at the floor; and double-tap still cycling as a
 two-state toggle.
 
 **Slice 3 — insertion.** `createImageLayer`, `createImageLayers` and
-`insertImageCommands` in `@pictor/core`: pure, store-free, and building ordinary
+`insertImageCommands` in `@pictor-sdk/core`: pure, store-free, and building ordinary
 image layers, because an image layer above the base is already a first-class
 direct-manipulation layer.
 
@@ -1355,7 +1383,7 @@ that granularity rather than the picture. It is diagnostic-only, and it is not
 an acceptance criterion. What is accepted instead: encoded-pixel agreement,
 scheduling latency, pairing counters, lifecycle and memory.
 
-**`@pictor/video-android`** is the first — and only — Pictor package containing
+**`@pictor-sdk/video-android`** is the first — and only — Pictor package containing
 native code, which is what CLAUDE.md permits for separately installed video
 adapters and nowhere else. Installing it raises a host's `minSdkVersion`; not
 installing it leaves image-only consumers exactly where they were, and the
@@ -1616,10 +1644,10 @@ the lag is the smallest value for which that evidence holds.
 
 | Package | Owns | Never contains |
 | --- | --- | --- |
-| `@pictor/video-core` | Project, commands, history, store, timeline geometry, playlist mapping, thumbnail policy | React Native, Skia, native code, decoding |
-| `@pictor/video-android` | Media3 playback, playlist binding, thumbnail decoding | Timeline geometry, UI, gesture handling |
-| `@pictor/video-skia` | Composing the external texture | Playback, decoding, timeline logic |
-| `@pictor/video-ui` | React Native timeline components and gestures | Skia, any adapter, any player |
+| `@pictor-sdk/video-core` | Project, commands, history, store, timeline geometry, playlist mapping, thumbnail policy | React Native, Skia, native code, decoding |
+| `@pictor-sdk/video-android` | Media3 playback, playlist binding, thumbnail decoding | Timeline geometry, UI, gesture handling |
+| `@pictor-sdk/video-skia` | Composing the external texture | Playback, decoding, timeline logic |
+| `@pictor-sdk/video-ui` | React Native timeline components and gestures | Skia, any adapter, any player |
 | `apps/example` | Acquisition, normalisation, composition | Geometry, Media3, gestures, history, thumbnails |
 
 The last row is enforced by reading the screen: `TimelineEditor.tsx` contains no
@@ -1630,9 +1658,9 @@ would have been a hole in the public API.
 **Usage.**
 
 ```tsx
-import { VideoProvider, createVideoProject } from '@pictor/video-core'
-import { createAndroidThumbnailProvider, useMedia3Playback } from '@pictor/video-android'
-import { VideoTimeline, VideoTransport } from '@pictor/video-ui'
+import { VideoProvider, createVideoProject } from '@pictor-sdk/video-core'
+import { createAndroidThumbnailProvider, useMedia3Playback } from '@pictor-sdk/video-android'
+import { VideoTimeline, VideoTransport } from '@pictor-sdk/video-ui'
 
 const provider = createAndroidThumbnailProvider()
 
@@ -1650,12 +1678,12 @@ const provider = createAndroidThumbnailProvider()
 
 Every component takes a theme, a `style` and a render prop. The transport calls
 back rather than driving a player, which is what lets the timeline work with any
-backend — and what keeps `@pictor/video-ui` free of native code.
+backend — and what keeps `@pictor-sdk/video-ui` free of native code.
 
-**Tests.** 375 in `@pictor/video-core` (playlist round trips, geometry, thumbnail
-policy, store transactions), 22 in `@pictor/video-ui` (what each gesture means),
+**Tests.** 375 in `@pictor-sdk/video-core` (playlist round trips, geometry, thumbnail
+policy, store transactions), 22 in `@pictor-sdk/video-ui` (what each gesture means),
 45 JVM tests for the Kotlin clock. The workspace-invariant suite gained a rule
-that `@pictor/video-ui` can never take a Skia or adapter dependency.
+that `@pictor-sdk/video-ui` can never take a Skia or adapter dependency.
 
 **Device gates — Pixel 7, release APK, 2026-08-30.** Three clips of different
 durations and aspect ratios: 10 s portrait 1080×1920, 10 s landscape 1920×1080,
@@ -1860,8 +1888,8 @@ reorder and speed; timed overlays; audio items with gain and fades; undo/redo;
 validation; and JSON serialization with a migration path. Nothing plays or draws
 yet — that is V2.
 
-**Implementation.** `@pictor/video-core` is pure TypeScript with **no dependencies
-and no peer dependencies at all** — not even `@pictor/core`. Two document models
+**Implementation.** `@pictor-sdk/video-core` is pure TypeScript with **no dependencies
+and no peer dependencies at all** — not even `@pictor-sdk/core`. Two document models
 stay separate so a video project does not drag in the image editor and neither
 package's schema sits on the other's release schedule. It runs and is fully
 tested in plain Node.
@@ -1936,7 +1964,7 @@ throws and that every one is refused.
 
 **Verified.** 301 tests in plain Node, and the workspace invariant suite now
 enforces for `video-core` what it already enforced for `core`: no React Native or
-Skia import, no `@pictor/*` import at all, no runtime or peer dependencies, and a
+Skia import, no `@pictor-sdk/*` import at all, no runtime or peer dependencies, and a
 command set that is closed in both directions — every declared command handled,
 and no command handled that is not declared. Each of those was confirmed by
 deliberately breaking it and watching the suite fail.
@@ -1944,7 +1972,7 @@ deliberately breaking it and watching the suite fail.
 The example app's **Headless Video** screen builds two sequential clips, a timed
 text overlay and an audio item from public APIs alone, then scrubs the playhead
 and reads back the layout, the active items and the serialized size. It imports
-`@pictor/video-core` and nothing else — asserted in the invariant suite, because
+`@pictor-sdk/video-core` and nothing else — asserted in the invariant suite, because
 the day that screen needs a renderer to say where a clip lands is the day the
 model has stopped being headless.
 
@@ -1959,7 +1987,7 @@ happens — storing pixels where normalized units belong.
 
 ### M4. Reels-style editor UI v1 — in progress
 
-**Capabilities.** `@pictor/video-ui` now carries a whole editor rather than a
+**Capabilities.** `@pictor-sdk/video-ui` now carries a whole editor rather than a
 strip of clips: a full-screen shell whose every region is a slot, a preview stage,
 a centred timeline that scrolls under a stationary playhead, scrub and trim
 gestures, a reorder modal and a speed band. The example app's **Reels Editor**
@@ -1989,7 +2017,7 @@ incomplete. The one native line it writes publishes the presentation surface.
   `positionUs()`, which renders nothing.
 - **Effective speed is composed in one place.** Clip speed and preview rate
   multiply, and the player's range is finite — a 5× clip previewed at 2× is 10×.
-  `composeRate` in `@pictor/video-core` clamps the product and *reports* that it
+  `composeRate` in `@pictor-sdk/video-core` clamps the product and *reports* that it
   clamped; the Kotlin adapter clamps to the same constants and counts each time
   it has to. The rail offers only the rates that compose within range, because a
   button that is accepted and quietly does something else is how a playback clock
@@ -2003,7 +2031,7 @@ for this milestone. Two reference states remain unmeasured (Crop, and the
 keyboard reflow), as does the rail-swap animation timing.
 
 **Build settings come from config plugins, not from hand edits.** Installing
-`@pictor/video-android` raises a host's `minSdkVersion` to 29, and the package
+`@pictor-sdk/video-android` raises a host's `minSdkVersion` to 29, and the package
 now says so itself through an `app.plugin.js` that a prebuild applies. It had
 been a hand edit to `android/gradle.properties` — a generated, git-ignored file —
 which worked until the next `expo prebuild --clean` removed it, and the build
@@ -2026,7 +2054,7 @@ happened — `require('expo/config-plugins')` does not resolve from inside a pnp
 workspace package, so `@expo/config-plugins` is required directly and declared
 as an optional peer.
 
-**The host boundary owns acquisition.** No `@pictor/*` package may depend on a
+**The host boundary owns acquisition.** No `@pictor-sdk/*` package may depend on a
 picker, so `apps/example/src/media/pickVideos.ts` is where a platform asset
 becomes `{ kind: 'uri', uri }` plus metadata, for both editor screens. Every way
 a pick can end is a value — picked, cancelled, busy, unavailable, failed, stale —
@@ -2664,7 +2692,7 @@ frames refused — with `miss 0` for the whole time only one clip was on screen.
 `activeAt` runs on the UI runtime once per latched frame, so its whole call path
 had to become worklet-callable. The repo's recorded lesson said a worklet
 imported across a package boundary is not linked at all. **That is not quite
-right**, and the distinction cost two device builds to find: `@pictor/video-core`
+right**, and the distinction cost two device builds to find: `@pictor-sdk/video-core`
 resolves from source in the app bundle, so its worklets link fine —
 `activeAt` → `clipAt` appeared in the crash stack, having been called
 successfully across the package boundary.
@@ -2779,7 +2807,7 @@ It is now created inline inside the frame callback.
 Overlays are **not** in this commit. Their boundary is specified first, in
 `docs/research/video-export.md`: `composeVideoFrame` resolves *which* overlays are
 on screen and never interprets *what* they are, because `VideoOverlay.type` is an
-open string and its `data` is an opaque `JsonValue` that `@pictor/video-skia`
+open string and its `data` is an opaque `JsonValue` that `@pictor-sdk/video-skia`
 cannot safely read. Interpretation goes to an injected `OverlayRenderer`, with
 placement staying in the composition and unknown types reported rather than
 dropped.
@@ -2787,7 +2815,7 @@ dropped.
 ### V3.2c The overlay boundary
 
 `VideoOverlay.type` is an open string and its `data` is an opaque `JsonValue`, so
-`@pictor/video-skia` cannot know what any host put in one. The composition
+`@pictor-sdk/video-skia` cannot know what any host put in one. The composition
 therefore **resolves which overlays are on screen and never interprets what they
 are** — the same `activeAt` lookup that already gives the clip, its transform and
 its opacity, now returning `scene.overlays` from that one call rather than a
@@ -2869,13 +2897,13 @@ separately and proves preview/export-independent wrapping on its own.
 
 ### V3.2d Text overlays
 
-An **opt-in** renderer in its own package, `@pictor/video-text`. Nothing in
-`@pictor/video-skia` knows it exists — a host constructs it and supplies it to
+An **opt-in** renderer in its own package, `@pictor-sdk/video-text`. Nothing in
+`@pictor-sdk/video-skia` knows it exists — a host constructs it and supplies it to
 the overlay registry, and a host that wants no text never pays for it.
 
 **One text-layout formula, two adapters.** `buildTextParagraph`,
 `textFillBoxes` and `layoutTextParagraph` are extracted from the image editor's
-`TextLayer` into `@pictor/skia`, and `TextLayer` is now a React adapter over
+`TextLayer` into `@pictor-sdk/skia`, and `TextLayer` is now a React adapter over
 them. The video renderer is the other adapter. A second formula is how a caption
 wraps one way in a photo and another way in a video of the same document, with
 neither looking wrong on its own.
@@ -3115,7 +3143,7 @@ them. Keeping them apart is what will let the same scene drive a backend that
 shares no handle with this one.
 
 `OverlayRenderer` is now addressed by **id plus opaque resource**.
-`@pictor/video-skia` neither inspects a resource nor reconstructs a
+`@pictor-sdk/video-skia` neither inspects a resource nor reconstructs a
 `VideoOverlay` from one; it looks the id up in the table and hands the value
 straight to whichever renderer claimed the command's kind.
 
@@ -3334,12 +3362,12 @@ Every "Instagram-like editor" for React Native is either a paid native SDK or an
 - **Headless first.** Every capability is reachable through hooks. The bundled UI is optional and built on the same public API you get.
 - **Plugin layer types.** Need a poll sticker, a price tag, a watermark layer? Register a layer type with its own renderer and panel — no fork.
 - **Profiles, not flags.** "Post", "Story", or your own surface is a config object: canvas size, aspect ratios, ordered tool list, LUT set, export spec.
-- **Bring your own look.** Zero filters bundled. Load LUT packs (or `@pictor/luts-classic`) and name them whatever you like.
+- **Bring your own look.** Zero filters bundled. Load LUT packs (or `@pictor-sdk/luts-classic`) and name them whatever you like.
 
 ## Install
 
 ```sh
-npm i @pictor/core @pictor/skia @pictor/ui
+npm i @pictor-sdk/core @pictor-sdk/skia @pictor-sdk/ui
 # peers
 npm i @shopify/react-native-skia react-native-reanimated react-native-gesture-handler
 ```
@@ -3349,8 +3377,8 @@ Requires React Native 0.76+ (New Architecture).
 ## Quick start — batteries included
 
 ```tsx
-import { Editor, POST_PROFILE } from '@pictor/ui'
-import { lutsClassic } from '@pictor/luts-classic'
+import { Editor, POST_PROFILE } from '@pictor-sdk/ui'
+import { lutsClassic } from '@pictor-sdk/luts-classic'
 
 export function EditScreen({ photoUri, onDone }) {
   return (
@@ -3369,7 +3397,7 @@ and the protected overlay Layers panel. Applications only provide their content 
 and decide where exported bytes go:
 
 ```tsx
-import { Editor, STORY_PROFILE } from '@pictor/ui'
+import { Editor, STORY_PROFILE } from '@pictor-sdk/ui'
 
 export function StoryScreen({ photoUri, stickers, onDone }) {
   return (
@@ -3386,8 +3414,8 @@ export function StoryScreen({ photoUri, stickers, onDone }) {
 ## Quick start — headless (your UI)
 
 ```tsx
-import { EditorProvider, useEditor, useLuts } from '@pictor/core'
-import { EditorCanvas } from '@pictor/skia'
+import { EditorProvider, useEditor, useLuts } from '@pictor-sdk/core'
+import { EditorCanvas } from '@pictor-sdk/skia'
 
 function MyFilterStrip() {
   const { document, dispatch } = useEditor()
@@ -3415,7 +3443,7 @@ function MyEditor() {
 ## Custom layer type (plugin)
 
 ```tsx
-import type { EditorPlugin } from '@pictor/core'
+import type { EditorPlugin } from '@pictor-sdk/core'
 
 export const priceTag: EditorPlugin = {
   id: 'acme.price-tag',
@@ -3499,8 +3527,8 @@ pixels and any part of the UI can be replaced without forking.
 - **0.1** Post profile: LUT filters, 13 adjustments, crop/rotate/straighten, full-res export, headless hooks, default UI — *implemented and hardened on Android*
 - **0.2** Story canvas: text (fonts, fill, stroke, shadow), drawing brushes, stickers, layouts, drafts — *implemented and hardened on Android*
 - **0.3** Plugin API stabilization, theming polish, docs site, publish to npm
-- **Video** `@pictor/video-core` — the headless timeline — is implemented; playback, composition and timeline UI follow, with decoding and encoding confined to separately installed native adapter packages
-- **Later / separate packages:** cutout stickers (native), video overlays, web renderer (CanvasKit) — `@pictor/core` already runs in any React app today; the full editor can run on web via react-native-web + CanvasKit
+- **Video** `@pictor-sdk/video-core` — the headless timeline — is implemented; playback, composition and timeline UI follow, with decoding and encoding confined to separately installed native adapter packages
+- **Later / separate packages:** cutout stickers (native), video overlays, web renderer (CanvasKit) — `@pictor-sdk/core` already runs in any React app today; the full editor can run on web via react-native-web + CanvasKit
 
 Not planned in core: AR effects, music, anything requiring native code.
 

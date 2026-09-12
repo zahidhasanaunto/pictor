@@ -54,31 +54,31 @@ importers:
 
   apps/example:
     dependencies:
-      '@pictor/core':
+      '@pictor-sdk/core':
         specifier: workspace:*
         version: link:../../packages/core
-      '@pictor/luts-classic':
+      '@pictor-sdk/luts-classic':
         specifier: workspace:*
         version: link:../../packages/luts-classic
-      '@pictor/skia':
+      '@pictor-sdk/skia':
         specifier: workspace:*
         version: link:../../packages/skia
-      '@pictor/ui':
+      '@pictor-sdk/ui':
         specifier: workspace:*
         version: link:../../packages/ui
-      '@pictor/video-android':
+      '@pictor-sdk/video-android':
         specifier: workspace:*
         version: link:../../packages/video-android
-      '@pictor/video-core':
+      '@pictor-sdk/video-core':
         specifier: workspace:*
         version: link:../../packages/video-core
-      '@pictor/video-skia':
+      '@pictor-sdk/video-skia':
         specifier: workspace:*
         version: link:../../packages/video-skia
-      '@pictor/video-text':
+      '@pictor-sdk/video-text':
         specifier: workspace:*
         version: link:../../packages/video-text
-      '@pictor/video-ui':
+      '@pictor-sdk/video-ui':
         specifier: workspace:*
         version: link:../../packages/video-ui
       '@react-native-async-storage/async-storage':
@@ -151,13 +151,13 @@ importers:
 
   packages/luts-classic:
     devDependencies:
-      '@pictor/core':
+      '@pictor-sdk/core':
         specifier: workspace:*
         version: link:../core
 
   packages/skia:
     devDependencies:
-      '@pictor/core':
+      '@pictor-sdk/core':
         specifier: workspace:*
         version: link:../core
       '@shopify/react-native-skia':
@@ -175,10 +175,10 @@ importers:
 
   packages/ui:
     devDependencies:
-      '@pictor/core':
+      '@pictor-sdk/core':
         specifier: workspace:*
         version: link:../core
-      '@pictor/skia':
+      '@pictor-sdk/skia':
         specifier: workspace:*
         version: link:../skia
       '@shopify/react-native-skia':
@@ -212,7 +212,7 @@ importers:
       '@expo/config-plugins':
         specifier: ^54.0.5
         version: 54.0.5
-      '@pictor/video-core':
+      '@pictor-sdk/video-core':
         specifier: workspace:*
         version: link:../video-core
       '@types/react':
@@ -248,10 +248,10 @@ importers:
 
   packages/video-skia:
     devDependencies:
-      '@pictor/video-android':
+      '@pictor-sdk/video-android':
         specifier: workspace:*
         version: link:../video-android
-      '@pictor/video-core':
+      '@pictor-sdk/video-core':
         specifier: workspace:*
         version: link:../video-core
       '@shopify/react-native-skia':
@@ -281,16 +281,16 @@ importers:
 
   packages/video-text:
     devDependencies:
-      '@pictor/core':
+      '@pictor-sdk/core':
         specifier: workspace:*
         version: link:../core
-      '@pictor/skia':
+      '@pictor-sdk/skia':
         specifier: workspace:*
         version: link:../skia
-      '@pictor/video-core':
+      '@pictor-sdk/video-core':
         specifier: workspace:*
         version: link:../video-core
-      '@pictor/video-skia':
+      '@pictor-sdk/video-skia':
         specifier: workspace:*
         version: link:../video-skia
       '@shopify/react-native-skia':
@@ -317,7 +317,7 @@ importers:
 
   packages/video-ui:
     devDependencies:
-      '@pictor/video-core':
+      '@pictor-sdk/video-core':
         specifier: workspace:*
         version: link:../video-core
       '@types/react':

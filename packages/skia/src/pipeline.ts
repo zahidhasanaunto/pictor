@@ -5,7 +5,7 @@ import {
   tintingUniforms,
   type ColorPipeline,
   type TiltShift,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { Skia, TileMode, type SkImage, type SkImageFilter, type SkPaint } from '@shopify/react-native-skia'
 import { composeAdjustmentMatrix } from './math/colorMatrix'
 import { lutShaderSource } from './math/lut'

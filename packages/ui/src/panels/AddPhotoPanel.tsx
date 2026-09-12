@@ -1,4 +1,4 @@
-import { useEditor } from '@pictor/core'
+import { useEditor } from '@pictor-sdk/core'
 import React, { useEffect, useMemo, useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { useHostCallbacks } from '../hostCallbacks'

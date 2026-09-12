@@ -1,4 +1,4 @@
-import type { SceneOverlay, SceneVideo, VideoScene } from '@pictor/video-core'
+import type { SceneOverlay, SceneVideo, VideoScene } from '@pictor-sdk/video-core'
 import type { SkCanvas, SkColor, SkImage, SkPaint } from '@shopify/react-native-skia'
 import {
   cachedMeasurement,

@@ -4,7 +4,7 @@ import {
   createVideoProject,
   type AudioItem,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { MUSIC_CLIPS, MUSIC_SPANS } from './musicAcceptanceSpans'
 
 /**

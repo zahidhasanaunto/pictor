@@ -1,4 +1,4 @@
-import { type EditorDocument } from '@pictor/core'
+import { type EditorDocument } from '@pictor-sdk/core'
 import { AlphaType, ColorType, drawAsImage } from '@shopify/react-native-skia'
 import { type SkiaRenderer } from './renderer'
 

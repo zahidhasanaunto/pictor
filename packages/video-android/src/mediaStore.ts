@@ -1,4 +1,4 @@
-import type { MediaSaver, SavedMedia } from '@pictor/video-core'
+import type { MediaSaver, SavedMedia } from '@pictor-sdk/video-core'
 import NativePictorVideoModule from './NativePictorVideo'
 
 /**

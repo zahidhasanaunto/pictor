@@ -6,7 +6,7 @@ import {
   layerNaturalSize,
   STORY_PROFILE,
   type Layer,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { layerPixelSize } from '../src/math/layout'
 import { previewTransformFor } from '../src/math/preview'

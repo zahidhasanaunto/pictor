@@ -4,7 +4,7 @@ import {
   createVideoStore,
   MICROS_PER_SECOND,
   type VideoStore,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createReorderDrag, type ReorderDrag } from '../src/reorderDrag'
 import { slotCentre, slotPitch, type ReorderRowMetrics } from '../src/reorderGeometry'

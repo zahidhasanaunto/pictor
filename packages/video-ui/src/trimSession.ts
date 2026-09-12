@@ -1,4 +1,4 @@
-import { clipDuration, trimTo, type Micros, type VideoClip, type VideoStore } from '@pictor/video-core'
+import { clipDuration, trimTo, type Micros, type VideoClip, type VideoStore } from '@pictor-sdk/video-core'
 
 /**
  * One trim drag, from touch-down to release.
@@ -67,7 +67,7 @@ export interface TrimDraft {
  * Derived by asking `trimTo` itself for an unreachable target in each
  * direction, so the bounds cannot drift from the clamps they describe. That
  * matters because the UI runtime needs these as plain numbers — a worklet
- * cannot call into `@pictor/video-core` — and two hand-written copies of a
+ * cannot call into `@pictor-sdk/video-core` — and two hand-written copies of a
  * clamp are two chances to disagree about where a clip ends.
  *
  * @experimental

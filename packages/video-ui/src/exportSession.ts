@@ -8,7 +8,7 @@ import {
   type VideoExportSpec,
   type VideoExporter,
   type VideoProject,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 
 /**
  * One export, from a button press to a result somebody owns.

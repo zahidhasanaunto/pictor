@@ -1,4 +1,4 @@
-import type { Micros, Rect, Size } from '@pictor/video-core'
+import type { Micros, Rect, Size } from '@pictor-sdk/video-core'
 import type { SkCanvas } from '@shopify/react-native-skia'
 
 /**
@@ -6,7 +6,7 @@ import type { SkCanvas } from '@shopify/react-native-skia'
  *
  * `VideoOverlay.type` is an open string and its `data` is an opaque `JsonValue`
  * — "interpreted by whatever renders this overlay type". A host may register a
- * poll sticker, a price tag, a watermark. `@pictor/video-skia` cannot know what
+ * poll sticker, a price tag, a watermark. `@pictor-sdk/video-skia` cannot know what
  * any of them mean, and must not guess.
  *
  * So `composeVideoFrame` asks `activeAt(project, timeUs)` which overlays are on
@@ -169,7 +169,7 @@ export type OverlayExportPreparation =
 /**
  * Where a renderer hands its bytes, so it never touches a filesystem.
  *
- * `@pictor/video-text` produces pixels and knows nothing about paths, temporary
+ * `@pictor-sdk/video-text` produces pixels and knows nothing about paths, temporary
  * directories, checksums or an adapter package. The host owns all of that and
  * injects this. Keeping it out is what lets the producer be tested in plain Node
  * and stops a renderer package depending on the Android adapter.
@@ -248,7 +248,7 @@ export interface OverlayRenderer {
    * How big this overlay is, in **project coordinates**.
    *
    * Receives an id and the **opaque resource** the host prepared for it.
-   * `@pictor/video-skia` neither inspects that resource nor reconstructs a
+   * `@pictor-sdk/video-skia` neither inspects that resource nor reconstructs a
    * `VideoOverlay` from it: the scene names things, the resource table supplies
    * them, and only the renderer that claimed the type knows what either means.
    *

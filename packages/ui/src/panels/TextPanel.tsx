@@ -4,7 +4,7 @@ import {
   useEditorStore,
   type TextLayerData,
   type TextSpan,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import React from 'react'
 import { Pressable, ScrollView, Text, TextInput, View } from 'react-native'
 import { useTheme } from '../theme'

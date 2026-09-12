@@ -12,7 +12,7 @@
  * A catalog assembled from a separate asset list would answer `ready` for a
  * face the renderer cannot draw, and the editor would save an appearance the
  * export does not reproduce. The host is responsible for backing this with the
- * provider text preparation actually consults — `@pictor/skia`'s font store
+ * provider text preparation actually consults — `@pictor-sdk/skia`'s font store
  * offers `createFontCatalog` so the correct wiring is also the easy one.
  *
  * ## Identity and labels are different things

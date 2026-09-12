@@ -1,4 +1,4 @@
-import { clipDuration, projectDuration, type VideoStore } from '@pictor/video-core'
+import { clipDuration, projectDuration, type VideoStore } from '@pictor-sdk/video-core'
 
 /**
  * One visit to the Speed band, from opening it to Cancel or Done.

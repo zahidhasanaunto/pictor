@@ -5,7 +5,7 @@ import {
   MAX_PERSPECTIVE_DEGREES,
   type ImageLayerData,
   type Perspective,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import React, { useState } from 'react'
 import { Pressable, Text, View } from 'react-native'
 import { Slider } from '../components/Slider'

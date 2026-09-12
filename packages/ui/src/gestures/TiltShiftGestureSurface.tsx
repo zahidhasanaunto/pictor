@@ -7,8 +7,8 @@ import {
   useEditor,
   type ImageLayerData,
   type TiltShift,
-} from '@pictor/core'
-import { useCanvasMetrics } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { useCanvasMetrics } from '@pictor-sdk/skia'
 import React, { useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'

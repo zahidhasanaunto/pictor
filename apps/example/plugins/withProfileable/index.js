@@ -15,7 +15,7 @@ const { applyProfileable } = require('./applyProfileable')
  * A library must not add it. `<profileable android:shell="true"/>` lets any
  * shell user on the device profile the process, which is a reasonable trade for
  * a demo app on a developer's desk and not one to make on a consumer's behalf.
- * Keeping it here means installing `@pictor/video-android` cannot introduce it.
+ * Keeping it here means installing `@pictor-sdk/video-android` cannot introduce it.
  *
  * @type {import('expo/config-plugins').ConfigPlugin}
  */

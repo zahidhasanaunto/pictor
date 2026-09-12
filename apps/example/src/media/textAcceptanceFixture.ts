@@ -3,8 +3,8 @@ import {
   createVideoProject,
   type VideoOverlay,
   type VideoProject,
-} from '@pictor/video-core'
-import { createTextOverlay, placeOverlay, withDecoration } from '@pictor/video-text'
+} from '@pictor-sdk/video-core'
+import { createTextOverlay, placeOverlay, withDecoration } from '@pictor-sdk/video-text'
 import { ACCEPTANCE_CLIPS, ACCEPTANCE_SPANS } from './textAcceptanceSpans'
 
 /**

@@ -1,8 +1,8 @@
 /**
- * `@pictor/video-core` — the headless video timeline.
+ * `@pictor-sdk/video-core` — the headless video timeline.
  *
  * Pure TypeScript: no React Native, no Skia, no native code, and no dependency
- * on `@pictor/core`. It runs and is fully testable in plain Node.
+ * on `@pictor-sdk/core`. It runs and is fully testable in plain Node.
  *
  * @experimental Every export here may change before 1.0.
  */

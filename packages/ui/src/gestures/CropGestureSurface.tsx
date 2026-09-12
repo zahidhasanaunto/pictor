@@ -5,15 +5,15 @@ import {
   focalZoomTransform,
   type ImageLayerData,
   type Transform,
-} from '@pictor/core'
-import { useCanvasMetrics } from '@pictor/skia'
+} from '@pictor-sdk/core'
+import { useCanvasMetrics } from '@pictor-sdk/skia'
 import React, { useEffect, useMemo, useRef } from 'react'
 import { StyleSheet } from 'react-native'
 import { Gesture, GestureDetector } from 'react-native-gesture-handler'
 import Animated, { useDerivedValue, useSharedValue, withTiming } from 'react-native-reanimated'
 import { runOnJS } from 'react-native-worklets'
 import { useTargetImageLayer } from '../panels/useTargetImageLayer'
-import { useEditor } from '@pictor/core'
+import { useEditor } from '@pictor-sdk/core'
 import { useInteractionState } from './interactionState'
 
 /** Overrides for crop gestures, defaulting to the profile's interaction settings. */

@@ -1,10 +1,10 @@
 /**
- * `@pictor/video-skia` — time-aware Skia presentation for Pictor video.
+ * `@pictor-sdk/video-skia` — time-aware Skia presentation for Pictor video.
  *
  * Zero native code. It wraps the persistent external-OES texture the Android
  * adapter publishes as one long-lived `SkImage` and describes its crop and
  * orientation; decoding, the clock and frame pairing belong to
- * `@pictor/video-android`, and this package never reaches for them.
+ * `@pictor-sdk/video-android`, and this package never reaches for them.
  *
  * @experimental Every export here may change before 1.0.
  */

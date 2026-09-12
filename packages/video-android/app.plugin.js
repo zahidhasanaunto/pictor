@@ -12,7 +12,7 @@ const { MIN_SDK_VERSION, withMinSdkVersion } = require('./plugin/gradlePropertie
 /**
  * The build settings this adapter needs, applied by prebuild rather than by hand.
  *
- * Installing `@pictor/video-android` raises a host's `minSdkVersion`, and there
+ * Installing `@pictor-sdk/video-android` raises a host's `minSdkVersion`, and there
  * is exactly one honest place to say so: here. The alternative — editing
  * `android/gradle.properties` after prebuilding — survives until the next
  * `expo prebuild --clean`, and then the build fails somewhere that does not

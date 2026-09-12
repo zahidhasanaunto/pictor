@@ -1,4 +1,4 @@
-import { useEditor, useEditorStore } from '@pictor/core'
+import { useEditor, useEditorStore } from '@pictor-sdk/core'
 import { Canvas } from '@shopify/react-native-skia'
 import React, { useEffect, useMemo, useState } from 'react'
 import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
@@ -40,7 +40,7 @@ export interface CanvasMetrics {
 
 const MetricsContext = React.createContext<CanvasMetrics | null>(null)
 
-/** Metrics of the fitted preview canvas (for gesture translation in @pictor/ui). */
+/** Metrics of the fitted preview canvas (for gesture translation in @pictor-sdk/ui). */
 export function useCanvasMetrics(): CanvasMetrics | null {
   return React.useContext(MetricsContext)
 }

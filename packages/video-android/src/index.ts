@@ -1,5 +1,5 @@
 /**
- * `@pictor/video-android` — optional Android video playback adapter.
+ * `@pictor-sdk/video-android` — optional Android video playback adapter.
  *
  * Playback is Media3's ExoPlayer rendering into a persistent external-OES
  * `SurfaceTexture`; the renderer keeps one texture and one `SkImage` for the

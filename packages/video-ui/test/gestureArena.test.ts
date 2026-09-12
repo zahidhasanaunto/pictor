@@ -6,7 +6,7 @@ import {
   layout as layoutClips,
   projectDuration,
   trimTo,
-} from '@pictor/video-core'
+} from '@pictor-sdk/video-core'
 import { describe, expect, it } from 'vitest'
 import {
   TOUCH_SLOP,

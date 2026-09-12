@@ -8,5 +8,5 @@ export default defineConfig({
   clean: true,
   // keep PNGs external: dist/index.* sits next to assets/, so the
   // '../assets/*.png' specifiers still resolve — no duplicated megabytes
-  external: ['@pictor/core', /\.png$/],
+  external: ['@pictor-sdk/core', /\.png$/],
 })

@@ -75,7 +75,7 @@ Skia composition of interactive overlays.
 clip playback and transitions; audio mixing and export primitives; device
 workarounds.
 
-**No Media3 type crosses Pictor's public API** — not in `@pictor/video-core`,
+**No Media3 type crosses Pictor's public API** — not in `@pictor-sdk/video-core`,
 not in hooks, not in serialized documents. The adapter converts at its edge, as
 it does now for `MediaCodec`.
 

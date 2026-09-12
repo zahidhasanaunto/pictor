@@ -1,4 +1,4 @@
-import { defaultLuxAnalyzer, luminancePercentile } from '@pictor/core'
+import { defaultLuxAnalyzer, luminancePercentile } from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { luminanceHistogram, LUX_HISTOGRAM_BUCKETS } from '../src/math/histogram'
 

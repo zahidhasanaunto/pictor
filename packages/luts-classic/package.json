@@ -1,5 +1,5 @@
 {
-  "name": "@pictor/luts-classic",
+  "name": "@pictor-sdk/luts-classic",
   "version": "0.1.0",
   "description": "A classic LUT pack for Pictor: 12 original looks as 512x512 strips.",
   "license": "MIT",
@@ -17,7 +17,16 @@
       "require": "./dist/index.js"
     }
   },
-  "files": ["dist", "src", "assets"],
+  "files": [
+    "dist",
+    "src",
+    "assets",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!src/**/__tests__/**",
+    "!dist/**/*.test.*"
+  ],
   "scripts": {
     "build": "tsup",
     "test": "vitest run",
@@ -25,9 +34,22 @@
     "generate": "node scripts/generate-luts.mjs"
   },
   "peerDependencies": {
-    "@pictor/core": "workspace:^"
+    "@pictor-sdk/core": "workspace:^"
   },
   "devDependencies": {
-    "@pictor/core": "workspace:*"
+    "@pictor-sdk/core": "workspace:*"
+  },
+  "publishConfig": {
+    "access": "public",
+    "registry": "https://registry.npmjs.org/"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/luts-classic"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
   }
 }

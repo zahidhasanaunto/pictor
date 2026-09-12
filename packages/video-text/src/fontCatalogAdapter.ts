@@ -5,7 +5,7 @@ import type { FontCatalog, FontCatalogSnapshot, FontFace, FontStatus } from './f
  *
  * ## Which direction the dependency runs
  *
- * `@pictor/skia` must never import this package — it has no business knowing
+ * `@pictor-sdk/skia` must never import this package — it has no business knowing
  * that text overlays exist. So the adapter lives here, on the renderer-facing
  * side, and takes the store **structurally**: it names the shape it needs and
  * never imports the module. `textSession`, `textData` and `fontCatalog` stay

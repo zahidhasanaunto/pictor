@@ -11,8 +11,8 @@ import { requireNative } from './player'
  * dependency and a path convention, and the two ends of one format would be
  * maintained apart.
  *
- * It also keeps the promise the rest of the library makes. `@pictor/video-core`,
- * `@pictor/video-text` and the example app acquire no filesystem package for
+ * It also keeps the promise the rest of the library makes. `@pictor-sdk/video-core`,
+ * `@pictor-sdk/video-text` and the example app acquire no filesystem package for
  * this; they receive a structural sink and never learn a path.
  *
  * ## Why it is synchronous
@@ -85,7 +85,7 @@ export function installOverlayStaging(): boolean {
 function host(): StagingHost {
   const h = global.__pictorOverlayStaging
   if (h === undefined) {
-    throw new Error('@pictor/video-android: overlay staging is not installed')
+    throw new Error('@pictor-sdk/video-android: overlay staging is not installed')
   }
   return h
 }
@@ -136,7 +136,7 @@ export function sweepOverlayStaging(): number {
 /** @experimental */
 export function createOverlayStagingSink(): OverlayStagingSink {
   if (!installOverlayStaging()) {
-    throw new Error('@pictor/video-android: overlay staging could not be installed')
+    throw new Error('@pictor-sdk/video-android: overlay staging could not be installed')
   }
   /** file → token, so a structural `remove(file)` can release exactly. */
   const tokens = new Map<string, string>()

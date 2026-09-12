@@ -4,7 +4,7 @@ import {
   snapRotation,
   type EditorStore,
   type Transform,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 
 /** The fitted canvas's size in dp, for turning touches into document units. */
 export interface GestureMetrics {

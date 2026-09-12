@@ -19,7 +19,7 @@ Nothing is `stable` by default. The repository states the API is experimental
 until 1.0, so absence of a tag cannot mean a guarantee — a name becomes stable
 only when someone deliberately marks it.
 
-## @pictor/core
+## @pictor-sdk/core
 
 234 exported names.
 
@@ -260,7 +260,7 @@ only when someone deliberately marks it.
 | `useLuts` | function | yes | pre-1.0 |
 | `useTools` | function | yes | pre-1.0 |
 
-## @pictor/skia
+## @pictor-sdk/skia
 
 58 exported names.
 
@@ -325,7 +325,7 @@ only when someone deliberately marks it.
 | `useRenderer` | function | yes | pre-1.0 |
 | `useResolvedImageSize` | function | yes | pre-1.0 |
 
-## @pictor/ui
+## @pictor-sdk/ui
 
 88 exported names.
 
@@ -383,7 +383,7 @@ only when someone deliberately marks it.
 | `mergeSlots` | function | yes | pre-1.0 |
 | `mergeTheme` | function | yes | pre-1.0 |
 | `PartialTheme` | type | yes | pre-1.0 |
-| `POST_PROFILE` | const via @pictor/core | yes (at source) | pre-1.0 |
+| `POST_PROFILE` | const via @pictor-sdk/core | yes (at source) | pre-1.0 |
 | `radiansToStraighten` | function | yes | pre-1.0 |
 | `resolveGestureSurface` | function | yes | pre-1.0 |
 | `resolvePanel` | function | yes | pre-1.0 |
@@ -391,7 +391,7 @@ only when someone deliberately marks it.
 | `SliderProps` | interface | yes | pre-1.0 |
 | `StickerAsset` | interface | yes | pre-1.0 |
 | `StickerPanel` | function | yes | pre-1.0 |
-| `STORY_PROFILE` | const via @pictor/core | yes (at source) | pre-1.0 |
+| `STORY_PROFILE` | const via @pictor-sdk/core | yes (at source) | pre-1.0 |
 | `StoryMediaGestureSurface` | function | yes | pre-1.0 |
 | `StoryMediaGestureSurfaceProps` | interface | yes | pre-1.0 |
 | `STRAIGHTEN_LIMIT` | const | yes | pre-1.0 |
@@ -420,7 +420,7 @@ only when someone deliberately marks it.
 | `useTheme` | function | yes | pre-1.0 |
 | `useUiState` | function | yes | pre-1.0 |
 
-## @pictor/luts-classic
+## @pictor-sdk/luts-classic
 
 2 exported names.
 
@@ -429,7 +429,7 @@ only when someone deliberately marks it.
 | `classicLuts` | const | yes | pre-1.0 |
 | `lutsClassic` | const | yes | pre-1.0 |
 
-## @pictor/video-core
+## @pictor-sdk/video-core
 
 253 exported names.
 
@@ -689,7 +689,7 @@ only when someone deliberately marks it.
 | `withinSize` | function | yes | experimental |
 | `zoomAbout` | function | yes | pre-1.0 |
 
-## @pictor/video-android
+## @pictor-sdk/video-android
 
 199 exported names.
 
@@ -895,7 +895,7 @@ only when someone deliberately marks it.
 | `videoSurfaceSlot` | function | yes | experimental |
 | `windowAround` | function | yes | experimental |
 
-## @pictor/video-skia
+## @pictor-sdk/video-skia
 
 81 exported names.
 
@@ -983,7 +983,7 @@ only when someone deliberately marks it.
 | `VideoFrameSource` | interface | yes | experimental |
 | `VideoSceneResources` | interface | yes | experimental |
 
-## @pictor/video-ui
+## @pictor-sdk/video-ui
 
 296 exported names.
 

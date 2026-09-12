@@ -1,4 +1,4 @@
-import { tintingUniforms } from '@pictor/core'
+import { tintingUniforms } from '@pictor-sdk/core'
 import { describe, expect, it } from 'vitest'
 import { EFFECTS_SHADER_SOURCE, needsEffectsPass } from '../src/shaders/effects'
 

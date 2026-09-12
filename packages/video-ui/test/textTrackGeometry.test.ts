@@ -8,8 +8,8 @@ import {
   textBarRect,
   textBarRects,
 } from '../src/textTrackGeometry'
-import { assignOverlayLanes } from '@pictor/video-core'
-import type { VideoOverlay } from '@pictor/video-core'
+import { assignOverlayLanes } from '@pictor-sdk/video-core'
+import type { VideoOverlay } from '@pictor-sdk/video-core'
 
 const ov = (id: string, start: number, duration: number): VideoOverlay =>
   ({
@@ -161,7 +161,7 @@ describe('the track scales with one transform, not with the project', () => {
  */
 describe('alignment with the clip track', () => {
   it('places a bar where `centeredClipRect` would place the same span', async () => {
-    const { centeredClipRect } = await import('@pictor/video-core')
+    const { centeredClipRect } = await import('@pictor-sdk/video-core')
     const view = { pxPerSecond: 105, widthPx: 1080, scrollPx: 0 }
     const leadingPad = view.widthPx / 2
 
@@ -247,7 +247,7 @@ describe('worklets stay inside this package', () => {
     expect(workletBodies().length).toBeGreaterThan(2)
   })
 
-  it('calls no `@pictor/video-core` function from a worklet', () => {
+  it('calls no `@pictor-sdk/video-core` function from a worklet', () => {
     const offences: string[] = []
     for (const body of workletBodies()) {
       for (const name of CROSS_PACKAGE) {

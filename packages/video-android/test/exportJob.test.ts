@@ -1,4 +1,4 @@
-import { VideoExportCancelled } from '@pictor/video-core'
+import { VideoExportCancelled } from '@pictor-sdk/video-core'
 import { describe, expect, it, vi } from 'vitest'
 import {
   EXPORT_STAGES,

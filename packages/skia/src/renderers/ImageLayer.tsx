@@ -3,7 +3,7 @@ import {
   IDENTITY_3,
   type ImageLayerData,
   type LutDefinition,
-} from '@pictor/core'
+} from '@pictor-sdk/core'
 import { Group, Image as SkiaImage, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'

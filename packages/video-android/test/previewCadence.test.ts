@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { resampleClip } from '@pictor/video-core'
+import { resampleClip } from '@pictor-sdk/video-core'
 import {
   PREVIEW_OUTPUT_FPS,
   PREVIEW_TOLERANCE_US,

@@ -1,4 +1,4 @@
-import type { VideoStore } from '@pictor/video-core'
+import type { VideoStore } from '@pictor-sdk/video-core'
 
 /**
  * One reorder drag, from pick-up to drop.
