@@ -8,7 +8,7 @@ import {
 } from '@pictor-sdk/core'
 import { lutsClassic } from '@pictor-sdk/luts-classic'
 import { useRenderer, type SkiaRenderer } from '@pictor-sdk/skia'
-import { AlphaType, ColorType, drawAsImage } from '@shopify/react-native-skia'
+import { AlphaType, ColorType, drawAsImage, Skia } from '@shopify/react-native-skia'
 import React, { useMemo, useState } from 'react'
 import { Button, ScrollView, StyleSheet, Text, View } from 'react-native'
 import {
@@ -96,28 +96,35 @@ async function readPoints(
   // The SAME render path the canvas and the exporter use — differing only by
   // `scale` and `isExport`, exactly as the invariant says.
   const element = renderer.renderDocument(doc, { scale, isExport })
-  const image = await drawAsImage(element as never, { width, height })
+  // Deliberately compare GPU preview with encoded/decoded production export.
+  const image = isExport
+    ? Skia.Image.MakeImageFromEncoded(Skia.Data.fromBytes(await renderer.exportDocument(doc, { format: 'png', scale })))
+    : await drawAsImage(element as never, { width, height })
   if (!image) throw new Error('render surface failed')
-  const pixels = image.readPixels(0, 0, {
-    width,
-    height,
-    colorType: ColorType.RGBA_8888,
-    alphaType: AlphaType.Unpremul,
-  })
-  if (!pixels) throw new Error('readPixels failed')
-  const float = pixels instanceof Float32Array
-  return points.map(({ x, y }) => {
-    const px = Math.min(width - 1, Math.max(0, Math.round(x * width)))
-    const py = Math.min(height - 1, Math.max(0, Math.round(y * height)))
-    const i = (py * width + px) * 4
-    const at = (o: number) => (float ? (pixels[i + o] as number) * 255 : (pixels[i + o] as number))
-    return [Math.round(at(0)), Math.round(at(1)), Math.round(at(2)), Math.round(at(3))] as [
-      number,
-      number,
-      number,
-      number,
-    ]
-  })
+  try {
+    const pixels = image.readPixels(0, 0, {
+      width,
+      height,
+      colorType: ColorType.RGBA_8888,
+      alphaType: AlphaType.Unpremul,
+    })
+    if (!pixels) throw new Error('readPixels failed')
+    const float = pixels instanceof Float32Array
+    return points.map(({ x, y }) => {
+      const px = Math.min(width - 1, Math.max(0, Math.round(x * width)))
+      const py = Math.min(height - 1, Math.max(0, Math.round(y * height)))
+      const i = (py * width + px) * 4
+      const at = (o: number) => (float ? (pixels[i + o] as number) * 255 : (pixels[i + o] as number))
+      return [Math.round(at(0)), Math.round(at(1)), Math.round(at(2)), Math.round(at(3))] as [
+        number,
+        number,
+        number,
+        number,
+      ]
+    })
+  } finally {
+    image.dispose()
+  }
 }
 
 function applyCase(doc: EditorDocument, c: PipelineCase): EditorDocument {
@@ -298,8 +305,11 @@ function Runner() {
         })
       }
       setResults(out)
+      for (const result of out) console.log(`PIPELINECHECK ${JSON.stringify({ id: result.id, failures: result.failures })}`)
+      console.log(`PIPELINECHECK ${JSON.stringify({ verdict: out.some((r) => r.failures.length) ? 'FAIL' : 'PASS', cases: out.length })}`)
     } catch (e) {
       setError(String(e))
+      console.log(`PIPELINECHECK ${JSON.stringify({ verdict: 'INVALID', error: String(e) })}`)
     } finally {
       setRunning(false)
     }

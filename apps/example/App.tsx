@@ -17,8 +17,12 @@ import { MusicAcceptance } from './src/screens/MusicAcceptance'
 import { SharedClockSpike } from './src/screens/SharedClockSpike'
 import { RenderLab } from './src/screens/RenderLab'
 import { StoryEditor } from './src/screens/StoryEditor'
+import { LayoutCheck } from './device-tests/LayoutCheck'
+import { TextMeasureCheck } from './device-tests/TextMeasureCheck'
 
 const SCREENS = {
+  textMeasureCheck: { title: 'Text Measurement Check', component: TextMeasureCheck },
+  layoutCheck: { title: 'Layout Check', component: LayoutCheck },
   reels: { title: 'Reels Editor', component: ReelsEditor },
   // Development only: the editor over a throwaway empty document, so the empty
   // state can be captured without deleting the saved project to reach it.

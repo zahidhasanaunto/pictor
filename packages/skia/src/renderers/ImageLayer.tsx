@@ -7,6 +7,7 @@ import {
 import { Group, Image as SkiaImage, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'
+import { snapImagePlacement } from '../math/pixelSnap'
 import { buildColorPipelineFilter, pipelinePaint } from '../pipeline'
 import { type SkiaRenderContext } from './types'
 
@@ -35,7 +36,8 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   }
   // document-width units, matching corePlugin's image measure()
   const natural = { width: 1, height: cropped.height / cropped.width }
-  const p = placeLayer(layer, natural, document)
+  const p = snapImagePlacement(placeLayer(layer, natural, document), ctx.scale * (ctx.pixelRatio ?? 1), data.pixelSnap === true)
+  if (p.width <= 0 || p.height <= 0) return null
 
   const outerTransform = [
     { translateX: p.cx },
@@ -61,6 +63,10 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   const srcY = crop.y * intrinsic.height
   const srcW = crop.width * intrinsic.width
   const fit = p.width / srcW // src px → layer px
+  // Pixel snapping may change the two axes by different sub-pixel amounts.
+  // Map the complete crop to that rectangle so no final row samples outside it.
+  const fitY = data.pixelSnap && p.rotation === 0 && p.ax === 0.5 && p.ay === 0.5
+    ? p.height / (crop.height * intrinsic.height) : fit
 
   // color pipeline (LUT resolved through the registry + asset cache)
   let lutInput = null
@@ -91,7 +97,7 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   // differently.
   const geometry = geometryMatrix(data.perspective, data.straighten, p.width, p.height)
   const source = (
-    <Group transform={[{ scale: fit }, { translateX: -srcX }, { translateY: -srcY }]}>
+    <Group transform={[{ scaleX: fit }, { scaleY: fitY }, { translateX: -srcX }, { translateY: -srcY }]}>
       <SkiaImage
         image={image}
         x={0}

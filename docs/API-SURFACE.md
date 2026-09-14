@@ -327,7 +327,7 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/ui
 
-88 exported names.
+92 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -361,6 +361,7 @@ only when someone deliberately marks it.
 | `EditorSlots` | interface | yes | pre-1.0 |
 | `EditorTheme` | interface | yes | pre-1.0 |
 | `FilterStrip` | function | yes | pre-1.0 |
+| `fitImageToLayoutCell` | function | yes | pre-1.0 |
 | `GestureController` | type | yes | pre-1.0 |
 | `GestureControllerOptions` | interface | yes | pre-1.0 |
 | `GestureMetrics` | interface | yes | pre-1.0 |
@@ -376,7 +377,10 @@ only when someone deliberately marks it.
 | `LayerGestureSurfaceProps` | interface | yes | pre-1.0 |
 | `LayersPanel` | function | yes | pre-1.0 |
 | `LayoutCell` | interface | yes | pre-1.0 |
+| `layoutCellBounds` | function | yes | pre-1.0 |
 | `layoutCells` | function | yes | pre-1.0 |
+| `LayoutCropOptions` | interface | yes | pre-1.0 |
+| `LayoutImageFit` | interface | yes | pre-1.0 |
 | `LayoutPanel` | function | yes | pre-1.0 |
 | `LayoutPreset` | type | yes | pre-1.0 |
 | `MediaPanel` | function | yes | pre-1.0 |
@@ -1290,4 +1294,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1211 | 1193 | 0 | 483 | 725 | 3 |
+| 1215 | 1197 | 0 | 487 | 725 | 3 |

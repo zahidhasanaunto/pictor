@@ -13,6 +13,8 @@ export interface SkiaRenderContext extends Omit<LayerRenderContext<unknown, any>
   layer: Layer
   registry: EditorRegistry
   assets: AssetCache
+  /** Physical pixels per canvas coordinate; offscreen rendering uses 1. */
+  pixelRatio?: number
   /** Plugin fonts for the Paragraph API (absent in font-less contexts). */
   fonts?: FontStore
   /**

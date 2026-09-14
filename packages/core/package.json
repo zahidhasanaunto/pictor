@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless document model, commands, history and hooks for the Pictor photo editor.",
   "license": "MIT",
   "sideEffects": false,

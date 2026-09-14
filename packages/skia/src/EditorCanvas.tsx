@@ -1,7 +1,7 @@
 import { useEditor, useEditorStore } from '@pictor-sdk/core'
 import { Canvas } from '@shopify/react-native-skia'
 import React, { useEffect, useMemo, useState } from 'react'
-import { View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
+import { PixelRatio, View, type LayoutChangeEvent, type StyleProp, type ViewStyle } from 'react-native'
 import { forwardAssetErrors } from './assetError'
 import { createRenderer, type SkiaRenderer } from './renderer'
 import { rendererForStore } from './rendererStore'
@@ -117,6 +117,7 @@ export function EditorCanvas({
             <Canvas style={{ width: metrics.width, height: metrics.height }}>
               {renderer.renderDocument(document, {
                 scale: metrics.scale,
+                pixelRatio: PixelRatio.get(),
                 isExport: false,
                 selection,
                 showSelectionChrome,

@@ -1,8 +1,8 @@
-import { useEditor } from '@pictor-sdk/core'
+import { useEditor, type ImageLayerData } from '@pictor-sdk/core'
 import React from 'react'
 import { Pressable, ScrollView, Text } from 'react-native'
 import { useTheme } from '../theme'
-import { cellToTransformPatch, layoutCells, type LayoutPreset } from './layoutMath'
+import { fitImageToLayoutCell, layoutCellBounds, type LayoutPreset } from './layoutMath'
 
 const PRESETS: Array<{ id: LayoutPreset; label: string }> = [
   { id: '1', label: 'Single' },
@@ -10,6 +10,7 @@ const PRESETS: Array<{ id: LayoutPreset; label: string }> = [
   { id: '2h', label: '2 cols' },
   { id: '3v', label: '3 rows' },
   { id: '4grid', label: 'Grid' },
+  { id: '6grid', label: '6 grid' },
 ]
 
 /** Layout grids: snap the image layers into the chosen arrangement. */
@@ -18,11 +19,16 @@ export function LayoutPanel() {
   const theme = useTheme()
 
   const apply = (preset: LayoutPreset) => {
-    const cells = layoutCells(preset, document.size)
+    const cells = layoutCellBounds(preset)
     const images = document.layers.filter((l) => l.type === 'image')
+    // Calculate before opening history: invalid intrinsic data cannot leave a batch open.
+    const fits = images.slice(0, cells.length).map((layer, i) => ({
+      layer, fit: fitImageToLayoutCell(cells[i]!, document.size, (layer.data as ImageLayerData).intrinsic),
+    }))
     dispatch({ type: 'history/beginBatch', label: 'layout' })
-    images.slice(0, cells.length).forEach((layer, i) => {
-      dispatch({ type: 'layer/transform', id: layer.id, patch: cellToTransformPatch(cells[i]!) })
+    fits.forEach(({ layer, fit }) => {
+      dispatch({ type: 'layer/transform', id: layer.id, patch: fit.transform })
+      dispatch({ type: 'layer/patchData', id: layer.id, patch: { crop: fit.crop, pixelSnap: fit.pixelSnap } })
     })
     dispatch({ type: 'history/endBatch' })
   }

@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/video-text",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Opt-in text overlay renderer for Pictor video. Reuses the image editor's paragraph layout.",
   "license": "MIT",
   "main": "./dist/index.js",

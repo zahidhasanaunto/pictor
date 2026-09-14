@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import {
   HIDDEN_KEYBOARD,
   composerContentHeight,
+  composerInputBox,
   composerInsets,
   fitCanvasRect,
   isCurrentSession,
@@ -24,6 +25,15 @@ describe('composerInsets', () => {
   it('does not stack the safe area on top of the keyboard', () => {
     // the keyboard already covers the home indicator; adding both leaves a gap
     expect(composerInsets({ height: 320 }, 34).bottom).toBe(320)
+  })
+
+  it('carries the safe-area top, which no keyboard ever covers', () => {
+    expect(composerInsets({ height: 320 }, 34, 59).top).toBe(59)
+    expect(composerInsets(HIDDEN_KEYBOARD, 34, 59).top).toBe(59)
+  })
+
+  it('defaults the top to zero, which is what every earlier release drew', () => {
+    expect(composerInsets({ height: 320 }).top).toBe(0)
   })
 
   it('treats a hardware keyboard (height 0) as hidden', () => {
@@ -127,5 +137,71 @@ describe('fitCanvasRect', () => {
       top: 0,
     })
     expect(fitCanvasRect({ width: 411, height: 640 }, { width: 0, height: 0 }).width).toBe(0)
+  })
+})
+
+describe('composerInputBox', () => {
+  const STORY = { width: 1080, height: 1920 }
+  // 411x914 is a phone; the story canvas fits to 514 wide, which overflows it,
+  // so `fitCanvasRect` contains it instead: 411 wide, 731 tall, centred.
+  const CONTAINER = { width: 411, height: 914 }
+  const REQUEST = {
+    container: CONTAINER,
+    document: STORY,
+    fontSize: 0.08,
+    lineHeight: 1.2,
+    centerY: 0.42,
+    lines: 1,
+  }
+
+  it('is the height of the text, not the height of the canvas', () => {
+    // A canvas-tall box only ever looked right on Android, where
+    // textAlignVertical centred its content. iOS has no such property, so the
+    // caret sat at the top of the screen and the glyphs halfway down.
+    const box = composerInputBox(REQUEST)
+    const canvasHeight = 731.5555555555555
+    expect(box.height).toBeLessThan(canvasHeight / 4)
+    expect(box.height).toBeCloseTo(box.lineHeight, 6)
+  })
+
+  it('centres the box on the layer, so the first line lands on the glyphs', () => {
+    const box = composerInputBox(REQUEST)
+    const canvas = fitCanvasRect(CONTAINER, STORY)
+    expect(box.top + box.height / 2).toBeCloseTo(canvas.top + 0.42 * canvas.height, 6)
+  })
+
+  it('prefers the measurement from the renderer over the line-count estimate', () => {
+    const measured = composerInputBox({
+      ...REQUEST,
+      // three drawn lines in document pixels
+      measured: { width: 800, height: 300 },
+    })
+    expect(measured.height).toBeCloseTo(300 * (411 / STORY.width), 6)
+    expect(measured.height).toBeGreaterThan(composerInputBox(REQUEST).height)
+  })
+
+  it('grows with the value until a measurement arrives', () => {
+    const one = composerInputBox(REQUEST)
+    const three = composerInputBox({ ...REQUEST, lines: 3 })
+    expect(three.height).toBeCloseTo(one.height * 3, 6)
+  })
+
+  it('never grows past the canvas', () => {
+    const box = composerInputBox({ ...REQUEST, lines: 400 })
+    const canvas = fitCanvasRect(CONTAINER, STORY)
+    expect(box.height).toBeLessThanOrEqual(canvas.height)
+  })
+
+  it('keeps the box on screen for a layer at the very bottom', () => {
+    // the caret has to stay reachable; drifting off the layer beats off screen
+    const box = composerInputBox({ ...REQUEST, centerY: 1 })
+    expect(box.top).toBeGreaterThanOrEqual(0)
+    expect(box.top + box.height).toBeLessThanOrEqual(CONTAINER.height)
+  })
+
+  it('survives a container that has not been measured yet', () => {
+    const box = composerInputBox({ ...REQUEST, container: { width: 0, height: 0 } })
+    expect(box.width).toBeGreaterThan(0)
+    expect(box.height).toBeGreaterThan(0)
   })
 })

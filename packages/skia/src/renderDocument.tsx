@@ -44,6 +44,8 @@ export interface PreviewLayerTransform {
 export interface RenderOptions {
   /** document → output pixel ratio. THE only thing that differs preview↔export. */
   scale: number
+  /** Physical pixels per output coordinate: use device density for an on-screen Canvas; default 1 for offscreen images. */
+  pixelRatio?: number
   isExport: boolean
   time?: number
   selection?: string[]
@@ -123,6 +125,7 @@ export function renderDocumentNode(
       layer,
       document: doc,
       scale: opts.scale,
+      pixelRatio: opts.pixelRatio ?? 1,
       isExport: opts.isExport,
       time: opts.time,
       resolveAsset: (source) => assets.resolve(source),

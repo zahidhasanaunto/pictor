@@ -47,6 +47,17 @@ package changes with `pnpm changeset`. Keep native work in the optional adapter.
 The first release removes the stale initial changeset: packages were already at
 0.1.0 and applying its minor bump would have incorrectly advanced only four of nine.
 
+For pre-1.0 releases, review Changesets' peer-dependent version promotions: its
+default peer policy can turn an additive `0.x` release into `1.0.0`. Do not treat
+that as an intentional stable release. The prepared 0.2.0 release keeps affected
+packages at 0.2.0 and records the reviewed correction in its release notes.
+`changeset status` requires a local base-branch ref; on a branch-only checkout,
+use `changeset status --since=HEAD` before versioning rather than inventing a main branch.
+
+The pack audit includes **all** packages for compatibility checks. Do not publish
+every manifest entry blindly: unchanged versions are already on npm. Publish only
+the versioned packages listed in the release notes, in dependency order.
+
 ## Support boundaries
 
 The reference build is Expo 54 / React Native 0.81 New Architecture / Skia 2.2.12 /

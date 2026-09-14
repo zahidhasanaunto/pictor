@@ -73,10 +73,13 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
   // Rebuild hit geometry when the renderer publishes a new text measurement,
   // so a layer's touch box tracks the box it actually draws.
   const [measureVersion, setMeasureVersion] = useState(0)
-  useEffect(
-    () => renderer.textMeasures.subscribe(() => setMeasureVersion((v) => v + 1)),
-    [renderer],
-  )
+  useEffect(() => {
+    const refresh = () => setMeasureVersion((v) => v + 1)
+    const unsubscribe = renderer.textMeasures.subscribe(refresh)
+    // The first scene may have committed before this passive effect subscribed.
+    refresh()
+    return unsubscribe
+  }, [renderer])
 
   const hitCandidates = useMemo(
     () =>
@@ -147,6 +150,21 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
   const focalY = useSharedValue(0.5)
   const pointers = useSharedValue(0)
   const active = useSharedValue(false)
+  /*
+    Fingers still on the glass.
+
+    Completion used to belong to the pan's `onFinalize` alone, and on iOS a
+    two-finger twist could leave that one recognizer without a finalize: the
+    layer rotated on screen, the document was never written, and the preview and
+    its guides stayed up for good — what you saw was not what exported.
+
+    The touch stream is the authority instead. It is the one thing no recognizer
+    can withhold: when the last finger leaves, the gesture is over, whatever the
+    recognizers do or do not report. Every finalize still settles too, for the
+    case where a handler is cancelled and stops receiving touches at all —
+    `endIfIdle` is idempotent, so the first of them to arrive wins.
+  */
+  const livePointers = useSharedValue(0)
   const snapCX = useSharedValue(false)
   const snapCY = useSharedValue(false)
   const snapR = useSharedValue(false)
@@ -357,9 +375,30 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
       )
     }
 
+    /** Settle only once every finger has gone; a lone finger left is still a drag. */
+    const releaseIfEmpty = () => {
+      'worklet'
+      if (livePointers.value > 0) return
+      endIfIdle()
+    }
+
     const pan = Gesture.Pan()
       .minPointers(1)
       .maxPointers(2)
+      .onTouchesDown((e) => {
+        'worklet'
+        livePointers.value = e.allTouches.length
+      })
+      .onTouchesUp((e) => {
+        'worklet'
+        livePointers.value = Math.max(0, e.allTouches.length - e.changedTouches.length)
+        releaseIfEmpty()
+      })
+      .onTouchesCancelled(() => {
+        'worklet'
+        livePointers.value = 0
+        releaseIfEmpty()
+      })
       .onBegin((e) => {
         'worklet'
         if (active.value) return
@@ -409,17 +448,22 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
       })
       .onFinalize(() => {
         'worklet'
-        endIfIdle()
+        releaseIfEmpty()
       })
 
-    const pinch = Gesture.Pinch().onUpdate((e) => {
-      'worklet'
-      rawPinch.value = e.scale
-      focalX.value = e.focalX / metricsWidth
-      focalY.value = e.focalY / metricsHeight
-      syncPointers(e.numberOfPointers)
-      recompute(false)
-    })
+    const pinch = Gesture.Pinch()
+      .onUpdate((e) => {
+        'worklet'
+        rawPinch.value = e.scale
+        focalX.value = e.focalX / metricsWidth
+        focalY.value = e.focalY / metricsHeight
+        syncPointers(e.numberOfPointers)
+        recompute(false)
+      })
+      .onFinalize(() => {
+        'worklet'
+        releaseIfEmpty()
+      })
 
     const rotate = Gesture.Rotation()
       .enabled(config.rotationEnabled)
@@ -430,6 +474,10 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
         focalY.value = e.anchorY / metricsHeight
         syncPointers(e.numberOfPointers)
         recompute(false)
+      })
+      .onFinalize(() => {
+        'worklet'
+        releaseIfEmpty()
       })
 
     const tap = Gesture.Tap().onEnd((e) => {

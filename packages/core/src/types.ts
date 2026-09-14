@@ -266,6 +266,13 @@ export interface ImageLayerData {
   source: unknown // resolved by the renderer, not core
   intrinsic: Size // natural pixel size, needed for crop math
   crop?: Rect // normalized within the source image
+  /**
+   * Align the edges of an unrotated, centre-anchored image to output pixels.
+   * Used by fixed-cell layouts to avoid antialiased seams between adjacent cells.
+   * Optional: existing documents retain their original rendering.
+   * @experimental
+   */
+  pixelSnap?: boolean
   straighten?: number // radians, applied before crop
   color: ColorPipeline
   /**

@@ -8,8 +8,8 @@ import { type Size } from '@pictor-sdk/core'
  * paragraph. Selection and hit-testing used the estimate, so a text layer's
  * touch box did not match the box it drew.
  *
- * The renderer already knows the true size, so it publishes it here as it
- * draws, and the gesture surface reads it back.
+ * Drawing collects sizes in a render-local store. Only a committed preview
+ * publishes them to the shared store that the gesture surface reads back.
  *
  * **This is not document state.** Measurements are derived from the layer's
  * data and the document width, so writing them into the document would put a
@@ -43,6 +43,14 @@ const EPSILON = 1e-6
 
 /** A store for the renderer's measured text sizes. One per renderer. */
 export function createTextMeasureStore(): TextMeasureStore {
+  return makeStore().store
+}
+
+function sameSize(a: Size | undefined, b: Size): boolean {
+  return !!a && Math.abs(a.width - b.width) < EPSILON && Math.abs(a.height - b.height) < EPSILON
+}
+
+function makeStore() {
   const sizes = new Map<string, Size>()
   const listeners = new Set<() => void>()
 
@@ -50,17 +58,13 @@ export function createTextMeasureStore(): TextMeasureStore {
     for (const listener of [...listeners]) listener()
   }
 
-  return {
+  const store: TextMeasureStore = {
     set(layerId, natural) {
       if (!(natural.width > 0) || !(natural.height > 0)) return
       const current = sizes.get(layerId)
       // Re-measuring produces the same numbers on every frame, so notifying
       // unconditionally would re-render the gesture surface continuously.
-      if (
-        current &&
-        Math.abs(current.width - natural.width) < EPSILON &&
-        Math.abs(current.height - natural.height) < EPSILON
-      ) {
+      if (sameSize(current, natural)) {
         return
       }
       sizes.set(layerId, natural)
@@ -77,6 +81,29 @@ export function createTextMeasureStore(): TextMeasureStore {
     subscribe(listener) {
       listeners.add(listener)
       return () => listeners.delete(listener)
+    },
+  }
+  return {
+    store,
+    sizes,
+    replace(next: ReadonlyMap<string, Size>) {
+      if (next.size === sizes.size && [...next].every(([id, size]) => sameSize(sizes.get(id), size))) return
+      sizes.clear()
+      for (const [id, size] of next) sizes.set(id, { ...size })
+      // Subscribers see the whole committed frame, never a partially updated map.
+      notify()
+    },
+  }
+}
+
+/** Internal render transaction. Abandoned frames never modify the shared store. */
+export function createTextMeasurePublisher() {
+  const target = makeStore()
+  return {
+    store: target.store,
+    begin() {
+      const frame = makeStore()
+      return { store: frame.store, commit: () => target.replace(frame.sizes) }
     },
   }
 }

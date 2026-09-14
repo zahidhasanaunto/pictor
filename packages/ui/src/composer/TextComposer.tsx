@@ -21,9 +21,10 @@ import {
 } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
+import { useRenderer } from '@pictor-sdk/skia'
 import {
+  composerInputBox,
   composerInsets,
-  fitCanvasRect,
   HIDDEN_KEYBOARD,
   type ComposerInsets,
 } from './keyboardLayout'
@@ -82,6 +83,7 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
   // Measured rather than taken from `useCanvasMetrics`: that context belongs to
   // EditorCanvas's children, and the composer is its sibling.
   const [container, setContainer] = useState({ width: 0, height: 0 })
+  const renderer = useRenderer()
   const input = useRef<TextInput>(null)
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | undefined>(
     undefined,
@@ -90,30 +92,58 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
   const data = session.data
   const span = session.span
 
+  /*
+    The drawn text box, republished by the renderer after every scene.
+
+    It lives outside React, so a subscription is how a new measurement reaches
+    the layout — reading it during render would pin the box to whatever was
+    measured when the composer mounted, which for a layer created a frame ago is
+    nothing at all.
+  */
+  const layerId = session.layer?.id
+  const [measured, setMeasured] = useState<{ width: number; height: number } | null>(null)
+  useEffect(() => {
+    if (!layerId) {
+      setMeasured(null)
+      return
+    }
+    const refresh = () => setMeasured(renderer.textMeasures.get(layerId) ?? null)
+    const unsubscribe = renderer.textMeasures.subscribe(refresh)
+    refresh()
+    return unsubscribe
+  }, [renderer, layerId])
+
   /**
    * Lay the input out over the text it is editing.
    *
    * The visible glyphs are the Skia layer; this input is transparent and only
    * carries the caret, the selection handles and the IME. For the caret to land
-   * where the user sees their text, the input's own layout has to match the
-   * layer's: same font size in dp, same alignment, and a box centred on the
-   * layer's normalized y. It will never be glyph-exact — Skia and the platform
-   * measure differently — but it tracks closely enough to edit by.
+   * where the user sees their text, the input's box has to be the *text's* box:
+   * same font size in dp, same alignment, and the same height, sitting on the
+   * layer's normalized centre. It will never be glyph-exact — Skia and the
+   * platform measure differently — but it tracks closely enough to edit by.
    */
-  const layout = useMemo(() => {
-    const canvas = fitCanvasRect(container, document.size)
-    const fontSize = (span?.fontSize ?? 0.08) * canvas.width
-    const centreY = canvas.top + (session.layer?.transform.y ?? 0.42) * canvas.height
-    const height = canvas.height
-    return {
-      fontSize: Math.max(1, fontSize),
-      lineHeight: Math.max(1, fontSize * (span?.lineHeight ?? 1.2)),
-      left: canvas.left,
-      width: Math.max(1, canvas.width),
-      top: Math.max(0, centreY - height / 2),
-      height: Math.max(1, height),
-    }
-  }, [container, document.size, span?.fontSize, span?.lineHeight, session.layer?.transform.y])
+  const layout = useMemo(
+    () =>
+      composerInputBox({
+        container,
+        document: document.size,
+        fontSize: span?.fontSize ?? 0.08,
+        lineHeight: span?.lineHeight ?? 1.2,
+        centerY: session.layer?.transform.y ?? 0.42,
+        measured,
+        lines: session.value.split('\n').length,
+      }),
+    [
+      container,
+      document.size,
+      span?.fontSize,
+      span?.lineHeight,
+      session.layer?.transform.y,
+      session.value,
+      measured,
+    ],
+  )
   const fonts = useMemo(() => fontChoices(store.registry.fonts), [store.registry.fonts])
 
   // Focus once the overlay is up. A frame's delay lets the mount settle so the
@@ -291,13 +321,13 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
         cursorColor={theme.colors.accent}
       />
 
-      {/* Top bar: Cancel / Done, above the keyboard-independent area. */}
+      {/* Top bar: Cancel / Done, below the status bar and any notch. */}
       <View
         style={{
           position: 'absolute',
           left: 0,
           right: 0,
-          top: 0,
+          top: insets.top,
           height: 56,
           flexDirection: 'row',
           alignItems: 'center',
@@ -479,9 +509,18 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
  */
 export function TextComposerHost({
   Composer = TextComposer,
+  safeArea,
 }: {
   /** Replace the default composer without replacing the canvas or editor. */
   Composer?: React.ComponentType<TextComposerProps>
+  /**
+   * The app's safe-area insets, in dp.
+   *
+   * Supplied by the host because reading them needs a dependency this package
+   * does not take. Omit it and the composer draws exactly where it always did:
+   * its bar at the very top, which on a device with a notch means under one.
+   */
+  safeArea?: { top?: number; bottom?: number }
 }) {
   const { setActiveTool } = useEditor()
   const session = useTextSession()
@@ -514,7 +553,10 @@ export function TextComposerHost({
     }
   }, [])
 
-  const insets = useMemo(() => composerInsets(frame), [frame])
+  const insets = useMemo(
+    () => composerInsets(frame, safeArea?.bottom ?? 0, safeArea?.top ?? 0),
+    [frame, safeArea?.bottom, safeArea?.top],
+  )
 
   const finish = useCallback(
     (commit: boolean) => {

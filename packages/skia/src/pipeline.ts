@@ -159,11 +159,20 @@ export function buildColorPipelineFilter(
     builder.setUniform('radius', [u.radius])
     builder.setUniform('feather', [u.feather])
     builder.setUniform('normal', u.normal)
+    // Name the image extent explicitly: a saveLayer's backing allocation is
+    // backend/scale-dependent and must not define blur edge sampling.
+    const blurInput = Skia.ImageFilter.MakeCrop(
+      Skia.XYWHRect(0, 0, opts.width, opts.height), TileMode.Clamp, filter,
+    )
     filter = Skia.ImageFilter.MakeRuntimeShaderWithChildren(
       builder,
       0,
       ['image', 'blurred'],
-      [filter, Skia.ImageFilter.MakeBlur(u.sigma, u.sigma, TileMode.Clamp, filter)],
+      [filter, Skia.ImageFilter.MakeBlur(u.sigma, u.sigma, TileMode.Clamp, blurInput)],
+    )
+    // Clamp extends the input for sampling only, not the visible image bounds.
+    filter = Skia.ImageFilter.MakeCrop(
+      Skia.XYWHRect(0, 0, opts.width, opts.height), TileMode.Decal, filter,
     )
   }
 

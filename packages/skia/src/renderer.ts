@@ -8,14 +8,16 @@ import {
   type Renderer,
   type StickerLayerData,
 } from '@pictor-sdk/core'
-import { drawAsImage, ImageFormat, type SkImage } from '@shopify/react-native-skia'
-import { type ReactNode } from 'react'
+import { ImageFormat, type SkImage } from '@shopify/react-native-skia'
+import { createElement, type ReactNode } from 'react'
 import { createAssetCache, type AssetCache } from './assets'
 import { createFontStore, type FontStore } from './fonts'
-import { createTextMeasureStore, type TextMeasureStore } from './textMeasureStore'
+import { createTextMeasurePublisher, type TextMeasureStore } from './textMeasureStore'
+import { CommitTextMeasurements } from './CommitTextMeasurements'
 import { resolveExportSize } from './math/exportSize'
 import { findUnresolvedLayers } from './preload'
 import { renderDocumentNode, type RenderOptions } from './renderDocument'
+import { drawOwnedImage } from './ownedImage'
 
 /**
  * The Skia renderer: draws documents, and owns the caches drawing needs.
@@ -25,11 +27,15 @@ import { renderDocumentNode, type RenderOptions } from './renderDocument'
  * their own copy.
  */
 export interface SkiaRenderer extends Renderer<ReactNode> {
+  /** Draw the shared scene, optionally specifying on-screen physical pixel density. */
+  renderDocument(doc: EditorDocument, options: RenderOptions): ReactNode
   readonly registry: EditorRegistry
   readonly assets: AssetCache
   readonly fonts: FontStore
   /** Natural sizes measured while drawing text, for hit-testing. */
   readonly textMeasures: TextMeasureStore
+  /** Render through the same scene to a CPU-owned image; caller must dispose it. Output size is doc.size * options.scale. */
+  renderDocumentImage(doc: EditorDocument, options: RenderOptions): Promise<SkImage>
   /** SkImage variant of renderThumbnail, for feeding <Image> directly. */
   renderThumbnailImage(
     doc: EditorDocument,
@@ -79,12 +85,16 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
   const assets = createAssetCache()
   const fonts = createFontStore()
   fonts.ensure(registry)
-  const textMeasures = createTextMeasureStore()
+  const measurementPublisher = createTextMeasurePublisher()
+  const textMeasures = measurementPublisher.store
   const thumbnailBytes = new Map<string, Promise<Uint8Array>>()
   const thumbnailImages = new Map<string, Promise<SkImage>>()
 
   function renderDocument(doc: EditorDocument, opts: RenderOptions): ReactNode {
-    return renderDocumentNode(doc, opts, registry, assets, fonts, textMeasures)
+    if (opts.isExport) return renderDocumentNode(doc, opts, registry, assets, fonts)
+    const frame = measurementPublisher.begin()
+    const node = renderDocumentNode(doc, opts, registry, assets, fonts, frame.store)
+    return createElement(CommitTextMeasurements, { commit: frame.commit, children: node })
   }
 
   /** Preload every asset a document needs; rejects listing offending layers. */
@@ -104,10 +114,24 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
     const { width, height, scale } = resolveExportSize(doc.size, spec)
     // Never snapshot the on-screen view: offscreen surface, same render path.
     const element = renderDocument(doc, { scale, isExport: true })
-    const image = await drawAsImage(element as never, { width, height })
+    const image = await drawOwnedImage(element as never, { width, height })
     if (!image) throw new Error('offscreen export surface failed')
     const quality = Math.round((spec.quality ?? 0.92) * 100)
-    return image.encodeToBytes(formatMap[spec.format], quality)
+    try {
+      return image.encodeToBytes(formatMap[spec.format], quality)
+    } finally {
+      image.dispose()
+    }
+  }
+
+  async function renderDocumentImage(doc: EditorDocument, options: RenderOptions): Promise<SkImage> {
+    if (!Number.isFinite(options.scale) || options.scale <= 0) throw new RangeError('Render scale must be finite and positive')
+    await preloadAssets(doc)
+    // Offscreen output coordinates are pixels, never device-independent units.
+    return drawOwnedImage(renderDocument(doc, { ...options, pixelRatio: 1 }) as never, {
+      width: Math.max(1, Math.round(doc.size.width * options.scale)),
+      height: Math.max(1, Math.round(doc.size.height * options.scale)),
+    })
   }
 
   /** Base image layer of the doc = the bottom-most image layer. */
@@ -152,7 +176,7 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
     }
     const scale = size / Math.max(doc.size.width, doc.size.height)
     const element = renderDocument(thumbDoc, { scale, isExport: true })
-    const image = await drawAsImage(element as never, {
+    const image = await drawOwnedImage(element as never, {
       width: Math.max(1, Math.round(doc.size.width * scale)),
       height: Math.max(1, Math.round(doc.size.height * scale)),
     })
@@ -202,6 +226,7 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
     fonts,
     textMeasures,
     renderDocument,
+    renderDocumentImage,
     exportDocument,
     renderThumbnail,
     renderThumbnailImage,

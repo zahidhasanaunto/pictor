@@ -8,7 +8,7 @@ photo and video editor SDK for React Native. Public APIs are pre-1.0 and experim
 ## Install
 
 ```sh
-pnpm add @pictor-sdk/skia@0.1.0
+pnpm add @pictor-sdk/skia@0.2.1
 ```
 
 Install the package's declared peer dependencies in your app. Keep React, React Native,

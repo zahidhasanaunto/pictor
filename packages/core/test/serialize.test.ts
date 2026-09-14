@@ -6,10 +6,19 @@ import {
   SCHEMA_VERSION,
   serialize,
   type Migration,
+  type ImageLayerData,
 } from '../src'
 import { doc, imageLayer } from './helpers'
 
 describe('serialize / deserialize', () => {
+  it('round-trips optional layout pixel alignment without altering old images', () => {
+    const image = imageLayer('layout')
+    const base = doc({ ...image, data: { ...(image.data as ImageLayerData), pixelSnap: true } })
+    expect(deserialize(serialize(base))).toEqual(base)
+    const legacy = doc(imageLayer('legacy'))
+    expect(deserialize(serialize(legacy))).toEqual(legacy)
+    expect(deserialize(serialize(legacy)).layers[0]!.data).not.toHaveProperty('pixelSnap')
+  })
   it('round-trips deep-equal', () => {
     const base = doc(imageLayer('a'), imageLayer('b'))
     expect(deserialize(serialize(base))).toEqual(base)

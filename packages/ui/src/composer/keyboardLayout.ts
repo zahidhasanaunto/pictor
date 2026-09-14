@@ -21,6 +21,15 @@ export interface KeyboardFrame {
 }
 
 export interface ComposerInsets {
+  /**
+   * Distance from the top of the screen to place the Cancel/Done bar.
+   *
+   * The composer cannot work this out for itself: reading the safe area needs
+   * `react-native-safe-area-context`, and this package takes no dependency the
+   * host has not already chosen. So the host supplies it, and a host that does
+   * not gets 0 — which is what every release before this one drew.
+   */
+  top: number
   /** Distance from the bottom of the screen to place the control bar. */
   bottom: number
   /** True while the keyboard occupies screen space. */
@@ -46,6 +55,7 @@ const FALLBACK_DURATION = 180
 export function composerInsets(
   frame: KeyboardFrame,
   safeAreaBottom = 0,
+  safeAreaTop = 0,
 ): ComposerInsets {
   const height = Number.isFinite(frame.height) ? Math.max(0, frame.height) : 0
   const visible = height > 0
@@ -55,6 +65,9 @@ export function composerInsets(
       ? FALLBACK_DURATION
       : Math.min(MAX_DURATION, raw)
   return {
+    // The keyboard never covers the top, so this one is the safe area and
+    // nothing else.
+    top: Number.isFinite(safeAreaTop) ? Math.max(0, safeAreaTop) : 0,
     bottom: visible ? height : Math.max(0, safeAreaBottom),
     keyboardVisible: visible,
     duration,
@@ -126,5 +139,75 @@ export function fitCanvasRect(container: Box, document: Box): CanvasRect {
     height,
     left: (container.width - width) / 2,
     top: (container.height - height) / 2,
+  }
+}
+
+export interface InputBoxRequest {
+  /** The composer's own bounds. */
+  container: Box
+  /** Document size, for the canvas fit. */
+  document: Box
+  /** Font size as a fraction of document width, as the layer stores it. */
+  fontSize: number
+  /** Line height as a multiple of the font size. */
+  lineHeight: number
+  /** The layer's normalized vertical centre. */
+  centerY: number
+  /** The drawn text box in document pixels, once the renderer has measured it. */
+  measured?: Box | null
+  /** Lines in the value — the estimate used until a measurement arrives. */
+  lines: number
+}
+
+export interface InputBox extends CanvasRect {
+  fontSize: number
+  lineHeight: number
+}
+
+/**
+ * Where to put the invisible `TextInput` that carries the caret.
+ *
+ * The box has to be **the size of the text**, not the size of the canvas. A
+ * full-height input only looked right on Android, where `textAlignVertical`
+ * pushed its content to the middle; that property does not exist on iOS, so
+ * there the caret sat at the top of the screen while the glyphs it belonged to
+ * were halfway down. Sizing the box to the text puts the first line at the top
+ * of the box on every platform, and the box itself where the glyphs are.
+ *
+ * The renderer's measurement is preferred because it is the box that actually
+ * draws. Before the first measurement arrives — the frame a layer is created —
+ * the line count is the estimate, which is exact until a line wraps.
+ */
+export function composerInputBox(request: InputBoxRequest): InputBox {
+  const canvas = fitCanvasRect(request.container, request.document)
+  const fontSize = Math.max(1, request.fontSize * canvas.width)
+  const lineHeight = Math.max(1, fontSize * request.lineHeight)
+
+  const scale = request.document.width > 0 ? canvas.width / request.document.width : 0
+  const measuredHeight =
+    request.measured && request.measured.height > 0 ? request.measured.height * scale : 0
+  const estimated = lineHeight * Math.max(1, request.lines)
+  // At least one line, never taller than the canvas: a box that overflows the
+  // screen puts the caret off it again, which is the bug this replaced.
+  const height = Math.min(
+    Math.max(lineHeight, measuredHeight > 0 ? measuredHeight : estimated),
+    Math.max(lineHeight, canvas.height),
+  )
+
+  const centre = canvas.top + request.centerY * canvas.height
+  // Keep the box on screen even for a layer dragged to an edge — the caret has
+  // to be reachable, and a few points of drift beats an unreachable caret.
+  const top = Math.min(
+    Math.max(0, centre - height / 2),
+    Math.max(0, request.container.height - height),
+  )
+
+  return {
+    left: canvas.left,
+    width: Math.max(1, canvas.width),
+    top,
+    height: Math.max(1, height),
+    fontSize,
+    lineHeight,
   }
 }
