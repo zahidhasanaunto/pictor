@@ -48,6 +48,12 @@ export interface ClipPlacement {
   end: Micros
 }
 
+/** How long a sound occupies on the timeline. */
+export function audioDuration(item: AudioItem): Micros {
+  'worklet'
+  return Math.max(0, item.sourceOut - item.sourceIn)
+}
+
 /**
  * Lay the sequence out on the timeline.
  *
@@ -107,12 +113,6 @@ export function projectDuration(project: VideoProject): Micros {
   for (const overlay of project.overlays) end = Math.max(end, overlay.start + overlay.duration)
   for (const item of project.audio) end = Math.max(end, item.start + audioDuration(item))
   return end
-}
-
-/** How long a sound occupies on the timeline. */
-export function audioDuration(item: AudioItem): Micros {
-  'worklet'
-  return Math.max(0, item.sourceOut - item.sourceIn)
 }
 
 /**

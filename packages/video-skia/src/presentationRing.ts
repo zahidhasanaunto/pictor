@@ -352,52 +352,6 @@ export function leaseSurfaces(width: number, height: number, count: number): SkS
   return null
 }
 
-/**
- * Give leased surfaces back, under the context they were leased from.
- *
- * A lease that outlived its context is disposed rather than pooled. This is the
- * half of the contract that could not be enforced by comparing tokens at lease
- * time: the change happens while the lease is out, and the surface comes back
- * belonging to a context that no longer exists.
- *
- * @experimental
- */
-export function returnSurfaces(
-  width: number,
-  height: number,
-  surfaces: SkSurface[],
-  epoch: number,
-): void {
-  'worklet'
-  returnToPool(width, height, surfaces, epoch)
-}
-
-function takeFromPool(width: number, height: number): SkSurface[] | null {
-  'worklet'
-  /*
-    No declared context, no pooling.
-
-    Reusing a surface across an undeclared context boundary is the failure this
-    contract exists to prevent, and "the host has not told us" is not evidence
-    that no boundary was crossed. Refusing costs an allocation; guessing costs a
-    surface drawn on a context that no longer exists.
-  */
-  if (poolState.contextToken === '') return null
-  const key = `${width}x${height}`
-  for (let i = 0; i < surfacePool.length; i += 1) {
-    if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= RING_SLOTS) {
-      const taken = surfacePool[i]!.surfaces.splice(0, RING_SLOTS)
-      // Out of the pool entirely, so nothing else can be handed the same
-      // surface while this ring is drawing into it.
-      poolState.bytes -= taken.length * surfacePool[i]!.bytesEach
-      poolState.leased += taken.length
-      poolState.leasedBytes += taken.length * surfacePool[i]!.bytesEach
-      return taken
-    }
-  }
-  return null
-}
-
 function returnToPool(
   width: number,
   height: number,
@@ -445,6 +399,51 @@ function returnToPool(
   }
 }
 
+/**
+ * Give leased surfaces back, under the context they were leased from.
+ *
+ * A lease that outlived its context is disposed rather than pooled. This is the
+ * half of the contract that could not be enforced by comparing tokens at lease
+ * time: the change happens while the lease is out, and the surface comes back
+ * belonging to a context that no longer exists.
+ *
+ * @experimental
+ */
+export function returnSurfaces(
+  width: number,
+  height: number,
+  surfaces: SkSurface[],
+  epoch: number,
+): void {
+  'worklet'
+  returnToPool(width, height, surfaces, epoch)
+}
+
+function takeFromPool(width: number, height: number): SkSurface[] | null {
+  'worklet'
+  /*
+    No declared context, no pooling.
+
+    Reusing a surface across an undeclared context boundary is the failure this
+    contract exists to prevent, and "the host has not told us" is not evidence
+    that no boundary was crossed. Refusing costs an allocation; guessing costs a
+    surface drawn on a context that no longer exists.
+  */
+  if (poolState.contextToken === '') return null
+  const key = `${width}x${height}`
+  for (let i = 0; i < surfacePool.length; i += 1) {
+    if (surfacePool[i]!.key === key && surfacePool[i]!.surfaces.length >= RING_SLOTS) {
+      const taken = surfacePool[i]!.surfaces.splice(0, RING_SLOTS)
+      // Out of the pool entirely, so nothing else can be handed the same
+      // surface while this ring is drawing into it.
+      poolState.bytes -= taken.length * surfacePool[i]!.bytesEach
+      poolState.leased += taken.length
+      poolState.leasedBytes += taken.length * surfacePool[i]!.bytesEach
+      return taken
+    }
+  }
+  return null
+}
 
 /**
  * Live surfaces and images. Zero once the ring has been released. @experimental
