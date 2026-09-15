@@ -53,3 +53,62 @@ atomic undo/redo have Node regressions. The updated Pixel 7 matrix includes cell
 edges and runs all 24 cases in one process. See
 [device evidence](research/story-layout-device.md) for scope and rendering/resource
 checks. Timxel's picker, gesture chrome and persistence still need host integration tests.
+
+## Drawing a crop that has not been committed
+
+A cell gesture changes only which part of the source shows. The layer's box is
+the cell, and `fitImageToLayoutCell` picks a crop whose aspect matches it — so
+zooming and panning move the source window and leave the box alone. That is
+what makes a live crop expressible as a *source-space* override, and it is why
+a cell's bounds cannot drift while a finger is down.
+
+`EditorCanvas` and `renderDocumentNode` take `previewCrops` for this. An entry
+replaces where the source sits inside the layer's box and nothing else: the
+box, its clip, its colour pipeline and its place in the layer order all still
+come from the committed document. Ignored for export, like `previewTransforms`.
+
+```ts
+const transform = useSharedValue<SourceTransform[]>([])
+
+// on the UI thread, every gesture frame — no dispatch
+transform.value = imageSourceTransform(crop, intrinsic, layoutCellBox(cell, doc.size), true)
+
+<EditorCanvas previewCrops={[{ ...claim, transform }]} />
+```
+
+`imageSourceTransform` is the function `renderImageLayer` calls for a committed
+crop. A host driving a preview calls the same one, so what is drawn during a
+gesture and what is drawn after it are the same arithmetic rather than two
+transcriptions of it.
+
+### When an override stops applying
+
+Not when the host stops asking. Dropping it then shows the *old* crop for
+however many frames it takes the new document to reach a scene, which is the
+flicker the seam removes. So an override carries identity and a lifecycle, and
+`createCropPreviewState` decides:
+
+| the claim says | released when |
+| --- | --- |
+| `phase: 'active'` | the source or the placement changes, or a newer generation arrives |
+| `phase: 'settling'`, with `to` | the scene shows `to` — the crop *this* gesture committed |
+| `phase: 'cancelled'` | immediately, and permanently |
+
+Three things make that hold up where a value comparison does not:
+
+- **Generations.** Retirement is a per-layer watermark, so a finished gesture
+  cannot come back — not even when an undo restores the crop it started from.
+- **Source identity.** A replacement can land on identical crop numbers. Only
+  the picture underneath says it is a different photo.
+- **Placement.** A source transform places the picture inside a box. A template
+  change gives the layer a different box without touching the crop, and an
+  override computed for the old one would draw into a rectangle that has moved.
+
+Release keys on `to` rather than "the crop changed" for a specific reason: when
+two gestures finish before React renders either, the first one's commit arrives
+first. Releasing on it would show that older picture until the second followed.
+
+This is reconciliation of document state. It says the committed crop has
+reached the scene the renderer is building — which is the strongest claim
+available from this side of the boundary, and is *not* evidence that pixels
+were presented.

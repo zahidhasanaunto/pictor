@@ -5,6 +5,7 @@ import {
 } from '@pictor-sdk/core'
 import { type ReactNode } from 'react'
 import { type AssetCache } from '../assets'
+import { type SourceTransform } from '../math/cropSource'
 import { type FontStore } from '../fonts'
 import { type TextMeasureStore } from '../textMeasureStore'
 
@@ -15,6 +16,15 @@ export interface SkiaRenderContext extends Omit<LayerRenderContext<unknown, any>
   assets: AssetCache
   /** Physical pixels per canvas coordinate; offscreen rendering uses 1. */
   pixelRatio?: number
+  /**
+   * A live crop to draw instead of the committed one, for this layer.
+   *
+   * Already reconciled and already excluded from export by the time a renderer
+   * sees it — see `previewCropFor`. May be a Reanimated shared value, which
+   * Skia accepts structurally, so a renderer must pass it through rather than
+   * read it.
+   */
+  previewCrop?: SourceTransform[]
   /** Plugin fonts for the Paragraph API (absent in font-less contexts). */
   fonts?: FontStore
   /**

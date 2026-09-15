@@ -110,3 +110,26 @@ export function fitImageToLayoutCell(
 export function cellToTransformPatch(cell: LayoutCell): Partial<Transform> {
   return { x: cell.x, y: cell.y, scale: cell.scale, rotation: 0 }
 }
+
+/**
+ * The box a photo draws into when it fills one cell, in document pixels.
+ *
+ * The cell fixes the box: `fitImageToLayoutCell` picks a crop whose aspect
+ * matches the cell, so zooming and panning inside it move the source window
+ * and leave the box alone. That is what makes a live crop expressible as a
+ * source-space override at all, and it is why a cell's bounds cannot drift
+ * while a gesture is running.
+ *
+ * Paired with `imageSourceTransform` from `@pictor-sdk/skia`, this is
+ * everything a host needs to draw an uncommitted crop from a worklet, using
+ * the renderer's own arithmetic rather than a second copy of it.
+ *
+ * @experimental
+ */
+export function layoutCellBox(cell: Rect, documentSize: Size): Size {
+  'worklet'
+  return {
+    width: cell.width * documentSize.width,
+    height: cell.height * documentSize.height,
+  }
+}

@@ -5,7 +5,7 @@ import { PixelRatio, View, type LayoutChangeEvent, type StyleProp, type ViewStyl
 import { forwardAssetErrors } from './assetError'
 import { createRenderer, type SkiaRenderer } from './renderer'
 import { rendererForStore } from './rendererStore'
-import { type PreviewLayerTransform } from './renderDocument'
+import { type PreviewLayerCrop, type PreviewLayerTransform } from './renderDocument'
 
 /** What `<EditorCanvas>` accepts. Children are drawn over the canvas, in its coordinates. */
 export interface EditorCanvasProps {
@@ -20,6 +20,8 @@ export interface EditorCanvasProps {
   children?: React.ReactNode
   /** @experimental UI-thread transforms shown only in the interactive preview. */
   previewTransforms?: readonly PreviewLayerTransform[]
+  /** @experimental UI-thread image crops shown only in the interactive preview. */
+  previewCrops?: readonly PreviewLayerCrop[]
   /** @experimental Whether interactive selection chrome is rendered. */
   showSelectionChrome?: boolean
 }
@@ -65,6 +67,7 @@ export function EditorCanvas({
   onError,
   children,
   previewTransforms,
+  previewCrops,
   showSelectionChrome = true,
 }: EditorCanvasProps) {
   const store = useEditorStore()
@@ -122,6 +125,7 @@ export function EditorCanvas({
                 selection,
                 showSelectionChrome,
                 previewTransforms,
+                previewCrops,
               })}
             </Canvas>
             {children}

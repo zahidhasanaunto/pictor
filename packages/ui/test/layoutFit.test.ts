@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createDocument, createEditorStore, STORY_PROFILE, type Layer } from '@pictor-sdk/core'
-import { fitImageToLayoutCell, layoutCellBounds, layoutCells, type LayoutPreset } from '../src/panels/layoutMath'
+import { fitImageToLayoutCell, layoutCellBounds, layoutCellBox, layoutCells, type LayoutPreset } from '../src/panels/layoutMath'
 
 const presets: LayoutPreset[] = ['1', '2v', '2h', '3v', '4grid', '6grid']
 const doc = { width: 1080, height: 1920 }
@@ -78,5 +78,38 @@ describe('fixed layout cells', () => {
     expect(store.getState().document).toEqual(before)
     store.dispatch({ type: 'history/redo' })
     expect(store.getState().document).toEqual(after)
+  })
+})
+
+describe('layoutCellBox', () => {
+  it('is the cell, in document pixels', () => {
+    const box = layoutCellBox({ x: 0, y: 0.5, width: 1, height: 0.5 }, { width: 1080, height: 1920 })
+    expect(box).toEqual({ width: 1080, height: 960 })
+  })
+
+  it('does not move when a zoom keeps the crop inside the same cell', () => {
+    /*
+      The property a source-space crop override depends on: zooming changes
+      which part of the source shows, not how big the layer is. Asserted as the
+      cropped aspect matching the box's, which is the same statement without
+      reaching into the renderer's own helper for it.
+    */
+    const cell = { x: 0, y: 1 / 3, width: 1, height: 1 / 3 }
+    const intrinsic = { width: 4000, height: 3000 }
+    const box = layoutCellBox(cell, doc)
+    const croppedAspect = (crop: { width: number; height: number }) =>
+      (intrinsic.width * crop.width) / (intrinsic.height * crop.height)
+    for (const zoom of [1, 1.5, 3, 8]) {
+      const fit = fitImageToLayoutCell(cell, doc, intrinsic, { zoom })
+      expect(croppedAspect(fit.crop)).toBeCloseTo(box.width / box.height, 6)
+    }
+  })
+
+  it('agrees with the transform the fit produces', () => {
+    const cell = { x: 0.5, y: 0, width: 0.5, height: 1 }
+    const doc = { width: 1080, height: 1920 }
+    const fit = fitImageToLayoutCell(cell, doc, { width: 4000, height: 3000 }, {})
+    // the fit scales the layer by the cell's width; the box follows from that
+    expect(fit.transform.scale * doc.width).toBeCloseTo(layoutCellBox(cell, doc).width, 9)
   })
 })

@@ -7,6 +7,9 @@ import { Group, LinearGradient, Rect, vec } from '@shopify/react-native-skia'
 import React from 'react'
 import { type AssetCache } from './assets'
 import { previewTransformFor, selectionForChrome } from './math/preview'
+import { type SourceCrop, type SourceTransform } from './math/cropSource'
+import { type CropPreviewClaim, type CropPreviewState } from './cropPreviewState'
+import { sourceToUri } from './assets'
 import { type TextMeasureStore } from './textMeasureStore'
 import { renderMediaBackdrop } from './renderers/mediaBackdrop'
 import { type FontStore } from './fonts'
@@ -36,6 +39,29 @@ export interface PreviewLayerTransform {
 }
 
 /**
+ * A live crop for one image layer, drawn instead of the committed one.
+ *
+ * The override replaces only where the source sits inside the layer's box. The
+ * box itself, its clip, its colour pipeline and its place in the layer order
+ * all come from the committed document — so a photo in a layout cell keeps the
+ * cell's bounds and stays under the overlays while its crop moves.
+ *
+ * `transform` is what {@link imageSourceTransform} returns. Skia accepts a
+ * Reanimated shared value structurally, so a host can drive this entirely on
+ * the UI thread without a React dispatch per gesture frame.
+ *
+ * The rest is identity and lifecycle: which layer, which source, which gesture,
+ * and what the host is doing with it. See {@link CropPreviewClaim} for why
+ * value alone is not enough to decide when an override is finished.
+ *
+ * @experimental
+ */
+export interface PreviewLayerCrop extends CropPreviewClaim {
+  /** Source placement to draw. Skia accepts a shared value here. */
+  transform: React.ComponentProps<typeof Group>['transform']
+}
+
+/**
  * The only two things that differ between preview and export.
  *
  * `scale` is the document-to-output pixel ratio; `isExport` suppresses editing
@@ -56,6 +82,40 @@ export interface RenderOptions {
   showSelectionChrome?: boolean
   /** Preview-only transient transforms; ignored for export. */
   previewTransforms?: readonly PreviewLayerTransform[]
+  /** Preview-only transient crops; ignored for export. */
+  previewCrops?: readonly PreviewLayerCrop[]
+}
+
+/** A crop that selects the whole source: what a layer without one means. */
+const FULL_CROP: SourceCrop = { x: 0, y: 0, width: 1, height: 1 }
+
+/**
+ * The live crop for one layer, if one still applies.
+ *
+ * Two independent reasons an override never reaches an export, kept together
+ * so neither can be forgotten: the flag says so, and export is not given the
+ * state that decides it. Invariant 1 is not something to leave to one check.
+ */
+function livePreviewCrop(
+  layer: Layer,
+  opts: RenderOptions,
+  cropPreviews: CropPreviewState | undefined,
+): SourceTransform[] | undefined {
+  if (opts.isExport || !cropPreviews) return undefined
+  const claim = opts.previewCrops?.find((item) => item.layerId === layer.id)
+  if (!claim) return undefined
+  const data = layer.data as { crop?: SourceCrop; source?: unknown } | undefined
+  const verdict = cropPreviews.resolve(
+    claim,
+    sourceToUri(data?.source) ?? '',
+    data?.crop ?? FULL_CROP,
+    {
+      x: layer.transform.x,
+      y: layer.transform.y,
+      scale: layer.transform.scale,
+    },
+  )
+  return verdict === 'applied' ? (claim.transform as SourceTransform[]) : undefined
 }
 
 /**
@@ -117,6 +177,11 @@ export function renderDocumentNode(
   assets: AssetCache,
   fonts?: FontStore,
   textMeasures?: TextMeasureStore,
+  /**
+   * Which live crops are still alive. Absent for export, so an override cannot
+   * reach exported pixels even if a caller passes one in `opts`.
+   */
+  cropPreviews?: CropPreviewState,
 ): React.ReactNode {
   const children: React.ReactNode[] = []
   for (const layer of doc.layers) {
@@ -129,6 +194,7 @@ export function renderDocumentNode(
       isExport: opts.isExport,
       time: opts.time,
       resolveAsset: (source) => assets.resolve(source),
+      previewCrop: livePreviewCrop(layer, opts, cropPreviews),
       registry,
       assets,
       fonts,
@@ -158,9 +224,19 @@ export function renderDocumentNode(
     )
   }
 
-  // Drop measurements for layers that are no longer in the document, so a
-  // cancelled draft cannot leave an entry behind for the renderer's lifetime.
-  if (!opts.isExport) textMeasures?.retain(doc.layers.map((layer) => layer.id))
+  /*
+    Drop measurements for layers that are no longer in the document, so a
+    cancelled draft cannot leave an entry behind for the renderer's lifetime.
+
+    Crop-preview retirement is deliberately *not* dropped here. Undo removes
+    layers and redo restores them under the same id, so forgetting on absence
+    let a finished gesture's override apply again to the restored layer — the
+    preview showing a crop the document did not have, and the export disagreeing
+    with the screen. See `createCropPreviewState`.
+  */
+  if (!opts.isExport) {
+    textMeasures?.retain(doc.layers.map((layer) => layer.id))
+  }
 
   const chromeSelection = selectionForChrome(
     opts.selection,

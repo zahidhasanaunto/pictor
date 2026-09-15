@@ -15,8 +15,77 @@ const versions = new Map(order.map((dir) => {
   const p = JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8'))
   return [p.name, p.version]
 }))
+
+/** What npm holds for one exact version, or null if it holds nothing. */
+function publishedIntegrity(name, version) {
+  try {
+    return JSON.parse(
+      execFileSync('npm', ['view', `${name}@${version}`, '--json', 'dist.integrity'], {
+        encoding: 'utf8',
+        stdio: ['ignore', 'pipe', 'ignore'],
+      }),
+    )
+  } catch {
+    return null
+  }
+}
+
+/*
+  The release is every package whose version is not on npm yet. The rest are
+  not repacked, and that is deliberate rather than an omission.
+
+  A package whose own sources did not change still *packs* differently once a
+  workspace sibling's version moves, because `workspace:^` is rewritten to the
+  sibling's current version. When `video-core` went to 0.1.1, `video-android`
+  and `video-ui` repacked with `^0.1.1` peers under their published 0.1.0 —
+  unchanged code, new bytes, same version number. npm would refuse it, and
+  listing it as publishable would be worse than useless.
+
+  Nothing needs republishing for that: a published `^0.1.0` already admits
+  0.1.1. `checkStillCompatible` proves it rather than assuming it.
+*/
+const release = order.filter((dir) => {
+  const p = JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8'))
+  return publishedIntegrity(p.name, p.version) === null
+})
+const held = order.filter((dir) => !release.includes(dir))
+
+/**
+ * The version already on npm still satisfies every published dependant.
+ *
+ * Checked against what npm actually serves, not against the working tree: the
+ * question is whether somebody who installs the published artifact today gets a
+ * tree that resolves.
+ */
+function checkStillCompatible(dir) {
+  const local = JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8'))
+  const manifest = JSON.parse(
+    execFileSync('npm', ['view', `${local.name}@${local.version}`, '--json'], { encoding: 'utf8' }),
+  )
+  const ranges = { ...manifest.peerDependencies, ...manifest.dependencies }
+  for (const [name, range] of Object.entries(ranges)) {
+    if (!name.startsWith('@pictor-sdk/')) continue
+    const wanted = versions.get(name)
+    assert(wanted, `${local.name}: unknown internal package ${name}`)
+    // 0.x caret: >=x.y.z <x.(y+1).0 — the only range shape this repo publishes
+    const [rMajor, rMinor, rPatch] = range.replace(/^\^/, '').split('.').map(Number)
+    const [wMajor, wMinor, wPatch] = wanted.split('.').map(Number)
+    const ok =
+      wMajor === rMajor &&
+      (rMajor > 0
+        ? wMinor > rMinor || (wMinor === rMinor && wPatch >= rPatch)
+        : wMinor === rMinor && wPatch >= rPatch)
+    assert(
+      ok,
+      `${local.name}@${local.version} declares ${name} ${range}, which does not admit ${wanted}. ` +
+        `Bump and republish it, or hold ${name} back.`,
+    )
+  }
+  console.log(`${local.name}@${local.version}: unchanged on npm, and still admits this release`)
+}
+
 const report = []
-for (const dir of order) {
+for (const dir of release) {
   const cwd = join(root, 'packages', dir)
   const source = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8'))
   const tarball = join(out, `${dir}-${source.version}.tgz`)
@@ -57,8 +126,18 @@ for (const dir of order) {
   execFileSync('tar', ['-xzf', tarball, '-C', unpacked])
   const bytes = readFileSync(tarball)
   const integrity = `sha512-${createHash('sha512').update(bytes).digest('base64')}`
+
+  assert.equal(
+    publishedIntegrity(p.name, p.version),
+    null,
+    `${p.name}@${p.version} appeared on npm while this ran. Re-run.`,
+  )
   report.push({ name: p.name, version: p.version, tarball, integrity, bytes: bytes.length, files: files.length })
   console.log(`${p.name}@${p.version}: ${files.length} files, ${bytes.length} bytes — PASS`)
 }
+for (const dir of held) checkStillCompatible(dir)
+
 writeFileSync(join(out, 'manifest.json'), JSON.stringify(report, null, 2) + '\n')
-console.log(`Audited artifacts and publish order: ${join(out, 'manifest.json')}`)
+console.log(`\nPublish, in this order:`)
+for (const entry of report) console.log(`  npm publish ${entry.tarball} --access public`)
+console.log(`\nAudited artifacts and publish order: ${join(out, 'manifest.json')}`)

@@ -3,9 +3,42 @@ export { createRenderer, UnresolvedAssetsError, type SkiaRenderer } from './rend
 export {
   renderDocumentNode,
   registerBuiltinRenderer,
+  type PreviewLayerCrop,
   type PreviewLayerTransform,
   type RenderOptions,
 } from './renderDocument'
+/*
+  The crop arithmetic, exported because a host has to run it on the UI thread.
+
+  A live crop preview is driven from a worklet, so the transform it draws has
+  to be computed there — and if the host computed it itself there would be two
+  implementations of the same geometry, which is the thing the single render
+  path exists to prevent. These are the renderer's own functions, marked
+  `'worklet'`, so the preview and the committed picture are the same arithmetic.
+*/
+export {
+  croppedBoxHeight,
+  imageSourceTransform,
+  sameCrop,
+  type SourceCrop,
+  type SourceTransform,
+} from './math/cropSource'
+/*
+  The rule that decides when a live crop stops applying.
+
+  Exported because a host has to reason about it — when a gesture's override is
+  released, and why — and because the renderer's own preview path is the only
+  place it runs. A host that wants to test its claims against the real rule
+  rather than a description of it needs the rule.
+*/
+export {
+  createCropPreviewState,
+  type CropPreviewClaim,
+  type CropPreviewPhase,
+  type CropPreviewPlacement,
+  type CropPreviewState,
+  type CropPreviewVerdict,
+} from './cropPreviewState'
 export { createAssetCache, sourceToUri, type AssetCache } from './assets'
 // Only the error type is public: consumers need it to identify an asset
 // failure in `onError`. The store, the onError forwarder and the export

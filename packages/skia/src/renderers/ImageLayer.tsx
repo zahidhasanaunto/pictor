@@ -6,6 +6,7 @@ import {
 } from '@pictor-sdk/core'
 import { Group, Image as SkiaImage, Rect } from '@shopify/react-native-skia'
 import React from 'react'
+import { imageSourceTransform } from '../math/cropSource'
 import { placeLayer } from '../math/layout'
 import { snapImagePlacement } from '../math/pixelSnap'
 import { buildColorPipelineFilter, pipelinePaint } from '../pipeline'
@@ -58,15 +59,23 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
     )
   }
 
-  // src crop window in source pixels
-  const srcX = crop.x * intrinsic.width
-  const srcY = crop.y * intrinsic.height
-  const srcW = crop.width * intrinsic.width
-  const fit = p.width / srcW // src px → layer px
-  // Pixel snapping may change the two axes by different sub-pixel amounts.
-  // Map the complete crop to that rectangle so no final row samples outside it.
-  const fitY = data.pixelSnap && p.rotation === 0 && p.ax === 0.5 && p.ay === 0.5
-    ? p.height / (crop.height * intrinsic.height) : fit
+  /*
+    Where the crop window sits, and what may replace it for a preview.
+
+    `imageSourceTransform` is the only place this arithmetic exists — a host
+    driving a live crop calls the same function from a worklet, so the preview
+    it shows and the picture this draws after the commit are the same geometry
+    rather than two transcriptions of it.
+
+    The override replaces only the *source* placement. The layer's box, its
+    clip, its colour pipeline and its position in the layer order all stay
+    exactly as the committed document says, which is what keeps a cell's bounds
+    fixed and its photo underneath the overlays while the crop moves.
+  */
+  const snapped =
+    data.pixelSnap === true && p.rotation === 0 && p.ax === 0.5 && p.ay === 0.5
+  const committedSource = imageSourceTransform(crop, intrinsic, p, snapped)
+  const sourceTransform = ctx.previewCrop ?? committedSource
 
   // color pipeline (LUT resolved through the registry + asset cache)
   let lutInput = null
@@ -97,7 +106,7 @@ export function renderImageLayer(ctx: SkiaRenderContext): React.ReactNode {
   // differently.
   const geometry = geometryMatrix(data.perspective, data.straighten, p.width, p.height)
   const source = (
-    <Group transform={[{ scaleX: fit }, { scaleY: fitY }, { translateX: -srcX }, { translateY: -srcY }]}>
+    <Group transform={sourceTransform}>
       <SkiaImage
         image={image}
         x={0}

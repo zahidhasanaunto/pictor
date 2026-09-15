@@ -17,6 +17,7 @@ import { CommitTextMeasurements } from './CommitTextMeasurements'
 import { resolveExportSize } from './math/exportSize'
 import { findUnresolvedLayers } from './preload'
 import { renderDocumentNode, type RenderOptions } from './renderDocument'
+import { createCropPreviewState } from './cropPreviewState'
 import { drawOwnedImage } from './ownedImage'
 
 /**
@@ -87,13 +88,20 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
   fonts.ensure(registry)
   const measurementPublisher = createTextMeasurePublisher()
   const textMeasures = measurementPublisher.store
+  /*
+    Which live crops are still alive, for this renderer's preview only.
+
+    Never handed to the export path below, so an override cannot reach exported
+    pixels even if a caller puts one in `opts`.
+  */
+  const cropPreviews = createCropPreviewState()
   const thumbnailBytes = new Map<string, Promise<Uint8Array>>()
   const thumbnailImages = new Map<string, Promise<SkImage>>()
 
   function renderDocument(doc: EditorDocument, opts: RenderOptions): ReactNode {
     if (opts.isExport) return renderDocumentNode(doc, opts, registry, assets, fonts)
     const frame = measurementPublisher.begin()
-    const node = renderDocumentNode(doc, opts, registry, assets, fonts, frame.store)
+    const node = renderDocumentNode(doc, opts, registry, assets, fonts, frame.store, cropPreviews)
     return createElement(CommitTextMeasurements, { commit: frame.commit, children: node })
   }
 

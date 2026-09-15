@@ -262,7 +262,7 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/skia
 
-58 exported names.
+70 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -273,11 +273,18 @@ only when someone deliberately marks it.
 | `buildTextParagraph` | function | yes | experimental |
 | `CanvasMetrics` | interface | yes | pre-1.0 |
 | `createAssetCache` | function | yes | pre-1.0 |
+| `createCropPreviewState` | function | yes | experimental |
 | `createFontStore` | function | yes | pre-1.0 |
 | `createLegacyFontStore` | unknown | unknown | unknown |
 | `createRenderer` | function | yes | pre-1.0 |
 | `createSkiaFontStore` | function | yes | experimental |
 | `createTextMeasureStore` | function | yes | pre-1.0 |
+| `croppedBoxHeight` | function | yes | experimental |
+| `CropPreviewClaim` | interface | yes | experimental |
+| `CropPreviewPhase` | type | yes | experimental |
+| `CropPreviewPlacement` | interface | yes | experimental |
+| `CropPreviewState` | interface | yes | experimental |
+| `CropPreviewVerdict` | type | yes | experimental |
 | `EditorCanvas` | function | yes | pre-1.0 |
 | `EditorCanvasProps` | interface | yes | pre-1.0 |
 | `FontFaceRecord` | interface | yes | experimental |
@@ -287,6 +294,7 @@ only when someone deliberately marks it.
 | `FontStatus` | type | yes | experimental |
 | `FontStore` | interface | yes | pre-1.0 |
 | `FontStoreOptions` | interface | yes | experimental |
+| `imageSourceTransform` | function | yes | experimental |
 | `imageStatistics` | function | yes | pre-1.0 |
 | `layerPixelSize` | function | yes | pre-1.0 |
 | `LayerPlacement` | interface | yes | pre-1.0 |
@@ -299,6 +307,7 @@ only when someone deliberately marks it.
 | `placeLayer` | function | yes | pre-1.0 |
 | `preferMeasuredSize` | function | yes | pre-1.0 |
 | `preferResolvedSize` | function | yes | pre-1.0 |
+| `PreviewLayerCrop` | interface | yes | experimental |
 | `PreviewLayerTransform` | interface | yes | experimental |
 | `registerBuiltinRenderer` | function | yes | experimental |
 | `renderDocumentNode` | function | yes | pre-1.0 |
@@ -309,9 +318,12 @@ only when someone deliberately marks it.
 | `renderTextLayer` | function | yes | experimental |
 | `ResolvedExportSize` | interface | yes | pre-1.0 |
 | `resolveExportSize` | function | yes | pre-1.0 |
+| `sameCrop` | function | yes | experimental |
 | `samplePixelColor` | function | yes | pre-1.0 |
 | `SkiaRenderer` | interface | yes | pre-1.0 |
+| `SourceCrop` | interface | yes | experimental |
 | `sourceToUri` | function | yes | pre-1.0 |
+| `SourceTransform` | type | yes | experimental |
 | `SYSTEM_FACE` | const | yes | experimental |
 | `TextFillBox` | interface | yes | experimental |
 | `textFillBoxes` | function | yes | experimental |
@@ -327,7 +339,7 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/ui
 
-92 exported names.
+93 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -378,6 +390,7 @@ only when someone deliberately marks it.
 | `LayersPanel` | function | yes | pre-1.0 |
 | `LayoutCell` | interface | yes | pre-1.0 |
 | `layoutCellBounds` | function | yes | pre-1.0 |
+| `layoutCellBox` | function | yes | experimental |
 | `layoutCells` | function | yes | pre-1.0 |
 | `LayoutCropOptions` | interface | yes | pre-1.0 |
 | `LayoutImageFit` | interface | yes | pre-1.0 |
@@ -1294,4 +1307,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1215 | 1197 | 0 | 487 | 725 | 3 |
+| 1228 | 1210 | 0 | 487 | 738 | 3 |
