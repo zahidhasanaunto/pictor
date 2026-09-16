@@ -22,15 +22,16 @@ android {
     // itself (26). None of that code exists any more. What the Media3 + external-OES
     // path actually needs is far lower — SurfaceTexture and GL_TEXTURE_EXTERNAL_OES
     // have been present since API 11 and 8, Media3 1.9.4's own floor is 23, and
-    // React Native 0.76 requires 24 — so 24 is the real requirement.
+    // React Native 0.76 requires 24, Media3 1.9.4 declares 23, and lint's NewApi
+    // check is what keeps every call above 24 behind a runtime branch. Nothing
+    // in the decode, texture or export path needs more.
     //
-    // It stays at 29 because nothing below it has been *run*. The only device here
-    // is API 36 and the one installed system image is incomplete, so 24 would be a
-    // support claim resting on reading API levels rather than on a passing test.
-    // Lower it when an older device or a complete emulator image can prove it.
-    // Installing this package raises a host's minSdk; not installing it leaves
-    // image-only Pictor consumers exactly where they were.
-    minSdk 29
+    // 29 was held here for a long time because nothing below it had been *run*.
+    // It cost every consumer the 24..28 range for a floor that was never a
+    // technical requirement — a host installing this adapter had to drop
+    // Android 7.0 through 9.0 for its whole app. See `docs/research/min-sdk-24.md`
+    // for what was audited and what is verified.
+    minSdk 24
     externalNativeBuild {
       cmake {
         cppFlags "-std=c++17"

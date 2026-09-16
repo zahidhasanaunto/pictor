@@ -1,6 +1,11 @@
 import { readFileSync, readdirSync } from 'node:fs'
+import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+
+// CommonJS, deliberately: `plugin/gradleProperties.js` runs inside a prebuild,
+// where an ESM import is not what Expo's config plugins load.
+const { MIN_SDK_VERSION } = createRequire(import.meta.url)('../plugin/gradleProperties')
 
 /**
  * The gate architecture cannot be reached from a shipped build.
@@ -89,6 +94,31 @@ describe('production TypeScript reaches no gate', () => {
     // The sweep takes temporaries a caller may still own.
     expect(exporter).not.toMatch(/exportGateReleaseTemporary/)
     expect(exporter).toMatch(/exportReleaseTemporaryOutput/)
+  })
+})
+
+/*
+  The library's floor and the floor a prebuild writes are one number.
+
+  They live in two files — `android/build.gradle` and `plugin/gradleProperties.js`
+  — and the failure when they disagree is remote from either: a prebuild writes
+  `android.minSdkVersion`, the manifest merger then rejects the library for being
+  higher, and the message names neither file. This is cheaper than reading that
+  error.
+*/
+describe('the build floor is declared once, in two places', () => {
+  const gradle = readFileSync(join(__dirname, '..', 'android', 'build.gradle'), 'utf8')
+
+  it('agrees between Gradle and the config plugin', () => {
+    const declared = gradle.match(/^\s*minSdk (\d+)/m)?.[1]
+    expect(declared).toBeDefined()
+    expect(Number(declared)).toBe(MIN_SDK_VERSION)
+  })
+
+  it('is not above what React Native itself requires', () => {
+    // A floor higher than the framework's is a claim about this adapter, and
+    // this adapter has nothing in it that needs one.
+    expect(MIN_SDK_VERSION).toBeLessThanOrEqual(24)
   })
 })
 
