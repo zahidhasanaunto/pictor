@@ -32,6 +32,16 @@ android {
     // Android 7.0 through 9.0 for its whole app. See `docs/research/min-sdk-24.md`
     // for what was audited and what is verified.
     minSdk 24
+
+    /*
+      Shipped to the consumer, because the names are resolved from C++.
+
+      A host that minifies cannot know which of this package's classes are
+      reached by `FindClass`, and R8 cannot see a reference that exists only as
+      a string. Without these the app aborts inside the adapter's first native
+      call. See `consumer-rules.pro` for what is kept and why it is only that.
+    */
+    consumerProguardFiles "consumer-rules.pro"
     externalNativeBuild {
       cmake {
         cppFlags "-std=c++17"
@@ -103,7 +113,23 @@ repositories { google(); mavenCentral() }
  * adapter's consumers pay for; they are here because the gate needs them, not
  * in anticipation of a slice that has not started.
  */
-ext.media3Version = "1.9.4"
+/*
+  Overridable by the host, defaulting to the version this adapter is verified on.
+
+  A host that already has another Media3 consumer can be forced into a version
+  conflict it cannot resolve: Gradle unifies the *runtime* classpath upward, but
+  each module compiles against its own, and a module that vendors a Media3 class
+  (expo-video forks `DefaultLoadControl`) then implements an interface contract
+  that no longer matches. The failure is an `AbstractMethodError` on a background
+  thread at startup, naming neither package.
+
+  The default is unchanged and stays the verified one. Overriding it is a host
+  saying "I have measured that this combination works for me" — this adapter has
+  not, for any value but the default.
+*/
+ext.media3Version = rootProject.hasProperty("pictorMedia3Version")
+  ? rootProject.property("pictorMedia3Version")
+  : "1.9.4"
 
 dependencies {
   implementation "com.facebook.react:react-android"

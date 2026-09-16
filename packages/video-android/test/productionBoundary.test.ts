@@ -106,6 +106,108 @@ describe('production TypeScript reaches no gate', () => {
   higher, and the message names neither file. This is cheaper than reading that
   error.
 */
+/*
+  Autolinking must not start the adapter.
+
+  A host can install this package and still choose not to enable it — on an API
+  level it has not verified, say. That choice is only real if merely *linking*
+  the adapter does nothing: autolinking instantiates the package class on every
+  Android device at startup, whatever JS does or does not import.
+
+  Three properties make it nothing, and each is one edit away from being false:
+  the module is not eagerly initialised, its class holds the `System.loadLibrary`
+  that pulls in the native library, and the constructor does no work. So a device
+  that never touches the module from JS never loads the class, never loads the
+  `.so`, and never reaches a line of this adapter.
+*/
+/*
+  Names the native code resolves as strings survive a consumer's R8.
+
+  `FindClass("dev/pictor/video/VideoSurface")` is a reference R8 cannot see, so
+  in a host that minifies it renames the class and the lookup returns null. It
+  happened: `VideoSurface` became `oc.P0`, the string was in none of the APK's
+  dex files, and the first native call aborted the process with
+  `JNI DETECTED ERROR IN APPLICATION: java_class == null` — blamed on an
+  unrelated thread.
+
+  Two things have to hold, and each is one edit from being false: the rules must
+  cover every class native names, and Gradle must ship them to the consumer.
+*/
+describe('the names native resolves are kept for consumers', () => {
+  const cpp = readFileSync(
+    join(__dirname, '..', 'android', 'src', 'main', 'cpp', 'pictor_videosurface.cpp'),
+    'utf8',
+  )
+  const rules = readFileSync(
+    join(__dirname, '..', 'android', 'consumer-rules.pro'),
+    'utf8',
+  )
+  const gradle = readFileSync(join(__dirname, '..', 'android', 'build.gradle'), 'utf8')
+
+  it('ships the rules to consumers', () => {
+    expect(gradle).toMatch(/consumerProguardFiles "consumer-rules\.pro"/)
+  })
+
+  it('keeps every class the C++ looks up by name', () => {
+    const looked = [...cpp.matchAll(/pictorFindClass\(e, "([^"]+)"\)/g)].map((m) =>
+      m[1].replace(/\//g, '.'),
+    )
+    expect(looked.length).toBeGreaterThan(0)
+    for (const name of looked) {
+      expect(rules).toContain(`-keep class ${name} {`)
+    }
+  })
+
+  it('goes through the guarded helpers, never a raw lookup', () => {
+    // A raw `FindClass` on this package's own classes is the shape that aborts.
+    const raw = [...cpp.matchAll(/e->FindClass\("(dev\/pictor[^"]*)"\)/g)]
+    expect(raw.map((m) => m[1])).toEqual([])
+  })
+
+  it('keeps nothing belonging to the host', () => {
+    // An adapter that widened a consumer's keep rules would trade the host's
+    // app size for its own convenience.
+    expect(rules).not.toMatch(/-keep class (com\.facebook|com\.swmansion|androidx|com\.google)/)
+    expect(rules).not.toMatch(/-keep class \*\*? \{/)
+    expect(rules).not.toMatch(/-dontobfuscate|-dontshrink|-dontoptimize/)
+  })
+})
+
+describe('linking the adapter does not start it', () => {
+  const pkg = read(NATIVE, 'PictorVideoPackage.kt')
+  const module = read(NATIVE, 'PictorVideoModule.kt')
+
+  it('does not ask React Native for eager initialisation', () => {
+    // The `false` here is the one that matters; it is positional in
+    // ReactModuleInfo, which is exactly why it deserves a test naming it.
+    expect(pkg).toMatch(/false, \/\/ needsEagerInit/)
+    expect(pkg).not.toMatch(/true, \/\/ needsEagerInit/)
+  })
+
+  it('constructs the module only when it is asked for by name', () => {
+    expect(pkg).toMatch(/if \(name == PictorVideoModule\.NAME\) PictorVideoModule\(reactContext\)/)
+  })
+
+  it('loads the native library from the module, not the package', () => {
+    // In the module's companion: class-load time, and the class does not load
+    // until `getModule` above constructs it.
+    expect(module).toMatch(/init \{ System\.loadLibrary\("pictor_video"\) \}/)
+    expect(pkg).not.toMatch(/System\.loadLibrary/)
+  })
+
+  it('does nothing in the constructor', () => {
+    /*
+      `class PictorVideoModule(ctx) : NativePictorVideoSpec(ctx) {` followed by
+      declarations only — no `init { … }` block. An init block here would run on
+      first construction, which is the moment this whole arrangement exists to
+      keep cheap.
+    */
+    const body = module.slice(module.indexOf('class PictorVideoModule'))
+    const initBlock = body.match(/^\s{4}init\s*\{/m)
+    expect(initBlock).toBeNull()
+  })
+})
+
 describe('the build floor is declared once, in two places', () => {
   const gradle = readFileSync(join(__dirname, '..', 'android', 'build.gradle'), 'utf8')
 

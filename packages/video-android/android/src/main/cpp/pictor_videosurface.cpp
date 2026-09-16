@@ -16,12 +16,73 @@
 #include <EGL/egl.h>
 #include <GLES2/gl2.h>
 #include <GLES2/gl2ext.h>
+#include <android/log.h>
 #include <atomic>
 #include <jni.h>
 #include <mutex>
 #include <jsi/jsi.h>
 
 #include <ctime>
+
+/*
+  Named lookups that say what is missing instead of aborting.
+
+  `FindClass` and `GetStaticMethodID` answer with `nullptr` and a pending
+  exception. Calling on through that is what turns a renamed class into
+
+      JNI DETECTED ERROR IN APPLICATION: java_class == null
+
+  a process abort attributed to whichever thread was running — naming neither
+  this package nor the symbol that went missing. That cost a full investigation
+  once; these make the same failure say `dev/pictor/video/VideoSurface`.
+
+  A consumer that minifies without this package's `consumer-rules.pro` is the
+  case that hits it. Reporting is better than aborting even so: a host can see
+  the message, and a preview that does not start beats a process that dies.
+*/
+namespace {
+
+constexpr const char *kPictorJniTag = "PictorVideo";
+
+/** Clear anything pending so a later call is not blamed for this one. */
+void pictorClearPending(JNIEnv *e) {
+  if (e->ExceptionCheck()) {
+    e->ExceptionDescribe();
+    e->ExceptionClear();
+  }
+}
+
+/** `FindClass`, or `nullptr` with the name logged. Never leaves an exception. */
+jclass pictorFindClass(JNIEnv *e, const char *name) {
+  jclass cls = e->FindClass(name);
+  pictorClearPending(e);
+  if (cls == nullptr) {
+    __android_log_print(
+        ANDROID_LOG_ERROR, kPictorJniTag,
+        "class not found: %s — a minified build needs this package's "
+        "consumer-rules.pro (consumerProguardFiles), which keeps the names "
+        "this library resolves from native code",
+        name);
+  }
+  return cls;
+}
+
+/** `GetStaticMethodID`, or `nullptr` with the member logged. */
+jmethodID pictorStaticMethod(JNIEnv *e, jclass cls, const char *owner,
+                             const char *name, const char *sig) {
+  if (cls == nullptr) return nullptr;
+  jmethodID id = e->GetStaticMethodID(cls, name, sig);
+  pictorClearPending(e);
+  if (id == nullptr) {
+    __android_log_print(ANDROID_LOG_ERROR, kPictorJniTag,
+                        "method not found: %s.%s%s — kept the class but not "
+                        "the member; check consumer-rules.pro",
+                        owner, name, sig);
+  }
+  return id;
+}
+
+}  // namespace
 #include <memory>
 
 namespace jsi = facebook::jsi;
@@ -131,15 +192,29 @@ public:
                             GL_CLAMP_TO_EDGE);
             const GLenum error = glGetError();
 
-            jclass cls = e->FindClass("dev/pictor/video/VideoSurface");
-            jmethodID create = e->GetStaticMethodID(
-                cls, "create", "(III)Landroid/graphics/SurfaceTexture;");
+            jclass cls = pictorFindClass(e, "dev/pictor/video/VideoSurface");
+            jmethodID create = pictorStaticMethod(
+                e, cls, "VideoSurface", "create",
+                "(III)Landroid/graphics/SurfaceTexture;");
+            jmethodID surfaceOf = pictorStaticMethod(
+                e, cls, "VideoSurface", "surfaceOf",
+                "(Landroid/graphics/SurfaceTexture;)Landroid/view/Surface;");
+            if (cls == nullptr || create == nullptr || surfaceOf == nullptr) {
+              // No surface, and the log above says which name is missing. The
+              // host sees a preview that never starts rather than a crash it
+              // cannot attribute.
+              return jsi::Value(false);
+            }
             jobject texture = e->CallStaticObjectMethod(
                 cls, create, (jint)self->texture_, (jint)width, (jint)height);
-            jmethodID surfaceOf = e->GetStaticMethodID(
-                cls, "surfaceOf",
-                "(Landroid/graphics/SurfaceTexture;)Landroid/view/Surface;");
+            pictorClearPending(e);
             jobject surface = e->CallStaticObjectMethod(cls, surfaceOf, texture);
+            pictorClearPending(e);
+            if (texture == nullptr || surface == nullptr) {
+              __android_log_print(ANDROID_LOG_ERROR, kPictorJniTag,
+                                  "VideoSurface.create/surfaceOf returned null");
+              return jsi::Value(false);
+            }
 
             self->surfaceTexture_ = e->NewGlobalRef(texture);
             self->surface_ = e->NewGlobalRef(surface);
@@ -487,8 +562,13 @@ public:
                     : e->CallStaticLongMethod(self->cls_, stamp, self->surfaceTexture_);
             if (e->ExceptionCheck()) e->ExceptionClear();
 
-            jclass clock = e->FindClass("dev/pictor/video/FrameClock");
-            jmethodID take = e->GetStaticMethodID(clock, "take", "(JJ)[J");
+            jclass clock = pictorFindClass(e, "dev/pictor/video/FrameClock");
+            jmethodID take =
+                pictorStaticMethod(e, clock, "FrameClock", "take", "(JJ)[J");
+            if (clock == nullptr || take == nullptr) {
+              self->ptsUs_ = -1;
+              return jsi::Value(-1.0);
+            }
             auto paired = (jlongArray)e->CallStaticObjectMethod(
                 clock, take, (jlong)consumedNs, texturePtsNs);
             if (paired == nullptr) {
