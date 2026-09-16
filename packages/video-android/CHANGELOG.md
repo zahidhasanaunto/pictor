@@ -1,5 +1,17 @@
 # @pictor-sdk/video-android
 
+## 0.1.2
+
+### Patch Changes
+
+- Release an export's waiter before stopping it, and publish a run atomically. An export whose Transformer went quiet sat at 98% for the whole of its ten-minute timeout, even though the stall watchdog fired on time and found a live transformer and a live latch. The cancellation was `main.post { transformer.cancel(); latch.countDown() }`, and `Transformer.cancel()` blocks until Media3 joins its internal threads — on a wedged pipeline, exactly the threads that are stuck — so the countdown never ran. Measured: 288 seconds of waiting after a cancel that had already "succeeded". A second hole sat beside it, where publication checked a `cancelled` flag and then assigned its fields while cancellation set that flag and then read them; a cancel arriving in the gap cancelled nothing and released nothing while the run started anyway. Both now live in `RunRegistry`, which holds the run and its latch as one object under one lock and releases the waiter before calling anything that can block. A wedged export now reports `stalled at shards` in about 25 seconds with a retryable error. Regression tests cover both, and both were confirmed to fail when the original shapes were reintroduced.
+
+- Report a wait that has not settled. A Transformer run that is going to take its whole timeout now logs every four seconds with the counters that separate slow from stuck — cadence inputs and emissions, frames through the Skia effect, and whether a cancel has been requested. Previously that difference was visible only as a progress bar that had stopped moving, which is equally consistent with a slow encoder, and diagnosing anything required guessing from a blocked stack.
+
+- A run released by a cancellation reports `cancelled` rather than `no result`. With the waiter now released before the Transformer is stopped, arriving with no result is a cancelled run's ordinary shape rather than an anomaly. A timeout still outranks it: a run that waited out its deadline reports the timeout, because the two are different failures and only one of them means the platform stopped answering.
+
+- **Known, unfixed, upstream:** Media3 sometimes leaves a *sped-up* shard without any terminal callback, and how often depends steeply on the rate — measured 4 exports from 4 runs at ~2×, 1 from 3 at ~4×, and 1 from 6 at ~6.8×. Nothing in this release changes that; what changed is that it now fails in seconds with a message instead of hanging. See `docs/research/export-speed-stall.md` for the evidence and the next experiment.
+
 ## 0.1.1
 
 ### Patch Changes

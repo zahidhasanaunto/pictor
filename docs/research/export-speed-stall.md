@@ -120,5 +120,38 @@ publish fails `a publication and a cancel never both miss`.
 
 Media3 still sometimes leaves a sped-up shard without a terminal callback. That
 is upstream and is not fixed here. What changed is the consequence: the stall
-watchdog's cancel now ends the wait in milliseconds, so the export reports a
-failure a person can retry instead of showing 98% for ten minutes.
+watchdog's cancel now ends the wait in milliseconds, so the export reports
+`stalled at shards` in about 25 seconds instead of showing 98% for ten minutes.
+
+## It depends on the rate, and steeply
+
+Measured after the fix, same generated media, same project — two clips, a
+caption and a music bed — varying only where the speed slider was dragged to.
+Every run consecutive, every run reported.
+
+| clip rate | project length | runs | exported |
+| --- | --- | --- | --- |
+| ~2× | 7.02 s | 4 | **4** |
+| ~4× | 5.24 s | 3 | **1** |
+| ~6.8× | 4.88 s | 6 | **1** |
+
+At 2× the exported duration matched the timeline to within a frame — 7.018 s on
+the readout against 7.033 s in the container — four times out of four. Above it
+the shard wedges more often than not.
+
+The slider offers 0.1× to 10×, so most of its upper range is currently a failed
+export. That is a product decision rather than a technical one: the honest
+options are to fix or work around the wedge, to bound what the control offers,
+or to ship it as it is and let the user retry. **None of them is taken here**,
+and the editor stays behind its development flag until one is.
+
+## What to try next
+
+The wedge is downstream of a chain that only exists when the rate is not 1:
+`setSpeed(ConstantSpeed)` re-times through Media3's own path, and a
+`SonicAudioProcessor` with `setPitch(1/rate)` is composed after it to undo the
+tape effect. At 6.8× that pitch shift is 0.147, and the plausible next
+experiment is whether the wedge survives `speedMode = "resample"`, which drops
+the Sonic stage. That changes what a speed change *sounds* like, so it is a
+diagnostic rather than a candidate fix — it would say whether the stall is in
+the audio tail or somewhere else entirely.
