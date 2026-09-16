@@ -378,6 +378,14 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
             What matters is that the *source's* audio never enters this pipeline:
             a per-shard audio track has to be re-encoded to concatenate, which is
             what put a second generation on everything the user hears.
+
+            `ExportGate` notes that `setRemoveAudio` beside a speed change is a
+            combination Media3 warns about, and that was tried as a candidate
+            fix for the high-rate export stall: giving the re-timing the real
+            stream instead of silence. It made no difference to the fault — the
+            encoder stopped at exactly the same place — so the change was
+            reverted rather than kept for a benefit that could not be shown.
+            See `docs/research/export-speed-stall.md`.
           */
           forceAudioTrack: true,
           removeAudio: true,

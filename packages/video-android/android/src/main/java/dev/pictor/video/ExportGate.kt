@@ -216,6 +216,25 @@ internal class ExportGate(private val context: Context) {
     fun beginJob(jobId: String): Boolean {
         synchronized(this) {
             if (currentJob != null) return false
+            /*
+              Media3's own logging, in a diagnostics build.
+
+              This package's counters stop at the edge of its own effects.
+              Whether the encoder drained, whether the muxer finalised and
+              whether the listener was ever called are Media3's to say, and
+              without this the only way to ask was to guess from a blocked
+              stack — which is how "the frame counter reached its total" got
+              mistaken for "the shard completed".
+
+              Compile-time, like every other diagnostic here: a shipped build
+              has no path to it. Built with `-PpictorDiagnostics=true`.
+            */
+            if (Diagnostics.ENABLED) {
+                androidx.media3.common.util.Log.setLogLevel(
+                    androidx.media3.common.util.Log.LOG_LEVEL_ALL,
+                )
+                startMainThreadWatch()
+            }
             currentJob = jobId
             cancelled = pendingCancels.remove(jobId)
             resetHeartbeats()
@@ -262,7 +281,35 @@ internal class ExportGate(private val context: Context) {
           the waiter reports from `result`, `failure` and `cancelledEarly`, and
           `cancelled` is what makes this outcome a cancellation.
         */
-        runs.cancel { transformer -> main.post { runCatching { transformer.cancel() } } }
+        /*
+          Stopped on the main looper, and how long that blocks is measured.
+
+          Releasing the waiter first stops the *export* waiting on `cancel()`.
+          It does nothing about the thread `cancel()` runs on: Media3 requires
+          it on the thread the Transformer was built on, which here is main, and
+          it blocks until Media3 joins its internal threads. On a wedged
+          pipeline those are the stuck ones.
+
+          Moving it off main would break that contract, so it stays — and the
+          duration is logged instead, because "the UI freezes during a cancel"
+          is a claim that needs a number rather than an argument. The
+          architectural answer, if the number is bad, is to build the
+          Transformer on its own looper thread so `cancel()` blocks that one;
+          that is a larger change than a cancel path should make on its own.
+        */
+        runs.cancel { transformer ->
+            main.post {
+                val startedNs = System.nanoTime()
+                runCatching { transformer.cancel() }
+                val ms = (System.nanoTime() - startedNs) / 1_000_000
+                if (ms > MAIN_BLOCK_WARN_MS) {
+                    android.util.Log.w(
+                        "PictorExportCancel",
+                        "Transformer.cancel() held the main thread for " + ms + " ms",
+                    )
+                }
+            }
+        }
         return true
     }
 
@@ -416,6 +463,38 @@ internal class ExportGate(private val context: Context) {
                     " cancelled=" + cancelled + " " + counters(),
             )
         }
+    }
+
+    /**
+     * How late the main looper is running things, once a second.
+     *
+     * "The UI froze" is a claim that needs a number. This posts a runnable that
+     * records how long it waited to run: a healthy looper answers in a
+     * millisecond or two, and anything holding the thread shows up as the delay
+     * it caused. Without it the only evidence was an accessibility tree that
+     * stopped answering, which is consistent with a blocked main thread and
+     * with several other things.
+     *
+     * Diagnostics-only, and it stops with the job — a heartbeat that outlived
+     * its export would be measuring the app rather than the export.
+     */
+    private fun startMainThreadWatch() {
+        val tick = object : Runnable {
+            override fun run() {
+                val postedAtNs = System.nanoTime()
+                main.post {
+                    val lateMs = (System.nanoTime() - postedAtNs) / 1_000_000
+                    if (lateMs > MAIN_BLOCK_WARN_MS) {
+                        android.util.Log.w(
+                            "PictorMainThread",
+                            "the main looper was " + lateMs + " ms late",
+                        )
+                    }
+                    if (currentJob != null) main.postDelayed(this, 1_000)
+                }
+            }
+        }
+        main.post(tick)
     }
 
     private fun releaseTemp(file: File) {
@@ -2040,6 +2119,15 @@ internal class ExportGate(private val context: Context) {
          * which is the whole question.
          */
         const val REPORT_EVERY_MS = 4_000L
+
+        /**
+         * A main-thread block worth naming.
+         *
+         * Well past a dropped frame and well under a platform ANR, so the log
+         * carries the cancels that a person would actually feel and stays quiet
+         * for the ones they would not.
+         */
+        const val MAIN_BLOCK_WARN_MS = 250L
 
         const val TEMP_PREFIX = "pictor-gate-"
     }

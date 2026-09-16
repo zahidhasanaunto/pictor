@@ -155,3 +155,125 @@ experiment is whether the wedge survives `speedMode = "resample"`, which drops
 the Sonic stage. That changes what a speed change *sounds* like, so it is a
 diagnostic rather than a candidate fix — it would say whether the stall is in
 the audio tail or somewhere else entirely.
+
+
+---
+
+# Second pass: the pipeline fault itself
+
+The first pass fixed the *hang* and claimed the shard "had finished its work"
+on the strength of `inputs=180 emitted=28`. That was a counter inside a GL
+effect, not evidence that anything downstream completed. Tracing end-of-stream
+properly changed the picture.
+
+## End-of-stream, traced through every stage this package owns
+
+Added to the cadence effect's trace: `endIn` (Media3 declared the input stream
+over), `endOut` (the effect forwarded it) and `pendingAtEnd` (copies still
+outstanding when it did). From a wedged run:
+
+```
+inputs=180 emitted=28 endIn=1 endOut=1 pendingAtEnd=0 peakPending=1 stalls=0 skiaFrames=28
+```
+
+So the stream *was* declared over, the effect *did* forward it with nothing in
+flight, and the Skia stage downstream saw all 28 frames. Nothing in this
+package's own effects is holding the stream open.
+
+## Where it actually stops
+
+With Media3's own logging enabled (`-PpictorDiagnostics=true`), the vendor
+encoder says it plainly:
+
+```
+03:31:11.730  ExynosC2H264EncComponent: [doQueue] input detects EOS flag !!
+03:31:11.731  ExynosVideoEncoder:       MFC_Encoder_Enqueue_Inbuf: EMPTY DATA
+03:31:11.773  CCodecBuffers: [c2.exynos.h264.encoder#803:1D-Output] received null buffer
+              … nothing further; TransformerInternal e119d78 is never released
+```
+
+The encoder acknowledges end-of-stream on its **input**, emits one null output
+buffer, and never produces an output end-of-stream. Media3 therefore never
+completes the video track, the muxer never finalises, and `Transformer.Listener`
+is never called — which is why the latch was never counted down by any of the
+paths that normally would.
+
+## It is the rate, not the length
+
+A sped-up shard is mostly a *short* encode, so the obvious question is whether
+shortness alone does it. It does not:
+
+| case | output frames | runs | exported |
+| --- | --- | --- | --- |
+| 1 s clip, 1× | ~30 | 4 | **4** |
+| 6 s clip, ~2× | ~90 | 4 | **4** |
+| 6 s clip, ~4× | ~37 | 3 | 1 |
+| 6 s clip, ~6.8× | 28 | 6 | 1 |
+
+A 1-second clip at 1× produces about the same number of output frames as a
+6-second clip at 6.8× and exports every time. What differs is the **input**
+burst: at 6.8× the decoder pushes 180 frames through in under a second and
+end-of-stream arrives immediately behind them.
+
+## A candidate fix that did not work, kept as a result
+
+`ExportGate` notes that `setRemoveAudio` beside a speed change asks Media3 to
+re-time a stream it has been told to discard — "the deadlock this slice was
+warned about" — and every sped-up shard does exactly that, because shard audio
+is generated silence and the real audio comes from a separate mix. Giving the
+re-timing the *real* stream instead (`removeAudio` only at 1×) is free in
+principle: `GateMux` copies video from this pipeline and audio from the mix, so
+the shard's track is discarded either way.
+
+Measured: 3 exports in 6 runs, against 1 in 6 before — and the failing runs
+stopped at exactly the same place, with the same `received null buffer`. With
+n=6 that difference is not evidence (p≈0.24), and the change costs an encode of
+a track nobody hears. **Reverted.** The hazard it removes is real but it is not
+this fault.
+
+## Cancellation is not blocking the main thread
+
+The first pass guessed that `Transformer.cancel()` blocking the main looper was
+why the app's accessibility tree went silent. Measured, it is not: a runnable
+posted to main every second through a whole stalled export never came back more
+than 250 ms late, and `cancel()` itself never exceeded that either. The earlier
+attribution was wrong.
+
+What *is* true is that UiAutomator cannot read the app's accessibility tree in
+this state — a screenshot taken at the same moment shows the editor fully drawn,
+with the Undo control plainly visible, while `expect "Undo"` found nothing. The
+app is fine; the harness cannot see it.
+
+## The defect that blocks retry
+
+A screenshot taken about twelve seconds *after* the session logged
+`stalled at shards — The export stopped responding. Try again.` still shows the
+sheet at `Exporting… 98%` with a Cancel button. The session reached its failed
+state — the log line is driven by `state.failure` — and the sheet did not
+follow. So the Retry the failure is supposed to offer is never reachable, and
+"the export reports a failure in ~25 s" is true of the session and not of the
+screen.
+
+This is the next thing to fix, and it is in the JavaScript layer rather than in
+Media3.
+
+## The architectural decision this needs
+
+The supported path cannot currently complete above about 2×, and the reason is
+a vendor encoder that drops output end-of-stream when fed a short burst. None of
+these is mine to choose:
+
+1. **Bound what the control offers.** Ship Speed at 0.1×–2×, the range measured
+   reliable, and revisit. Cheapest, and narrows a published control.
+2. **Stop dropping frames in a GL effect for speed-ups.** The cadence effect
+   exists to emit an exact plan; for a speed-up it discards most of what the
+   decoder produces, which is what creates the burst. Letting Media3's own
+   `setSpeed` carry the video timing would change what the scene interpreter
+   sees and needs its own pixel-conformance work.
+3. **Retry a wedged shard inside the gate.** The stall is intermittent, so one
+   bounded retry would convert most failures into a slower success. It hides a
+   platform fault rather than addressing it, and doubles the worst case.
+4. **Ship as it is.** Above 2× the export fails, reports in ~25 s and offers
+   Retry — once the sheet defect above is fixed.
+
+Nothing here is decided, and the editor stays behind its development flag.

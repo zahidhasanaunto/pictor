@@ -67,10 +67,25 @@ internal class CadenceEffect(
     val glDeleted = AtomicLong(0)
     val peakPending = AtomicLong(0)
     val stalls = AtomicLong(0)
+    /**
+     * End-of-stream, in and out.
+     *
+     * A frame counter that reaches its expected total says the *effect* did its
+     * work. It says nothing about whether the stream was ever declared over,
+     * which is the signal the encoder and the muxer are actually waiting on —
+     * and mistaking one for the other is how a shard that "finished" was
+     * reported as complete while nothing downstream had finished at all.
+     */
+    val endIn = AtomicLong(0)
+    val endOut = AtomicLong(0)
+    /** Outstanding copies the moment the stream was declared over. */
+    val pendingAtEnd = AtomicLong(-1)
     private val problems = mutableListOf<String>()
 
     fun trace(): String = synchronized(problems) {
         "inputs=" + inputsSeen.get() + " emitted=" + emitted.get() +
+            " endIn=" + endIn.get() + " endOut=" + endOut.get() +
+            " pendingAtEnd=" + pendingAtEnd.get() +
             " glCreated=" + glCreated.get() + " glDeleted=" + glDeleted.get() +
             " peakPending=" + peakPending.get() + " stalls=" + stalls.get() +
             (if (problems.isEmpty()) "" else " problems=" + problems.joinToString("|"))
@@ -147,6 +162,18 @@ internal class CadenceEffect(
                     */
                     inputListener?.onInputFrameProcessed(input)
                     inputListener?.onReadyToAcceptInputFrame()
+                    /*
+                      Ask, even though nothing was emitted.
+
+                      Every other path that finishes with an input ends by
+                      asking whether the stream is over; this one returned
+                      early. Above 1× most frames take this path, so if the
+                      end-of-stream signal arrives while one is in flight, the
+                      condition it was waiting for becomes true here and
+                      nowhere else — and the guard that would have noticed is
+                      the one being skipped.
+                    */
+                    maybeSignalEnd()
                     return
                 }
                 heldInput = input
@@ -253,6 +280,7 @@ internal class CadenceEffect(
         }
 
         override fun signalEndOfCurrentInputStream() {
+            endIn.incrementAndGet()
             endOfStreamSignalled = true
             maybeSignalEnd()
         }
@@ -268,6 +296,7 @@ internal class CadenceEffect(
          */
         private fun maybeSignalEnd() {
             if (endOfStreamSignalled && heldInput == null && owed == 0) {
+                if (endOut.getAndIncrement() == 0L) pendingAtEnd.set(pending.toLong())
                 outputListener?.onCurrentOutputStreamEnded()
             }
         }
