@@ -141,17 +141,14 @@ internal class ExportGate(private val context: Context) {
     */
     @Volatile private var currentJob: String? = null
     @Volatile private var cancelled = false
-    @Volatile private var activeTransformer: Transformer? = null
-    /*
-      The run's latch, so a cancellation can end the wait.
-
-      `Transformer.cancel()` does not call the listener — traced: cancel entered
-      and exited on the main thread in 47 ms, and no `onCompleted` or `onError`
-      ever followed. The run's latch was therefore never counted down and the
-      export sat on `latch.await` until its timeout, which is where the seconds
-      came from once the cancel finally reached the Transformer at all.
-    */
-    @Volatile private var activeLatch: CountDownLatch? = null
+    /**
+     * The Transformer run in flight, and the latch whoever is waiting on it holds.
+     *
+     * The rules it enforces — one atomic decision, and release before stop —
+     * and what each one cost are in `RunRegistry`, where they can be tested
+     * without an Android runtime.
+     */
+    private val runs = RunRegistry<Transformer>()
 
     /**
      * Whether to hash every sample to prove the mux copied rather than encoded.
@@ -234,7 +231,7 @@ internal class ExportGate(private val context: Context) {
         synchronized(this) {
             currentJob = null
             cancelled = false
-            activeTransformer = null
+            runs.clear()
             ExportHeartbeat.detach()
             ExportProgress.end()
         }
@@ -256,17 +253,16 @@ internal class ExportGate(private val context: Context) {
             }
             cancelled = true
         }
-        val running = activeTransformer
-        if (running != null) {
-            // Transformer is main-thread only; cancelling from the export's own
-            // worker would be the same crash this gate wraps elsewhere.
-            main.post {
-                runCatching { running.cancel() }
-                // `cancel()` is silent, so the waiter is released here. Without
-                // this the run waits out its whole timeout after being stopped.
-                activeLatch?.countDown()
-            }
-        }
+        /*
+          The registry releases the waiter, then hands the Transformer back to
+          be stopped. Transformer is main-thread only, so stopping it is a post;
+          the release already happened and does not wait for it.
+
+          Counting down a latch whose run then completes normally is harmless:
+          the waiter reports from `result`, `failure` and `cancelledEarly`, and
+          `cancelled` is what makes this outcome a cancellation.
+        */
+        runs.cancel { transformer -> main.post { runCatching { transformer.cancel() } } }
         return true
     }
 
@@ -382,6 +378,46 @@ internal class ExportGate(private val context: Context) {
      * without incrementing the counter is what made the ledger disagree with the
      * disk, so the three steps do not exist separately.
      */
+    /**
+     * Wait for a terminal signal, saying what is happening while it does not come.
+     *
+     * The wait itself is unchanged — the same deadline, the same answer. What is
+     * added is that a run which is going to take ten minutes to report a timeout
+     * says so on the way, with the counters that separate the two cases anyone
+     * cares about: **slow** and **stuck**.
+     *
+     * That distinction is not available anywhere else. The stall watchdog on the
+     * JavaScript side is keyed on *any* report, deliberately — a 0.1x shard
+     * spends minutes inside one frame budget and is healthy — so a stage that
+     * keeps emitting keeps the watchdog quiet however wrong the emission is.
+     * When that happens the only evidence that existed was a progress bar that
+     * stopped moving, which is equally consistent with a slow encoder.
+     *
+     * Deliberately not a second watchdog. It changes no outcome and cancels
+     * nothing; it is the log line that makes the difference visible.
+     */
+    private fun awaitWithReport(
+        latch: CountDownLatch,
+        timeoutSeconds: Long,
+        stage: String,
+        counters: () -> String,
+    ): Boolean {
+        val deadlineNs = System.nanoTime() + timeoutSeconds * 1_000_000_000L
+        var waitedMs = 0L
+        while (true) {
+            val remainingNs = deadlineNs - System.nanoTime()
+            if (remainingNs <= 0) return false
+            val sliceMs = minOf(REPORT_EVERY_MS, remainingNs / 1_000_000)
+            if (latch.await(sliceMs, TimeUnit.MILLISECONDS)) return true
+            waitedMs += sliceMs
+            android.util.Log.i(
+                "PictorExportWait",
+                "stage=" + stage + " waitedMs=" + waitedMs +
+                    " cancelled=" + cancelled + " " + counters(),
+            )
+        }
+    }
+
     private fun releaseTemp(file: File) {
         runCatching { file.delete() }
         synchronized(created) { if (created.remove(file)) tempFilesReleased.incrementAndGet() }
@@ -1354,6 +1390,7 @@ internal class ExportGate(private val context: Context) {
 
         val startedNs = System.nanoTime()
         val latch = CountDownLatch(1)
+        val handle = RunRegistry.Handle<Transformer>(latch)
         var result: ExportResult? = null
         var failure: ExportException? = null
         var buildFailure: Throwable? = null
@@ -1413,13 +1450,11 @@ internal class ExportGate(private val context: Context) {
             val transformer = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(c: Composition, r: ExportResult) {
-                        activeTransformer = null
-                        activeLatch = null
+                        runs.clear()
                         result = r; latch.countDown()
                     }
                     override fun onError(c: Composition, r: ExportResult, e: ExportException) {
-                        activeTransformer = null
-                        activeLatch = null
+                        runs.clear()
                         result = r; failure = e; latch.countDown()
                     }
                 })
@@ -1434,15 +1469,23 @@ internal class ExportGate(private val context: Context) {
               cancel issued before any native work still took 4.7 s to settle,
               which is the whole of the first shard.
             */
-            if (cancelled) {
+            /*
+              Published under the lock a cancel takes, so the two cannot cross.
+
+              Checking `cancelled` and then assigning was two steps with a gap,
+              and a cancel arriving inside it found no transformer to stop and
+              no latch to release while the run it was meant to stop started
+              anyway.
+            */
+            if (cancelled) runs.refuse(handle)
+            val started = runs.publish(handle, transformer)
+            if (!started) {
                 // Not counted here. `finishRun` is the only place a run reaches
                 // a terminal outcome, so it cannot be counted twice.
                 cancelledEarly = true
                 latch.countDown()
                 return@post
             }
-            activeTransformer = transformer
-            activeLatch = latch
             transformer.start(composition, output.absolutePath)
             } catch (e: Throwable) {
                 /*
@@ -1562,6 +1605,7 @@ internal class ExportGate(private val context: Context) {
 
         val startedNs = System.nanoTime()
         val latch = CountDownLatch(1)
+        val handle = RunRegistry.Handle<Transformer>(latch)
         var result: ExportResult? = null
         var failure: ExportException? = null
         // A shard stopped before its Transformer started is neither a success
@@ -1782,8 +1826,7 @@ internal class ExportGate(private val context: Context) {
                 }
                 .addListener(object : Transformer.Listener {
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        activeTransformer = null
-                        activeLatch = null
+                        runs.clear()
                         result = exportResult
                         latch.countDown()
                     }
@@ -1793,8 +1836,7 @@ internal class ExportGate(private val context: Context) {
                         exportResult: ExportResult,
                         exportException: ExportException,
                     ) {
-                        activeTransformer = null
-                        activeLatch = null
+                        runs.clear()
                         failure = exportException
                         latch.countDown()
                     }
@@ -1812,13 +1854,14 @@ internal class ExportGate(private val context: Context) {
               and was caught by the next stage check, which is where the seconds
               came from.
             */
-            if (cancelled) {
+            // Published under the lock a cancel takes: see the sibling site above.
+            if (cancelled) runs.refuse(handle)
+            val started = runs.publish(handle, transformer)
+            if (!started) {
                 cancelledEarly = true
                 latch.countDown()
                 return@post
             }
-            activeTransformer = transformer
-            activeLatch = latch
             runCatching { transformer.start(composition, output.absolutePath) }
                 .onFailure {
                     failure = ExportException.createForUnexpected(RuntimeException(it))
@@ -1826,7 +1869,10 @@ internal class ExportGate(private val context: Context) {
                 }
         }
 
-        val finished = latch.await(timeoutSeconds, TimeUnit.SECONDS)
+        val finished = awaitWithReport(latch, timeoutSeconds, "shard") {
+            "cadence=" + (cadence?.trace() ?: "none") +
+                " skiaFrames=" + (probe?.framesSeen()?.toString() ?: "none")
+        }
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
         val ok = finished && failure == null && result != null && !cancelledEarly
 
@@ -1840,6 +1886,14 @@ internal class ExportGate(private val context: Context) {
                 ok = false,
                 uri = "",
                 error = when {
+                    /*
+                      A timeout outranks a cancellation, and the order says so.
+
+                      A run that waited out its whole deadline has to report
+                      that, even if a cancel was also requested along the way —
+                      the two are different failures and only one of them means
+                      the platform stopped answering.
+                    */
                     !finished -> "timeout after ${timeoutSeconds}s"
                     failure != null -> buildString {
                         append(failure!!.errorCode).append(": ").append(failure!!.message)
@@ -1855,6 +1909,15 @@ internal class ExportGate(private val context: Context) {
                             depth += 1
                         }
                     }
+                    /*
+                      Released by a cancel, with nothing to show for the run.
+
+                      Reported as the cancellation it is rather than as "no
+                      result": the waiter is now released *before* the
+                      Transformer is stopped, so reaching here with no result is
+                      the ordinary shape of a cancelled run, not an anomaly.
+                    */
+                    cancelledEarly || cancelled -> "cancelled"
                     else -> "no result"
                 },
                 elapsedMs = elapsedMs,
@@ -1969,6 +2032,15 @@ internal class ExportGate(private val context: Context) {
     }
 
     private companion object {
+        /**
+         * How often a wait that has not settled reports itself.
+         *
+         * Long enough that a healthy export logs a handful of lines, short
+         * enough that two consecutive lines show whether the counters moved —
+         * which is the whole question.
+         */
+        const val REPORT_EVERY_MS = 4_000L
+
         const val TEMP_PREFIX = "pictor-gate-"
     }
 }

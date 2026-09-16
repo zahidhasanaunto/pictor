@@ -149,9 +149,10 @@ describe('the names native resolves are kept for consumers', () => {
   })
 
   it('keeps every class the C++ looks up by name', () => {
-    const looked = [...cpp.matchAll(/pictorFindClass\(e, "([^"]+)"\)/g)].map((m) =>
-      m[1].replace(/\//g, '.'),
-    )
+    const looked = [...cpp.matchAll(/pictorFindClass\(e, "([^"]+)"\)/g)]
+      // The group is only absent if the pattern above stops having one, which
+      // would make every assertion below vacuous rather than failing.
+      .flatMap((m) => (m[1] === undefined ? [] : [m[1].replace(/\//g, '.')]))
     expect(looked.length).toBeGreaterThan(0)
     for (const name of looked) {
       expect(rules).toContain(`-keep class ${name} {`)

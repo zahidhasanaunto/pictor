@@ -91,6 +91,10 @@ internal class SkiaPassThroughEffect(
     val overlayTexturesFreed = AtomicLong(0)
     private val shaderPrograms = AtomicLong(0)
     private val frames = AtomicLong(0)
+
+    /** Frames this effect has passed through. Read while a wait has not settled. */
+    fun framesSeen(): Long = frames.get()
+
     private val releases = AtomicLong(0)
     private val timestamps = StringBuilder()
     private val glErrorCodes = mutableSetOf<Int>()
