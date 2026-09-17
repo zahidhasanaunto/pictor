@@ -276,6 +276,15 @@ internal object AudioMixer {
             val mixed = FloatArray((totalSamples * CHANNELS).toInt())
 
             val contributed = JSONObject()
+            /*
+              Spans that turned out to have no audio at all.
+
+              Reported rather than merely tolerated: "the mix is silent because
+              the clips have no sound" and "the mix is silent because something
+              went wrong" are different, and only one of them is worth anybody's
+              time.
+            */
+            val silentForNoTrack = mutableListOf<String>()
             for (span in spans) {
                 if (span.silent) {
                     // An empty contribution. Nothing is generated and nothing is
@@ -283,10 +292,34 @@ internal object AudioMixer {
                     contributed.put(span.id, 0)
                     continue
                 }
-                val decoded = profile.time("decode.total") {
-                    decodeToOutputFormat(
-                        context, span.uri!!, span.sourceInUs, span.sourceOutUs, span.speed,
-                    )
+                /*
+                  A source with no audio track contributes silence.
+
+                  It is not a failure. A clip recorded with the microphone off,
+                  a screen capture, an animation exported without sound — all
+                  are ordinary things to put on a timeline, and the mix's job is
+                  to place what audio exists, not to insist that every clip has
+                  some. Refusing here failed the whole export with `no audio
+                  track in <file>` and left the person with a video they could
+                  only fix by adding sound they did not want.
+
+                  Narrow on purpose: only `find-track` is treated this way.
+                  Every other decode failure — a corrupt file, an unsupported
+                  encoding, a decoder that never finishes — still fails the mix,
+                  because those are cases where audio was expected and could not
+                  be read, which is a different thing from there being none.
+                */
+                val decoded = try {
+                    profile.time("decode.total") {
+                        decodeToOutputFormat(
+                            context, span.uri!!, span.sourceInUs, span.sourceOutUs, span.speed,
+                        )
+                    }
+                } catch (e: DecodeFailure) {
+                    if (e.stage != "find-track") throw e
+                    contributed.put(span.id, 0)
+                    silentForNoTrack.add(span.id)
+                    continue
                 }
                 profile.source(
                     span.id,
@@ -376,6 +409,8 @@ internal object AudioMixer {
             if (!encoded.optBoolean("ok", false)) return encoded.toString()
 
             out.put("ok", true)
+                // Named, so a silent mix can be explained rather than guessed at.
+                .put("silentForNoTrack", org.json.JSONArray(silentForNoTrack))
                 .put("uri", output.absolutePath)
                 .put("sampleRate", SAMPLE_RATE)
                 .put("channels", CHANNELS)
