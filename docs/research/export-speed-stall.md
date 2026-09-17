@@ -277,3 +277,89 @@ these is mine to choose:
    Retry — once the sheet defect above is fixed.
 
 Nothing here is decided, and the editor stays behind its development flag.
+
+
+---
+
+# Third pass: the UI freeze, and whether Media3 can re-time on its own
+
+## The freeze was the cancel, and the first measurement of it was wrong
+
+A stalled export left the app showing `Exporting… 98%` for as long as anyone
+waited. React had already rendered the failure — the session's phase was logged
+from the render that produced it, `phase=failed … failure=stalled` — so the
+propagation was fine and the screen was simply not being updated.
+
+The first probe for this posted a runnable to the main looper and logged how
+late it ran. That can only report a looper that is **slow**. A looper that is
+*blocked* runs nothing, the check never executes, and the log stays empty — and
+empty was read as healthy, which is how the second pass came to state that
+`Transformer.cancel()` does not block the main thread. It does.
+
+Re-instrumented so that main only stamps a clock and a daemon thread decides
+whether the stamp is stale:
+
+```
+the main looper has run nothing for 251 ms
+the main looper is answering again
+the main looper has run nothing for 491 ms      ← and never again
+```
+
+`Transformer.cancel()` blocks until Media3 joins its internal threads, Media3
+requires build/start/cancel on one Looper thread, and that thread was main. The
+Transformer lifecycle now runs on its own `HandlerThread`. Afterwards every
+block has a matching recovery, and `reel-export-recover` passes: the sheet
+leaves `Exporting`, shows the real error, Undo and Redo still work, and Retry
+starts a new job.
+
+## Can Media3's speed mapping replace the cadence effect?
+
+`Media3ExporterOptions.videoSpeedVia` switches between the shipped path
+(`'cadence'`: an emit plan from `resampleClip`, applied by a GL effect) and
+`'media3'` (no plan, so no cadence effect, and `setSpeed` alone). One clip, no
+caption, no music, so the only thing that can move a frame is the re-timing.
+
+| rate | path | timeline | frames | container | monotonic |
+| --- | --- | --- | --- | --- | --- |
+| 1× | cadence | 0:06.000 | 180 | 5.967 s | yes |
+| 1× | media3 | 0:06.000 | 180 | 5.967 s | yes |
+| 0.24× | cadence | 0:24.022 | **721** | 24.000 s | yes |
+| 0.24× | media3 | 0:24.009 | **180** | 23.876 s | yes |
+| 2× | cadence | 0:03.018 | **91** | 3.000 s | yes |
+| 2× | media3 | 0:03.018 | **181** | 3.001 s | yes |
+| 4× | cadence | 0:01.241 | **37** | 1.200 s | yes |
+| 4× | media3 | 0:01.241 | **111 003** | 1.226 s | yes |
+| 6.8× | cadence | 0:00.884 | **27** | 0.867 s | yes |
+| 6.8× | media3 | 0:00.921 | — | **no export** | — |
+
+**Project time survives both**, everywhere a file was produced: the container's
+duration matches the editor's readout to within a frame. That is the one thing
+`setSpeed` does well.
+
+**Frame semantics do not.** Slow motion is the clearest case: the cadence path
+fills 24 seconds with 721 frames — 30 fps, which is what the project asks for —
+while Media3 stretches the 180 source frames across the same 24 seconds, giving
+7.5 fps of judder. At 2× Media3 keeps every source frame in a three-second
+container, roughly doubling the rate instead of dropping to it. At 4× it emitted
+**111 003 frames** for 1.2 seconds of video, and at 6.8× it produced nothing at
+all.
+
+So the cadence effect is load-bearing, and removing it is not a fix for the
+encoder stall — it is worse at exactly the rates that were already failing.
+`videoSpeedVia` stays, defaulted to `'cadence'`, as the switch this comparison
+was run through rather than as a choice anyone should make.
+
+## What the frame-identity instrument did and did not establish
+
+`fixtures/make-indexed.py` writes a clip whose every frame carries its own index
+as eight black-or-white luma bands, and `read-frames.py` reads them back. On the
+source it is exact: 180 frames, indices 0…179, in order.
+
+It did **not** survive the export round trip. Exported frames decode as long
+runs of 0 and 255, and a frame pulled out as a PNG is uniform mid-grey — the
+bands have been averaged away somewhere between the compositor and the file.
+Three encodings have now failed for three different reasons (steps of 1 lost to
+codec noise, two channels lost to 4:2:0 chroma, bands lost to whatever this is),
+and the honest position is that **which source frames were selected is still
+unmeasured**. The frame counts, container durations and timestamp monotonicity
+above are measured and are what the table reports.

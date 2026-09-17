@@ -169,6 +169,27 @@ export interface Media3ExporterOptions {
    * Native counting is unthrottled regardless; this is only the bridge rate.
    */
   progressPollMs?: number
+  /**
+   * Which mechanism re-times a clip's **video** when its speed is not 1.
+   *
+   * `'cadence'` (the default, and what has shipped) compiles an exact emit plan
+   * in `resampleClip` and a GL effect drops or repeats frames to match it. The
+   * plan's length is the clip's length by construction, so project time is
+   * exact — and above 1× the decoder still reads every source frame, which is
+   * what produces a burst of output followed immediately by end-of-stream.
+   *
+   * `'media3'` sends no plan, so no cadence effect is built and
+   * `EditedMediaItem.setSpeed` carries the video timing on its own.
+   *
+   * Exposed because the burst is implicated in a vendor encoder that drops its
+   * output end-of-stream at high rates — see
+   * `docs/research/export-speed-stall.md`. It is a comparison switch, not a
+   * recommendation: the two paths select different frames, and which one is
+   * correct is what the comparison is for.
+   *
+   * @experimental
+   */
+  videoSpeedVia?: 'cadence' | 'media3'
 }
 
 /** Why an export will not start. @experimental */
@@ -357,9 +378,18 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       }
       const resources = overlayPlan.resources
 
+      /*
+        Whether a re-timed clip gets an emit plan at all.
+
+        Omitting it is how the cadence effect is left out: native builds one
+        only when both arrays arrive, so there is no second switch to keep in
+        step. A clip at 1× has nothing to re-time either way.
+      */
+      const viaMedia3 = options.videoSpeedVia === 'media3'
       const shards = plan.map((shard, index) => {
         const clip = playable[index]!
-        const cadence = cadenceFor(shard.plan.frames)
+        const cadence =
+          viaMedia3 && clip.speed !== 1 ? null : cadenceFor(shard.plan.frames)
         return {
           uri: uris[index]!,
           startMs: Math.round(clip.sourceIn / 1000),
@@ -389,8 +419,8 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
           */
           forceAudioTrack: true,
           removeAudio: true,
-          emitsPerInput: cadence.emitsPerInput,
-          outputPtsUs: cadence.outputPtsUs,
+          emitsPerInput: cadence?.emitsPerInput,
+          outputPtsUs: cadence?.outputPtsUs,
           spanUs: Math.round((shard.plan.frameCount * 1_000_000) / fps),
         }
       })
