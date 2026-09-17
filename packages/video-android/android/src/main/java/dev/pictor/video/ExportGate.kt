@@ -112,6 +112,29 @@ internal class ExportGate(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
 
     /**
+     * The looper every Transformer is built, started and cancelled on.
+     *
+     * Not the main one, and that is the whole point. Media3 requires those
+     * three to happen on one thread with a Looper, and `Transformer.cancel()`
+     * blocks until it has joined its internal threads — on a wedged pipeline,
+     * the threads that are stuck. With the main looper as that thread, a
+     * cancelled-but-wedged export froze the app permanently: measured, the main
+     * looper ran nothing from the moment of the cancel onward, which is why the
+     * screen kept showing `Exporting… 98%` while React had already rendered the
+     * failure, and why nothing could read the app's accessibility tree.
+     *
+     * Releasing the export's waiter before calling `cancel()` was necessary and
+     * is not sufficient — it frees the *export*, not the thread. Moving the
+     * whole Transformer lifecycle here is what keeps a stuck join off the UI.
+     *
+     * One thread for the life of the gate: the contract is that build, start
+     * and cancel agree, not that each run gets its own.
+     */
+    private val transformerThread =
+        android.os.HandlerThread("pictor-export-transformer").apply { start() }
+    private val onTransformerThread = Handler(transformerThread.looper)
+
+    /**
      * Files this gate created, so a caller can prove it left none behind.
      *
      * A failed run must leave no partial file. Transformer writes to the path it
@@ -298,14 +321,14 @@ internal class ExportGate(private val context: Context) {
           that is a larger change than a cancel path should make on its own.
         */
         runs.cancel { transformer ->
-            main.post {
+            onTransformerThread.post {
                 val startedNs = System.nanoTime()
                 runCatching { transformer.cancel() }
                 val ms = (System.nanoTime() - startedNs) / 1_000_000
                 if (ms > MAIN_BLOCK_WARN_MS) {
                     android.util.Log.w(
                         "PictorExportCancel",
-                        "Transformer.cancel() held the main thread for " + ms + " ms",
+                        "Transformer.cancel() took " + ms + " ms — off the UI thread",
                     )
                 }
             }
@@ -466,35 +489,49 @@ internal class ExportGate(private val context: Context) {
     }
 
     /**
-     * How late the main looper is running things, once a second.
+     * Whether the main looper is still running anything, watched from off it.
      *
-     * "The UI froze" is a claim that needs a number. This posts a runnable that
-     * records how long it waited to run: a healthy looper answers in a
-     * millisecond or two, and anything holding the thread shows up as the delay
-     * it caused. Without it the only evidence was an accessibility tree that
-     * stopped answering, which is consistent with a blocked main thread and
-     * with several other things.
+     * The first version of this posted a runnable and logged how late it ran.
+     * That can only report a looper that is *slow*: a looper that is **blocked**
+     * runs nothing, so the check never executes and the log stays empty — and
+     * empty was read as healthy. It is the same mistake as reading a frame
+     * counter that reached its total as a finished shard.
      *
-     * Diagnostics-only, and it stops with the job — a heartbeat that outlived
-     * its export would be measuring the app rather than the export.
+     * So the main thread only stamps a clock, and a plain daemon thread decides
+     * whether that stamp has gone stale. Silence from the looper now produces a
+     * line instead of the absence of one.
+     *
+     * Diagnostics-only, and bounded: it outlives the job because the interesting
+     * moment is after the export settles, but it does not outlive the run.
      */
     private fun startMainThreadWatch() {
-        val tick = object : Runnable {
+        val lastTickMs = java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis())
+        val untilMs = System.currentTimeMillis() + WATCH_FOR_MS
+        val stamp = object : Runnable {
             override fun run() {
-                val postedAtNs = System.nanoTime()
-                main.post {
-                    val lateMs = (System.nanoTime() - postedAtNs) / 1_000_000
-                    if (lateMs > MAIN_BLOCK_WARN_MS) {
-                        android.util.Log.w(
-                            "PictorMainThread",
-                            "the main looper was " + lateMs + " ms late",
-                        )
-                    }
-                    if (currentJob != null) main.postDelayed(this, 1_000)
-                }
+                lastTickMs.set(System.currentTimeMillis())
+                if (System.currentTimeMillis() < untilMs) main.postDelayed(this, 250)
             }
         }
-        main.post(tick)
+        main.post(stamp)
+
+        Thread({
+            var reported = false
+            while (System.currentTimeMillis() < untilMs) {
+                Thread.sleep(250)
+                val staleMs = System.currentTimeMillis() - lastTickMs.get()
+                if (staleMs > MAIN_BLOCK_WARN_MS && !reported) {
+                    reported = true
+                    android.util.Log.w(
+                        "PictorMainThread",
+                        "the main looper has run nothing for " + staleMs + " ms",
+                    )
+                } else if (staleMs <= MAIN_BLOCK_WARN_MS && reported) {
+                    reported = false
+                    android.util.Log.w("PictorMainThread", "the main looper is answering again")
+                }
+            }
+        }, "pictor-main-watch").apply { isDaemon = true }.start()
     }
 
     private fun releaseTemp(file: File) {
@@ -1477,7 +1514,7 @@ internal class ExportGate(private val context: Context) {
         // not a failure either: `finishRun` reads this and the cancel flag.
         var cancelledEarly = false
 
-        main.post {
+        onTransformerThread.post {
             try {
             val builder = EditedMediaItemSequence.Builder()
             builder.experimentalSetForceAudioTrack(true)
@@ -1699,7 +1736,7 @@ internal class ExportGate(private val context: Context) {
                 null
             }
 
-        main.post {
+        onTransformerThread.post {
             val effects: ImmutableList<Effect> =
                 if (probe == null) ImmutableList.of() else ImmutableList.of(probe as Effect)
             val builder = EditedMediaItemSequence.Builder()
@@ -2128,6 +2165,9 @@ internal class ExportGate(private val context: Context) {
          * for the ones they would not.
          */
         const val MAIN_BLOCK_WARN_MS = 250L
+
+        /** How long the looper watch outlives the job that started it. */
+        const val WATCH_FOR_MS = 180_000L
 
         const val TEMP_PREFIX = "pictor-gate-"
     }
