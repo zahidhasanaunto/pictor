@@ -490,3 +490,117 @@ What the fix did change is what a failure costs: before it, a wedged export took
 the app with it; after it, the sheet leaves `Exporting`, names the error, keeps
 the draft and offers Retry — measured deterministically, three times in one
 process, by injecting the stall rather than waiting for one.
+
+---
+
+# Fifth pass: the minimal reproduction, and what it rules out
+
+## A video-only clip is a valid input, and it used to fail at 1×
+
+The first thing found this pass had nothing to do with rate. A project whose
+only clip has no audio track failed at **1×**, reported as
+
+    audio mix: c: no audio track in file:///…/timxel-fixture-marker.mp4
+
+which is the *mix* stage, not the encode — `AudioMixer.decodeToOutputFormat`
+raised `DecodeFailure(stage = "find-track")` and the whole export failed with
+it. Nothing about a silent source is invalid, and the product must not answer
+it by asking the user to add music.
+
+The fix is narrow on purpose: a span whose source has no audio track
+contributes **silence** for its length, and the span's id is recorded in
+`silentForNoTrack` in the mix result so this is visible rather than inferred.
+Every other decode failure still fails the mix — a file that has a track and
+cannot be read is a real error and is still reported as one.
+
+Verified twice on device, end to end: `codec_type=video`, `codec_type=audio`,
+`duration=6.016104`; 180 frames, 180/180 legible, indices 0–179 in order.
+
+## The ladder
+
+`GateLadder` is the reproduction the previous pass kept deferring. It is not
+`ExportGate` with switches — using that would have carried the suspect into the
+experiment. Rung 1 is a plain `Transformer` over one clipped `MediaItem`, and
+every later rung adds exactly one stage to it:
+
+| rung | what it adds |
+| --- | --- |
+| `plain` | nothing |
+| `speed` | `EditedMediaItem.setSpeed(SpeedProvider)` |
+| `cadence` | Pictor's `CadenceEffect`, walking `resampleClip`'s plan |
+| `skia` | `SkiaPassThroughEffect` |
+| `speed+cadence` | both |
+| `speed+cadence+skia` | what production builds |
+
+Rates and spans are **given**, never derived from a slider label: the caller
+passes the configured speed and the source span, and the cadence rungs get the
+emission plan `resampleClip` compiled in TypeScript.
+
+## The first run's answer was wrong, and the ladder is what showed it
+
+Run without production's two audio settings, the ladder reported
+`firstFailure: "speed"` — `setSpeed` aborting at ten seconds with Media3's own
+`7002: no output sample written in the last 10000 milliseconds`, and the
+cadence trace showing `inputs=0`: not one frame had reached the GL chain.
+
+That is the **documented** no-audio-track failure, not the stall. `ExportGate`
+forces an audio track onto every shard for exactly this reason. Adding
+`experimentalSetForceAudioTrack(true)` and `setRemoveAudio(true)` — the two
+settings a production shard is built with — changes the result completely.
+
+## With production's settings, nothing fails
+
+At the configured rate the editor actually produces for the "double" detent,
+**2.012617349624634**, and again at the top of the supported range, **10×**:
+
+| rung | 2.0126× | 10× |
+| --- | --- | --- |
+| `plain` | ok, 711 ms, 180 frames | ok, 708 ms, 180 frames |
+| `speed` | ok, 638 ms, 180 frames | ok, 592 ms, 180 frames |
+| `cadence` | ok, 738 ms, 89 frames | ok, 807 ms, 18 frames |
+| `skia` | ok, 779 ms, 180 frames | ok, 749 ms, 180 frames |
+| `speed+cadence` | ok, 590 ms, 89 frames | ok, 534 ms, 18 frames |
+| `speed+cadence+skia` | ok, **625 ms**, 89 frames | ok, **504 ms**, 18 frames |
+
+The production video arrangement — Media3's speed mapping, the cadence program
+and the Skia stage together — encodes this fixture at ten times speed in half a
+second, on the same device, in the same release build, with the same encoder
+(`c2.exynos.h264.encoder`).
+
+**So the stall is not in the video pipeline's configuration.** Not the rate,
+not `setSpeed`, not the cadence effect, not the Skia stage, and not any pair of
+them. Whatever wedges the export is in what surrounds this: the rest of
+`ExportGate`'s shard path, the audio mix, the concatenation, or the state of
+the process the export runs in — an editor is mounted, with a preview player
+holding its own decoder and a Skia surface, and the ladder runs with no UI at
+all.
+
+## Frame selection reconciles with the contract
+
+A legible marker proves identity is measurable; it does not prove the right
+frames were chosen. `reconcile.mjs` compiles the expected source-frame indices
+with `resampleClip` at the **exact configured rate** and diffs them against the
+markers read out of the export.
+
+| speed | contract | exported | verdict |
+| --- | --- | --- | --- |
+| 1 | 180 frames | 180 | every frame is the one the contract names |
+| 2.012617349624634 | 89 frames | 89 | every frame is the one the contract names |
+| 10 | 18 frames | 18 | every frame is the one the contract names |
+
+Duration agrees too, within a millisecond at 1× and 2.0126× (contract
+2 981 193 µs, `ExportResult.durationMs` 2982). At 10× the container reports
+590 ms against a contract of 600 000 µs — ten milliseconds short, which the
+concatenation's `spanUs` clipping already normalises, and which is a container
+duration rather than a frame that was not selected.
+
+The rate matters and the label does not: the "double" detent is
+**2.0126173785241637**, and at that rate the contract selects 89 frames, not
+the 90 that an exact 2 would give. A check written against the label would have
+reported a defect that is not there.
+
+## What the ladder does not carry
+
+`plain` transmuxes — `videoEncoder` comes back empty — so it is not an encoder
+floor. `skia` is: it re-encodes all 180 frames through
+`c2.exynos.h264.encoder` and passes.
