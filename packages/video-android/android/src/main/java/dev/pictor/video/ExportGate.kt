@@ -259,6 +259,15 @@ internal class ExportGate(private val context: Context) {
                 startMainThreadWatch()
             }
             currentJob = jobId
+            /*
+              At the start as well as the end.
+
+              A job that never settles never reaches `endJob`, so an end-only
+              reading is silent about exactly the runs worth counting — and
+              after a wedged export the runs that follow are the ones that do
+              not settle.
+            */
+            logResources(jobId, "begin")
             cancelled = pendingCancels.remove(jobId)
             resetHeartbeats()
             // Ownership starts here and ends in `endJob`: beats from the job
@@ -268,8 +277,42 @@ internal class ExportGate(private val context: Context) {
         }
     }
 
+    /**
+     * What this job left behind, counted at the moment it gives the job back.
+     *
+     * A responsive main thread proves the UI survived a wedged export; it says
+     * nothing about whether the export's codecs, temporary files and threads
+     * went with it. A pipeline that cannot be cancelled cleanly accumulates all
+     * three, and the symptom — the *next* export failing to get an encoder — is
+     * a long way from the cause.
+     *
+     * Thread names rather than a total: the interesting ones are Media3's own
+     * (`Transformer:Internal`, `ExoPlayer`) and this package's single
+     * `pictor-export-transformer`. A count that grows across a stall-and-retry
+     * cycle is a leak; a steady one is not.
+     *
+     * Diagnostics-only, and read-only — it allocates nothing the export needs.
+     */
+    private fun logResources(jobId: String?, at: String) {
+        if (!Diagnostics.ENABLED) return
+        val names = Thread.getAllStackTraces().keys.map { it.name }
+        fun count(prefix: String) = names.count { it.startsWith(prefix) }
+        val liveTemp = synchronized(created) { created.size }
+        android.util.Log.i(
+            "PictorResources",
+            at + " job=" + (jobId ?: "-") +
+                " codecsLive=" + CodecLedger.liveCount() +
+                " tempLive=" + liveTemp +
+                " threadsTotal=" + names.size +
+                " transformerInternal=" + count("Transformer:Internal") +
+                " exoPlayer=" + count("ExoPlayer") +
+                " pictorExport=" + count("pictor-export"),
+        )
+    }
+
     /** Give the job back, whatever happened to it. */
     fun endJob() {
+        logResources(currentJob, "end  ")
         synchronized(this) {
             currentJob = null
             cancelled = false

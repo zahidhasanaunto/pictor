@@ -363,3 +363,111 @@ codec noise, two channels lost to 4:2:0 chroma, bands lost to whatever this is),
 and the honest position is that **which source frames were selected is still
 unmeasured**. The frame counts, container durations and timestamp monotonicity
 above are measured and are what the table reports.
+
+
+---
+
+# Fourth pass: pixel identity, resource cleanup, and where the fault is
+
+## The pixel oracle was mine, not the pipeline's
+
+Three hand-rolled frame markers failed and the third produced uniform grey,
+which the third pass left as "lost somewhere between the compositor and the
+file". That attribution was wrong and it was the wrong instrument: this repo
+already ships `encodeFrameMarker`/`decodeFrameMarker` in `@pictor-sdk/video-core`,
+with `scripts/make-marker-clip.mjs` to generate clips and a Node test against
+synthesised bands.
+
+Using the published codec, the very same export path reads **180 of 180 frames
+legible**. Nothing was lost between the compositor and the file. The marker was.
+
+Two things make the published codec work where the hand-rolled ones did not: it
+carries white and black reference blocks, so it calibrates against the frame it
+is reading rather than an assumed level, and it returns `illegible` or
+`ambiguous` instead of a plausible number.
+
+One real finding did come out of the fixture work: the marker clip had **no
+audio track**, and an export of it fails deterministically at 1× with
+`failed at encoding` within a second. Adding a tone fixed it. That is a
+separate, reproducible defect from the stall — a video-only source is refused
+by the export path even at unity rate.
+
+## Which frames each path selects
+
+Same clip, one clip, no caption, no music.
+
+| rate | path | frames | legible | selected |
+| --- | --- | --- | --- | --- |
+| 1× | cadence | 180 | 180/180 | 0, 1, 2, 3, … 179 |
+| 1× | media3 | 180 | 180/180 | 0, 1, 2, 3, … 179 |
+| 2× | **cadence** | 91 | 91/91 | **0, 1, 3, 5, 7, … 178** |
+| 2× | media3 | 180 | 180/180 | 0, 1, 2, 3, … 179 |
+| 4× | **cadence** | 37 | 37/37 | **0, 4, 9, 14, 19, … 174** |
+| 4× | media3 | 111 013 | 111 013/111 013 | **0×620, 1×620, 2×620, …** |
+
+Never backwards, in any of them.
+
+The cadence path selects every other source frame at 2× and every fifth at 4×,
+which is what the rate asks for. The Media3 path keeps every source frame at
+every rate, so the output plays at the wrong rate — and at 4× it emits each
+source frame **620 times**: 179 distinct frames, all legible, in order, in a
+1.226-second container. That is a frame-rate explosion of roughly 90 000 fps,
+not corruption, and it is now read out of the pixels rather than inferred from
+a frame count.
+
+This rejects **the current `videoSpeedVia: 'media3'` implementation** — sending
+no plan and leaving `setSpeed` to carry the video. It does not establish that no
+Media3 speed mapping could work; a mapping that also set an output frame rate,
+or that used `FrameDropEffect` rather than an emit plan, has not been tried.
+
+## Cleanup after a stall, with the stall made deterministic
+
+A wedged export could not be produced on demand — it is intermittent and only
+above about 2× — so recovery was being tested against a failure that had to
+happen by luck. `ExportGate` already has the control for this, and it is
+deliberately **out of band**: `stallAfterFrames` is set through
+`exportGateEnableDiagnostics` rather than through the shard descriptor, because
+the production exporter builds those and must not gain a fault field. A first
+attempt added `stallAfterEmits` to `Media3ExporterOptions` and was reverted for
+exactly that reason; `exportGateFaults` exposes the supported controls instead,
+and they are refused unless the adapter was built with `-PpictorDiagnostics=true`.
+
+Three injected stalls in one process, each followed by a dismissal and another
+export:
+
+```
+begin _1  threads=78  transformerInternal=0  exoPlayer=6  codecsLive=0 tempLive=0
+end   _1  threads=87  transformerInternal=1  exoPlayer=8  codecsLive=0 tempLive=0
+begin _2  threads=78  transformerInternal=0  exoPlayer=6  codecsLive=0 tempLive=0
+end   _2  threads=86  transformerInternal=1  exoPlayer=8  codecsLive=0 tempLive=0
+begin _3  threads=76  transformerInternal=0  exoPlayer=6  codecsLive=0 tempLive=0
+end   _3  threads=84  transformerInternal=1  exoPlayer=8  codecsLive=0 tempLive=0
+```
+
+**Nothing accumulates.** Every job starts from the same baseline; the extra
+Transformer and ExoPlayer threads present at `end` are unwinding and are gone
+before the next job begins. Codec and temporary-file ledgers reconcile at every
+boundary, and the single `pictor-export-transformer` thread stays one. All three
+cycles passed their UI assertions — the sheet left `Exporting`, Undo was present,
+Done worked.
+
+So the `HandlerThread` fix leaves cleanup complete for a stall of this shape.
+
+## But the real encoder wedge is different
+
+The same churn against the **real** high-rate wedge behaved differently: the
+first export stalled, and cycles two, three and four never settled at all within
+ninety seconds each. Only the first job reached `endJob`.
+
+One observation, so it is a lead rather than a result — but it distinguishes the
+two: a cadence program that goes quiet is cancelled and cleaned up completely,
+while the vendor encoder that drops its output end-of-stream appears to leave the
+process unable to complete a later export. That, rather than the cancellation
+path, is where the next investigation belongs.
+
+## Not done
+
+A minimal Media3 export — no Skia effect, no cadence, no overlay — with Pictor's
+stages added back one at a time. The 111 003-frame result is verified from pixels
+and ordering as described above, but the smallest failing pipeline has not been
+bisected.
