@@ -471,3 +471,22 @@ A minimal Media3 export — no Skia effect, no cadence, no overlay — with Pict
 stages added back one at a time. The 111 003-frame result is verified from pixels
 and ordering as described above, but the smallest failing pipeline has not been
 bisected.
+
+
+## The high-rate failure rate, across every batch measured
+
+| when | result |
+| --- | --- |
+| before the `HandlerThread` fix | 1 of 6, then 1 of 5 |
+| after it | 3 of 5, then 2 of 6, then **0 of 4** |
+
+That is noisy enough that **the fix cannot be credited with improving it**, and
+the 0-of-4 batch is not evidence of a regression either: the 1× baseline exported
+correctly on the same device minutes later, with the thermal status at 1, and the
+device had been exporting continuously for hours. Separating "got worse" from
+"the phone is warm" needs a cold re-measure that has not been done.
+
+What the fix did change is what a failure costs: before it, a wedged export took
+the app with it; after it, the sheet leaves `Exporting`, names the error, keeps
+the draft and offers Retry — measured deterministically, three times in one
+process, by injecting the stall rather than waiting for one.
