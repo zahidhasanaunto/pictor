@@ -644,11 +644,23 @@ Same encoders (`c2.exynos.h264.encoder`, `c2.android.aac.encoder`), same output
 size to the byte. After a relaunch the ledger is empty and the thread count is
 70, against 83 at the wedged job's end and 74 at its beginning.
 
-**So a wedge does not poison the process.** It leaves a Transformer-internal
-thread and a couple of ExoPlayer threads behind, and the next export still
-runs. That removes process poisoning as an explanation and leaves the wedge
-itself — one encode, at a high rate, with an editor mounted — as the thing
-still to account for.
+**What this establishes, exactly: the tested 1x export recovered in the same
+process.** One encode, at 1x, through the ladder's `skia` rung, after one
+wedge. That is what was measured and it is all that was measured.
+
+It is *not* a claim that the process is unpoisoned in general. It says nothing
+about a second high-rate export after a wedge, nothing about a wedge that
+happens twice in one process, and nothing about whether the residue —
+`transformerInternal=1`, `exoPlayer=5` at the job's end — is released later or
+accumulates. Those are open, and the next section measures them.
+
+Two things are being counted here and they must not be conflated. **Job-ledger
+completion** — started, cancelled, released, `currentlyAllocated 0`, temporary
+files reconciling — is `ExportGate`'s own accounting, and it is clean.
+**Native resource release** is whether the threads, codecs and surfaces those
+jobs allocated have actually gone, and the ledger does not measure it: a run
+can be marked released while a Transformer thread it created is still joined
+inside an encoder that never finished.
 
 ## The fault controls, checked in the binary rather than in the sources
 
