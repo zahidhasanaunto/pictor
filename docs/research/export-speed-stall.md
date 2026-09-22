@@ -604,3 +604,83 @@ reported a defect that is not there.
 `plain` transmuxes — `videoEncoder` comes back empty — so it is not an encoder
 floor. `skia` is: it re-encodes all 180 frames through
 `c2.exynos.h264.encoder` and passes.
+
+## After a real wedge: the process is not poisoned
+
+The recovery evidence in the fourth pass was from an *injected* stall, which
+the previous pass said plainly was not the same thing. This is a real one:
+the editor at a configured 6.12× (a 6 s clip reduced to 0:00.980), export never
+completing, `expected 'Export complete' on screen` — caught on the first
+attempt of a repeat loop after the previous scenario had *passed* at 5.44×, so
+the fault remains intermittent at these rates.
+
+The ledger, read in the process that wedged:
+
+    runs   started 1  succeeded 0  cancelled 1  failed 0
+           active 0   released 1   currentlyAllocated 0
+    temp   created 1  released 1   live 0  reconciles true
+    liveTemporaries []
+    heartbeats cadence count=29 maxGapMs=62 idleMs=131395
+
+Three things follow. The run was **cancelled and fully released** — nothing
+outstanding, no live temporary, and the file ledger reconciles. The cadence
+program emitted **all 29 frames it owed**, with a worst gap of 62 ms, and then
+the pipeline went quiet for 131 seconds: every frame was delivered and nothing
+downstream ever finished, which is the same shape the second pass described.
+And the resource line at the job's end shows what did survive —
+`codecsLive=0 transformerInternal=1 exoPlayer=5` against `0 / 0 / 3` at its
+beginning, so one Transformer-internal thread and two ExoPlayer threads, and
+no codec.
+
+Then the same process was asked for a known-good encode, through the ladder,
+with no editor mounted:
+
+| when | result |
+| --- | --- |
+| same process, after the wedge | ok, 820 ms, 180 frames, 714 621 bytes |
+| after relaunch | ok, 847 ms, 180 frames, 714 621 bytes |
+
+Same encoders (`c2.exynos.h264.encoder`, `c2.android.aac.encoder`), same output
+size to the byte. After a relaunch the ledger is empty and the thread count is
+70, against 83 at the wedged job's end and 74 at its beginning.
+
+**So a wedge does not poison the process.** It leaves a Transformer-internal
+thread and a couple of ExoPlayer threads behind, and the next export still
+runs. That removes process poisoning as an explanation and leaves the wedge
+itself — one encode, at a high rate, with an editor mounted — as the thing
+still to account for.
+
+## The fault controls, checked in the binary rather than in the sources
+
+Timxel reaches the gate through `TurboModuleRegistry` because the SDK
+deliberately will not — a test asserts that no adapter source calls any
+`exportGate*` method. That is a boundary for the SDK, and it is not by itself a
+boundary for the binary: the TurboModule is registered in every build and the
+method names are in the spec, so "the adapter's TypeScript does not call it"
+says nothing about what a host can call.
+
+So the claim was checked where it has to hold. A release APK built **without**
+`-PpictorDiagnostics=true`, with the editor's own flag still on so the call
+site exists, asked the adapter for every mutating control there is:
+
+    refusedCount 6  totalCount 6  allRefused true
+
+      exportGateEnableDiagnostics   diagnostics unavailable in this build
+      exportGateStallAfterFrames    diagnostics unavailable in this build
+      exportGateHoldMediaCopy       diagnostics unavailable in this build
+      exportGatePublishFault        diagnostics unavailable in this build
+      exportGateProvenance          diagnostics unavailable in this build
+      exportGateLadder              diagnostics unavailable in this build
+
+Arming is attempted first on purpose: in a build that *did* have the controls
+it is the call that makes the rest effective, so a run where arming was refused
+and the others still answered would be visible here rather than inferred. The
+read-only ledger still answers, which is the other half of the design.
+
+And the guard does not kill the product, which is the regression this suite
+exists for — `exportRunProjectAsync` once routed through `exportGateRunProject`,
+and guarding the gate surface killed every real export in a release build. The
+same non-diagnostics APK exported the fixture end to end: video and audio
+tracks, 6.016104 s, 180 frames, every one the frame the contract names. That
+also exercises the no-audio-track fix in a shipped-shape build, since the
+fixture has no audio of its own.
