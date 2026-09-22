@@ -696,3 +696,99 @@ same non-diagnostics APK exported the fixture end to end: video and audio
 tracks, 6.016104 s, 180 frames, every one the frame the contract names. That
 also exercises the no-audio-track fix in a shipped-shape build, since the
 fixture has no audio of its own.
+
+---
+
+# Sixth pass: found
+
+## The reproduction, without an editor
+
+`?headless=<rate>&repeat=<n>` runs `createMedia3VideoExporter` — the same call
+the editor makes — on a route that mounts nothing, n times in one process. At
+the configured **6.122448979591837**, six of six wedged:
+
+    1  stalled during concatenating      7 729 ms
+    2  stalled during shards           600 010 ms
+    3  stalled during shards           600 016 ms
+    4  stalled during shards           600 019 ms
+    5  stalled during shards           600 013 ms
+    6  stalled during shards           600 012 ms
+
+That settles the question the fifth pass left open. The ladder passes at this
+rate — `speed+cadence+skia` completes in 644 ms with the contract's 29 frames —
+so the fault is not the rate, not Media3's speed mapping, not cadence and not
+Skia; and it is not the mounted preview either, because there is no editor in
+this process at all. It is in what `ExportGate` adds.
+
+## The first failing configuration
+
+The ladder's last two rungs are the production shard's audio path, added
+separately, because "both of them together" names a pair rather than a cause:
+
+| rung | 6.122448979591837 |
+| --- | --- |
+| `speed+cadence+skia` | ok, 644 ms, 29 frames |
+| `+ ChannelMixingAudioProcessor` | ok, 776 ms, 29 frames |
+| `+ SonicAudioProcessor(1/speed)` | **wedged**, 90 s timeout, thread still alive |
+
+The wedged rung's cadence trace is the signature every stalled export has had:
+
+    inputs=180 emitted=29 endIn=1 endOut=1 pendingAtEnd=0
+    glCreated=1 glDeleted=0 peakPending=1 stalls=0
+
+Every frame delivered, end-of-stream seen going in and coming out, nothing
+pending — and the GL program never released, because the pipeline never shut
+down. The passing rungs all read `glDeleted=1`.
+
+## Why it was there, and why it goes
+
+Sonic with the reciprocal pitch is the correction that keeps a sped-up voice
+from becoming a tape effect. On a **shard** it corrects generated silence: the
+shard's own audio is removed and a silent track forced in its place, purely so
+Media3's speed path has something to re-time, and the final mux takes only this
+pipeline's video. The audible stretch happens in `AudioMixer.stretch`, over the
+real PCM, where `setSpeed` preserves pitch by construction.
+
+So the correction stays where it is heard and leaves the path where it is
+silent, discarded, and fatal. One condition: `!item.removeAudio`.
+
+## Measured against the batch that failed
+
+Same rate, same fixture, same process, six attempts:
+
+| | before | after |
+| --- | --- | --- |
+| succeeded | 0 of 6 | 6 of 6 |
+| each | 7.7 s, then 600 s × 5 | 805–1102 ms |
+| ledger | started 6, cancelled 6, released 6 | started 12, succeeded 12, released 12 |
+
+Through the editor at the rate that used to wedge, four consecutive runs all
+exported; two of them decode to 29 frames, every one the frame the contract
+names at 6.122448979591837, in a 0.981396 s file with video and audio. Slow
+motion is unaffected — 0.5× exported twice, 2 479 ms and 2 339 ms.
+
+## The residue, and what it does not do
+
+Threads sampled every ten seconds across the six consecutive wedges, in one
+process:
+
+    threads 70–73    transformer=1    exo=3    codec=9
+
+Flat. One Transformer-internal thread, three ExoPlayer threads and nine codec
+threads survive a wedge, and the residue after six is the same as after one —
+it does not accumulate. After the fix the same process settles at 65–66
+threads with `transformer=0` and `exo=1`.
+
+This is deliberately reported apart from the job ledger, which was clean
+through every wedge — started equals cancelled equals released, nothing active,
+nothing allocated, temporaries reconciling. A clean ledger is not a measurement
+of native release.
+
+## Still open
+
+The **600-second settle**. A shard that wedges is detected in about seven
+seconds and `exportCancelJob` is called; the native call nevertheless returns
+only at its own 600 s timeout, so a caller waits ten minutes for a failure
+already known. A stall in `concatenating` settles in 7.7 s, so the difference
+is in how the shard stage unwinds rather than in the watchdog. Not addressed
+here, and it is what a user would feel on any wedge that still happens.
