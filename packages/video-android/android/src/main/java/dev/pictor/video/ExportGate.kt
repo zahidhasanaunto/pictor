@@ -1883,7 +1883,30 @@ internal class ExportGate(private val context: Context) {
                 val speedVideo: Effect? = null
                 if (item != null && item.speed != 1f) {
                     edited.setSpeed(ConstantSpeed(item.speed))
-                    if (item.speedMode != "resample") {
+                    /*
+                      Not on a track that is thrown away — and that track is
+                      what wedges the export.
+
+                      Measured with `GateLadder` at a configured 6.122448979591837
+                      on a Pixel 7: `speed + cadence + skia` completes in 644 ms
+                      with the contract's 29 frames. Add the channel mixer and it
+                      still completes, in 776 ms. Add *this* processor instead and
+                      the run never finishes — 90 s timeout, the rung's thread
+                      still alive afterwards, and a cadence trace reading
+                      `emitted=29 endIn=1 endOut=1 glCreated=1 glDeleted=0`:
+                      every frame delivered, end-of-stream seen at both ends, and
+                      the pipeline never shut down.
+
+                      It also bought nothing here. A shard's own audio is removed
+                      and a silent track forced in its place, purely so Media3's
+                      speed path has something to re-time; the final mux takes
+                      only this pipeline's *video*. What a person actually hears
+                      is stretched by `AudioMixer.stretch`, which runs Sonic over
+                      the real PCM and preserves pitch there. So the correction
+                      stays where it is audible and leaves the path where it is
+                      silent, discarded, and fatal.
+                    */
+                    if (item.speedMode != "resample" && !item.removeAudio) {
                         /*
                           Media3 re-times audio by **resampling** it, on both
                           public paths: `setSpeed` and

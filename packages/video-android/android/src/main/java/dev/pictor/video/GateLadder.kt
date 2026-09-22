@@ -61,6 +61,16 @@ internal object GateLadder {
         val speed: Boolean,
         val cadence: Boolean,
         val skia: Boolean,
+        /**
+         * The audio processors `ExportGate` puts on every shard.
+         *
+         * A channel mixer, so shards can be concatenated by copying samples,
+         * and Sonic with the reciprocal pitch, so a rate change does not turn a
+         * voice into a tape effect. Neither is about the picture, and both sit
+         * on the audio path a sped-up item is re-timed through — which is the
+         * one part of a production shard the rungs above still do not have.
+         */
+        val audioProcessors: String = "none",
     )
 
     private val RUNGS = listOf(
@@ -73,6 +83,12 @@ internal object GateLadder {
         // Then the pairs, and finally what production actually builds.
         Rung("speed+cadence", speed = true, cadence = true, skia = false),
         Rung("speed+cadence+skia", speed = true, cadence = true, skia = true),
+        // Everything a production shard's Transformer is built with, and then
+        // each of the two audio processors on its own — because "both of them
+        // together" names a pair, not a cause.
+        Rung("production", speed = true, cadence = true, skia = true, audioProcessors = "both"),
+        Rung("prod-mixer", speed = true, cadence = true, skia = true, audioProcessors = "mixer"),
+        Rung("prod-sonic", speed = true, cadence = true, skia = true, audioProcessors = "sonic"),
     )
 
     /** A constant rate, exactly as `ExportGate` declares one. */
@@ -266,10 +282,33 @@ internal object GateLadder {
                 val video = ArrayList<Effect>()
                 cadenceEffect?.let { video.add(it) }
                 skiaEffect?.let { video.add(it as Effect) }
+                val audio = ArrayList<androidx.media3.common.audio.AudioProcessor>()
+                if (rung.audioProcessors == "both" || rung.audioProcessors == "mixer") {
+                    val mixer = androidx.media3.common.audio.ChannelMixingAudioProcessor()
+                    for (inChannels in 1..2) {
+                        mixer.putChannelMixingMatrix(
+                            androidx.media3.common.audio.ChannelMixingMatrix
+                                .createForConstantPower(inChannels, 2),
+                        )
+                    }
+                    audio.add(mixer)
+                }
+                if ((rung.audioProcessors == "both" || rung.audioProcessors == "sonic") &&
+                    rung.speed
+                ) {
+                    // The reciprocal, exactly as `ExportGate` composes it: the
+                    // resampling moved tempo and pitch together, and this puts
+                    // the pitch back.
+                    val sonic = androidx.media3.common.audio.SonicAudioProcessor()
+                    sonic.setPitch(1f / speed)
+                    audio.add(sonic)
+                }
                 val edited = EditedMediaItem.Builder(media)
                     .also { if (removeAudio) it.setRemoveAudio(true) }
                     .also { if (rung.speed) it.setSpeed(ConstantSpeed(speed)) }
-                    .setEffects(Effects(ImmutableList.of(), ImmutableList.copyOf(video)))
+                    .setEffects(
+                        Effects(ImmutableList.copyOf(audio), ImmutableList.copyOf(video)),
+                    )
                     .build()
                 val sequence = EditedMediaItemSequence.Builder()
                     .also { if (forceAudioTrack) it.experimentalSetForceAudioTrack(true) }
