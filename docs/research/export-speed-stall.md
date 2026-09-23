@@ -792,3 +792,27 @@ only at its own 600 s timeout, so a caller waits ten minutes for a failure
 already known. A stall in `concatenating` settles in 7.7 s, so the difference
 is in how the shard stage unwinds rather than in the watchdog. Not addressed
 here, and it is what a user would feel on any wedge that still happens.
+
+## The retired thread is a cost, not a cure
+
+Worth stating plainly, because "the next export works" reads like cleanup and
+is not.
+
+When a cancel does not come back within three seconds the transformer looper is
+retired and a fresh one takes its place. The retired thread is **abandoned**:
+nothing interrupts a blocked native join, and quitting a looper does not
+unblock the call sitting inside it. So an unrecoverable wedge leaks one thread
+for the life of the process.
+
+What that buys is that the next export starts at all — before it, one wedge was
+enough to hang the following export before it began, because every run builds,
+starts and cancels on the same looper. What it does not do is release anything
+the wedged run is holding.
+
+The residue measured flat across six consecutive wedges in one process — one
+`Transformer:Internal`, three `ExoPlayer`, nine codec threads, the same after
+six as after one — so it did not accumulate there. That is one measurement on
+one device, not a guarantee, and it is a different claim from "the resources
+were released". `retiredTransformerThreads` counts the retirements; nothing yet
+surfaces that count where a person would see it, which is tracked rather than
+done.
