@@ -84,6 +84,25 @@ internal class RunRegistry<T> {
      */
     fun refuse(handle: Handle<T>) = synchronized(lock) { handle.cancelled = true }
 
-    /** Forget the run in flight. Its waiter has already been answered. */
+    /**
+     * Forget `handle`, if it is still the one in flight.
+     *
+     * Scoped, because the caller is a Media3 listener and a listener can arrive
+     * **late**. `Transformer.cancel()` does not invoke it, so a wedged run's
+     * listener may fire minutes later — by which time a newer export has
+     * published itself here. An unscoped clear then forgot the *new* run, and
+     * the next cancel found nothing to stop and nothing to release: the very
+     * failure this class exists to prevent, reintroduced from the other end.
+     *
+     * Returns false when the handle was not current, which is the caller's
+     * signal that its result belongs to an export nobody is waiting for.
+     */
+    fun clear(handle: Handle<T>): Boolean = synchronized(lock) {
+        if (active !== handle) return false
+        active = null
+        true
+    }
+
+    /** Forget whatever is in flight. For a job ending, not for a listener. */
     fun clear() = synchronized(lock) { active = null }
 }

@@ -131,4 +131,44 @@ class RunRegistryTest {
         }
         assertEquals("a run started with nothing to release it", 0, neither.get())
     }
+
+    /*
+      The same failure from the other end: a listener arriving after its export
+      has been given up on.
+
+      `Transformer.cancel()` never calls the listener, so a wedged run's
+      completion can land minutes later — by which time a newer export owns the
+      registry. An unscoped clear forgot the *new* run, and the next cancel then
+      found nothing to stop and nothing to release, which is a stall that lasts
+      until the deadline.
+    */
+    @Test
+    fun `a late listener cannot forget a newer run`() {
+        val registry = RunRegistry<String>()
+        val old = RunRegistry.Handle<String>(CountDownLatch(1))
+        val new = RunRegistry.Handle<String>(CountDownLatch(1))
+
+        registry.publish(old, "wedged")
+        // The wedged export gives up; the job ends and a new one takes over.
+        registry.clear()
+        registry.publish(new, "fresh")
+
+        // Now the old Transformer finally answers.
+        assertEquals(false, registry.clear(old))
+
+        var stopped: String? = null
+        assertEquals(true, registry.cancel { stopped = it })
+        assertEquals("fresh", stopped)
+        assertEquals("the newer run must still be releasable", 0L, new.latch.count)
+    }
+
+    @Test
+    fun `clearing the run in flight reports that it was the one`() {
+        val registry = RunRegistry<String>()
+        val handle = RunRegistry.Handle<String>(CountDownLatch(1))
+        registry.publish(handle, "a")
+        assertEquals(true, registry.clear(handle))
+        // And nothing is left to cancel.
+        assertEquals(false, registry.cancel { })
+    }
 }

@@ -130,9 +130,52 @@ internal class ExportGate(private val context: Context) {
      * One thread for the life of the gate: the contract is that build, start
      * and cancel agree, not that each run gets its own.
      */
-    private val transformerThread =
+    /*
+      Replaceable, because `cancel()` is allowed not to come back.
+
+      It joins Media3's internal threads, and on a wedged pipeline those are the
+      stuck ones — so the cancel can occupy this looper indefinitely. Every
+      later run builds and starts its Transformer here too, which made one
+      unrecoverable wedge enough to hang the *next* export before it began.
+
+      So a cancel that has not returned within [CANCEL_SETTLE_MS] retires the
+      thread and the next job gets a fresh one. The retired thread is abandoned,
+      not killed: nothing can interrupt a blocked native join, and quitting its
+      looper would not either. That leaks one thread per unrecoverable wedge,
+      which is the trade — a leaked thread against an export that cannot start
+      — and [retiredTransformerThreads] counts them so it is observable rather
+      than assumed.
+    */
+    @Volatile private var transformerThread = newTransformerThread()
+
+    @Volatile private var onTransformerThread = Handler(transformerThread.looper)
+
+    private val retiredTransformerThreads = java.util.concurrent.atomic.AtomicInteger(0)
+
+    private fun newTransformerThread(): android.os.HandlerThread =
         android.os.HandlerThread("pictor-export-transformer").apply { start() }
-    private val onTransformerThread = Handler(transformerThread.looper)
+
+    /**
+     * Give up on the current transformer looper and start another.
+     *
+     * Called only when a cancel posted to it has not answered in time. Idempotent
+     * against the thread it was asked to retire: a second caller that finds a
+     * different thread already in place does nothing.
+     */
+    private fun retireTransformerThread(stuck: android.os.HandlerThread) {
+        synchronized(this) {
+            if (transformerThread !== stuck) return
+            transformerThread = newTransformerThread()
+            onTransformerThread = Handler(transformerThread.looper)
+        }
+        retiredTransformerThreads.incrementAndGet()
+        android.util.Log.w(
+            "PictorExport",
+            "the transformer looper did not answer a cancel within " +
+                CANCEL_SETTLE_MS + " ms; abandoned it and started another " +
+                "(retired=" + retiredTransformerThreads.get() + ")",
+        )
+    }
 
     /**
      * Files this gate created, so a caller can prove it left none behind.
@@ -364,9 +407,12 @@ internal class ExportGate(private val context: Context) {
           that is a larger change than a cancel path should make on its own.
         */
         runs.cancel { transformer ->
+            val thread = transformerThread
+            val returned = CountDownLatch(1)
             onTransformerThread.post {
                 val startedNs = System.nanoTime()
                 runCatching { transformer.cancel() }
+                returned.countDown()
                 val ms = (System.nanoTime() - startedNs) / 1_000_000
                 if (ms > MAIN_BLOCK_WARN_MS) {
                     android.util.Log.w(
@@ -375,6 +421,20 @@ internal class ExportGate(private val context: Context) {
                     )
                 }
             }
+            /*
+              Watched from a third thread, so neither the caller nor the looper
+              waits on it.
+
+              This method is called from the JavaScript thread. Blocking it for
+              seconds would be a frozen app, and blocking it for a cancel that
+              never returns would be a dead one — so the settle is somebody
+              else's job, and all the caller gets is the return.
+            */
+            Thread({
+                if (!returned.await(CANCEL_SETTLE_MS, TimeUnit.MILLISECONDS)) {
+                    retireTransformerThread(thread)
+                }
+            }, "pictor-cancel-settle").apply { isDaemon = true }.start()
         }
         return true
     }
@@ -514,22 +574,32 @@ internal class ExportGate(private val context: Context) {
         timeoutSeconds: Long,
         stage: String,
         counters: () -> String,
-    ): Boolean {
-        val deadlineNs = System.nanoTime() + timeoutSeconds * 1_000_000_000L
-        var waitedMs = 0L
-        while (true) {
-            val remainingNs = deadlineNs - System.nanoTime()
-            if (remainingNs <= 0) return false
-            val sliceMs = minOf(REPORT_EVERY_MS, remainingNs / 1_000_000)
-            if (latch.await(sliceMs, TimeUnit.MILLISECONDS)) return true
-            waitedMs += sliceMs
-            android.util.Log.i(
-                "PictorExportWait",
-                "stage=" + stage + " waitedMs=" + waitedMs +
-                    " cancelled=" + cancelled + " " + counters(),
-            )
-        }
-    }
+    ): BoundedWait.Outcome =
+        BoundedWait.await(
+            timeoutMs = timeoutSeconds * 1_000L,
+            sliceMs = REPORT_EVERY_MS,
+            nowMs = { System.nanoTime() / 1_000_000 },
+            awaitSlice = { ms -> latch.await(ms, TimeUnit.MILLISECONDS) },
+            /*
+              The flag, not only the latch.
+
+              A cancel releases the waiter when it finds a published run. When
+              it does not — the composition is still being built, or the run has
+              already been cleared — there is no latch to count down, and the
+              wait used to sit out its entire deadline with `cancelled` true
+              beside it, printing that flag every four seconds. Measured six
+              times: a stall reported in seven seconds, settled 600 010 ms
+              later.
+            */
+            cancelled = { cancelled },
+            onSlice = { waitedMs ->
+                android.util.Log.i(
+                    "PictorExportWait",
+                    "stage=" + stage + " waitedMs=" + waitedMs +
+                        " cancelled=" + cancelled + " " + counters(),
+                )
+            },
+        )
 
     /**
      * Whether the main looper is still running anything, watched from off it.
@@ -1608,12 +1678,21 @@ internal class ExportGate(private val context: Context) {
             val composition = Composition.Builder(builder.build()).build()
             val transformer = Transformer.Builder(context)
                 .addListener(object : Transformer.Listener {
+                    /*
+                      Scoped to this run's handle, because a listener can arrive
+                      late. `Transformer.cancel()` never calls it, so a wedged
+                      run's listener may fire long after the export that owned
+                      it gave up — by which time a newer one has published
+                      itself. An unscoped clear forgot the *new* run, and the
+                      next cancel then found nothing to stop and nothing to
+                      release.
+                    */
                     override fun onCompleted(c: Composition, r: ExportResult) {
-                        runs.clear()
+                        runs.clear(handle)
                         result = r; latch.countDown()
                     }
                     override fun onError(c: Composition, r: ExportResult, e: ExportException) {
-                        runs.clear()
+                        runs.clear(handle)
                         result = r; failure = e; latch.countDown()
                     }
                 })
@@ -1659,9 +1738,13 @@ internal class ExportGate(private val context: Context) {
             }
         }
 
-        val finished = latch.await(timeoutSeconds, TimeUnit.SECONDS)
+        // Bounded the same way the shard wait is, and for the same reason: a
+        // cancel that finds no published run has no latch to release, and this
+        // one would otherwise sit out its whole deadline knowing it was over.
+        val waited = awaitWithReport(latch, timeoutSeconds, "mix") { "" }
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
-        val ok = finished && failure == null && buildFailure == null && !cancelledEarly
+        val ok = waited == BoundedWait.Outcome.Settled &&
+            failure == null && buildFailure == null && !cancelledEarly
         if (!ok) {
             releaseTemp(output)
         }
@@ -1673,7 +1756,9 @@ internal class ExportGate(private val context: Context) {
             error = when {
                 buildFailure != null -> "audio composition rejected: " +
                     buildFailure!!.javaClass.simpleName + ": " + buildFailure!!.message
-                !finished -> "audio timeline timed out after ${'$'}timeoutSeconds s"
+                waited == BoundedWait.Outcome.Cancelled -> "cancelled"
+                waited == BoundedWait.Outcome.TimedOut ->
+                    "audio timeline timed out after ${'$'}timeoutSeconds s"
                 failure != null -> "${'$'}{failure!!.errorCode}: ${'$'}{failure!!.message}"
                 else -> ""
             },
@@ -2007,8 +2092,14 @@ internal class ExportGate(private val context: Context) {
                     }
                 }
                 .addListener(object : Transformer.Listener {
+                    /*
+                      Scoped to this run's handle. See the same guard on the mix
+                      sequence: a wedged run's listener can arrive after a newer
+                      export has published itself here, and clearing that one
+                      would leave it uncancellable.
+                    */
                     override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        runs.clear()
+                        runs.clear(handle)
                         result = exportResult
                         latch.countDown()
                     }
@@ -2018,7 +2109,7 @@ internal class ExportGate(private val context: Context) {
                         exportResult: ExportResult,
                         exportException: ExportException,
                     ) {
-                        runs.clear()
+                        runs.clear(handle)
                         failure = exportException
                         latch.countDown()
                     }
@@ -2051,12 +2142,13 @@ internal class ExportGate(private val context: Context) {
                 }
         }
 
-        val finished = awaitWithReport(latch, timeoutSeconds, "shard") {
+        val waited = awaitWithReport(latch, timeoutSeconds, "shard") {
             "cadence=" + (cadence?.trace() ?: "none") +
                 " skiaFrames=" + (probe?.framesSeen()?.toString() ?: "none")
         }
         val elapsedMs = (System.nanoTime() - startedNs) / 1_000_000
-        val ok = finished && failure == null && result != null && !cancelledEarly
+        val ok = waited == BoundedWait.Outcome.Settled &&
+            failure == null && result != null && !cancelledEarly
 
         if (!ok) {
             // A failed gate leaves no partial file. Transformer writes as it
@@ -2069,14 +2161,20 @@ internal class ExportGate(private val context: Context) {
                 uri = "",
                 error = when {
                     /*
-                      A timeout outranks a cancellation, and the order says so.
+                      A deadline that expired outranks a cancellation, and the
+                      order says so.
 
                       A run that waited out its whole deadline has to report
                       that, even if a cancel was also requested along the way —
                       the two are different failures and only one of them means
-                      the platform stopped answering.
+                      the platform stopped answering. What changed is that the
+                      wait now distinguishes them itself: `TimedOut` is only
+                      returned when the time genuinely ran out with no cancel,
+                      so a cancelled export no longer arrives here wearing a
+                      timeout it did not have.
                     */
-                    !finished -> "timeout after ${timeoutSeconds}s"
+                    waited == BoundedWait.Outcome.TimedOut ->
+                        "timeout after ${timeoutSeconds}s"
                     failure != null -> buildString {
                         append(failure!!.errorCode).append(": ").append(failure!!.message)
                         // The message alone says "Video frame processing error"
@@ -2099,7 +2197,8 @@ internal class ExportGate(private val context: Context) {
                       Transformer is stopped, so reaching here with no result is
                       the ordinary shape of a cancelled run, not an anomaly.
                     */
-                    cancelledEarly || cancelled -> "cancelled"
+                    waited == BoundedWait.Outcome.Cancelled ||
+                        cancelledEarly || cancelled -> "cancelled"
                     else -> "no result"
                 },
                 elapsedMs = elapsedMs,
@@ -2231,6 +2330,18 @@ internal class ExportGate(private val context: Context) {
          * for the ones they would not.
          */
         const val MAIN_BLOCK_WARN_MS = 250L
+
+        /**
+         * How long a posted `Transformer.cancel()` gets before its looper is
+         * abandoned.
+         *
+         * Not a guess at how long a healthy cancel takes — a healthy one is
+         * milliseconds, and the measured unhealthy one never returns at all.
+         * This is how long the *next* export is willing to wait before it stops
+         * caring: three seconds is far past anything legitimate and far short of
+         * a person deciding the app is broken.
+         */
+        const val CANCEL_SETTLE_MS = 3_000L
 
         /** How long the looper watch outlives the job that started it. */
         const val WATCH_FOR_MS = 180_000L
