@@ -1,5 +1,19 @@
 # @pictor-sdk/video-android
 
+## 0.1.3
+
+### Patch Changes
+
+- A clip with no audio track exports. A project whose only clip had no audio failed outright at 1×, and the message named the mix rather than the encode — `audio mix: no audio track in …` — because `AudioMixer` treated a missing track as a decode failure and took the export down with it. A silent source is a valid input and the product must not answer it by asking for music to be added. Such a span now contributes silence for its length; the ids are reported in `silentForNoTrack` so the substitution is visible rather than inferred from a mix that happens to be quiet. Narrow on purpose: only the `find-track` stage is caught, so a file that has a track and cannot be read is still a real error.
+
+  The high-speed export stall is fixed, and it was not upstream. 0.1.2 shipped it as "known, unfixed, upstream: Media3 sometimes leaves a sped-up shard without any terminal callback". That was wrong, and the ladder in `GateLadder` is what showed it: a bare `Transformer` at the configured 6.122448979591837, with Media3's speed mapping, the cadence program and the Skia stage all present, completes in 644 ms with the contract's 29 frames. Adding the channel mixer keeps it at 776 ms. Adding `SonicAudioProcessor(1/speed)` — this package's own pitch correction — wedges it: 90 s timeout, the run's thread still alive, and a cadence trace reading `emitted=29 endIn=1 endOut=1 glCreated=1 glDeleted=0`, every frame delivered and the pipeline never shut down. The correction bought nothing there: a shard's own audio is removed and a silent track forced in its place purely so the speed path has something to re-time, and the final mux takes only that pipeline's video — what a listener hears is stretched by `AudioMixer.stretch` over the real PCM, where pitch is preserved. It is now skipped when the shard's audio is discarded. Measured on the batch that failed before it: six of six wedged, five of them settling only at the 600 s timeout; six of six now succeed in 805–1102 ms.
+
+  A cancelled export ends when it is cancelled. A wedged shard was detected in about seven seconds and reported six hundred seconds later — the watchdog fired, `exportCancelJob` ran, and the waiter sat out its whole deadline printing `cancelled=true` in its progress line every four seconds. The wait only ever ended on the latch, and a cancel that finds no published run has no latch to count down. The flag is now part of the exit condition, and the answer is three-valued: settling outranks cancelling so an export that finished during a cancel still reports its result, and a timeout is reported only when the time genuinely ran out. Measured with a deterministic injected wedge: 7 425 ms against 600 010 ms, with two further exports succeeding in the same process afterwards.
+
+  A late listener can no longer forget a newer run. `Transformer.cancel()` never calls the listener, so a wedged run's completion can arrive after a newer export has registered itself — and the clear took no argument, so it forgot whichever run was current. The next cancel then found nothing to stop and nothing to release. It is now scoped to the handle it was given.
+
+  A stuck cancel can no longer hang the next export. Every run builds, starts and cancels on one looper thread, and `cancel()` joins Media3's internal threads — on a wedged pipeline, the stuck ones. A cancel that has not answered in three seconds retires that thread and the next job gets a fresh one. The retired thread is abandoned rather than killed, because nothing interrupts a blocked native join; that leaks one thread per unrecoverable wedge, counted so it is observable. The settle is watched from a daemon thread, so cancelling still returns immediately and never holds the caller.
+
 ## 0.1.2
 
 ### Patch Changes
@@ -10,7 +24,7 @@
 
 - A run released by a cancellation reports `cancelled` rather than `no result`. With the waiter now released before the Transformer is stopped, arriving with no result is a cancelled run's ordinary shape rather than an anomaly. A timeout still outranks it: a run that waited out its deadline reports the timeout, because the two are different failures and only one of them means the platform stopped answering.
 
-- **Known, unfixed, upstream:** Media3 sometimes leaves a *sped-up* shard without any terminal callback, and how often depends steeply on the rate — measured 4 exports from 4 runs at ~2×, 1 from 3 at ~4×, and 1 from 6 at ~6.8×. Nothing in this release changes that; what changed is that it now fails in seconds with a message instead of hanging. See `docs/research/export-speed-stall.md` for the evidence and the next experiment.
+- **Known, unfixed, upstream:** Media3 sometimes leaves a _sped-up_ shard without any terminal callback, and how often depends steeply on the rate — measured 4 exports from 4 runs at ~2×, 1 from 3 at ~4×, and 1 from 6 at ~6.8×. Nothing in this release changes that; what changed is that it now fails in seconds with a message instead of hanging. See `docs/research/export-speed-stall.md` for the evidence and the next experiment.
 
 ## 0.1.1
 
