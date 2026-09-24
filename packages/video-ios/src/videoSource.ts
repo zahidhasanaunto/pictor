@@ -83,12 +83,20 @@ export function msFromUs(us: Micros): number {
   return us / 1000
 }
 
-/** Seconds, as AVFoundation reports durations, to Pictor's integer microseconds. */
-export function usFromSeconds(seconds: number): Micros {
-  // Rounded, not truncated: a 6.0 s asset reported as 5.999999 must not become
-  // a timeline 1 µs short, which is a frame's worth of rounding at 30 fps once
-  // it accumulates across a playlist.
-  return Math.round(seconds * 1_000_000)
+/**
+ * `Skia.Video.duration()` to Pictor's integer microseconds.
+ *
+ * **Milliseconds, not seconds.** `RNSkAppleVideo` stores
+ * `CMTimeGetSeconds(time) * 1000` and says so in a comment; the JavaScript type
+ * says only `number`. Reading it as seconds made a six-second clip report a
+ * six-thousand-second timeline, and nothing in the types or the tests could
+ * have caught that — the first device run did, on the readout.
+ */
+export function usFromMillis(ms: number): Micros {
+  // Rounded, not truncated: a 6.0 s asset reported as 5999.999 ms must not
+  // become a timeline a microsecond short, which accumulates into a dropped
+  // frame across a playlist.
+  return Math.round(ms * 1000)
 }
 
 /**
@@ -104,7 +112,7 @@ export function wrapSkiaVideo(video: SkiaVideoLike): IosVideoSource {
   let pending: Micros | null = null
 
   return {
-    durationUs: usFromSeconds(video.duration()),
+    durationUs: usFromMillis(video.duration()),
     fps: video.framerate(),
     size,
     rotation: video.rotation(),

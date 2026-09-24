@@ -1,8 +1,8 @@
 import { describe, expect, it, vi } from 'vitest'
-import { msFromUs, usFromSeconds, wrapSkiaVideo, type SkiaVideoLike } from '../src'
+import { msFromUs, usFromMillis, wrapSkiaVideo, type SkiaVideoLike } from '../src'
 
 const fakeVideo = (over: Partial<SkiaVideoLike> = {}): SkiaVideoLike => ({
-  duration: () => 6,
+  duration: () => 6000,
   framerate: () => 30,
   nextImage: () => null,
   seek: vi.fn(),
@@ -15,16 +15,21 @@ const fakeVideo = (over: Partial<SkiaVideoLike> = {}): SkiaVideoLike => ({
 })
 
 describe('time at the boundary', () => {
-  it('reports a duration in integer microseconds', () => {
-    // Pictor stores integer microseconds; AVFoundation reports seconds.
-    expect(usFromSeconds(6)).toBe(6_000_000)
+  it('reads the duration as milliseconds, which is what Skia returns', () => {
+    /*
+      The defect the first device run found. `RNSkAppleVideo` stores
+      `CMTimeGetSeconds(time) * 1000`; the JavaScript type says `number`.
+      Reading it as seconds made a six-second clip a six-thousand-second
+      timeline, and only the readout on the phone showed it.
+    */
+    expect(usFromMillis(6000)).toBe(6_000_000)
   })
 
   it('rounds rather than truncates', () => {
-    // A 6 s asset reported as 5.999999 must not become a timeline a microsecond
-    // short — that accumulates into a dropped frame across a playlist.
-    expect(usFromSeconds(5.9999994)).toBe(5_999_999)
-    expect(usFromSeconds(5.9999996)).toBe(6_000_000)
+    // A 6 s asset reported as 5999.9994 ms must not become a timeline a
+    // microsecond short — that accumulates across a playlist.
+    expect(usFromMillis(5999.9994)).toBe(5_999_999)
+    expect(usFromMillis(5999.9996)).toBe(6_000_000)
   })
 
   it('seeks in the milliseconds Skia expects', () => {

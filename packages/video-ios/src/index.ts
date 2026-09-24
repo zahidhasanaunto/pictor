@@ -14,7 +14,7 @@
 
 export {
   msFromUs,
-  usFromSeconds,
+  usFromMillis,
   wrapSkiaVideo,
   type IosVideoSource,
   type SkiaVideoLike,
