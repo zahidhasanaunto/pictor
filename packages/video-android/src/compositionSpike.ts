@@ -34,6 +34,10 @@ export interface CompositionSpikeItem {
   /** Clipping bounds in **source** time, which is where speed is applied. */
   startUs: number
   endUs: number
+  /** Full source duration, before trimming or speed. Omit only for legacy callers. */
+  sourceDurationUs?: number
+  /** Exclusive project-time end from the playlist compiler, after trim and speed. */
+  timelineEndUs?: number
   speed: number
 }
 
@@ -122,6 +126,8 @@ export interface CompositionSpikeState {
   playbackState?: number
   durationUs?: number
   presentedUs?: number | null
+  /** Playlist window belonging to the latched frame, not the current playhead. */
+  presentedWindowIndex?: number
   /** How old the presented frame was when it was read, so a stalled sample can be excluded. */
   presentedAgeNs?: number
   /** How long the paired read itself took. Bounds the pairing error. */
@@ -148,6 +154,7 @@ export function compositionSpikeSpec(
   const playlist = playlistOf(project)
   const items: CompositionSpikeItem[] = []
   const unsupported = playlist.unsupported.map((u) => `${u.clipId}: ${u.reason}`)
+  const clips = new Map(project.clips.map((clip) => [clip.id, clip]))
   for (const item of playlist.items) {
     const uri = resolve(item.source as unknown as { kind: string; uri?: string })
     if (uri === null) {
@@ -158,6 +165,8 @@ export function compositionSpikeSpec(
       uri,
       startUs: Number(item.startUs),
       endUs: Number(item.endUs),
+      sourceDurationUs: clips.get(item.clipId)?.metadata.duration,
+      timelineEndUs: Number(item.timelineEndUs),
       speed: item.speed,
     })
   }

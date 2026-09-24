@@ -470,6 +470,17 @@ export interface Spec extends TurboModule {
   /** Gate-only: wedge the cadence program after N frames. -1 is off. @experimental */
   exportGateStallAfterFrames(frames: number): string
   /**
+   * Gate-only: the smallest failing Media3 export, one stage at a time.
+   *
+   * Takes a JSON spec — uri, source span in microseconds, the configured speed
+   * and the emission plan `resampleClip` compiled — and runs a plain
+   * Transformer, then the same run with speed mapping, cadence and Skia added
+   * individually. Starts in the background and returns immediately; each rung
+   * and the whole ladder are reported to logcat under `PictorLadderRung` and
+   * `PictorLadder`. @experimental
+   */
+  exportGateLadder(specJson: string): string
+  /**
    * Arm the gate-only controls. Everything gate-only is inert until this is
    * called, and the production exporter never calls it. @experimental
    */

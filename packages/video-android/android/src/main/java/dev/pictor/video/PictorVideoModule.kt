@@ -1040,6 +1040,19 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     }
 
     /**
+     * Gate-only: the smallest failing Media3 export, located one stage at a time.
+     *
+     * Runs on the calling background thread and blocks it — each rung has its
+     * own bounded wait, so the whole ladder is bounded, and a rung that never
+     * completes is reported as a timeout rather than waited on.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportGateLadder(specJson: String): String {
+        if (!Diagnostics.ENABLED) return Diagnostics.unavailable()
+        return GateLadder.start(reactApplicationContext, specJson)
+    }
+
+    /**
      * Arm the gate-only controls.
      *
      * Every fault control, hold, provenance hash and test beat is inert until

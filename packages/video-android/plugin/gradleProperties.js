@@ -11,14 +11,17 @@
  */
 
 /**
- * The oldest Android the adapter is known to run on.
+ * The oldest Android the adapter builds against.
  *
- * Conservative, and deliberately so: the surviving code path needs 24, and 29 is
- * held only because nothing older than the one device here has actually run it.
- * Installing this adapter raises a host's `minSdkVersion`; not installing it
- * leaves image-only consumers exactly where they were.
+ * 24, matching `android/build.gradle` — the two have to agree or a prebuild
+ * writes a floor the library then rejects. React Native needs 24 and Media3
+ * 1.9.4 declares 23, so nothing below this is reachable anyway.
+ *
+ * This is a *build* floor. Whether 24..28 actually works is a separate claim,
+ * and `docs/research/min-sdk-24.md` records how far it has been taken. A host
+ * that wants a higher floor passes one: this raises, never lowers.
  */
-const MIN_SDK_VERSION = 29
+const MIN_SDK_VERSION = 24
 
 const MIN_SDK_KEY = 'android.minSdkVersion'
 

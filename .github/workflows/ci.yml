@@ -36,6 +36,11 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: android-actions/setup-android@v3
+        with:
+          # The action already installs cmdline-tools. Its default also asks
+          # sdkmanager for the removed legacy 'tools' package and fails before
+          # the Kotlin suite can run.
+          packages: platform-tools
       - uses: pnpm/action-setup@v4
       - uses: actions/setup-node@v4
         with:

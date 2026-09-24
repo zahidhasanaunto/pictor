@@ -145,6 +145,7 @@ internal object CompositionSpike {
         val playbackState: Int,
         val durationUs: Long,
         val presentedUs: Long,
+        val presentedWindowIndex: Int,
         val presentedAgeNs: Long,
         /** How long the read itself took, which bounds the pairing error. */
         val readSpanNs: Long,
@@ -606,6 +607,7 @@ internal object CompositionSpike {
                 playbackState = playbackState,
                 durationUs = duration,
                 presentedUs = frame?.get(FrameClock.Field.PTS_US) ?: -1,
+                presentedWindowIndex = frame?.get(FrameClock.Field.WINDOW_INDEX)?.toInt() ?: -1,
                 /*
                   Aged from the *scheduled release*, not from the metadata callback.
 
@@ -699,6 +701,7 @@ internal object CompositionSpike {
             .put("playbackState", snapshot.playbackState)
             .put("durationUs", snapshot.durationUs)
             .put("presentedUs", if (snapshot.presentedUs < 0) JSONObject.NULL else snapshot.presentedUs)
+            .put("presentedWindowIndex", snapshot.presentedWindowIndex)
             .put("presentedAgeNs", snapshot.presentedAgeNs)
             .put("readSpanNs", snapshot.readSpanNs)
             // How old this pairing is by the time it is read. Reported so a
@@ -761,11 +764,14 @@ internal object CompositionSpike {
               nothing follows it to prepare.
             */
             val seams = ArrayList<Long>(itemsJson.length())
+            val windowEndsUs = LongArray(itemsJson.length())
             var at = 0L
             for (i in 0 until itemsJson.length()) {
                 val item = itemsJson.getJSONObject(i)
                 val speed = item.optDouble("speed", 1.0).takeIf { it > 0 } ?: 1.0
-                at += ((item.optLong("endUs") - item.optLong("startUs")) / speed).toLong()
+                at = item.optLong("timelineEndUs",
+                    at + ((item.optLong("endUs") - item.optLong("startUs")) / speed).toLong())
+                windowEndsUs[i] = at
                 if (i < itemsJson.length() - 1) seams.add(at)
             }
             seamHoldEnabled = spec.optBoolean("seamHold", false)
@@ -804,7 +810,10 @@ internal object CompositionSpike {
                     // The same hook the two-player path uses, so the presented
                     // frame is measured by the machinery already trusted.
                     p.setVideoFrameMetadataListener { presentationTimeUs, releaseTimeNs, _, _ ->
-                        FrameClock.offer(presentationTimeUs, releaseTimeNs)
+                        FrameClock.offerForWindow(
+                            presentationTimeUs, releaseTimeNs,
+                            compositionWindowAt(presentationTimeUs, windowEndsUs),
+                        )
                     }
                     p.addListener(object : Player.Listener {
                         override fun onPlaybackStateChanged(state: Int) {
@@ -873,17 +882,8 @@ internal object CompositionSpike {
                     .build(),
             )
             .build()
-        val builder = EditedMediaItem.Builder(media)
-            /*
-              No clip audio, ever.
-
-              The prepared mix already contains it — that is what makes it a
-              mix — and letting the clip's own track through would play the
-              whole timeline twice. This is the same rule the two-player path
-              enforces by muting the source player.
-            */
-            .setRemoveAudio(true)
-            .setDurationUs(endUs - startUs)
+        // The helper removes clip audio: the prepared mix already contains it.
+        val builder = compositionVideoItem(media, o.optLong("sourceDurationUs", endUs))
         if (speed != 1f) {
             /*
               Speed as a source mapping, not as a clock rate.
@@ -929,6 +929,16 @@ internal object CompositionSpike {
         // A seek supersedes any hold: the boundary it was covering is no longer
         // where playback is going.
         cancelSeamHold()
+        // Scrubbing sends the last position again on release. Media3 may not
+        // emit another frame for a no-op seek; bumping FrameClock here would
+        // erase the only frame that can satisfy the following Play readiness
+        // gate. Keep pause/hold semantics, but don't invalidate that frame or
+        // the metadata for a seek to this position already in flight.
+        if (isRedundantCompositionSeek(it.currentPosition, positionUs, it.playbackState)) {
+            it.pause()
+            armRelease(positionUs)
+            return@onPlayer
+        }
         seekStartedNs = System.nanoTime()
         seekReadyNs = 0
         // A new epoch: frames still in flight belong to the position being left.
