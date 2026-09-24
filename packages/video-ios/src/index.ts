@@ -14,6 +14,12 @@
 
 export { nativeVideoIos, type NativeVideoIos } from './native'
 
+export {
+  settleToleranceUs,
+  useIosComposition,
+  type IosComposition,
+} from './useIosComposition'
+
 export { useIosVideoFrame } from './useIosVideoFrame'
 
 export {
