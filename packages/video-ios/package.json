@@ -23,7 +23,8 @@
     "@pictor-sdk/video-core": "workspace:^",
     "react-native": ">=0.76.0",
     "@shopify/react-native-skia": ">=2.0.0",
-    "react": ">=18.0.0"
+    "react": ">=18.0.0",
+    "react-native-reanimated": ">=3.16.0"
   },
   "devDependencies": {
     "@pictor-sdk/video-core": "workspace:*",
@@ -32,8 +33,11 @@
     "typescript": "^5.8.3",
     "vitest": "^2.0.0",
     "react": "^19.1.0",
-    "@types/react": "^19.0.0"
+    "@types/react": "^19.0.0",
+    "react-native-reanimated": "^4.1.0"
   },
-  "publishConfig": { "access": "public" },
+  "publishConfig": {
+    "access": "public"
+  },
   "sideEffects": false
 }

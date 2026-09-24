@@ -1,5 +1,18 @@
 import { describe, expect, it, vi } from 'vitest'
-import { msFromUs, usFromMillis, wrapSkiaVideo, type SkiaVideoLike } from '../src'
+/*
+  The module, not the barrel.
+
+  `../src` also exports `useIosVideoFrame`, which imports Reanimated and with it
+  React Native's Flow-typed sources — unparseable in a plain Node test. The
+  parts worth unit-testing here are the pure ones, and they have no such
+  dependency; the frame loop is a device concern and is tested there.
+*/
+import {
+  msFromUs,
+  usFromMillis,
+  wrapSkiaVideo,
+  type SkiaVideoLike,
+} from '../src/videoSource'
 
 const fakeVideo = (over: Partial<SkiaVideoLike> = {}): SkiaVideoLike => ({
   duration: () => 6000,
@@ -38,10 +51,24 @@ describe('time at the boundary', () => {
 })
 
 describe('the wrapped source', () => {
+  it('opens paused at the beginning, whatever the decoder was doing', () => {
+    /*
+      `RNSkAppleVideo::setupPlayer` ends with `play()`. A source that arrives
+      already running had played its whole six seconds before the first
+      screenshot, and `play` on an ended item does nothing — which looks like
+      broken playback and is really an undefined starting state.
+    */
+    const pause = vi.fn()
+    const seek = vi.fn()
+    const source = wrapSkiaVideo(fakeVideo({ pause, seek }))
+    expect(pause).toHaveBeenCalledTimes(1)
+    expect(seek).toHaveBeenCalledWith(0)
+    expect(source.pendingSeekUs).toBe(0)
+  })
+
   it('converts a seek and remembers what was asked for', () => {
     const seek = vi.fn()
     const source = wrapSkiaVideo(fakeVideo({ seek }))
-    expect(source.pendingSeekUs).toBeNull()
     source.seek(2_000_000)
     expect(seek).toHaveBeenCalledWith(2000)
     // The transport's seek is asynchronous, so what was *asked for* is the only
@@ -52,14 +79,16 @@ describe('the wrapped source', () => {
   it('pauses when disposed, so no player decodes behind a dead screen', () => {
     const pause = vi.fn()
     const source = wrapSkiaVideo(fakeVideo({ pause }))
+    // One for the normalised open, one for the disposal.
     source.dispose()
-    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause).toHaveBeenCalledTimes(2)
   })
 
   it('does nothing after disposal', () => {
     const play = vi.fn()
     const seek = vi.fn()
     const source = wrapSkiaVideo(fakeVideo({ play, seek }))
+    seek.mockClear()
     source.dispose()
     source.play()
     source.seek(1_000_000)
@@ -73,7 +102,7 @@ describe('the wrapped source', () => {
     const source = wrapSkiaVideo(fakeVideo({ pause }))
     source.dispose()
     source.dispose()
-    expect(pause).toHaveBeenCalledTimes(1)
+    expect(pause).toHaveBeenCalledTimes(2)
   })
 
   it('carries the container metadata a timeline needs', () => {

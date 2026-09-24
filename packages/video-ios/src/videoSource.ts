@@ -51,6 +51,15 @@ export interface SkiaVideoLike {
 }
 
 export interface IosVideoSource {
+  /**
+   * The decoder itself, for the frame loop.
+   *
+   * Exposed because the UI runtime can only call worklets and JSI host
+   * objects: a worklet that called this wrapper's `nextFrame` aborted with
+   * `TypeError: Object is not a function`. Everything else here is
+   * JavaScript-side control and stays wrapped.
+   */
+  readonly native: SkiaVideoLike
   /** Source length. */
   readonly durationUs: Micros
   /** Frames per second the container declares, or 0 when it does not. */
@@ -109,9 +118,26 @@ export function usFromMillis(ms: number): Micros {
 export function wrapSkiaVideo(video: SkiaVideoLike): IosVideoSource {
   const size = video.size()
   let disposed = false
-  let pending: Micros | null = null
+  /*
+    Opened paused, at the beginning.
+
+    `RNSkAppleVideo::setupPlayer` ends with `play()`, so a source is already
+    running the moment it exists and nobody has said so. A preview that mounted,
+    waited seven seconds and then took a screenshot found the same picture every
+    time: the six-second clip had played to its end before anything was asked of
+    it, and `[AVPlayer play]` on an ended item does nothing — which reads
+    exactly like "playback is broken" while seeking still works.
+  
+    Pictor's contract is that a source does not play until it is told to, so the
+    adapter normalises the transport here rather than leaving every consumer to
+    discover it.
+  */
+  video.pause()
+  video.seek(0)
+  let pending: Micros | null = 0
 
   return {
+    native: video,
     durationUs: usFromMillis(video.duration()),
     fps: video.framerate(),
     size,

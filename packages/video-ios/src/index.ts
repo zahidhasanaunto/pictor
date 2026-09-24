@@ -12,6 +12,8 @@
  * @experimental Every export here may change before 1.0.
  */
 
+export { useIosVideoFrame } from './useIosVideoFrame'
+
 export {
   msFromUs,
   usFromMillis,
