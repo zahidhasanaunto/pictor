@@ -3,26 +3,25 @@ import type { Micros } from '@pictor-sdk/video-core'
 /**
  * What the native composition returns for one pull.
  *
- * The two times are deliberately separate. `frameTimeUs` is the **output
- * frame's own presentation time** — where the picture on screen sits on the
- * composition timeline, which is the timeline Pictor laid the clips out on, so
- * it maps straight onto project time. `clockUs` is what the player was asked
- * for. They are different numbers: the clock keeps moving while the output is
- * still answering with the last decoded frame, and during a seek it is the
- * requested position rather than the one being shown.
- *
- * Reporting only the clock — which the first version of this did — means a
- * caller can never tell "the seek landed" from "the seek was requested".
+ * There is deliberately no frame timestamp. `copyPixelBufferForItemTime:`'s
+ * `itemTimeForDisplay` out parameter looked like one and is not — it echoes the
+ * requested item time, so a filter comparing it against the requested position
+ * compares a number to itself and lets a pre-seek picture through. A
+ * `CVPixelBuffer` carries no presentation time, so the honest signals are
+ * whether the buffer is *new* and whether the seek that asked for it has
+ * finished.
  */
 export interface PulledFrame {
   /** A pointer for Skia's native-buffer image factory, or 0 when none is ready. */
   buffer: number
-  /** The displayed frame's position on the composition timeline, or -1. */
-  frameTimeUs: Micros
-  /** What the transport was asked for. Not the same thing. */
+  /** Where the transport is — what was asked for, not what is on screen. */
   clockUs: Micros
   /** Bumped by every seek and by closing. */
   generation: number
+  /** The output had a *new* buffer for this instant, not the last one again. */
+  fresh: boolean
+  /** A seek is in flight; nothing pulled while this is true has landed. */
+  seeking: boolean
   /** Handed-out buffers not yet given back. */
   outstanding: number
   ended: boolean

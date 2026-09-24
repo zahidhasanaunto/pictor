@@ -29,6 +29,15 @@
  * indistinguishable from the frame that was asked for.
  */
 @property(nonatomic, assign) uint64_t generation;
+/**
+ * True from the moment a seek is asked for until AVFoundation says it finished.
+ *
+ * The only trustworthy signal that a seek has landed. The output keeps
+ * answering for the old position while one is in flight, and nothing about
+ * those buffers says so — see the note on `pullFrame` about what
+ * `itemTimeForDisplay` actually reports.
+ */
+@property(nonatomic, assign) BOOL seeking;
 @end
 
 @implementation PictorComposition
@@ -108,6 +117,19 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
       [composition addMutableTrackWithMediaType:AVMediaTypeAudio
                                preferredTrackID:kCMPersistentTrackID_Invalid];
 
+  /*
+    What each clip occupies once it is placed, and how it has to be drawn.
+
+    Collected while inserting because the video composition below needs both —
+    a segment's time range *after* any speed scaling, and the source's own
+    orientation and size. Without it a track's `preferredTransform` is simply
+    ignored: an `AVMutableComposition` does not apply one, so a clip a camera
+    recorded sideways plays sideways.
+  */
+  NSMutableArray<NSValue *> *ranges = [NSMutableArray new];
+  NSMutableArray<NSValue *> *transforms = [NSMutableArray new];
+  NSMutableArray<NSValue *> *sizes = [NSMutableArray new];
+
   CMTime cursor = kCMTimeZero;
   for (NSDictionary *clip in clips) {
     NSString *uri = clip[@"uri"];
@@ -144,6 +166,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
       re-times audio with the video, so the two cannot drift apart the way two
       independently re-timed tracks can.
     */
+    CMTime placedStart = cursor;
     double speed = [clip[@"speed"] doubleValue];
     if (speed > 0 && fabs(speed - 1.0) > 1e-6) {
       CMTime inserted = CMTimeSubtract(CMTimeAdd(cursor, CMTimeRangeGetEnd(range)),
@@ -156,9 +179,74 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
     } else {
       cursor = CMTimeAdd(cursor, range.duration);
     }
+    [ranges addObject:[NSValue valueWithCMTimeRange:
+        CMTimeRangeFromTimeToTime(placedStart, cursor)]];
+    [transforms addObject:[NSValue valueWithCGAffineTransform:
+        sourceVideo.preferredTransform]];
+    [sizes addObject:[NSValue valueWithCGSize:sourceVideo.naturalSize]];
   }
 
+  /*
+    One render size for the whole composition, and every clip fitted into it.
+
+    A reel has one output frame; the clips do not have to agree with it or with
+    each other. The first clip's *displayed* size is the reel's shape — its
+    stored size would be the wrong answer for anything recorded sideways — and
+    each segment is rotated by its own `preferredTransform`, scaled to fit, and
+    centred. Letterboxing is the honest result when shapes differ; cropping
+    would silently discard picture nobody asked to lose.
+  */
+  CGSize renderSize = CGSizeMake(270, 480);
+  if (sizes.count > 0) {
+    CGSize natural = [sizes[0] CGSizeValue];
+    CGRect shown = CGRectApplyAffineTransform(
+        CGRectMake(0, 0, natural.width, natural.height),
+        [transforms[0] CGAffineTransformValue]);
+    renderSize = CGSizeMake(fabs(shown.size.width), fabs(shown.size.height));
+  }
+
+  NSMutableArray<AVMutableVideoCompositionInstruction *> *instructions =
+      [NSMutableArray new];
+  for (NSUInteger i = 0; i < ranges.count; i++) {
+    CGSize natural = [sizes[i] CGSizeValue];
+    CGAffineTransform preferred = [transforms[i] CGAffineTransformValue];
+
+    CGRect shown = CGRectApplyAffineTransform(
+        CGRectMake(0, 0, natural.width, natural.height), preferred);
+    // The transform can map the rect to negative coordinates; bring it back to
+    // the origin before scaling, or half the picture is off the canvas.
+    CGAffineTransform placed = CGAffineTransformConcat(
+        preferred,
+        CGAffineTransformMakeTranslation(-shown.origin.x, -shown.origin.y));
+    CGFloat w = fabs(shown.size.width), h = fabs(shown.size.height);
+    CGFloat scale = MIN(renderSize.width / w, renderSize.height / h);
+    placed = CGAffineTransformConcat(placed,
+                                     CGAffineTransformMakeScale(scale, scale));
+    placed = CGAffineTransformConcat(
+        placed, CGAffineTransformMakeTranslation(
+                    (renderSize.width - w * scale) / 2.0,
+                    (renderSize.height - h * scale) / 2.0));
+
+    AVMutableVideoCompositionLayerInstruction *layer =
+        [AVMutableVideoCompositionLayerInstruction
+            videoCompositionLayerInstructionWithAssetTrack:video];
+    [layer setTransform:placed atTime:kCMTimeZero];
+
+    AVMutableVideoCompositionInstruction *instruction =
+        [AVMutableVideoCompositionInstruction videoCompositionInstruction];
+    instruction.timeRange = [ranges[i] CMTimeRangeValue];
+    instruction.layerInstructions = @[ layer ];
+    [instructions addObject:instruction];
+  }
+
+  AVMutableVideoComposition *videoComposition =
+      [AVMutableVideoComposition videoComposition];
+  videoComposition.renderSize = renderSize;
+  videoComposition.frameDuration = CMTimeMake(1, 30);
+  videoComposition.instructions = instructions;
+
   AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:composition];
+  if (instructions.count > 0) item.videoComposition = videoComposition;
   AVPlayerItemVideoOutput *output = [[AVPlayerItemVideoOutput alloc]
       initWithOutputSettings:PictorOutputSettings()];
   [item addOutput:output];
@@ -172,6 +260,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
   entry.duration = cursor;
   entry.outstanding = [NSMutableSet new];
   entry.generation = 1;
+  entry.seeking = NO;
 
   NSString *handle = [NSString stringWithFormat:@"pictor-%lu", (unsigned long)(++_next)];
   _open[handle] = entry;
@@ -183,49 +272,55 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
 
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(pullFrame : (NSString *)handle) {
   PictorComposition *entry = _open[handle];
-  if (!entry) return @"{\"buffer\":0,\"frameTimeUs\":-1,\"clockUs\":0,\"generation\":0,\"ended\":false}";
+  if (!entry)
+    return @"{\"buffer\":0,\"clockUs\":0,\"generation\":0,\"fresh\":false,"
+            "\"seeking\":false,\"outstanding\":0,\"ended\":false}";
 
   CMTime clock = [entry.player currentTime];
   /*
-    The frame's own presentation time, not the clock it was asked for.
+    Whether this is a *new* picture, asked before it is copied.
 
-    `copyPixelBufferForItemTime:itemTimeForDisplay:` fills the second parameter
-    with the item time the returned buffer is meant to be shown at, and that is
-    a different number from `[player currentTime]` — the clock keeps moving
-    while the output is still answering with the last decoded frame, and during
-    a seek it is the *requested* position rather than the one on screen. Passing
-    `nullptr` here, as the first version did, means a caller can only ever know
-    what was asked for.
+    `itemTimeForDisplay` looked like the frame's own presentation time and is
+    not: it came back as exactly the requested item time every time — 1 499 000,
+    2 499 000 — never quantised to a frame boundary, which a real presentation
+    time would be. So a filter comparing it against what was asked for was
+    comparing a number to itself, always agreed, and let a pre-seek picture
+    through as if it had landed. Measured: the module reported 1 500 000 while
+    the pixels were from 300 000.
+
+    `CVPixelBuffer` carries no presentation time, so with this API a frame's own
+    time is simply not available. What *is* available is whether the output has
+    something new for this instant, and whether a seek is still in flight. Those
+    two together are what a caller needs, and they are honest.
   */
-  CMTime displayTime = kCMTimeInvalid;
+  BOOL fresh = [entry.output hasNewPixelBufferForItemTime:clock];
   CVPixelBufferRef buffer = [entry.output copyPixelBufferForItemTime:clock
-                                                 itemTimeForDisplay:&displayTime];
+                                                 itemTimeForDisplay:nullptr];
   BOOL ended = CMTimeCompare(clock, entry.duration) >= 0;
   int64_t clockUs = (int64_t)llround(CMTimeGetSeconds(clock) * 1e6);
 
   if (!buffer) {
-    // No *new* buffer for this instant. The ordinary state between frames and
-    // while a seek settles — not an error, and not the end.
     return [NSString
-        stringWithFormat:@"{\"buffer\":0,\"frameTimeUs\":-1,\"clockUs\":%lld,"
-                          "\"generation\":%llu,\"ended\":%@}",
+        stringWithFormat:@"{\"buffer\":0,\"clockUs\":%lld,\"generation\":%llu,"
+                          "\"fresh\":false,\"seeking\":%@,\"outstanding\":%lu,"
+                          "\"ended\":%@}",
                          clockUs, (unsigned long long)entry.generation,
+                         entry.seeking ? @"true" : @"false",
+                         (unsigned long)entry.outstanding.count,
                          ended ? @"true" : @"false"];
   }
 
-  // Already retained by `copy…`; recorded so it can be released on request and
-  // swept if the caller never asks.
   [entry.outstanding addObject:[NSValue valueWithPointer:buffer]];
 
-  int64_t frameUs = CMTIME_IS_VALID(displayTime)
-                        ? (int64_t)llround(CMTimeGetSeconds(displayTime) * 1e6)
-                        : -1;
-
   return [NSString
-      stringWithFormat:@"{\"buffer\":%llu,\"frameTimeUs\":%lld,\"clockUs\":%lld,"
-                        "\"generation\":%llu,\"ended\":%@}",
-                       (unsigned long long)(uintptr_t)buffer, frameUs, clockUs,
+      stringWithFormat:@"{\"buffer\":%llu,\"clockUs\":%lld,\"generation\":%llu,"
+                        "\"fresh\":%@,\"seeking\":%@,\"outstanding\":%lu,"
+                        "\"ended\":%@}",
+                       (unsigned long long)(uintptr_t)buffer, clockUs,
                        (unsigned long long)entry.generation,
+                       fresh ? @"true" : @"false",
+                       entry.seeking ? @"true" : @"false",
+                       (unsigned long)entry.outstanding.count,
                        ended ? @"true" : @"false"];
 }
 
@@ -289,9 +384,17 @@ RCT_EXPORT_METHOD(seek : (NSString *)handle timeUs : (double)timeUs) {
     for a scrubber and useless for deciding which clip is on screen at a seam.
   */
   entry.generation += 1;
+  entry.seeking = YES;
+  __weak PictorComposition *weakEntry = entry;
   [entry.player seekToTime:PictorTime(timeUs)
            toleranceBefore:kCMTimeZero
-            toleranceAfter:kCMTimeZero];
+            toleranceAfter:kCMTimeZero
+         completionHandler:^(BOOL finished) {
+           // `finished` is NO when another seek superseded this one; either way
+           // this seek is no longer the one in flight, and the later one has
+           // already set the flag again.
+           if (finished) weakEntry.seeking = NO;
+         }];
 }
 
 RCT_EXPORT_METHOD(close : (NSString *)handle) {

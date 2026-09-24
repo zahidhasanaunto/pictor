@@ -44,24 +44,34 @@ export interface Spec extends TurboModule {
   seek(handle: string, timeUs: number): void
 
   /**
-   * The newest frame: a retained pixel buffer, and when it is *for*.
+   * The newest frame: a retained pixel buffer, and what is known about it.
    *
-   * Returns JSON `{ buffer, frameTimeUs, clockUs, generation, ended }`.
+   * Returns JSON `{ buffer, clockUs, generation, fresh, seeking, outstanding,
+   * ended }`.
    *
-   * - `buffer` is a pointer the Skia image factory understands, or 0 when no
-   *   new frame is ready.
-   * - `frameTimeUs` is the **output frame's own presentation time** in
-   *   composition time — where it sits on the timeline the clips were laid out
-   *   on, so it maps directly onto Pictor's project time. `-1` when the output
-   *   could not say.
-   * - `clockUs` is what the player was asked for, which is a different number:
-   *   the clock moves on while the output is still answering with the last
-   *   decoded frame, and during a seek it is the requested position rather than
-   *   the one on screen. Both are returned so a caller can tell them apart
-   *   instead of assuming they agree.
-   * - `generation` is bumped by every seek and by closing, so a frame produced
-   *   before a seek can be recognised after it.
-   * - `outstanding` is how many handed-out buffers have not been given back.
+   * ## There is no frame timestamp here, and that is not an omission
+   *
+   * An earlier version returned `frameTimeUs` from
+   * `copyPixelBufferForItemTime:itemTimeForDisplay:`, believing the out
+   * parameter to be the returned frame's own presentation time. It is not: it
+   * came back as exactly the requested item time every time — 1 499 000,
+   * 2 499 000 — never quantised to a frame boundary, which a real presentation
+   * time would be. A caller comparing it against what it asked for was
+   * comparing a number to itself, so it always agreed, and a picture from
+   * before a seek passed as though it had landed. Measured on the device: the
+   * module said 1 500 000 while the pixels were from 300 000.
+   *
+   * A `CVPixelBuffer` carries no presentation time, so with this API the
+   * frame's own time is not available at all. What is available, and what a
+   * caller actually needs:
+   *
+   * - `fresh` — the output has a *new* buffer for this instant, rather than
+   *   answering again with the last one it decoded.
+   * - `seeking` — a seek has been asked for and AVFoundation has not yet said
+   *   it finished. The only trustworthy signal that a position has landed.
+   * - `clockUs` — where the transport is, which is what was asked for.
+   * - `generation` — bumped by every seek and by closing.
+   * - `outstanding` — handed-out buffers not yet given back.
    *
    * The buffer is retained for the caller and released by {@link releaseFrame}.
    */

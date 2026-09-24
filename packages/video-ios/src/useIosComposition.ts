@@ -46,9 +46,9 @@ import { nativeVideoIos } from './native'
 export interface IosComposition {
   /** The newest accepted frame, on the UI runtime. */
   frame: SharedValue<SkImage | null>
-  /** That frame's own position on the composition timeline. */
-  frameTimeUs: SharedValue<Micros>
-  /** False while a seek has been asked for and no frame has arrived for it. */
+  /** Where the transport was when that frame was accepted. */
+  clockUs: SharedValue<Micros>
+  /** False while a seek is in flight or no fresh frame has arrived since. */
   settled: SharedValue<boolean>
   /** Buffers handed out and not yet given back. Should sit at zero or one. */
   outstanding: SharedValue<number>
@@ -67,13 +67,12 @@ export function useIosComposition(
   fps = 30,
 ): IosComposition {
   const frame = useSharedValue<SkImage | null>(null)
-  const frameTimeUs = useSharedValue(0)
+  const clockUs = useSharedValue(0)
   const settled = useSharedValue(true)
   const outstanding = useSharedValue(0)
   const [error, setError] = useState<string | null>(null)
   const [durationUs, setDurationUs] = useState(0)
   const handle = useRef<string | null>(null)
-  const wanted = useRef<Micros | null>(null)
 
   useEffect(() => {
     if (!clips || clips.length === 0) return
@@ -112,39 +111,34 @@ export function useIosComposition(
       if (open) {
         const pulled = JSON.parse(native.pullFrame(open)) as PulledFrame
         outstanding.value = pulled.outstanding
-        if (pulled.buffer !== 0 && pulled.frameTimeUs >= 0) {
-          const target = wanted.current
-          const landed =
-            target === null ||
-            Math.abs(pulled.frameTimeUs - target) <= SETTLE_TOLERANCE_US
-          if (landed) {
-            wanted.current = null
-            /*
-              Built on the UI runtime, released as soon as it exists.
+        /*
+          Accepted only when the seek has finished *and* the buffer is new.
 
-              The release goes back through `runOnJS` because it is a
-              synchronous TurboModule call and the UI runtime has no business
-              making one — and because it must happen *after* the image, which
-              is the only ordering this arrangement guarantees.
-            */
-            runOnUI((pointer: number, timeUs: number) => {
-              'worklet'
-              const factory = Skia?.Image?.MakeImageFromNativeBuffer
-              if (typeof factory !== 'function') return
-              const next = factory(BigInt(pointer) as never)
-              if (next) {
-                const previous = frame.value
-                frame.value = next
-                frameTimeUs.value = timeUs
-                settled.value = true
-                previous?.dispose()
-              }
-              runOnJS(releaseOnJs)(pointer)
-            })(pulled.buffer, pulled.frameTimeUs)
-          } else {
-            // A frame from before the seek. Give the buffer straight back.
-            native.releaseFrame(open, pulled.buffer)
-          }
+          Neither alone is enough. While a seek is in flight the output keeps
+          answering with the previous picture, and once it has finished the
+          first pulls can still be the old buffer handed back again — `fresh`
+          is what separates those. There is no frame timestamp to compare
+          against, and the one that looked like it was the requested time
+          echoed back.
+        */
+        const usable = pulled.buffer !== 0 && !pulled.seeking && pulled.fresh
+        if (pulled.buffer !== 0 && !usable) {
+          native.releaseFrame(open, pulled.buffer)
+        } else if (usable) {
+          runOnUI((pointer: number, at: number) => {
+            'worklet'
+            const factory = Skia?.Image?.MakeImageFromNativeBuffer
+            if (typeof factory !== 'function') return
+            const next = factory(BigInt(pointer) as never)
+            if (next) {
+              const previous = frame.value
+              frame.value = next
+              clockUs.value = at
+              settled.value = true
+              previous?.dispose()
+            }
+            runOnJS(releaseOnJs)(pointer)
+          })(pulled.buffer, pulled.clockUs)
         }
       }
       raf = requestAnimationFrame(tick)
@@ -160,7 +154,7 @@ export function useIosComposition(
       live = false
       if (raf !== null) cancelAnimationFrame(raf)
     }
-  }, [error, frame, frameTimeUs, settled, outstanding])
+  }, [error, frame, clockUs, settled, outstanding])
 
   const play = useCallback(() => {
     const open = handle.current
@@ -176,7 +170,6 @@ export function useIosComposition(
     (timeUs: Micros) => {
       const open = handle.current
       if (!open) return
-      wanted.current = timeUs
       settled.value = false
       nativeVideoIos()?.seek(open, timeUs)
     },
@@ -185,7 +178,7 @@ export function useIosComposition(
 
   return {
     frame,
-    frameTimeUs,
+    clockUs,
     settled,
     outstanding,
     durationUs: durationUs || compositionDurationUs(clips ?? []),
