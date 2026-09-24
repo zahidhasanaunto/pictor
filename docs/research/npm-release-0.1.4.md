@@ -1,6 +1,8 @@
-# Prepared: @pictor-sdk/video-android 0.1.4
+# Published: @pictor-sdk/video-android 0.1.4
 
-Status: audited, not published. Only the Android adapter is versioned; the
+Status: published by the user, tagged latest, and verified on 2026-09-24. The
+registry tarball was downloaded and compared byte-for-byte with the audited
+artifact; its SHA-512 integrity also matches. Only the Android adapter is versioned; the
 other eight packages keep their published versions and compatible peer ranges.
 
 ## Scope
@@ -41,7 +43,8 @@ Persistent sibling directory (outside git):
 - Integrity:
   `sha512-0RBAnoRco/LRlmekXq/AE89H7obbyucKV2p2NtEptJrKzyk/zAbW4UjDgQ+YcSDJKC+h925K93E/qVO/uLTfKg==`
 
-Publication remains the user's step. From the Pictor checkout:
+The user published this audited artifact. Original command, recorded for provenance
+(do not republish the same version):
 
 ```sh
 npm publish ../pictor-releases/video-android-0.1.4/video-android-0.1.4.tgz --access public
