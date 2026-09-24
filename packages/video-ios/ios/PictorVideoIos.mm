@@ -237,9 +237,17 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(pullFrame : (NSString *)handle) {
  * controls, and it is the kind that fails as a torn frame under load rather
  * than as an error.
  */
-RCT_EXPORT_METHOD(releaseFrame : (NSString *)handle buffer : (double)pointer) {
+/*
+  Synchronous, because ownership is an ordering question.
+
+  As an asynchronous export this was queued while a synchronous
+  `outstandingFrames` read ran ahead of it — the count came back unchanged and
+  looked exactly like a release that had not worked. Anything a caller needs to
+  have happened *before* its next call cannot be the kind that gets queued.
+*/
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(releaseFrame : (NSString *)handle buffer : (double)pointer) {
   PictorComposition *entry = _open[handle];
-  if (!entry) return;
+  if (!entry) return @(0);
   CVPixelBufferRef given = (CVPixelBufferRef)(uintptr_t)pointer;
   NSValue *key = [NSValue valueWithPointer:given];
   // Only a buffer this module handed out, and only once: a double release of a
@@ -248,6 +256,7 @@ RCT_EXPORT_METHOD(releaseFrame : (NSString *)handle buffer : (double)pointer) {
     [entry.outstanding removeObject:key];
     CVPixelBufferRelease(given);
   }
+  return @(entry.outstanding.count);
 }
 
 /** How many handed-out buffers have not been given back. */

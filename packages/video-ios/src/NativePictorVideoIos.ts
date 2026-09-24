@@ -74,8 +74,12 @@ export interface Spec extends TurboModule {
    * image is no longer in use" is an assumption about a renderer this package
    * does not control, and one that would fail as a torn frame under load rather
    * than as an error.
+   *
+   * Synchronous, and returns the remaining outstanding count. As an
+   * asynchronous method it was queued while a synchronous read ran ahead of it,
+   * and the unchanged count looked exactly like a release that had not worked.
    */
-  releaseFrame(handle: string, buffer: number): void
+  releaseFrame(handle: string, buffer: number): number
 
   /** How many handed-out buffers have not been given back. */
   outstandingFrames(handle: string): number
