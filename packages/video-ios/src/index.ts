@@ -1,0 +1,22 @@
+/**
+ * `@pictor-sdk/video-ios` — iOS video playback and export for Pictor.
+ *
+ * The Apple counterpart to `@pictor-sdk/video-android`, and deliberately not a
+ * translation of it. Android publishes a persistent external-OES texture and
+ * hands Skia a long-lived `SkImage` over it; there is no such thing on iOS,
+ * where Skia runs on Metal. What crosses instead is a decoded `SkImage` per
+ * frame, which is the type the shared composition path already draws — so the
+ * timeline, the scene resolver, history, text, music and the export contracts
+ * are reused rather than reimplemented.
+ *
+ * @experimental Every export here may change before 1.0.
+ */
+
+export {
+  msFromUs,
+  usFromSeconds,
+  wrapSkiaVideo,
+  type IosVideoSource,
+  type SkiaVideoLike,
+  type VideoRotation,
+} from './videoSource'

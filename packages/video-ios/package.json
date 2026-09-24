@@ -1,0 +1,39 @@
+{
+  "name": "@pictor-sdk/video-ios",
+  "version": "0.0.0",
+  "description": "Optional iOS video playback and export adapter for Pictor.",
+  "license": "MIT",
+  "main": "./dist/index.js",
+  "module": "./dist/index.mjs",
+  "types": "./dist/index.d.ts",
+  "files": [
+    "dist",
+    "src",
+    "LICENSE",
+    "README.md",
+    "!src/**/*.test.*",
+    "!dist/**/*.test.*"
+  ],
+  "scripts": {
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit"
+  },
+  "peerDependencies": {
+    "@pictor-sdk/video-core": "workspace:^",
+    "react-native": ">=0.76.0",
+    "@shopify/react-native-skia": ">=2.0.0",
+    "react": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@pictor-sdk/video-core": "workspace:*",
+    "react-native": "^0.81.0",
+    "tsup": "^8.0.0",
+    "typescript": "^5.8.3",
+    "vitest": "^2.0.0",
+    "react": "^19.1.0",
+    "@types/react": "^19.0.0"
+  },
+  "publishConfig": { "access": "public" },
+  "sideEffects": false
+}
