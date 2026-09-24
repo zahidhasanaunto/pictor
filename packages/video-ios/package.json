@@ -8,7 +8,10 @@
   "types": "./dist/index.d.ts",
   "files": [
     "dist",
+    "ios",
     "src",
+    "PictorVideoIos.podspec",
+    "react-native.config.js",
     "LICENSE",
     "README.md",
     "!src/**/*.test.*",
@@ -39,5 +42,10 @@
   "publishConfig": {
     "access": "public"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "codegenConfig": {
+    "name": "PictorVideoIosSpec",
+    "type": "modules",
+    "jsSrcsDir": "src"
+  }
 }
