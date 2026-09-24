@@ -1,5 +1,21 @@
 # @pictor-sdk/video-android
 
+## 0.1.4
+
+### Patch Changes
+
+- Tag CompositionPlayer frames with the correct clip window from their project
+  presentation timestamp and compiled playlist boundaries. This prevents the
+  preview compositor from rejecting every frame after the first clip and holding
+  its last picture while playback continues.
+- Fix composition preview failing with IllegalArgumentException after trimming a
+  clip's start. Pass the original source duration to Media3, which applies clipping
+  and speed itself, rather than passing an already-trimmed duration.
+
+  Preserve latched-frame readiness on duplicate seeks to the same millisecond,
+  so releasing a scrub and pressing Play does not wait for a frame Media3 will
+  not emit for a no-op seek.
+
 ## 0.1.3
 
 ### Patch Changes
@@ -12,7 +28,7 @@
 
   A late listener can no longer forget a newer run. `Transformer.cancel()` never calls the listener, so a wedged run's completion can arrive after a newer export has registered itself — and the clear took no argument, so it forgot whichever run was current. The next cancel then found nothing to stop and nothing to release. It is now scoped to the handle it was given.
 
-  A stuck cancel can no longer hang the next export. Every run builds, starts and cancels on one looper thread, and `cancel()` joins Media3's internal threads — on a wedged pipeline, the stuck ones. A cancel that has not answered in three seconds retires that thread and the next job gets a fresh one. **This is recovery with a resource cost, not complete cleanup, and it should be read as such.** The retired thread is abandoned rather than killed, because nothing interrupts a blocked native join and quitting its looper would not either — so an unrecoverable wedge leaks one thread, permanently, for the life of the process. What the change buys is that the *next* export starts; what it does not do is release what the wedged one is holding. Measured across six consecutive wedges in one process the residue stayed flat — one `Transformer:Internal` thread, three `ExoPlayer`, nine codec — so it did not accumulate there, but that is one measurement on one device and not a guarantee. `retiredTransformerThreads` counts the retirements; nothing yet reports that count anywhere a person would see it. The settle is watched from a daemon thread, so cancelling still returns immediately and never holds the caller.
+  A stuck cancel can no longer hang the next export. Every run builds, starts and cancels on one looper thread, and `cancel()` joins Media3's internal threads — on a wedged pipeline, the stuck ones. A cancel that has not answered in three seconds retires that thread and the next job gets a fresh one. **This is recovery with a resource cost, not complete cleanup, and it should be read as such.** The retired thread is abandoned rather than killed, because nothing interrupts a blocked native join and quitting its looper would not either — so an unrecoverable wedge leaks one thread, permanently, for the life of the process. What the change buys is that the _next_ export starts; what it does not do is release what the wedged one is holding. Measured across six consecutive wedges in one process the residue stayed flat — one `Transformer:Internal` thread, three `ExoPlayer`, nine codec — so it did not accumulate there, but that is one measurement on one device and not a guarantee. `retiredTransformerThreads` counts the retirements; nothing yet reports that count anywhere a person would see it. The settle is watched from a daemon thread, so cancelling still returns immediately and never holds the caller.
 
 ## 0.1.2
 

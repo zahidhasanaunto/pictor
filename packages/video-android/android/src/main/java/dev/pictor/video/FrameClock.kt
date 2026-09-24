@@ -212,6 +212,11 @@ internal object FrameClock {
     /** From `VideoFrameMetadataListener`, before the frame is released. */
     @JvmStatic
     fun offer(ptsUs: Long, scheduledReleaseNs: Long) {
+        offerForWindow(ptsUs, scheduledReleaseNs, windowIndex)
+    }
+
+    /** Composition frames carry their own window, determined from their PTS. */
+    internal fun offerForWindow(ptsUs: Long, scheduledReleaseNs: Long, frameWindowIndex: Int) {
         val now = PlaybackAnchor.nowNs()
         /*
           How far ahead the renderer scheduled this frame.
@@ -239,7 +244,7 @@ internal object FrameClock {
         sample[Field.POSITION_AT_RELEASE_US] = PlaybackAnchor.positionAt(scheduledReleaseNs)
         sample[Field.FLAGS] = stateBits(anchor)
         sample[Field.ANCHOR_AGE_NS] = PlaybackAnchor.ageNs(scheduledReleaseNs)
-        sample[Field.WINDOW_INDEX] = windowIndex.toLong()
+        sample[Field.WINDOW_INDEX] = frameWindowIndex.toLong()
         synchronized(lock) {
             if (metadata.size >= CAPACITY) {
                 metadata.removeFirst()
