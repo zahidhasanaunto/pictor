@@ -1,4 +1,8 @@
+#ifdef RCT_NEW_ARCH_ENABLED
+#import <PictorVideoIosSpec/PictorVideoIosSpec.h>
+#else
 #import <React/RCTBridgeModule.h>
+#endif
 
 /**
  * AVFoundation decoding for Pictor, behind Pictor's own contracts.
@@ -15,5 +19,9 @@
  * built on it can show a picture and not say which one — which is not enough to
  * prove a composition is showing the right clip.
  */
+#ifdef RCT_NEW_ARCH_ENABLED
+@interface PictorVideoIos : NSObject <NativePictorVideoIosSpec>
+#else
 @interface PictorVideoIos : NSObject <RCTBridgeModule>
+#endif
 @end

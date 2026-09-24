@@ -44,15 +44,41 @@ export interface Spec extends TurboModule {
   seek(handle: string, timeUs: number): void
 
   /**
-   * The newest frame, as a retained pixel buffer and the time it is for.
+   * The newest frame: a retained pixel buffer, and when it is *for*.
    *
-   * Returns a JSON string: `{ buffer, timeUs, ended }`, where `buffer` is a
-   * pointer the Skia image factory understands, or 0 when no new frame is
-   * ready. **The buffer is retained for the caller**; the next `pullFrame` on
-   * the same handle releases the previous one, so a caller that stops pulling
-   * leaks exactly one frame and no more.
+   * Returns JSON `{ buffer, frameTimeUs, clockUs, generation, ended }`.
+   *
+   * - `buffer` is a pointer the Skia image factory understands, or 0 when no
+   *   new frame is ready.
+   * - `frameTimeUs` is the **output frame's own presentation time** in
+   *   composition time — where it sits on the timeline the clips were laid out
+   *   on, so it maps directly onto Pictor's project time. `-1` when the output
+   *   could not say.
+   * - `clockUs` is what the player was asked for, which is a different number:
+   *   the clock moves on while the output is still answering with the last
+   *   decoded frame, and during a seek it is the requested position rather than
+   *   the one on screen. Both are returned so a caller can tell them apart
+   *   instead of assuming they agree.
+   * - `generation` is bumped by every seek and by closing, so a frame produced
+   *   before a seek can be recognised after it.
+   * - `outstanding` is how many handed-out buffers have not been given back.
+   *
+   * The buffer is retained for the caller and released by {@link releaseFrame}.
    */
   pullFrame(handle: string): string
+
+  /**
+   * Release a buffer once it has finished being drawn.
+   *
+   * Deliberately not tied to the next pull: "the next pull means the previous
+   * image is no longer in use" is an assumption about a renderer this package
+   * does not control, and one that would fail as a torn frame under load rather
+   * than as an error.
+   */
+  releaseFrame(handle: string, buffer: number): void
+
+  /** How many handed-out buffers have not been given back. */
+  outstandingFrames(handle: string): number
 
   /** Where the player is now, in composition time. */
   currentTimeUs(handle: string): number

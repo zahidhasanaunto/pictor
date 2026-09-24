@@ -12,7 +12,16 @@
  * @experimental Every export here may change before 1.0.
  */
 
+export { nativeVideoIos, type NativeVideoIos } from './native'
+
 export { useIosVideoFrame } from './useIosVideoFrame'
+
+export {
+  clipAt,
+  compositionDurationUs,
+  type CompositionClip,
+  type PulledFrame,
+} from './composition'
 
 export {
   msFromUs,
