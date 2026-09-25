@@ -15,6 +15,18 @@
 export { nativeVideoIos, type NativeVideoIos } from './native'
 
 export {
+  createIosVideoExporter,
+  VideoExportRejected,
+  type IosExporterOptions,
+} from './exporter'
+
+export {
+  backgroundHexOf,
+  clipsFromProject,
+  type ProjectClipsResult,
+} from './projectClips'
+
+export {
   settleToleranceUs,
   useIosComposition,
   type IosComposition,

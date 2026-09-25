@@ -39,6 +39,16 @@
  * `itemTimeForDisplay` actually reports.
  */
 @property(nonatomic, assign) BOOL seeking;
+/**
+ * Kept so an export can reuse exactly what is on screen.
+ *
+ * An export that rebuilt the composition from the same description would be a
+ * second interpretation of it, and the two could disagree about a trim or a
+ * rate while both looked reasonable. Exporting the object the preview is
+ * playing removes that possibility rather than testing for it.
+ */
+@property(nonatomic, strong) AVMutableComposition *composition;
+@property(nonatomic, strong) AVMutableVideoComposition *videoComposition;
 @end
 
 @implementation PictorComposition
@@ -54,6 +64,8 @@
 
 @implementation PictorVideoIos {
   NSMutableDictionary<NSString *, PictorComposition *> *_open;
+  NSMutableDictionary<NSString *, AVAssetExportSession *> *_exports;
+  NSMutableDictionary<NSString *, NSString *> *_exportPaths;
   NSUInteger _next;
 }
 
@@ -75,6 +87,8 @@ RCT_EXPORT_MODULE()
 - (instancetype)init {
   if (self = [super init]) {
     _open = [NSMutableDictionary new];
+    _exports = [NSMutableDictionary new];
+    _exportPaths = [NSMutableDictionary new];
     _next = 0;
   }
   return self;
@@ -156,9 +170,12 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
     }
     AVAssetTrack *sourceAudio =
         [[asset tracksWithMediaType:AVMediaTypeAudio] firstObject];
-    if (sourceAudio) {
-      // A clip with no audio is a valid input, so a missing track is skipped
-      // rather than failing the composition.
+    if (sourceAudio && ![clip[@"muted"] boolValue]) {
+      // A clip with no audio, or one the project has muted, is a valid input:
+      // it is skipped rather than failing the composition. The track still
+      // advances, because the next insert is at its own `cursor` — so a silent
+      // clip leaves silence of exactly its own length rather than pulling the
+      // following clip's sound forward over it.
       [audio insertTimeRange:range ofTrack:sourceAudio atTime:cursor error:nil];
     }
 
@@ -293,6 +310,8 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
             toleranceAfter:kCMTimeZero];
   entry.output = output;
   entry.duration = cursor;
+  entry.composition = composition;
+  entry.videoComposition = instructions.count > 0 ? videoComposition : nil;
   entry.outstanding = [NSMutableSet new];
   entry.generation = 1;
   entry.seeking = NO;
@@ -430,6 +449,169 @@ RCT_EXPORT_METHOD(seek : (NSString *)handle timeUs : (double)timeUs) {
            // already set the flag again.
            if (finished) weakEntry.seeking = NO;
          }];
+}
+
+/**
+ * Export the composition that is open, to a file.
+ *
+ * Asynchronous by nature, so this returns an id immediately and progress is
+ * polled. The alternative — a promise that resolves at the end — gives a caller
+ * nothing to show for the minute in between, and nothing to cancel.
+ *
+ * The spec arrives as JSON rather than as parameters because every change to
+ * this module's signature costs a `pod install` before the next build will even
+ * link, and two of those have already been spent on discovering that the hard
+ * way. Fields: `path` (empty means a unique file in the app's temporary
+ * directory), `scale`, `fps`.
+ */
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(startExport
+                                       : (NSString *)handle spec
+                                       : (NSString *)specJson) {
+  PictorComposition *entry = _open[handle];
+  if (!entry) return @"{\"ok\":false,\"error\":\"no such composition\"}";
+
+  NSDictionary *spec = [NSJSONSerialization
+      JSONObjectWithData:[specJson dataUsingEncoding:NSUTF8StringEncoding]
+                 options:0
+                   error:nil];
+  if (![spec isKindOfClass:[NSDictionary class]]) spec = @{};
+
+  NSString *path = spec[@"path"];
+  if (![path isKindOfClass:[NSString class]] || path.length == 0) {
+    path = [NSTemporaryDirectory()
+        stringByAppendingPathComponent:[NSString stringWithFormat:@"pictor-export-%@.mp4",
+                                                                  [[NSUUID UUID] UUIDString]]];
+  }
+  /*
+    Refusing an existing file is the *default*, and it is AVFoundation's own
+    check that does it.
+
+    `VideoExportFileDestination.overwrite` promises a refusal that cannot lose a
+    race, and testing for the file here and writing it afterwards is two steps
+    with a gap something else can create the target inside. So nothing is
+    removed unless overwriting was asked for, and the export session's own
+    atomic refusal is what reports the collision.
+  */
+  if ([spec[@"overwrite"] boolValue]) {
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+  }
+  [[NSFileManager defaultManager]
+            createDirectoryAtPath:[path stringByDeletingLastPathComponent]
+      withIntermediateDirectories:YES
+                       attributes:nil
+                            error:nil];
+
+  AVAssetExportSession *session = [[AVAssetExportSession alloc]
+      initWithAsset:entry.composition
+         presetName:AVAssetExportPresetHighestQuality];
+  if (!session) return @"{\"ok\":false,\"error\":\"could not create an export session\"}";
+
+  session.outputURL = [NSURL fileURLWithPath:path];
+  session.outputFileType = AVFileTypeMPEG4;
+
+  /*
+    The same video composition the preview is playing.
+
+    Not a rebuilt one: an export that re-derived the composition from the same
+    description would be a *second* interpretation of it, and the two could
+    disagree about a trim, a rate or an orientation while both looked
+    reasonable. Exporting the object on screen removes that possibility instead
+    of testing for it.
+
+    Scale and frame rate are the two things an export may legitimately change,
+    so they are applied to a copy — leaving the preview's own composition alone.
+  */
+  AVMutableVideoComposition *video = entry.videoComposition;
+  if (video) {
+    double scale = [spec[@"scale"] isKindOfClass:[NSNumber class]] ? [spec[@"scale"] doubleValue] : 1.0;
+    double fps = [spec[@"fps"] isKindOfClass:[NSNumber class]] ? [spec[@"fps"] doubleValue] : 0.0;
+    if (scale > 0 && scale != 1.0) {
+      video = [video mutableCopy];
+      // Rounded to even: H.264 chroma is subsampled by two, and an odd render
+      // size is rejected by the encoder rather than quietly adjusted.
+      CGSize size = video.renderSize;
+      video.renderSize = CGSizeMake(round(size.width * scale / 2) * 2,
+                                    round(size.height * scale / 2) * 2);
+    }
+    if (fps > 0) {
+      if (video == entry.videoComposition) video = [video mutableCopy];
+      video.frameDuration = CMTimeMake(1000, (int32_t)round(fps * 1000));
+    }
+    session.videoComposition = video;
+  }
+
+  NSString *exportId = [NSString stringWithFormat:@"export-%lu", (unsigned long)(++_next)];
+  _exports[exportId] = session;
+  _exportPaths[exportId] = path;
+  [session exportAsynchronouslyWithCompletionHandler:^{
+    // Deliberately empty: status is polled. A completion handler that resolved
+    // a promise would leave a caller nothing to show, and nothing to cancel,
+    // for the whole encode.
+  }];
+  return [NSString stringWithFormat:@"{\"ok\":true,\"exportId\":\"%@\",\"path\":\"%@\"}",
+                                    exportId, path];
+}
+
+/** Where an export has got to: `waiting`, `exporting`, `completed`, `failed`, `cancelled`. */
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(exportStatus : (NSString *)exportId) {
+  AVAssetExportSession *session = _exports[exportId];
+  if (!session) return @"{\"state\":\"unknown\",\"progress\":0,\"error\":\"\",\"path\":\"\",\"bytes\":0}";
+  NSString *state = @"waiting";
+  switch (session.status) {
+    case AVAssetExportSessionStatusExporting: state = @"exporting"; break;
+    case AVAssetExportSessionStatusCompleted: state = @"completed"; break;
+    case AVAssetExportSessionStatusFailed: state = @"failed"; break;
+    case AVAssetExportSessionStatusCancelled: state = @"cancelled"; break;
+    default: break;
+  }
+  /*
+    The reason, not just the failure.
+
+    `localizedDescription` alone is "The operation could not be completed",
+    which sends a caller nowhere. `localizedFailureReason` is the part that
+    names what went wrong, and the code is what a bug report can be matched on.
+  */
+  NSString *reason = @"";
+  if (session.error) {
+    reason = [NSString stringWithFormat:@"%@ (%@; code %ld)",
+                                        session.error.localizedDescription ?: @"failed",
+                                        session.error.localizedFailureReason ?: @"no reason given",
+                                        (long)session.error.code];
+    reason = [reason stringByReplacingOccurrencesOfString:@"\"" withString:@"'"];
+    reason = [reason stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+  }
+  NSString *path = _exportPaths[exportId] ?: @"";
+  // Size is the cheap, honest liveness signal: a progress number that has not
+  // moved could mean either a slow segment or a dead encoder, and a file that
+  // is still growing tells the two apart.
+  NSNumber *bytes = [[NSFileManager defaultManager] attributesOfItemAtPath:path
+                                                                     error:nil][NSFileSize];
+  return [NSString
+      stringWithFormat:@"{\"state\":\"%@\",\"progress\":%.4f,\"error\":\"%@\",\"path\":\"%@\",\"bytes\":%llu}",
+                       state, session.progress, reason, path,
+                       (unsigned long long)[bytes unsignedLongLongValue]];
+}
+
+RCT_EXPORT_METHOD(cancelExport : (NSString *)exportId) {
+  [_exports[exportId] cancelExport];
+}
+
+/**
+ * Forget an export.
+ *
+ * `keepOutput` is honoured only for one that completed: a cancelled or failed
+ * export must never leave a partial file behind that a caller could mistake for
+ * a result.
+ */
+RCT_EXPORT_METHOD(disposeExport : (NSString *)exportId keepOutput : (BOOL)keepOutput) {
+  AVAssetExportSession *session = _exports[exportId];
+  NSString *path = _exportPaths[exportId];
+  BOOL finished = session && session.status == AVAssetExportSessionStatusCompleted;
+  if (path && !(finished && keepOutput)) {
+    [[NSFileManager defaultManager] removeItemAtPath:path error:nil];
+  }
+  [_exports removeObjectForKey:exportId];
+  [_exportPaths removeObjectForKey:exportId];
 }
 
 RCT_EXPORT_METHOD(close : (NSString *)handle) {

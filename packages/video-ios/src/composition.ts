@@ -34,6 +34,8 @@ export interface CompositionClip {
   sourceOutUs: Micros
   /** 1 is unchanged. Applied by scaling the inserted range. */
   speed: number
+  /** Leave this clip's own sound out. Its span still occupies silence. */
+  muted?: boolean
 }
 
 /**

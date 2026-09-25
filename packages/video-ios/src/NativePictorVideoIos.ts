@@ -98,6 +98,46 @@ export interface Spec extends TurboModule {
 
   /** Where the player is now, in composition time. */
   currentTimeUs(handle: string): number
+
+  /**
+   * Export the open composition.
+   *
+   * Returns `{ ok, exportId, path }` or `{ ok: false, error }`. Asynchronous by
+   * nature, so progress is polled rather than awaited: a promise that resolved
+   * at the end would give a caller nothing to show for the whole encode, and
+   * nothing to cancel.
+   *
+   * The exported picture comes from the *same* composition and video
+   * composition the preview is playing, so the two cannot disagree about a
+   * trim, a rate or an orientation.
+   *
+   * `spec` is JSON — `{ path?, scale?, fps? }` — rather than parameters,
+   * because every change to this module's signature costs a `pod install`
+   * before the next build will link. An empty `path` means a unique file in the
+   * app's temporary directory.
+   */
+  startExport(handle: string, spec: string): string
+
+  /**
+   * `{ state, progress, error, path, bytes }` — `waiting`, `exporting`,
+   * `completed`, `failed`, `cancelled` or `unknown`.
+   *
+   * `error` carries the failure *reason* and code as well as its description:
+   * `localizedDescription` alone is "The operation could not be completed",
+   * which sends a caller nowhere. `bytes` is the output file's current size —
+   * the signal that tells a slow segment apart from a dead encoder when
+   * `progress` has not moved.
+   */
+  exportStatus(exportId: string): string
+
+  cancelExport(exportId: string): void
+
+  /**
+   * Forget an export. `keepOutput` is honoured only for one that completed —
+   * a cancelled or failed export never leaves a partial file that could be
+   * mistaken for a result.
+   */
+  disposeExport(exportId: string, keepOutput: boolean): void
 }
 
 export default TurboModuleRegistry.get<Spec>('PictorVideoIos')

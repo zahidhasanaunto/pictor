@@ -63,7 +63,8 @@ parameter was added and every call threw.
 | --- | --- |
 | preview: load, draw, play/pause, seek, background, dispose | **verified on device** |
 | composition playback | **verified on device**, 13 of 13 positions |
-| export | not started |
+| export: trimmed multi-clip, speed, original audio | **written and compiled**, not yet run on a device |
+| export: text overlays, added music | not started |
 
 ### What slice 2 demonstrated
 
