@@ -30,10 +30,12 @@ export interface Spec extends TurboModule {
    * Build a composition and open it.
    *
    * `clipsJson` is what `video-core` compiled: an array of
-   * `{ uri, sourceInUs, sourceOutUs, speed }` in timeline order. Returns a JSON
-   * string with the handle and the composition's own duration, or an error.
+   * `{ uri, sourceInUs, sourceOutUs, speed }` in timeline order. `background`
+   * is `#rrggbb` for what shows where a clip does not fill the frame — the
+   * project's own background; a reel wants black. Returns a JSON string with
+   * the handle and the composition's own duration, or an error.
    */
-  openComposition(clipsJson: string): string
+  openComposition(clipsJson: string, background: string): string
 
   /** Release everything held for a handle. Idempotent. */
   close(handle: string): void

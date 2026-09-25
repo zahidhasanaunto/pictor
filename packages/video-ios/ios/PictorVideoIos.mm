@@ -1,6 +1,7 @@
 #import "PictorVideoIos.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <UIKit/UIKit.h>
 #import <CoreVideo/CoreVideo.h>
 
 /** One open composition: the transport, its output, and the frame in flight. */
@@ -99,7 +100,9 @@ static NSDictionary *PictorOutputSettings(void) {
   };
 }
 
-RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) {
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
+                                       : (NSString *)clipsJson background
+                                       : (NSString *)backgroundHex) {
   NSError *error = nil;
   NSArray *clips = [NSJSONSerialization
       JSONObjectWithData:[clipsJson dataUsingEncoding:NSUTF8StringEncoding]
@@ -205,6 +208,26 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
     renderSize = CGSizeMake(fabs(shown.size.width), fabs(shown.size.height));
   }
 
+  /*
+    What shows where a clip does not fill the frame.
+
+    A reel has one shape and its clips need not share it, so something is behind
+    the letterbox. It belongs to the project — `VideoProject.background` already
+    says what it is — and defaults to black, which is what a reel wants. It sits
+    on each instruction rather than on the composition, which is where
+    AVFoundation keeps it.
+  */
+  CGColorRef background = [UIColor blackColor].CGColor;
+  if (backgroundHex.length == 7 && [backgroundHex hasPrefix:@"#"]) {
+    unsigned int rgb = 0;
+    [[NSScanner scannerWithString:[backgroundHex substringFromIndex:1]]
+        scanHexInt:&rgb];
+    background = [[UIColor colorWithRed:((rgb >> 16) & 0xFF) / 255.0
+                                  green:((rgb >> 8) & 0xFF) / 255.0
+                                   blue:(rgb & 0xFF) / 255.0
+                                  alpha:1] CGColor];
+  }
+
   NSMutableArray<AVMutableVideoCompositionInstruction *> *instructions =
       [NSMutableArray new];
   for (NSUInteger i = 0; i < ranges.count; i++) {
@@ -235,6 +258,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
     AVMutableVideoCompositionInstruction *instruction =
         [AVMutableVideoCompositionInstruction videoCompositionInstruction];
     instruction.timeRange = [ranges[i] CMTimeRangeValue];
+    instruction.backgroundColor = background;
     instruction.layerInstructions = @[ layer ];
     [instructions addObject:instruction];
   }
@@ -253,9 +277,20 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)clipsJson) 
 
   PictorComposition *entry = [PictorComposition new];
   entry.player = [AVPlayer playerWithPlayerItem:item];
-  // Opened paused and at the beginning. A transport that is already running
-  // when nobody said so is a state no caller can reason about.
+  /*
+    Paused *and* at the beginning, which are two separate things.
+
+    Pausing alone was not enough: with a video composition attached the player
+    reported 566 667 µs the first time it was asked, and the picture matched —
+    so the first seek of a session was competing with a position nobody had
+    chosen. A transport that is neither running nor where it says it is is a
+    state no caller can reason about, and it is the same normalisation the
+    `Skia.Video` path needed for the same reason.
+  */
   [entry.player pause];
+  [entry.player seekToTime:kCMTimeZero
+           toleranceBefore:kCMTimeZero
+            toleranceAfter:kCMTimeZero];
   entry.output = output;
   entry.duration = cursor;
   entry.outstanding = [NSMutableSet new];

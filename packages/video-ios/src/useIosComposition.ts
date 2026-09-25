@@ -65,6 +65,8 @@ const SETTLE_TOLERANCE_US = 40_000
 export function useIosComposition(
   clips: readonly CompositionClip[] | null,
   fps = 30,
+  /** What shows where a clip does not fill the frame. The project's own. */
+  background = '#000000',
 ): IosComposition {
   const frame = useSharedValue<SkImage | null>(null)
   const clockUs = useSharedValue(0)
@@ -83,7 +85,9 @@ export function useIosComposition(
     }
     let opened: string | null = null
     try {
-      const result = JSON.parse(native.openComposition(JSON.stringify(clips)))
+      const result = JSON.parse(
+        native.openComposition(JSON.stringify(clips), background),
+      )
       if (!result.ok) throw new Error(String(result.error))
       opened = result.handle as string
       handle.current = opened
@@ -97,7 +101,7 @@ export function useIosComposition(
       handle.current = null
       if (opened) native.close(opened)
     }
-  }, [clips])
+  }, [clips, background])
 
   useEffect(() => {
     const native = nativeVideoIos()
