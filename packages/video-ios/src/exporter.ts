@@ -225,6 +225,9 @@ export function createIosVideoExporter(
           JSON.stringify({
             clips,
             background: backgroundHexOf(project),
+            // The project's rate, so the composition the export encodes is the
+            // one the preview plays rather than a 30 fps stand-in for it.
+            fps: project.fps,
             audio: music,
             audioLanes: laneCountOf(music),
           }),

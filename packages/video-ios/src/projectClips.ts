@@ -33,6 +33,11 @@ export interface ProjectClipsResult {
   problems: string[]
 }
 
+/**
+ * Read a project into the clips a composition is built from.
+ *
+ * @experimental
+ */
 export function clipsFromProject(
   project: VideoProject,
   resolveSource: (
@@ -62,7 +67,11 @@ export function clipsFromProject(
   return { clips, problems }
 }
 
-/** The project's letterbox colour, as the adapter's `#rrggbb`. */
+/**
+ * The project's letterbox colour, as the adapter's `#rrggbb`.
+ *
+ * @experimental
+ */
 export function backgroundHexOf(project: VideoProject): string {
   // Transparent has no meaning in an H.264 frame, so it resolves to black —
   // the same answer a reel wants, and stated here rather than guessed natively.

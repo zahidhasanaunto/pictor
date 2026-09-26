@@ -1,7 +1,17 @@
-/* eslint-disable @typescript-eslint/no-wrapper-object-types --
- * React Native's codegen recognises the upper-cased `Object` as its
- * `UnsafeObject` type and rejects the primitive `object`. This file is a
- * codegen spec before it is TypeScript, so the generator's spelling wins.
+/**
+ * The codegen spec for the iOS adapter's native module.
+ *
+ * A generator input before it is TypeScript: every signature here is read by
+ * React Native's codegen to emit the Objective-C protocol the implementation
+ * must satisfy, so **changing anything in this file requires `pod install`
+ * before the next build will link**. Two builds have been spent discovering
+ * that — one where a return type changed from `void` to `number` and came back
+ * `undefined`, one where a method gained a parameter and threw
+ * `Exception in HostFunction: <unknown>`.
+ *
+ * Everything crosses as a string or a number for the same reason: the
+ * blocking-synchronous methods a synchronous contract needs cannot take richer
+ * types, so structured arguments are JSON.
  */
 import { TurboModuleRegistry, type TurboModule } from 'react-native'
 

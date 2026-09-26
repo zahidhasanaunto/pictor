@@ -7,6 +7,8 @@ import type { Spec } from './NativePictorVideoIos'
  * `get`, not `getEnforcing`: a host may install this package on a project that
  * also builds for Android, and asking for the module there must not throw at
  * import time. The caller decides what to do about its absence.
+ *
+ * @experimental
  */
 export function nativeVideoIos(): Spec | null {
   return TurboModuleRegistry.get<Spec>('PictorVideoIos') ?? null

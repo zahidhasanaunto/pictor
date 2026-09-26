@@ -193,8 +193,16 @@ describe('host-only dependencies stay in the host', () => {
 describe('invariant 4 — native code lives only in separately installed adapters', () => {
   const NATIVE = /\.podspec$|(^|\/)build\.gradle|(^|\/)CMakeLists\.txt$|(^|\/)app\.plugin\.js$|\.(java|kt|m|mm|h|cpp|swift)$/
 
-  /** Packages permitted to contain native code. Adding one is a decision. */
-  const ADAPTERS = ['video-android']
+  /**
+   * Packages permitted to contain native code. Adding one is a decision.
+   *
+   * Two, now: Android decodes through a persistent external-OES texture and
+   * iOS through AVFoundation, and neither mechanism exists on the other
+   * platform. Both are separately installable and neither is a dependency of
+   * anything the image editor pulls in, which is the property this list exists
+   * to keep true — the count is not what matters.
+   */
+  const ADAPTERS = ['video-android', 'video-ios']
 
   it('keeps every default-installed package free of it', () => {
     // The promise the library is sold on: no pods, no gradle edits, no config
@@ -236,14 +244,25 @@ describe('invariant 4 — native code lives only in separately installed adapter
     expect(offenders).toEqual([])
   })
 
-  it('keeps the adapter Android-only for now, and says so in one place', () => {
-    // iOS is deferred until the Android architecture is measured. An empty
-    // `ios` target in the autolink config is what makes that a skip rather
-    // than a build failure on a Mac.
-    const config = readFileSync(join(ROOT, 'packages/video-android/react-native.config.js'), 'utf8')
-    expect(config).toContain('ios: null')
-    const podspecs = walk(join(ROOT, 'packages/video-android')).filter((f) => f.endsWith('.podspec'))
-    expect(podspecs).toEqual([])
+  it('keeps each adapter to its own platform, and says so in one place', () => {
+    /*
+      Autolinking is the enforcement, not a convention.
+
+      Each adapter declares the platform it is *not* for as `null`, so installing
+      both leaves an Android build with no pod to resolve and an iOS build with
+      no Gradle project to configure. Without it, a host that installs one gets a
+      build failure on the other platform naming a module it never asked for.
+    */
+    const android = readFileSync(
+      join(ROOT, 'packages/video-android/react-native.config.js'), 'utf8')
+    expect(android).toContain('ios: null')
+    expect(walk(join(ROOT, 'packages/video-android')).filter((f) => f.endsWith('.podspec')))
+      .toEqual([])
+
+    const ios = readFileSync(join(ROOT, 'packages/video-ios/react-native.config.js'), 'utf8')
+    expect(ios).toContain('android: null')
+    expect(walk(join(ROOT, 'packages/video-ios')).filter((f) => f.endsWith('build.gradle')))
+      .toEqual([])
   })
 })
 

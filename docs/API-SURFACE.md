@@ -912,6 +912,44 @@ only when someone deliberately marks it.
 | `videoSurfaceSlot` | function | yes | experimental |
 | `windowAround` | function | yes | experimental |
 
+## @pictor-sdk/video-ios
+
+31 exported names.
+
+| name | kind | documented | stability |
+| --- | --- | --- | --- |
+| `backgroundHexOf` | function | yes | experimental |
+| `clipAt` | function | yes | experimental |
+| `clipsFromProject` | function | yes | experimental |
+| `CompositionClip` | interface | yes | experimental |
+| `compositionDurationUs` | function | yes | experimental |
+| `createIosRasterSink` | function | yes | experimental |
+| `createIosVideoExporter` | function | yes | experimental |
+| `IosAudioSpan` | interface | yes | experimental |
+| `IosComposition` | interface | yes | experimental |
+| `IosExporterOptions` | interface | yes | experimental |
+| `IosOverlayLayer` | interface | yes | experimental |
+| `IosRasterSink` | interface | yes | experimental |
+| `IosVideoSource` | interface | yes | experimental |
+| `laneCountOf` | function | yes | experimental |
+| `msFromUs` | function | yes | experimental |
+| `musicSpansFor` | function | yes | experimental |
+| `nativeVideoIos` | function | yes | experimental |
+| `NativeVideoIos` | unknown | unknown | unknown |
+| `overlayLayersFor` | function | yes | experimental |
+| `OverlayPreparationResult` | interface | yes | experimental |
+| `OverlayResourceDescriptor` | interface | yes | experimental |
+| `ProjectClipsResult` | interface | yes | experimental |
+| `PulledFrame` | interface | yes | experimental |
+| `settleToleranceUs` | function | yes | experimental |
+| `SkiaVideoLike` | interface | yes | experimental |
+| `useIosComposition` | function | yes | experimental |
+| `useIosVideoFrame` | function | yes | experimental |
+| `usFromMillis` | function | yes | experimental |
+| `VideoExportRejected` | class | yes | experimental |
+| `VideoRotation` | type | yes | experimental |
+| `wrapSkiaVideo` | function | yes | experimental |
+
 ## @pictor-sdk/video-skia
 
 81 exported names.
@@ -999,6 +1037,50 @@ only when someone deliberately marks it.
 | `VideoFrameRequest` | interface | yes | experimental |
 | `VideoFrameSource` | interface | yes | experimental |
 | `VideoSceneResources` | interface | yes | experimental |
+
+## @pictor-sdk/video-text
+
+37 exported names.
+
+| name | kind | documented | stability |
+| --- | --- | --- | --- |
+| `createFontCatalog` | function | yes | experimental |
+| `createTextDraft` | function | yes | experimental |
+| `createTextOverlay` | function | yes | experimental |
+| `CreateTextOverlayInput` | interface | yes | experimental |
+| `createTextOverlayRenderer` | function | yes | experimental |
+| `DecorationInput` | interface | yes | experimental |
+| `DEFAULT_TEXT_DURATION_US` | const | yes | experimental |
+| `DEFAULT_TEXT_SPAN` | const | yes | experimental |
+| `duplicateTextOverlay` | function | yes | experimental |
+| `faceById` | function | yes | experimental |
+| `faceIdentityMismatch` | function | yes | experimental |
+| `fontBlockedReason` | function | yes | experimental |
+| `FontCatalog` | interface | yes | experimental |
+| `FontCatalogAdapter` | interface | yes | experimental |
+| `FontCatalogSnapshot` | interface | yes | experimental |
+| `FontFace` | interface | yes | experimental |
+| `FontStatus` | type | yes | experimental |
+| `FontStoreLike` | interface | yes | experimental |
+| `isBlankText` | function | yes | experimental |
+| `OverlayPlacement` | interface | yes | experimental |
+| `placeOverlay` | function | yes | experimental |
+| `readTextData` | function | yes | experimental |
+| `retimeOverlay` | function | yes | experimental |
+| `SYSTEM_FACE` | const | yes | experimental |
+| `TextBleed` | interface | yes | experimental |
+| `TextDraft` | interface | yes | experimental |
+| `TextDraftCommit` | type | yes | experimental |
+| `TextDraftOptions` | interface | yes | experimental |
+| `TextOverlayRenderer` | interface | yes | experimental |
+| `TextOverlayRendererOptions` | interface | yes | experimental |
+| `textVisualBounds` | function | yes | experimental |
+| `validateTextOverlayData` | function | yes | experimental |
+| `withAlign` | function | yes | experimental |
+| `withDecoration` | function | yes | experimental |
+| `withMaxWidth` | function | yes | experimental |
+| `withSpanStyle` | function | yes | experimental |
+| `withText` | function | yes | experimental |
 
 ## @pictor-sdk/video-ui
 
@@ -1307,4 +1389,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1228 | 1210 | 0 | 487 | 738 | 3 |
+| 1296 | 1277 | 0 | 487 | 805 | 4 |

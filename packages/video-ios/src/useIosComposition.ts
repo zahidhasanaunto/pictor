@@ -42,6 +42,8 @@ import { nativeVideoIos } from './native'
  * asked for, the seek has not landed and {@link IosComposition.settled} is
  * false. A caller that needs the right picture waits for that rather than for a
  * timer.
+ *
+ * @experimental
  */
 export interface IosComposition {
   /** The newest accepted frame, on the UI runtime. */
@@ -59,11 +61,16 @@ export interface IosComposition {
   seek(timeUs: Micros): void
 }
 
-/** How close a frame has to be to the requested time to count as landed. */
-const SETTLE_TOLERANCE_US = 40_000
-
+/** @experimental */
 export function useIosComposition(
   clips: readonly CompositionClip[] | null,
+  /**
+   * Frames per second the composition is rendered at. The project's own.
+   *
+   * Passed through to the video composition rather than kept here: the preview
+   * and the export share that object, so a project at 24 or 60 must not meet a
+   * hard-coded 30 on the way to either.
+   */
   fps = 30,
   /** What shows where a clip does not fill the frame. The project's own. */
   background = '#000000',
@@ -86,7 +93,7 @@ export function useIosComposition(
     let opened: string | null = null
     try {
       const result = JSON.parse(
-        native.openComposition(JSON.stringify({ clips, background })),
+        native.openComposition(JSON.stringify({ clips, background, fps })),
       )
       if (!result.ok) throw new Error(String(result.error))
       opened = result.handle as string
@@ -193,7 +200,9 @@ export function useIosComposition(
   }
 }
 
-/** One frame interval, for callers that want the same tolerance. */
+/** One frame interval, for callers that want the same tolerance. *
+ * @experimental
+ */
 export function settleToleranceUs(fps: number): Micros {
   return Math.round(1_000_000 / Math.max(1, fps))
 }

@@ -29,7 +29,9 @@ export const PACKAGES = [
   'luts-classic',
   'video-core',
   'video-android',
+  'video-ios',
   'video-skia',
+  'video-text',
   'video-ui',
 ]
 const OUT = join(ROOT, 'docs/API-SURFACE.md')

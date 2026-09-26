@@ -10,6 +10,8 @@ import type { Micros } from '@pictor-sdk/video-core'
  * `CVPixelBuffer` carries no presentation time, so the honest signals are
  * whether the buffer is *new* and whether the seek that asked for it has
  * finished.
+ *
+ * @experimental
  */
 export interface PulledFrame {
   /** A pointer for Skia's native-buffer image factory, or 0 when none is ready. */
@@ -27,7 +29,9 @@ export interface PulledFrame {
   ended: boolean
 }
 
-/** One clip's place in a composition, as `video-core` compiled it. */
+/** One clip's place in a composition, as `video-core` compiled it. *
+ * @experimental
+ */
 export interface CompositionClip {
   uri: string
   sourceInUs: Micros
@@ -48,6 +52,8 @@ export interface CompositionClip {
  *
  * Returns the clip index and how far into that clip's *source* the time falls,
  * or `null` past the end.
+ *
+ * @experimental
  */
 export function clipAt(
   clips: readonly CompositionClip[],
@@ -67,7 +73,9 @@ export function clipAt(
   return null
 }
 
-/** The composition's total length, from the same walk. */
+/** The composition's total length, from the same walk. *
+ * @experimental
+ */
 export function compositionDurationUs(
   clips: readonly CompositionClip[],
 ): Micros {

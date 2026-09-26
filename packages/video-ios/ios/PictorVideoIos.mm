@@ -325,7 +325,17 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)specJson) {
   AVMutableVideoComposition *videoComposition =
       [AVMutableVideoComposition videoComposition];
   videoComposition.renderSize = renderSize;
-  videoComposition.frameDuration = CMTimeMake(1, 30);
+  /*
+    The project's frame rate, not a hard-coded 30.
+
+    Expressed over a thousand so a rate like 29.97 or 23.976 survives as the
+    rational it is; `CMTimeMake(1, (int32_t)fps)` would truncate both to whole
+    numbers and drift a frame every few seconds against the audio.
+  */
+  double projectFps = [spec[@"fps"] isKindOfClass:[NSNumber class]]
+                          ? [spec[@"fps"] doubleValue] : 0;
+  if (projectFps <= 0) projectFps = 30;
+  videoComposition.frameDuration = CMTimeMake(1000, (int32_t)llround(projectFps * 1000));
   videoComposition.instructions = instructions;
 
   /*
@@ -796,26 +806,34 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(startExport
         layer.zPosition = [overlay[@"z"] doubleValue];
 
         /*
-          Visible for its own span and at no other time.
+          Visible for its own span, from its very first frame.
 
-          An opacity keyframe with `calculationMode` set to discrete, rather
-          than two animations or a hidden flag: `beginTime` is in the
-          composition's own timeline via `AVCoreAnimationBeginTimeAtZero`, and a
-          `beginTime` of exactly zero is treated as "now" and would make an
-          overlay starting at 0 appear for the whole film.
+          The layer's own opacity is 0, so it is hidden before the animation
+          begins and again after it is removed. The animation is discrete with
+          two keyframes — `baseOpacity` then 0 — which holds the overlay on for
+          the whole of `[0, duration)` and turns it off exactly at the end.
+
+          The obvious construction is wrong in a way that costs one frame at
+          each end. Writing the values as `0, opacity, 0` to "fade in
+          instantly" makes the value at exactly `beginTime` the *first*
+          keyframe, which is 0 — so the frame covering the overlay's own start
+          time does not get it, and the whole caption slides one frame late.
+          Measured: frames 31..90 where the project said 30..89.
+
+          `beginTime` is composition time via `AVCoreAnimationBeginTimeAtZero`,
+          because a `beginTime` of exactly zero means "now" to Core Animation
+          and would leave an overlay starting at 0 on screen for the whole film.
         */
         double fromUs = [overlay[@"fromUs"] doubleValue];
         double toUs = [overlay[@"toUs"] doubleValue];
         double baseOpacity = overlay[@"opacity"] ? [overlay[@"opacity"] doubleValue] : 1.0;
         layer.opacity = 0;
         CAKeyframeAnimation *show = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
-        show.values = @[ @0, @(baseOpacity), @0 ];
-        show.keyTimes = @[ @0, @0.0001, @1 ];
+        show.values = @[ @(baseOpacity), @0 ];
+        show.keyTimes = @[ @0, @1 ];
         show.calculationMode = kCAAnimationDiscrete;
         show.beginTime = AVCoreAnimationBeginTimeAtZero + fromUs / 1e6;
         show.duration = MAX((toUs - fromUs) / 1e6, 1.0 / 1000);
-        show.removedOnCompletion = NO;
-        show.fillMode = kCAFillModeBackwards;
         [layer addAnimation:show forKey:@"pictor-span"];
 
         [parent addSublayer:layer];

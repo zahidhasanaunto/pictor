@@ -55,6 +55,7 @@ export interface IosVideoFrames {
   misses: SharedValue<number>
 }
 
+/** @experimental */
 export function useIosVideoFrame(
   /** The `Skia.Video` host object. A wrapper cannot be used here — see above. */
   video: SkiaVideoLike | null,

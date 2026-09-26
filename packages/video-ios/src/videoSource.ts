@@ -34,10 +34,14 @@ import type { Micros } from '@pictor-sdk/video-core'
  * can at least tell "not settled yet" from "settled wrong".
  */
 
-/** Rotation the container asks for, in degrees clockwise. */
+/** Rotation the container asks for, in degrees clockwise. *
+ * @experimental
+ */
 export type VideoRotation = 0 | 90 | 180 | 270
 
-/** The bits of `Skia.Video` this package uses. Narrow, so it can be faked. */
+/** The bits of `Skia.Video` this package uses. Narrow, so it can be faked. *
+ * @experimental
+ */
 export interface SkiaVideoLike {
   duration(): number
   framerate(): number
@@ -50,6 +54,7 @@ export interface SkiaVideoLike {
   setVolume(volume: number): void
 }
 
+/** @experimental */
 export interface IosVideoSource {
   /**
    * The decoder itself, for the frame loop.
@@ -87,7 +92,9 @@ export interface IosVideoSource {
   dispose(): void
 }
 
-/** Microseconds to the milliseconds Skia's seek takes. */
+/** Microseconds to the milliseconds Skia's seek takes. *
+ * @experimental
+ */
 export function msFromUs(us: Micros): number {
   return us / 1000
 }
@@ -100,6 +107,8 @@ export function msFromUs(us: Micros): number {
  * says only `number`. Reading it as seconds made a six-second clip report a
  * six-thousand-second timeline, and nothing in the types or the tests could
  * have caught that — the first device run did, on the readout.
+ *
+ * @experimental
  */
 export function usFromMillis(ms: number): Micros {
   // Rounded, not truncated: a 6.0 s asset reported as 5999.999 ms must not
@@ -114,6 +123,8 @@ export function usFromMillis(ms: number): Micros {
  * Takes the already-opened object rather than a URL so this stays testable and
  * so the caller owns the `Skia.Video(url)` call, which is asynchronous on some
  * platforms and synchronous on others.
+ *
+ * @experimental
  */
 export function wrapSkiaVideo(video: SkiaVideoLike): IosVideoSource {
   const size = video.size()
