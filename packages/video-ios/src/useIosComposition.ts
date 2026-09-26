@@ -86,7 +86,7 @@ export function useIosComposition(
     let opened: string | null = null
     try {
       const result = JSON.parse(
-        native.openComposition(JSON.stringify(clips), background),
+        native.openComposition(JSON.stringify({ clips, background })),
       )
       if (!result.ok) throw new Error(String(result.error))
       opened = result.handle as string

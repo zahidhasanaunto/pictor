@@ -35,7 +35,16 @@ export interface Spec extends TurboModule {
    * project's own background; a reel wants black. Returns a JSON string with
    * the handle and the composition's own duration, or an error.
    */
-  openComposition(clipsJson: string, background: string): string
+  /**
+   * Build a composition from `{ clips, background, audio }` as JSON.
+   *
+   * One object rather than a parameter each: every change to this module's
+   * signature costs a `pod install` before the next build will link, and three
+   * of those have already been spent learning that. `audio` is the compiled
+   * mix program's spans — the single answer to what is audible when, covering
+   * clip sound and music together.
+   */
+  openComposition(spec: string): string
 
   /** Release everything held for a handle. Idempotent. */
   close(handle: string): void
@@ -131,6 +140,22 @@ export interface Spec extends TurboModule {
   exportStatus(exportId: string): string
 
   cancelExport(exportId: string): void
+
+  /**
+   * Write one overlay raster to a working file, and return its path.
+   *
+   * Base64 because a blocking-synchronous TurboModule method cannot take an
+   * `ArrayBuffer`, and the sink contract this serves is synchronous — the
+   * rasteriser returns a descriptor naming the file it just wrote. The cost is
+   * a third again in string size for the moment it crosses; the alternative,
+   * an array of a million numbers, is far worse.
+   *
+   * Returns the path, or an empty string if it could not be written.
+   */
+  stageRaster(base64: string, name: string): string
+
+  /** Discard a staged raster. Idempotent. */
+  removeRaster(file: string): void
 
   /**
    * Forget an export. `keepOutput` is honoured only for one that completed —

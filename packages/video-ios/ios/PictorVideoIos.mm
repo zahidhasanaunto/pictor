@@ -1,6 +1,8 @@
 #import "PictorVideoIos.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <UIKit/UIKit.h>
 #import <UIKit/UIKit.h>
 #import <CoreVideo/CoreVideo.h>
 
@@ -49,6 +51,7 @@
  */
 @property(nonatomic, strong) AVMutableComposition *composition;
 @property(nonatomic, strong) AVMutableVideoComposition *videoComposition;
+@property(nonatomic, strong) AVMutableAudioMix *audioMix;
 @end
 
 @implementation PictorComposition
@@ -114,14 +117,19 @@ static NSDictionary *PictorOutputSettings(void) {
   };
 }
 
-RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
-                                       : (NSString *)clipsJson background
-                                       : (NSString *)backgroundHex) {
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)specJson) {
   NSError *error = nil;
-  NSArray *clips = [NSJSONSerialization
-      JSONObjectWithData:[clipsJson dataUsingEncoding:NSUTF8StringEncoding]
+  NSDictionary *spec = [NSJSONSerialization
+      JSONObjectWithData:[specJson dataUsingEncoding:NSUTF8StringEncoding]
                  options:0
                    error:&error];
+  if (![spec isKindOfClass:[NSDictionary class]]) {
+    return @"{\"ok\":false,\"error\":\"the composition spec is not an object\"}";
+  }
+  NSArray *clips = spec[@"clips"];
+  NSString *backgroundHex = [spec[@"background"] isKindOfClass:[NSString class]]
+                                ? spec[@"background"]
+                                : @"#000000";
   if (![clips isKindOfClass:[NSArray class]] || clips.count == 0) {
     return @"{\"ok\":false,\"error\":\"no clips\"}";
   }
@@ -130,9 +138,43 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
   AVMutableCompositionTrack *video =
       [composition addMutableTrackWithMediaType:AVMediaTypeVideo
                                preferredTrackID:kCMPersistentTrackID_Invalid];
+  /*
+    The clip-audio track, created here and filled in the loop below.
+
+    Deliberately alongside the video track and before any insert, and
+    deliberately fed from the *same* `AVURLAsset` the video insert uses, because
+    that is the arrangement that works. Moving these inserts out into a pass of
+    their own — same source windows, same timeline positions, verified
+    identical — made every one of them fail with a bare "the operation could
+    not be completed", and the export then produced a silent film. The
+    difference was never in the numbers, so the structure is what is kept.
+  */
   AVMutableCompositionTrack *audio =
       [composition addMutableTrackWithMediaType:AVMediaTypeAudio
                                preferredTrackID:kCMPersistentTrackID_Invalid];
+
+  /*
+    The added-sound tracks — music, voice-over, effects — also created before
+    any insert, for the same reason the clip-audio track is.
+
+    How many there are was decided in TypeScript, where the packing is ordinary
+    arithmetic and can be tested without a device: one lane per set of sounds
+    that do not overlap. Creating them here rather than on demand keeps every
+    audio track in this composition made at the same point in its life, which
+    is the one property the failing arrangement did not have.
+  */
+  NSArray *musicSpans = [spec[@"audio"] isKindOfClass:[NSArray class]] ? spec[@"audio"] : @[];
+  NSUInteger laneCount = [spec[@"audioLanes"] unsignedIntegerValue];
+  NSMutableArray<AVMutableCompositionTrack *> *lanes = [NSMutableArray new];
+  NSMutableArray<AVMutableAudioMixInputParameters *> *laneParams = [NSMutableArray new];
+  for (NSUInteger i = 0; i < laneCount; i++) {
+    AVMutableCompositionTrack *track =
+        [composition addMutableTrackWithMediaType:AVMediaTypeAudio
+                                 preferredTrackID:kCMPersistentTrackID_Invalid];
+    [lanes addObject:track];
+    [laneParams
+        addObject:[AVMutableAudioMixInputParameters audioMixInputParametersWithTrack:track]];
+  }
 
   /*
     What each clip occupies once it is placed, and how it has to be drawn.
@@ -286,7 +328,114 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
   videoComposition.frameDuration = CMTimeMake(1, 30);
   videoComposition.instructions = instructions;
 
+  /*
+    The added sound, placed exactly where the compiled mix program says.
+
+    Placement, gain and fades are all Pictor's answers, read out of
+    `compileAudioMixProgram` and passed straight through — this loop converts
+    microseconds to `CMTime` and nothing else. A fade's shape in particular is
+    the program's, so the preview and the export cannot disagree about it.
+  */
+  NSMutableArray<NSString *> *audioNotes = [NSMutableArray new];
+  for (NSDictionary *span in musicSpans) {
+    if (![span isKindOfClass:[NSDictionary class]]) continue;
+    NSString *uri = span[@"uri"];
+    NSUInteger lane = [span[@"lane"] unsignedIntegerValue];
+    if (![uri isKindOfClass:[NSString class]] || uri.length == 0 || lane >= lanes.count) continue;
+
+    NSURL *url = [uri hasPrefix:@"/"] ? [NSURL fileURLWithPath:uri] : [NSURL URLWithString:uri];
+    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAssetTrack *source = [[asset tracksWithMediaType:AVMediaTypeAudio] firstObject];
+    if (!source) {
+      return [NSString stringWithFormat:@"{\"ok\":false,\"error\":\"%@ has no audio track\"}",
+                                        uri.lastPathComponent];
+    }
+
+    double startUs = [span[@"startUs"] doubleValue];
+    CMTime at = PictorTime(startUs);
+    CMTimeRange window = CMTimeRangeFromTimeToTime(PictorTime([span[@"sourceInUs"] doubleValue]),
+                                                  PictorTime([span[@"sourceOutUs"] doubleValue]));
+    /*
+      Clamped to what the source actually holds.
+
+      A project can name a window longer than the file — a song trimmed to the
+      timeline's length when the timeline outlasts it — and an insert that
+      overruns the track fails outright rather than inserting what there is.
+    */
+    CMTime available = CMTimeSubtract(CMTimeRangeGetEnd(source.timeRange), window.start);
+    if (CMTimeCompare(available, window.duration) < 0) window.duration = available;
+
+    NSError *insertError = nil;
+    if (CMTimeCompare(window.duration, kCMTimeZero) <= 0 ||
+        ![lanes[lane] insertTimeRange:window ofTrack:source atTime:at error:&insertError]) {
+      /*
+        Sound that should be there and is not fails the composition.
+
+        The alternative is to note it and carry on, which is what produced a
+        silent film reported as a successful export. Silence has no symptom at
+        the time and none in the result until somebody plays it.
+      */
+      NSString *why = [[NSString
+          stringWithFormat:@"%@ would not insert at %.3fs: %@ (%@; code %ld)",
+                           uri.lastPathComponent, startUs / 1e6,
+                           insertError.localizedDescription ?: @"the window is empty",
+                           insertError.localizedFailureReason ?: @"no reason given",
+                           (long)insertError.code]
+          stringByReplacingOccurrencesOfString:@"\"" withString:@"'"];
+      return [NSString stringWithFormat:@"{\"ok\":false,\"error\":\"%@\"}", why];
+    }
+
+    /*
+      The volume curve, laid down as one ordered run of ramps and nothing else.
+
+      No `setVolume:atTime:` alongside it. AVFoundation requires these to be
+      non-overlapping and in increasing time order, and a volume set at the same
+      instant a ramp begins violates that — at which point the entire parameter
+      set is ignored, silently. The music then arrives at exactly its source
+      level with neither its gain nor its fade, and nothing anywhere says so.
+
+      The volumes are absolute and already carry the project's gain, because the
+      shape was sampled from `gainAt` — the shared definition of how ramps
+      combine — rather than reconstructed from the ramps here.
+    */
+    for (NSDictionary *step in span[@"envelope"]) {
+      if (![step isKindOfClass:[NSDictionary class]]) continue;
+      CMTime from = PictorTime([step[@"fromUs"] doubleValue]);
+      CMTime to = PictorTime([step[@"toUs"] doubleValue]);
+      if (CMTimeCompare(to, from) <= 0) continue;
+      [laneParams[lane] setVolumeRampFromStartVolume:(float)[step[@"fromGain"] doubleValue]
+                                         toEndVolume:(float)[step[@"toGain"] doubleValue]
+                                           timeRange:CMTimeRangeFromTimeToTime(from, to)];
+    }
+  }
+
+  /*
+    A track that ended up with nothing in it is removed, not exported.
+
+    An `AVMutableComposition` holding an empty track is not something
+    `AVAssetExportSession` will accept: it narrows `supportedFileTypes`, and the
+    export then refuses with `AVErrorOperationNotSupportedForAsset` (-11838),
+    which names the media rather than the track and sends you looking in
+    entirely the wrong place. The clip-audio track is the ordinary case — a
+    project whose every clip is muted or silent leaves it empty.
+  */
+  NSMutableArray<AVMutableAudioMixInputParameters *> *keptParams = [NSMutableArray new];
+  for (NSUInteger i = 0; i < lanes.count; i++) {
+    if (lanes[i].segments.count > 0) [keptParams addObject:laneParams[i]];
+  }
+  for (AVMutableCompositionTrack *track in
+       [[composition tracksWithMediaType:AVMediaTypeAudio] copy]) {
+    if (track.segments.count == 0) [composition removeTrack:track];
+  }
+
+  AVMutableAudioMix *audioMix = nil;
+  if (keptParams.count > 0) {
+    audioMix = [AVMutableAudioMix audioMix];
+    audioMix.inputParameters = keptParams;
+  }
+
   AVPlayerItem *item = [AVPlayerItem playerItemWithAsset:composition];
+  item.audioMix = audioMix;
   if (instructions.count > 0) item.videoComposition = videoComposition;
   AVPlayerItemVideoOutput *output = [[AVPlayerItemVideoOutput alloc]
       initWithOutputSettings:PictorOutputSettings()];
@@ -312,6 +461,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
   entry.duration = cursor;
   entry.composition = composition;
   entry.videoComposition = instructions.count > 0 ? videoComposition : nil;
+  entry.audioMix = audioMix;
   entry.outstanding = [NSMutableSet new];
   entry.generation = 1;
   entry.seeking = NO;
@@ -319,9 +469,18 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition
   NSString *handle = [NSString stringWithFormat:@"pictor-%lu", (unsigned long)(++_next)];
   _open[handle] = entry;
 
+  NSMutableArray<NSString *> *laneShapes = [NSMutableArray new];
+  for (AVAssetTrack *track in [composition tracksWithMediaType:AVMediaTypeAudio]) {
+    [laneShapes addObject:[NSString stringWithFormat:@"%lu seg %.2fs",
+                                                     (unsigned long)track.segments.count,
+                                                     CMTimeGetSeconds(track.timeRange.duration)]];
+  }
   return [NSString
-      stringWithFormat:@"{\"ok\":true,\"handle\":\"%@\",\"durationUs\":%lld}",
-                       handle, (int64_t)llround(CMTimeGetSeconds(cursor) * 1e6)];
+      stringWithFormat:@"{\"ok\":true,\"handle\":\"%@\",\"durationUs\":%lld,"
+                       @"\"audioLanes\":\"%@\",\"audioNotes\":\"%@\"}",
+                       handle, (int64_t)llround(CMTimeGetSeconds(cursor) * 1e6),
+                       [laneShapes componentsJoinedByString:@", "],
+                       [audioNotes componentsJoinedByString:@"; "]];
 }
 
 RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(pullFrame : (NSString *)handle) {
@@ -506,8 +665,25 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(startExport
          presetName:AVAssetExportPresetHighestQuality];
   if (!session) return @"{\"ok\":false,\"error\":\"could not create an export session\"}";
 
+  /*
+    Ask what this asset can actually be written as, before asking for one.
+
+    `supportedFileTypes` depends on the asset's own tracks, so a composition
+    with something the preset cannot encode simply does not offer mp4 — and
+    setting it anyway fails later with `AVErrorOperationNotSupportedForAsset`
+    (-11838, "the operation is not supported for this media"), which names
+    neither the track nor the reason. Asking first turns that into a sentence
+    that says what the asset can be written as instead.
+  */
+  if (![session.supportedFileTypes containsObject:AVFileTypeMPEG4]) {
+    return [NSString
+        stringWithFormat:@"{\"ok\":false,\"error\":\"this composition cannot be written as mp4; "
+                         @"it supports %@\"}",
+                         [session.supportedFileTypes componentsJoinedByString:@" "] ?: @"nothing"];
+  }
   session.outputURL = [NSURL fileURLWithPath:path];
   session.outputFileType = AVFileTypeMPEG4;
+  session.audioMix = entry.audioMix;
 
   /*
     The same video composition the preview is playing.
@@ -537,6 +713,120 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(startExport
       if (video == entry.videoComposition) video = [video mutableCopy];
       video.frameDuration = CMTimeMake(1000, (int32_t)round(fps * 1000));
     }
+
+    /*
+      Text and stickers, composited by Core Animation from the rasters Skia
+      already made.
+
+      Deliberately **not** a custom `AVVideoCompositing` that calls Skia per
+      frame. That is the second renderer invariant 1 exists to prevent, and it
+      is the same trap Android's V3.3 gate closed: composing inside the
+      platform's own pipeline means reimplementing the composition there.
+      Instead the overlays arrive as sidecar PNGs from
+      `prepareProgramOverlayExports` — the same function the Media3 exporter
+      uses — and this only places and times them.
+
+      The placement comes from the compiled scene program, one layer per span,
+      so an overlay that moves is a sequence of layers rather than an animation
+      this code would have to invent.
+
+      A video composition carrying an `animationTool` cannot be used for
+      playback, so this is always applied to a copy and the preview's own
+      composition is left alone.
+    */
+    NSArray *overlays = [spec[@"overlays"] isKindOfClass:[NSArray class]] ? spec[@"overlays"] : @[];
+    if (overlays.count > 0) {
+      if (video == entry.videoComposition) video = [video mutableCopy];
+      CGSize render = video.renderSize;
+
+      CALayer *parent = [CALayer layer];
+      parent.frame = CGRectMake(0, 0, render.width, render.height);
+      parent.geometryFlipped = YES;
+      CALayer *videoLayer = [CALayer layer];
+      videoLayer.frame = parent.frame;
+      [parent addSublayer:videoLayer];
+
+      for (NSDictionary *overlay in overlays) {
+        if (![overlay isKindOfClass:[NSDictionary class]]) continue;
+        NSString *file = overlay[@"file"];
+        if (![file isKindOfClass:[NSString class]]) continue;
+        /*
+          The raster as Skia wrote it: raw premultiplied RGBA, no encode and no
+          decode in between.
+
+          Not a PNG. The renderer produces pixels, so encoding them here only to
+          decode them again would cost time and introduce a colour-management
+          step that could change them — and the whole point of exporting the
+          rasterised overlay is that the export draws exactly what the preview
+          drew.
+        */
+        size_t rw = (size_t)[overlay[@"rasterWidth"] doubleValue];
+        size_t rh = (size_t)[overlay[@"rasterHeight"] doubleValue];
+        NSData *bytes = [NSData dataWithContentsOfFile:file];
+        if (rw == 0 || rh == 0 || bytes.length < rw * rh * 4) continue;
+        CGDataProviderRef provider =
+            CGDataProviderCreateWithCFData((__bridge CFDataRef)bytes);
+        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+        CGImageRef raster = CGImageCreate(
+            rw, rh, 8, 32, rw * 4, space,
+            kCGBitmapByteOrderDefault | kCGImageAlphaPremultipliedLast, provider, NULL,
+            NO, kCGRenderingIntentDefault);
+        CGColorSpaceRelease(space);
+        CGDataProviderRelease(provider);
+        if (!raster) continue;
+
+        CALayer *layer = [CALayer layer];
+        layer.contents = (__bridge id)raster;
+        layer.contentsGravity = kCAGravityResize;
+        double w = [overlay[@"width"] doubleValue];
+        double h = [overlay[@"height"] doubleValue];
+        layer.bounds = CGRectMake(0, 0, w, h);
+        layer.anchorPoint = CGPointMake(0.5, 0.5);
+        layer.position = CGPointMake([overlay[@"centreX"] doubleValue],
+                                     [overlay[@"centreY"] doubleValue]);
+        NSArray *m = overlay[@"matrix"];
+        if ([m isKindOfClass:[NSArray class]] && m.count == 6) {
+          // The scene's affine, in project coordinates. Only the linear part is
+          // applied here: the translation is already the layer's position, and
+          // applying it twice puts the text off the frame.
+          layer.affineTransform = CGAffineTransformMake(
+              [m[0] doubleValue], [m[1] doubleValue], [m[2] doubleValue],
+              [m[3] doubleValue], 0, 0);
+        }
+        layer.zPosition = [overlay[@"z"] doubleValue];
+
+        /*
+          Visible for its own span and at no other time.
+
+          An opacity keyframe with `calculationMode` set to discrete, rather
+          than two animations or a hidden flag: `beginTime` is in the
+          composition's own timeline via `AVCoreAnimationBeginTimeAtZero`, and a
+          `beginTime` of exactly zero is treated as "now" and would make an
+          overlay starting at 0 appear for the whole film.
+        */
+        double fromUs = [overlay[@"fromUs"] doubleValue];
+        double toUs = [overlay[@"toUs"] doubleValue];
+        double baseOpacity = overlay[@"opacity"] ? [overlay[@"opacity"] doubleValue] : 1.0;
+        layer.opacity = 0;
+        CAKeyframeAnimation *show = [CAKeyframeAnimation animationWithKeyPath:@"opacity"];
+        show.values = @[ @0, @(baseOpacity), @0 ];
+        show.keyTimes = @[ @0, @0.0001, @1 ];
+        show.calculationMode = kCAAnimationDiscrete;
+        show.beginTime = AVCoreAnimationBeginTimeAtZero + fromUs / 1e6;
+        show.duration = MAX((toUs - fromUs) / 1e6, 1.0 / 1000);
+        show.removedOnCompletion = NO;
+        show.fillMode = kCAFillModeBackwards;
+        [layer addAnimation:show forKey:@"pictor-span"];
+
+        [parent addSublayer:layer];
+        CGImageRelease(raster);
+      }
+
+      video.animationTool = [AVVideoCompositionCoreAnimationTool
+          videoCompositionCoreAnimationToolWithPostProcessingAsVideoLayer:videoLayer
+                                                                  inLayer:parent];
+    }
+
     session.videoComposition = video;
   }
 
@@ -590,6 +880,42 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(exportStatus : (NSString *)exportId) {
       stringWithFormat:@"{\"state\":\"%@\",\"progress\":%.4f,\"error\":\"%@\",\"path\":\"%@\",\"bytes\":%llu}",
                        state, session.progress, reason, path,
                        (unsigned long long)[bytes unsignedLongLongValue]];
+}
+
+/**
+ * Where overlay rasters live while an export needs them.
+ *
+ * One directory so the whole batch can be reasoned about, under the app's
+ * temporary directory because these are working files and not results.
+ */
+static NSString *PictorRasterDirectory(void) {
+  NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:@"pictor-rasters"];
+  [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+  return dir;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(stageRaster
+                                       : (NSString *)base64 name
+                                       : (NSString *)name) {
+  NSData *bytes = [[NSData alloc] initWithBase64EncodedString:base64 options:0];
+  if (!bytes.length) return @"";
+  // Unique per staging, not per overlay: the same overlay staged twice is two
+  // attempts, and the second must not overwrite a file the first still names.
+  NSString *file = [PictorRasterDirectory()
+      stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.rgba", name,
+                                                                [[NSUUID UUID] UUIDString]]];
+  return [bytes writeToFile:file atomically:YES] ? file : @"";
+}
+
+RCT_EXPORT_METHOD(removeRaster : (NSString *)file) {
+  // Scoped to the raster directory, so a wrong path cannot delete anything
+  // that is not a working file this module wrote.
+  if ([file hasPrefix:PictorRasterDirectory()]) {
+    [[NSFileManager defaultManager] removeItemAtPath:file error:nil];
+  }
 }
 
 RCT_EXPORT_METHOD(cancelExport : (NSString *)exportId) {

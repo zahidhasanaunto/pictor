@@ -99,7 +99,7 @@ describe('createIosVideoExporter', () => {
 
     expect(result).toEqual({ kind: 'file', uri: 'file:///Docs/out.mp4' })
     expect(native.disposeExport).toHaveBeenCalledWith('e1', true)
-    expect(JSON.parse(native.startExport.mock.calls[0][1])).toMatchObject({
+    expect(JSON.parse(String(native.startExport.mock.calls[0]?.[1]))).toMatchObject({
       path: '/Docs/out.mp4',
       overwrite: true,
     })
@@ -116,10 +116,23 @@ describe('createIosVideoExporter', () => {
     await expect(exporter().export(project(), {})).rejects.toMatchObject({
       name: 'VideoExportFailed',
       cause: "could not write (disk full; code -11800)",
-      stage: 'failed',
+      // It never got past waiting, so that is where it failed.
+      stage: 'waiting',
     })
     // Nothing is left that a caller could mistake for a result.
     expect(native.disposeExport).toHaveBeenCalledWith('e1', false)
+  })
+
+  it('reports the stage it was interrupted at, not the state it ended in', async () => {
+    statuses(
+      { state: 'exporting', progress: 0.4, bytes: 10 },
+      { state: 'failed', error: 'the encoder stopped' },
+    )
+    // "failed during failed" and "cancelled during cancelled" say nothing; the
+    // contract's stage is the lifecycle point the work had reached.
+    await expect(exporter().export(project(), {})).rejects.toMatchObject({
+      stage: 'exporting',
+    })
   })
 
   it('rejects a cancellation as a cancellation, not as a failure', async () => {
@@ -127,6 +140,7 @@ describe('createIosVideoExporter', () => {
     const error = await exporter().export(project(), {}).catch((e) => e)
     expect(error).toBeInstanceOf(VideoExportCancelled)
     expect(error).not.toBeInstanceOf(VideoExportFailed)
+    expect(String(error)).not.toMatch(/during cancelled/)
   })
 
   it('stops a running export when the host cancels between polls', async () => {

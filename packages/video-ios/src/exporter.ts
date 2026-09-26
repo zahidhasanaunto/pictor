@@ -1,4 +1,5 @@
 import {
+  compileVideoSceneProgram,
   VideoExportCancelled,
   VideoExportFailed,
   VideoExportStalled,
@@ -11,6 +12,8 @@ import {
   type VideoExportSpec,
   type VideoProject,
 } from '@pictor-sdk/video-core'
+import { laneCountOf, musicSpansFor } from './exportAudio'
+import { overlayLayersFor, type OverlayPreparationResult } from './exportOverlays'
 import { nativeVideoIos } from './native'
 import { backgroundHexOf, clipsFromProject } from './projectClips'
 
@@ -46,6 +49,38 @@ export interface IosExporterOptions {
    */
   resolveSource(source: MediaSource, context: ExportSourceContext): string | null
   /**
+   * Rasterise every overlay the compiled program names.
+   *
+   * The host wires its registry, its prepared resources and its raster sink
+   * behind this — typically `prepareProgramOverlayExports` from
+   * `@pictor-sdk/video-skia`. Injecting the whole step rather than its three
+   * inputs is what keeps this package free of a renderer dependency, and it is
+   * the same reason `resolveSource` is injected rather than a media library.
+   *
+   * Omitted means "no overlays are exportable": a project that has any then
+   * fails naming each one, rather than exporting without them.
+   */
+  prepareOverlays?(
+    program: { segments: readonly { commands: readonly unknown[] }[] },
+    projectSize: { width: number; height: number },
+    rasterScale: number,
+  ): OverlayPreparationResult
+  /**
+   * Called after an export finishes, successfully or not.
+   *
+   * The sidecars belong to the host's raster sink, so the host removes them.
+   */
+  releaseResources?(files: readonly string[]): void
+  /**
+   * Notes about the composition that are not failures.
+   *
+   * A sound that did not make it into the mix — a source with no audio track,
+   * a lane that came out empty — is worth saying out loud without failing the
+   * export over it. Silence has no symptom at the time and no symptom in the
+   * result until somebody plays it.
+   */
+  onDiagnostic?(note: string): void
+  /**
    * How often native progress is read, and progress delivered.
    *
    * Defaults to 125 ms — 8 Hz, inside the 5–10 Hz a person can actually read.
@@ -74,6 +109,17 @@ interface NativeStatus {
 }
 
 const sleep = (ms: number) => new Promise<void>((done) => setTimeout(done, ms))
+
+/**
+ * Let the host draw before a long synchronous step.
+ *
+ * Rasterising overlays can take a noticeable moment, and every part of an
+ * export's prologue used to run in one unbroken synchronous run — so a caller
+ * that set "exporting…" on screen never got to paint it, and a step that took
+ * too long was indistinguishable from a hang with no indication of where it
+ * was. One turn of the event loop costs nothing and makes both visible.
+ */
+const yieldToHost = () => new Promise<void>((done) => setTimeout(done, 0))
 
 /**
  * Encode a project with AVFoundation.
@@ -122,9 +168,49 @@ export function createIosVideoExporter(
       const jobId = `ios-export-${Date.now().toString(36)}`
 
       const { clips, problems } = clipsFromProject(project, options.resolveSource)
+      const music = musicSpansFor(project, options.resolveSource, problems)
       if (problems.length > 0) throw new VideoExportRejected(problems)
       if (clips.length === 0) {
         throw new VideoExportRejected(['the project has no playable clips'])
+      }
+
+      /*
+        Overlays are prepared before anything is opened, and a project that has
+        any but cannot rasterise them is refused rather than exported without
+        them. Silently dropping the text is the one outcome nobody would catch
+        before it shipped.
+      */
+      const scale = spec.scale ?? 1
+      let overlays: ReturnType<typeof overlayLayersFor> = []
+      let staged: readonly string[] = []
+      if (project.overlays.length > 0) {
+        if (!options.prepareOverlays) {
+          throw new VideoExportRejected([
+            `the project has ${project.overlays.length} overlay(s) and no rasteriser was supplied`,
+          ])
+        }
+        // Compiled once and used twice: the host rasterises against this
+        // program and the layers are placed from it, so the rasters and the
+        // placements cannot describe different scenes.
+        const program = compileVideoSceneProgram(project)
+        options.onDiagnostic?.(
+          `preparing ${project.overlays.length} overlay(s) over ${program.segments.length} segment(s)`,
+        )
+        await yieldToHost()
+        const prepared = options.prepareOverlays(program, project.size, scale)
+        staged = prepared.resources.map((resource) => resource.file)
+        options.onDiagnostic?.(
+          `staged ${staged.length}, pending ${prepared.pending.length}, ` +
+            `invalid ${prepared.invalid.length}`,
+        )
+        await yieldToHost()
+        overlays = overlayLayersFor(program, prepared, problems)
+        options.onDiagnostic?.(`${overlays.length} overlay layer(s) placed`)
+        if (problems.length > 0) {
+          options.releaseResources?.(staged)
+          throw new VideoExportRejected(problems)
+        }
+        await yieldToHost()
       }
 
       const destination = spec.destination ?? { kind: 'temporary' as const }
@@ -135,8 +221,22 @@ export function createIosVideoExporter(
       }
 
       const opened = JSON.parse(
-        native.openComposition(JSON.stringify(clips), backgroundHexOf(project)),
-      ) as { ok: boolean; error?: string; handle?: string; durationUs?: number }
+        native.openComposition(
+          JSON.stringify({
+            clips,
+            background: backgroundHexOf(project),
+            audio: music,
+            audioLanes: laneCountOf(music),
+          }),
+        ),
+      ) as {
+        ok: boolean
+        error?: string
+        handle?: string
+        durationUs?: number
+        audioLanes?: string
+        audioNotes?: string
+      }
       if (!opened.ok || !opened.handle) {
         throw new VideoExportFailed(
           jobId,
@@ -146,6 +246,8 @@ export function createIosVideoExporter(
       }
       const handle = opened.handle
       const durationUs = (opened.durationUs ?? 0) as Micros
+      if (opened.audioLanes) options.onDiagnostic?.(`audio lanes: ${opened.audioLanes}`)
+      if (opened.audioNotes) options.onDiagnostic?.(`audio: ${opened.audioNotes}`)
 
       try {
         if (job.cancelled) throw new VideoExportCancelled(jobId, 'composition')
@@ -162,8 +264,9 @@ export function createIosVideoExporter(
                 destination.kind === 'file' && destination.overwrite === true,
               // `scale` multiplies the project's own size, which is already
               // what the composition renders at.
-              scale: spec.scale ?? 1,
+              scale,
               fps: spec.fps ?? 0,
+              overlays,
             }),
           ),
         ) as { ok: boolean; error?: string; exportId?: string; path?: string }
@@ -211,6 +314,9 @@ export function createIosVideoExporter(
       } finally {
         if (job.exportId) native.disposeExport(job.exportId, false)
         native.close(handle)
+        // The sidecars belong to the host's sink either way: a failed export
+        // that left its rasters behind is the run nobody comes back to tidy.
+        if (staged.length > 0) options.releaseResources?.(staged)
         if (current === job) current = null
       }
     },
@@ -260,7 +366,15 @@ async function pump(
     const exportId = job.exportId
     if (!exportId) throw new VideoExportCancelled(jobId, stage)
     const status = JSON.parse(native.exportStatus(exportId)) as NativeStatus
-    stage = status.state
+    /*
+      The stage is what the export was *doing*, not the state it ended in.
+
+      Overwriting it on every poll made a cancellation read "export cancelled
+      during cancelled", which says nothing: the contract's `stage` is the
+      lifecycle point the export had reached, and for a cancel that is the work
+      it was interrupted.
+    */
+    if (status.state === 'waiting' || status.state === 'exporting') stage = status.state
 
     if (status.state === 'completed') {
       config.onProgress?.({ progress: 1, time: durationUs })

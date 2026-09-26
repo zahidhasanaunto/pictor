@@ -20,6 +20,17 @@ export {
   type IosExporterOptions,
 } from './exporter'
 
+export { laneCountOf, musicSpansFor, type IosAudioSpan } from './exportAudio'
+
+export { createIosRasterSink, type IosRasterSink } from './rasterSink'
+
+export {
+  overlayLayersFor,
+  type IosOverlayLayer,
+  type OverlayPreparationResult,
+  type OverlayResourceDescriptor,
+} from './exportOverlays'
+
 export {
   backgroundHexOf,
   clipsFromProject,
