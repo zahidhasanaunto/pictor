@@ -1,8 +1,25 @@
 {
   "name": "@pictor-sdk/video-ios",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Optional iOS video playback and export adapter for Pictor.",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zahidhasanaunto/pictor.git",
+    "directory": "packages/video-ios"
+  },
+  "homepage": "https://github.com/zahidhasanaunto/pictor#readme",
+  "bugs": {
+    "url": "https://github.com/zahidhasanaunto/pictor/issues"
+  },
+  "keywords": [
+    "react-native",
+    "ios",
+    "video",
+    "avfoundation",
+    "editor",
+    "pictor"
+  ],
   "main": "./dist/index.js",
   "module": "./dist/index.mjs",
   "types": "./dist/index.d.ts",

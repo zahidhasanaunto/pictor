@@ -7,10 +7,10 @@ Pod::Spec.new do |s|
   s.version      = package["version"]
   s.summary      = package["description"]
   s.license      = package["license"]
-  s.authors      = { "Pictor" => "https://github.com/pictor-sdk" }
-  s.homepage     = "https://github.com/pictor-sdk/pictor"
+  s.authors      = { "Pictor" => "https://github.com/zahidhasanaunto/pictor" }
+  s.homepage     = package["homepage"]
   s.platforms    = { :ios => "15.1" }
-  s.source       = { :git => "https://github.com/pictor-sdk/pictor.git", :tag => "#{s.version}" }
+  s.source       = { :git => "https://github.com/zahidhasanaunto/pictor.git", :tag => "v#{s.version}" }
 
   s.source_files = "ios/**/*.{h,m,mm,swift}"
   s.frameworks   = "AVFoundation", "CoreVideo", "CoreMedia", "Photos"
