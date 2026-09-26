@@ -1,6 +1,8 @@
 #import "PictorVideoIos.h"
 
 #import <AVFoundation/AVFoundation.h>
+#import <CommonCrypto/CommonDigest.h>
+#import <Photos/Photos.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UIKit/UIKit.h>
 #import <UIKit/UIKit.h>
@@ -69,6 +71,9 @@
   NSMutableDictionary<NSString *, PictorComposition *> *_open;
   NSMutableDictionary<NSString *, AVAssetExportSession *> *_exports;
   NSMutableDictionary<NSString *, NSString *> *_exportPaths;
+  NSMutableDictionary<NSString *, AVAssetImageGenerator *> *_generators;
+  NSMutableDictionary<NSNumber *, NSString *> *_thumbReady;
+  NSMutableDictionary<NSNumber *, NSNumber *> *_thumbWanted;
   NSUInteger _next;
 }
 
@@ -92,6 +97,9 @@ RCT_EXPORT_MODULE()
     _open = [NSMutableDictionary new];
     _exports = [NSMutableDictionary new];
     _exportPaths = [NSMutableDictionary new];
+    _generators = [NSMutableDictionary new];
+    _thumbReady = [NSMutableDictionary new];
+    _thumbWanted = [NSMutableDictionary new];
     _next = 0;
   }
   return self;
@@ -106,6 +114,70 @@ RCT_EXPORT_MODULE()
 /** Microseconds to `CMTime`, at a timescale fine enough not to quantise a frame. */
 static CMTime PictorTime(double us) {
   return CMTimeMake((int64_t)llround(us), 1000000);
+}
+
+/**
+ * The asset for a URI, including the one the photo picker actually hands back.
+ *
+ * ## Why `ph://` cannot be resolved by the host
+ *
+ * A picked video arrives as `ph://<local-identifier>`, which is not a URL —
+ * it names a row in the photo library. The obvious fix is for the host to look
+ * up the file path and pass that instead, and it does not work: the path is
+ * inside the library's own storage (`/var/mobile/Media/DCIM/…`), which a
+ * sandboxed app cannot open. `AVURLAsset` accepts the path without complaint
+ * and then reports **no video track**, which names the file and blames the
+ * wrong thing entirely. Both of those were measured on the real route before
+ * this existed.
+ *
+ * `PHImageManager` is the only mechanism that opens one, and it hands back an
+ * `AVAsset` rather than a path — so this has to happen where the asset is
+ * used, which is here. That is also why the adapter links `Photos`: opening
+ * what the platform's picker produces is a decoder's job, the same way the
+ * Android adapter opens a `content://` URI.
+ *
+ * Nothing is copied. Everything that is already a URL takes the ordinary path
+ * and never touches the photo library.
+ */
+static AVAsset *PictorAssetForURI(NSString *uri) {
+  if (![uri hasPrefix:@"ph://"]) {
+    NSURL *url = [uri hasPrefix:@"/"] ? [NSURL fileURLWithPath:uri]
+                                      : [NSURL URLWithString:uri];
+    return url ? [AVURLAsset URLAssetWithURL:url options:nil] : nil;
+  }
+
+  NSString *identifier = [uri substringFromIndex:5];
+  PHAsset *asset =
+      [[PHAsset fetchAssetsWithLocalIdentifiers:@[ identifier ] options:nil] firstObject];
+  if (!asset) return nil;
+
+  PHVideoRequestOptions *options = [PHVideoRequestOptions new];
+  // Synchronous by contract: every caller here is a blocking method, and a
+  // composition that opened without its clips would be worse than a wait.
+  options.networkAccessAllowed = YES;
+  options.deliveryMode = PHVideoRequestOptionsDeliveryModeHighQualityFormat;
+  options.version = PHVideoRequestOptionsVersionCurrent;
+
+  __block AVAsset *resolved = nil;
+  dispatch_semaphore_t done = dispatch_semaphore_create(0);
+  [[PHImageManager defaultManager]
+      requestAVAssetForVideo:asset
+                     options:options
+               resultHandler:^(AVAsset *result, AVAudioMix *mix, NSDictionary *info) {
+                 resolved = result;
+                 dispatch_semaphore_signal(done);
+               }];
+  /*
+    Bounded, because this is called from a blocking method.
+
+    An asset that lives only in iCloud has to come down the network first, and
+    thirty seconds is long enough for that on any connection worth waiting on.
+    Timing out returns nil, which every caller reports by name — far better
+    than a UI thread that never comes back.
+  */
+  dispatch_semaphore_wait(
+      done, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+  return resolved;
 }
 
 static NSDictionary *PictorOutputSettings(void) {
@@ -193,9 +265,11 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)specJson) {
   for (NSDictionary *clip in clips) {
     NSString *uri = clip[@"uri"];
     if (![uri isKindOfClass:[NSString class]]) continue;
-    NSURL *url = [uri hasPrefix:@"/"] ? [NSURL fileURLWithPath:uri]
-                                      : [NSURL URLWithString:uri];
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAsset *asset = PictorAssetForURI(uri);
+    if (!asset) {
+      return [NSString stringWithFormat:@"{\"ok\":false,\"error\":\"%@ could not be opened\"}",
+                                        uri.lastPathComponent];
+    }
 
     CMTime from = PictorTime([clip[@"sourceInUs"] doubleValue]);
     CMTime to = PictorTime([clip[@"sourceOutUs"] doubleValue]);
@@ -353,8 +427,7 @@ RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(openComposition : (NSString *)specJson) {
     NSUInteger lane = [span[@"lane"] unsignedIntegerValue];
     if (![uri isKindOfClass:[NSString class]] || uri.length == 0 || lane >= lanes.count) continue;
 
-    NSURL *url = [uri hasPrefix:@"/"] ? [NSURL fileURLWithPath:uri] : [NSURL URLWithString:uri];
-    AVURLAsset *asset = [AVURLAsset URLAssetWithURL:url options:nil];
+    AVAsset *asset = PictorAssetForURI(uri);
     AVAssetTrack *source = [[asset tracksWithMediaType:AVMediaTypeAudio] firstObject];
     if (!source) {
       return [NSString stringWithFormat:@"{\"ok\":false,\"error\":\"%@ has no audio track\"}",
@@ -934,6 +1007,207 @@ RCT_EXPORT_METHOD(removeRaster : (NSString *)file) {
   if ([file hasPrefix:PictorRasterDirectory()]) {
     [[NSFileManager defaultManager] removeItemAtPath:file error:nil];
   }
+}
+
+/*
+  Still frames for the timeline strip.
+
+  `AVAssetImageGenerator` rather than the playback path: it decodes one frame at
+  a time without a player, which is what a strip of forty thumbnails wants, and
+  it applies the source's `preferredTransform` itself so a sideways clip is
+  right way up on the timeline.
+
+  Results are JPEG bytes because that is what crosses cheaply and what the strip
+  draws — the same shape the Android adapter hands back, so the timeline has one
+  kind of thumbnail rather than two.
+*/
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(thumbnailRequest
+                                       : (NSString *)uri sourceTimeUs
+                                       : (double)sourceTimeUs widthPx
+                                       : (double)widthPx) {
+  AVAssetImageGenerator *generator = _generators[uri];
+  if (!generator) {
+    AVAsset *asset = PictorAssetForURI(uri);
+    if (!asset) return @(0);
+    generator = [[AVAssetImageGenerator alloc] initWithAsset:asset];
+    generator.appliesPreferredTrackTransform = YES;
+    /*
+      Half a frame of tolerance in each direction.
+
+      Zero tolerance forces a decode from the previous keyframe for every
+      request, which on a long clip is seconds of work for a picture forty
+      pixels wide. A strip wants the frame *near* the time, and being exact
+      about which one is a property only the preview needs.
+    */
+    generator.requestedTimeToleranceBefore = CMTimeMake(1, 60);
+    generator.requestedTimeToleranceAfter = CMTimeMake(1, 60);
+    _generators[uri] = generator;
+  }
+  generator.maximumSize = CGSizeMake(widthPx, 0);
+
+  NSNumber *token = @(++_next);
+  NSValue *time = [NSValue valueWithCMTime:PictorTime(sourceTimeUs)];
+  __weak PictorVideoIos *weakSelf = self;
+  [generator generateCGImagesAsynchronouslyForTimes:@[ time ]
+      completionHandler:^(CMTime requested, CGImageRef image, CMTime actual,
+                          AVAssetImageGeneratorResult result, NSError *error) {
+        PictorVideoIos *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        NSData *jpeg = nil;
+        if (result == AVAssetImageGeneratorSucceeded && image) {
+          jpeg = UIImageJPEGRepresentation([UIImage imageWithCGImage:image], 0.7);
+        }
+        @synchronized(strongSelf) {
+          // Dropped if the token was cancelled meanwhile: the caller has
+          // stopped waiting, and keeping it would hold one picture per
+          // abandoned request for as long as the editor is open.
+          if (!strongSelf->_thumbWanted[token]) return;
+          /*
+            A failure is recorded, not ignored.
+
+            An empty string is the "there will be no picture" answer, and the
+            caller stops polling on it. Ignoring a failure instead would leave
+            it waiting for a frame that is never coming — a source can
+            legitimately have none at a time, past the end of a variable-rate
+            clip for instance.
+          */
+          strongSelf->_thumbReady[token] =
+              jpeg ? [jpeg base64EncodedStringWithOptions:0] : @"";
+        }
+      }];
+  @synchronized(self) { _thumbWanted[token] = @YES; }
+  return token;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(thumbnailTake : (double)token) {
+  NSNumber *key = @((NSUInteger)token);
+  @synchronized(self) {
+    NSString *ready = _thumbReady[key];
+    if (!ready) return (NSString *)nil;
+    [_thumbReady removeObjectForKey:key];
+    [_thumbWanted removeObjectForKey:key];
+    return ready;
+  }
+}
+
+RCT_EXPORT_METHOD(thumbnailCancel : (double)token) {
+  NSNumber *key = @((NSUInteger)token);
+  @synchronized(self) {
+    [_thumbWanted removeObjectForKey:key];
+    [_thumbReady removeObjectForKey:key];
+  }
+}
+
+RCT_EXPORT_METHOD(thumbnailRelease : (NSString *)uri) {
+  AVAssetImageGenerator *generator = _generators[uri];
+  // Stops work already in flight; without it a released clip keeps decoding
+  // frames for a strip that is no longer on screen.
+  [generator cancelAllCGImageGeneration];
+  [_generators removeObjectForKey:uri];
+}
+
+/** Where ingested audio lives. App-owned, durable, and swept only by token. */
+static NSString *PictorMediaDirectory(void) {
+  NSString *dir = [NSSearchPathForDirectoriesInDomains(
+      NSApplicationSupportDirectory, NSUserDomainMask, YES).firstObject
+      stringByAppendingPathComponent:@"pictor-media"];
+  [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                            withIntermediateDirectories:YES
+                                             attributes:nil
+                                                  error:nil];
+  return dir;
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(probeAudioSource : (NSString *)uri) {
+  AVAsset *asset = PictorAssetForURI(uri);
+  if (!asset) return @"{\"ok\":false,\"reason\":\"the source could not be opened\"}";
+  AVAssetTrack *track = [[asset tracksWithMediaType:AVMediaTypeAudio] firstObject];
+
+  /*
+    `hasAudioTrack` is a real question, not a restatement of the extension.
+
+    An `.m4a` carrying only cover art is a thing that exists, and it reaches an
+    encoder as silence with no explanation. Asking the container is the only way
+    to tell the two apart before an export rather than after one.
+  */
+  double durationUs = CMTimeGetSeconds(asset.duration) * 1e6;
+  if (!isfinite(durationUs) || durationUs < 0) durationUs = 0;
+  NSString *mime = @"audio/mp4";
+  NSString *extension = [[uri pathExtension] lowercaseString];
+  if ([extension isEqualToString:@"mp3"]) mime = @"audio/mpeg";
+  else if ([extension isEqualToString:@"wav"]) mime = @"audio/wav";
+  else if ([extension isEqualToString:@"aac"]) mime = @"audio/aac";
+  else if ([extension isEqualToString:@"flac"]) mime = @"audio/flac";
+
+  return [NSString
+      stringWithFormat:@"{\"ok\":true,\"mimeType\":\"%@\",\"durationUs\":%lld,"
+                       @"\"hasAudioTrack\":%@,\"seekable\":%@}",
+                       mime, (int64_t)llround(durationUs), track ? @"true" : @"false",
+                       // Every local file AVFoundation can open is seekable; a
+                       // stream is not, and one has no finite duration either.
+                       (track && durationUs > 0) ? @"true" : @"false"];
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(ingestManagedSource : (NSString *)uri) {
+  NSURL *url = [uri hasPrefix:@"/"] ? [NSURL fileURLWithPath:uri] : [NSURL URLWithString:uri];
+  /*
+    Security-scoped access, claimed and released around the read.
+
+    A URL from the document picker is not readable without it, and the failure
+    is a plain "no such file" — which reads as a missing file rather than as a
+    permission that was never taken.
+  */
+  BOOL scoped = [url startAccessingSecurityScopedResource];
+  NSData *bytes = [NSData dataWithContentsOfURL:url];
+  if (scoped) [url stopAccessingSecurityScopedResource];
+  if (!bytes) {
+    return @"{\"ok\":false,\"reason\":\"the source could not be read\"}";
+  }
+
+  /*
+    Named by content, never by the user's filename.
+
+    Two picks of the same song are one file, so re-adding it costs nothing and
+    releasing one item cannot delete the bytes another is still using. A name
+    taken from the file would also carry whatever the user called it into a
+    path, a log and a bug report.
+  */
+  unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+  CC_SHA256(bytes.bytes, (CC_LONG)bytes.length, digest);
+  NSMutableString *token = [NSMutableString stringWithCapacity:CC_SHA256_DIGEST_LENGTH * 2];
+  for (int i = 0; i < CC_SHA256_DIGEST_LENGTH; i++) [token appendFormat:@"%02x", digest[i]];
+
+  NSString *extension = [url pathExtension].length ? [url pathExtension] : @"m4a";
+  NSString *path = [PictorMediaDirectory()
+      stringByAppendingPathComponent:[NSString stringWithFormat:@"%@.%@", token, extension]];
+  BOOL created = NO;
+  if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+    if (![bytes writeToFile:path atomically:YES]) {
+      return @"{\"ok\":false,\"reason\":\"the source could not be stored\"}";
+    }
+    created = YES;
+  }
+  return [NSString
+      stringWithFormat:@"{\"ok\":true,\"uri\":\"file://%@\",\"token\":\"%@\","
+                       @"\"byteLength\":%lu,\"sha256\":\"%@\",\"created\":%@}",
+                       path, token, (unsigned long)bytes.length, token,
+                       created ? @"true" : @"false"];
+}
+
+RCT_EXPORT_BLOCKING_SYNCHRONOUS_METHOD(releaseManagedSource : (NSString *)token) {
+  // Scoped to the media directory and to a hex token, so nothing else on the
+  // filesystem is reachable from here however this is called.
+  if (token.length != 64) return @"{\"removed\":false}";
+  BOOL removed = NO;
+  NSString *dir = PictorMediaDirectory();
+  for (NSString *name in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil]) {
+    if (![name hasPrefix:token]) continue;
+    removed = [[NSFileManager defaultManager]
+                  removeItemAtPath:[dir stringByAppendingPathComponent:name]
+                             error:nil] ||
+              removed;
+  }
+  return [NSString stringWithFormat:@"{\"removed\":%@}", removed ? @"true" : @"false"];
 }
 
 RCT_EXPORT_METHOD(cancelExport : (NSString *)exportId) {

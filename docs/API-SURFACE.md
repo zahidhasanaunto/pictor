@@ -914,24 +914,31 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/video-ios
 
-31 exported names.
+40 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `AudioProbeFailure` | interface | yes | experimental |
+| `AudioProbeResult` | type | yes | experimental |
 | `backgroundHexOf` | function | yes | experimental |
 | `clipAt` | function | yes | experimental |
 | `clipsFromProject` | function | yes | experimental |
 | `CompositionClip` | interface | yes | experimental |
 | `compositionDurationUs` | function | yes | experimental |
 | `createIosRasterSink` | function | yes | experimental |
+| `createIosThumbnailProvider` | function | yes | experimental |
 | `createIosVideoExporter` | function | yes | experimental |
+| `ingestManagedSource` | function | yes | experimental |
+| `IngestResult` | type | yes | experimental |
 | `IosAudioSpan` | interface | yes | experimental |
 | `IosComposition` | interface | yes | experimental |
 | `IosExporterOptions` | interface | yes | experimental |
 | `IosOverlayLayer` | interface | yes | experimental |
 | `IosRasterSink` | interface | yes | experimental |
+| `IosThumbnailOptions` | interface | yes | experimental |
 | `IosVideoSource` | interface | yes | experimental |
 | `laneCountOf` | function | yes | experimental |
+| `ManagedSource` | interface | yes | experimental |
 | `msFromUs` | function | yes | experimental |
 | `musicSpansFor` | function | yes | experimental |
 | `nativeVideoIos` | function | yes | experimental |
@@ -939,8 +946,10 @@ only when someone deliberately marks it.
 | `overlayLayersFor` | function | yes | experimental |
 | `OverlayPreparationResult` | interface | yes | experimental |
 | `OverlayResourceDescriptor` | interface | yes | experimental |
+| `probeAudioSource` | function | yes | experimental |
 | `ProjectClipsResult` | interface | yes | experimental |
 | `PulledFrame` | interface | yes | experimental |
+| `releaseManagedSource` | function | yes | experimental |
 | `settleToleranceUs` | function | yes | experimental |
 | `SkiaVideoLike` | interface | yes | experimental |
 | `useIosComposition` | function | yes | experimental |
@@ -1389,4 +1398,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1296 | 1277 | 0 | 487 | 805 | 4 |
+| 1305 | 1286 | 0 | 487 | 814 | 4 |

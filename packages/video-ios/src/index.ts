@@ -25,6 +25,21 @@ export { laneCountOf, musicSpansFor, type IosAudioSpan } from './exportAudio'
 export { createIosRasterSink, type IosRasterSink } from './rasterSink'
 
 export {
+  createIosThumbnailProvider,
+  type IosThumbnailOptions,
+} from './thumbnailProvider'
+
+export {
+  ingestManagedSource,
+  probeAudioSource,
+  releaseManagedSource,
+  type AudioProbeFailure,
+  type AudioProbeResult,
+  type IngestResult,
+  type ManagedSource,
+} from './audioSources'
+
+export {
   overlayLayersFor,
   type IosOverlayLayer,
   type OverlayPreparationResult,

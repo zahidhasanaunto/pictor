@@ -13,7 +13,7 @@ Pod::Spec.new do |s|
   s.source       = { :git => "https://github.com/pictor-sdk/pictor.git", :tag => "#{s.version}" }
 
   s.source_files = "ios/**/*.{h,m,mm,swift}"
-  s.frameworks   = "AVFoundation", "CoreVideo", "CoreMedia"
+  s.frameworks   = "AVFoundation", "CoreVideo", "CoreMedia", "Photos"
 
   # React Native's codegen and TurboModule plumbing. `install_modules_dependencies`
   # is what wires the New Architecture pieces without this podspec having to

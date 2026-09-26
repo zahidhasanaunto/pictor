@@ -168,6 +168,46 @@ export interface Spec extends TurboModule {
   removeRaster(file: string): void
 
   /**
+   * Begin decoding one still frame. Returns a token.
+   *
+   * A token API rather than a promise, for the same reason the Android adapter
+   * uses one: a timeline strip that scrolls fast abandons far more frames than
+   * it shows, and a promise that cannot be cancelled decodes a screenful of
+   * pictures nobody will ever see.
+   */
+  thumbnailRequest(uri: string, sourceTimeUs: number, widthPx: number): number
+
+  /** The JPEG for a token as base64, or `null` while it is still decoding. */
+  thumbnailTake(token: number): string | null
+
+  /** Abandon a request. Idempotent, and safe after the frame has been taken. */
+  thumbnailCancel(token: number): void
+
+  /** Release everything held for one source. */
+  thumbnailRelease(uri: string): void
+
+  /**
+   * Open `uri` and report its audio, as the JSON an `AudioProbe` is made of.
+   *
+   * Never throws for an unreadable file: a pick that cannot be read is an
+   * answer, not an exception.
+   */
+  probeAudioSource(uri: string): string
+
+  /**
+   * Copy a picked source into app-owned durable storage.
+   *
+   * A file handed over by a picker can live somewhere the app loses access to —
+   * an inbox that is swept, a security-scoped URL that expires with the picker.
+   * A project referring to one would open today and fail tomorrow with nothing
+   * to point at.
+   */
+  ingestManagedSource(uri: string): string
+
+  /** Drop a managed source by token. `{ removed }`. */
+  releaseManagedSource(token: string): string
+
+  /**
    * Forget an export. `keepOutput` is honoured only for one that completed —
    * a cancelled or failed export never leaves a partial file that could be
    * mistaken for a result.
