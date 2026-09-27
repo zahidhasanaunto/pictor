@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const out = mkdtempSync(join(tmpdir(), 'pictor-release-'))
-const order = ['core', 'video-core', 'skia', 'luts-classic', 'ui', 'video-android', 'video-skia', 'video-ui', 'video-text']
+const order = ['core', 'video-core', 'skia', 'luts-classic', 'ui', 'video-android', 'video-ios', 'video-skia', 'video-ui', 'video-text']
 const versions = new Map(order.map((dir) => {
   const p = JSON.parse(readFileSync(join(root, 'packages', dir, 'package.json'), 'utf8'))
   return [p.name, p.version]
@@ -120,6 +120,13 @@ for (const dir of release) {
       assert(files.includes(`package/${file}`), `missing Android input: ${file}`)
     }
     assert.equal(p.codegenConfig.jsSrcsDir, 'src')
+  }
+  if (dir === 'video-ios') {
+    for (const file of ['react-native.config.js', 'PictorVideoIos.podspec', 'ios/PictorVideoIos.h', 'ios/PictorVideoIos.mm', 'src/NativePictorVideoIos.ts']) {
+      assert(files.includes(`package/${file}`), `missing iOS input: ${file}`)
+    }
+    assert.equal(p.codegenConfig.jsSrcsDir, 'src')
+    assert.equal(p.codegenConfig.name, 'PictorVideoIosSpec')
   }
   const unpacked = join(out, 'unpacked', dir)
   mkdirSync(unpacked, { recursive: true })
