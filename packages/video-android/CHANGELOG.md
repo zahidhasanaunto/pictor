@@ -1,5 +1,39 @@
 # @pictor-sdk/video-android
 
+## 0.1.5
+
+### Patch Changes
+
+- An empty timeline stops playback, and so does leaving the screen. Two faults in
+  `useCompositionPlayback`, both measured on a Pixel 7, both of which left sound
+  playing with nothing on screen to explain it.
+
+  Removing the last clip did not stop the clip. The reconciliation effect returned
+  early for a project with no items, and returning is not nothing: the player is a
+  process-wide singleton that goes on playing whatever it last loaded. Deleting the
+  only clip while it was playing left the removed clip audible until it reached its
+  own end — roughly four more seconds of a six-second clip, three times out of
+  three — while the picture was already cleared and the clock already read
+  0:00.000, because those follow the document and only the player does not. The
+  transport even showed Pause over an empty timeline. It pauses now, and
+  deliberately does not release: emptying a timeline is usually a step on the way
+  to refilling it, so the loaded signature is left alone and undoing the removal
+  reuses the composition rather than rebuilding one that has not changed.
+
+  Backgrounding did not stop anything. `useMedia3Playback` has suspended on
+  `AppState` since `PlaybackLifecycle` was written; this newer playback path — the
+  one a host editor actually uses — never got the wiring, so the bug that module
+  exists to prevent was reintroduced wholesale. `useVideoSurface` retires the
+  presentation surface when the app leaves, so the picture stopped and the sound
+  carried on, which is the original symptom word for word. Measured: a press of
+  Home left the composition reporting `playing` with its position advancing from
+  1.3 s to 4.4 s. It now suspends and re-arms, keeping the player, because the
+  picker coming up over the editor is a background transition and rebuilding a
+  player the screen never lost is a stall nobody asked for.
+
+  Neither touches the document. Playback stopping says nothing about where the
+  playhead should be.
+
 ## 0.1.4
 
 ### Patch Changes
