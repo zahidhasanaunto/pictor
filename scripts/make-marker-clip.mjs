@@ -13,6 +13,14 @@
   The output is deterministic and generated, never committed. Regenerate with:
 
     node scripts/make-marker-clip.mjs <out.mp4> [frames] [fps] [width] [height]
+                                      [startIndex] [audioHz]
+
+  `startIndex` offsets the indices the frames carry, so two clips can be told
+  apart frame by frame rather than only by length: a clip starting at 128 and a
+  clip starting at 0 share no index, and a decoded frame therefore names which
+  clip it came from. `audioHz` adds a sine tone, so the same question can be
+  asked of the audio. Both default to the previous behaviour — indices from 0,
+  and no audio track at all.
 */
 import { spawn } from 'node:child_process'
 import { createRequire } from 'node:module'
@@ -26,9 +34,18 @@ const {
   MARKER_FRAME,
 } = require('../packages/video-core/dist/index.js')
 
-const [out = 'marker.mp4', framesArg = '180', fpsArg = '30', wArg = '540', hArg = '960'] =
-  process.argv.slice(2)
+const [
+  out = 'marker.mp4',
+  framesArg = '180',
+  fpsArg = '30',
+  wArg = '540',
+  hArg = '960',
+  startArg = '0',
+  audioArg = '0',
+] = process.argv.slice(2)
 const frames = Number(framesArg)
+const startIndex = Number(startArg)
+const audioHz = Number(audioArg)
 const fps = Number(fpsArg)
 const width = Number(wArg)
 const height = Number(hArg)
@@ -45,6 +62,9 @@ const ff = spawn(
     '-s', `${width}x${height}`,
     '-r', String(fps),
     '-i', '-',
+    ...(audioHz > 0
+      ? ['-f', 'lavfi', '-i', `sine=frequency=${audioHz}:duration=${frames / fps}`]
+      : []),
     '-c:v', 'libx264',
     '-pix_fmt', 'yuv420p',
     // Quality high enough that the band's edges survive 4:2:0, and every frame
@@ -52,6 +72,7 @@ const ff = spawn(
     '-crf', '14',
     '-g', '1',
     '-preset', 'medium',
+    ...(audioHz > 0 ? ['-c:a', 'aac', '-b:a', '96k', '-shortest'] : []),
     out,
   ],
   { stdio: ['pipe', 'inherit', 'inherit'] },
@@ -65,7 +86,7 @@ for (let n = 0; n < frames; n += 1) {
     not only in the band, and a bar that walks down the frame so a flipped or
     mis-scaled picture is visible as geometry rather than as colour.
   */
-  const content = markerFrameContent(n, frames)
+  const content = markerFrameContent(startIndex + n, frames)
   frame.fill(content.background)
   const barY0 = Math.floor(content.barTop * height)
   // Thickness from the top row, not from the normalised bottom: rounding the
@@ -76,7 +97,7 @@ for (let n = 0; n < frames; n += 1) {
     frame.fill(MARKER_FRAME.barLevel, y * width * 3, (y + 1) * width * 3)
   }
 
-  const blocks = encodeFrameMarker(n)
+  const blocks = encodeFrameMarker(startIndex + n)
   for (let y = region.y; y < region.y + region.height; y += 1) {
     for (let b = 0; b < FRAME_MARKER_BLOCKS; b += 1) {
       const level = blocks[b] ? 255 : 0
