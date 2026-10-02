@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/video-core",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Headless timeline model, commands, history and playback arithmetic for Pictor video. Pure TypeScript — no React Native, no Skia, no native code.",
   "license": "MIT",
   "sideEffects": false,
