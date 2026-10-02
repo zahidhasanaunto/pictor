@@ -148,3 +148,55 @@ describe('the past stack is capped', () => {
     expect(VIDEO_HISTORY_CAP).toBe(100)
   })
 })
+
+describe('history/establish — the document a session starts from', () => {
+  const a = clip('a', 6)
+  const b = clip('b', 4)
+
+  it('leaves nothing to undo, so opening an editor is not an edit', () => {
+    const history = createVideoHistory(project())
+    history.apply({ type: 'history/establish', project: project({ clips: [a, b] }) })
+    expect(history.present.clips).toHaveLength(2)
+    expect(history.canUndo).toBe(false)
+    expect(history.canRedo).toBe(false)
+  })
+
+  it('discards earlier history rather than letting undo cross the boundary', () => {
+    /*
+      The failure this prevents: intake added one clip per command, so Undo
+      immediately after opening walked back into a document holding some of the
+      chosen clips and not others — a state nobody asked for and that no edit
+      could have produced.
+    */
+    const history = createVideoHistory(project({ clips: [a] }))
+    history.apply({ type: 'clip/remove', id: 'a' })
+    expect(history.canUndo).toBe(true)
+
+    history.apply({ type: 'history/establish', project: project({ clips: [a, b] }) })
+    expect(history.canUndo).toBe(false)
+    expect(history.apply({ type: 'history/undo' })).toBe(false)
+    expect(history.present.clips.map((c) => c.id)).toEqual(['a', 'b'])
+  })
+
+  it('keeps every later edit undoable, back to the established document', () => {
+    const history = createVideoHistory(project())
+    history.apply({ type: 'history/establish', project: project({ clips: [a, b] }) })
+    history.apply({ type: 'clip/remove', id: 'b' })
+    expect(history.canUndo).toBe(true)
+    expect(history.present.clips).toHaveLength(1)
+
+    history.apply({ type: 'history/undo' })
+    expect(history.present.clips.map((c) => c.id)).toEqual(['a', 'b'])
+    // ...and no further, because that is where the document began.
+    expect(history.canUndo).toBe(false)
+  })
+
+  it('refuses mid-gesture, like undo, rather than establishing a half-applied drag', () => {
+    const history = createVideoHistory(project({ clips: [a] }))
+    history.apply({ type: 'history/beginBatch' })
+    expect(
+      history.apply({ type: 'history/establish', project: project({ clips: [b] }) }),
+    ).toBe(false)
+    expect(history.present.clips.map((c) => c.id)).toEqual(['a'])
+  })
+})

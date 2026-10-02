@@ -258,6 +258,24 @@ export type VideoCommand =
   // project
   | { type: 'project/patch'; patch: Partial<Pick<VideoProject, 'size' | 'fps' | 'background' | 'durationPolicy' | 'meta'>> }
   // history
+  /**
+   * Replace the whole project and make it the starting point.
+   *
+   * Not an edit: the past and the future are cleared, so there is nothing to
+   * undo back to. It exists for the one moment a document comes into being —
+   * a host handing the editor the clips a person just picked — which is a
+   * different act from editing what is already there.
+   *
+   * Opening an editor used to be undoable, because intake dispatched one
+   * `clip/add` per clip. Undo immediately after opening then walked back into
+   * a document holding some of the chosen clips and not others: a state the
+   * person never asked for and could not have reached by editing. Establishing
+   * the document in one step removes both that history entry and the moment
+   * where a partially filled project is visible.
+   *
+   * Later additions and removals are ordinary edits and stay undoable.
+   */
+  | { type: 'history/establish'; project: VideoProject }
   | { type: 'history/undo' }
   | { type: 'history/redo' }
   | { type: 'history/beginBatch'; label?: string }

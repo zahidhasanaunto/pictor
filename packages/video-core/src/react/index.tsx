@@ -167,6 +167,16 @@ export function useVideoEditor() {
     () => ({
       canUndo,
       canRedo,
+      /**
+       * Hand the editor the document it starts from.
+       *
+       * Not an edit, so there is nothing to undo back to: a host filling a new
+       * editor with the clips a person just picked is establishing what they
+       * are editing, not changing it. Use it once, at intake; everything after
+       * is an ordinary command and stays undoable.
+       */
+      establish: (project: VideoProject) =>
+        store.dispatch({ type: 'history/establish', project }),
       undo: () => store.dispatch({ type: 'history/undo' }),
       redo: () => store.dispatch({ type: 'history/redo' }),
       remove: (id: string) => store.dispatch({ type: 'clip/remove', id }),

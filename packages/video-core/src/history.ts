@@ -54,6 +54,23 @@ export function createVideoHistory(
     },
     apply(command: VideoCommand): boolean {
       switch (command.type) {
+        case 'history/establish': {
+          /*
+            A new starting point, not a step away from the old one.
+
+            Both stacks go, because an undo that crossed this boundary would
+            restore a document the person never built — the editor as it was
+            before it held anything. Refused mid-gesture for the same reason
+            undo is: a half-applied drag has nothing coherent to establish.
+          */
+          if (batchDepth > 0) return false
+          const next = command.project
+          past = []
+          future = []
+          const changed = present !== next
+          present = next
+          return changed
+        }
         case 'history/undo': {
           // Never mid-gesture: undoing into a half-applied drag would leave the
           // interaction operating on a state the user never saw.
