@@ -212,6 +212,9 @@ internal object CompositionSpike {
         private set
 
     @Volatile var readinessTimeouts = 0L
+
+    /** How many resumes had to be re-primed because no frame could satisfy them. */
+    @Volatile var primedResumes = 0L
         private set
 
     /** How long a hold may wait before it is reported as a failure. */
@@ -408,19 +411,24 @@ internal object CompositionSpike {
         */
         if (seamHoldTargetUs >= 0) return pts >= seamHoldTargetUs
 
-        return pts >= epochTargetUs - FRAME_MATCH_BACK_US &&
-            pts <= epochTargetUs + FRAME_MATCH_AHEAD_US
+        return ResumeReadiness.matches(pts, epochTargetUs)
     }
 
     /**
-     * How far a frame may sit from the epoch's target and still be its first.
+     * The newest frame the pipeline actually has, or null if there is none.
      *
-     * Backwards by about a frame, because a seek lands on the preceding
-     * keyframe-derived sample; forwards by a second, because the first frame
-     * after a seek into a long GOP can legitimately be later than asked for.
+     * The same three checks the gate makes before it will look at a timestamp:
+     * latched rather than merely offered, pixels and timestamp from the same
+     * frame, and a usable project time. A caller deciding where to re-prime has
+     * to be reading the same frame the gate will be judging.
      */
-    private const val FRAME_MATCH_BACK_US = 40_000L
-    private const val FRAME_MATCH_AHEAD_US = 1_000_000L
+    private fun latchedFramePtsUs(): Long? {
+        val frame = FrameClock.latestSample() ?: return null
+        if (frame[FrameClock.Field.CONSUMED_NS] <= 0L) return null
+        if (frame[FrameClock.Field.ASSOCIATION] != 1L) return null
+        val pts = frame[FrameClock.Field.PTS_US]
+        return if (pts < 0L) null else pts
+    }
 
     /** Retained evidence, so an excursion can be looked at rather than inferred. */
     private const val RING = 8192
@@ -660,6 +668,7 @@ internal object CompositionSpike {
             .put("releases", releases)
             .put("readinessTimeouts", readinessTimeouts)
             .put("readinessFailure", readinessFailure ?: JSONObject.NULL)
+            .put("primedResumes", primedResumes)
             /*
               Hold durations, listed rather than summarised.
 
@@ -912,7 +921,38 @@ internal object CompositionSpike {
     fun play(): String = onPlayer {
         intentPlaying = true
         // Resume targets where the transport already is.
-        armRelease(it.currentPosition * 1000)
+        val clockUs = it.currentPosition * 1000
+        /*
+          Unless nothing can show that position.
+
+          Coming back from the background the renderer has stopped latching
+          while the transport kept counting, so the newest frame can sit a
+          frame or two behind the clock — past the gate's backward tolerance.
+          Arming there asks for a frame the decoder will never produce while it
+          is paused, and a seek to the position it already reports need not
+          produce one either, so the hold times out and every later press of
+          play repeats the same impossible wait.
+
+          Re-primed instead of relaxed: playback seeks to the timestamp of the
+          frame on screen, which is a real position and a different one, so the
+          decoder emits for it and the gate releases on a frame made for this
+          epoch. See `ResumeReadiness`.
+        */
+        val primeUs =
+            if (seamHoldTargetUs >= 0) null
+            else ResumeReadiness.primeTargetUs(clockUs, latchedFramePtsUs())
+        if (primeUs == null) {
+            armRelease(clockUs)
+            return@onPlayer
+        }
+        // A new epoch, for the same reason a seek opens one: what is in flight
+        // describes the position being left, not the one being asked for.
+        epoch += 1
+        epochAtNs = System.nanoTime()
+        FrameClock.bump()
+        primedResumes += 1
+        armRelease(primeUs)
+        it.seekTo(primeUs / 1000)
     }
 
     fun pause(): String = onPlayer {

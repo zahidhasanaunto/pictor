@@ -106,6 +106,16 @@ export interface CompositionSpikeState {
   releases?: number
   readinessTimeouts?: number
   readinessFailure?: string | null
+  /**
+   * How many resumes had to be re-primed because no frame could satisfy them.
+   *
+   * A resume whose target sits past the newest frame cannot be released on
+   * anything that exists, so playback seeks to the frame on screen to make the
+   * decoder produce one. Counted because it is a recovery, not a normal path:
+   * a number that climbs steadily is the renderer falling behind the transport
+   * more often than it should.
+   */
+  primedResumes?: number
   /** How long the last hold lasted before playback was released. */
   holdMs?: number
   /**

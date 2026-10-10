@@ -105,6 +105,19 @@ export interface CompositionPlaybackState {
   width: number
   height: number
   error: string | null
+  /**
+   * Why the transport refused to start, or null.
+   *
+   * Playback is released on a frame that shows the position asked for, and if
+   * no such frame arrives the hold times out and the transport stays stopped
+   * rather than starting on an unverified picture. That used to be invisible:
+   * the control stayed enabled, the press was accepted, and nothing happened,
+   * with no way for a host to tell that apart from a person who had not pressed
+   * it yet. Pressing play again clears it and tries afresh.
+   *
+   * @experimental
+   */
+  readinessFailure: string | null
 }
 
 function composedState(snapshot: CompositionSpikeState): CompositionPlaybackState {
@@ -130,6 +143,7 @@ function composedState(snapshot: CompositionSpikeState): CompositionPlaybackStat
     width: 0,
     height: 0,
     error: snapshot.error ?? null,
+    readinessFailure: snapshot.readinessFailure ?? null,
   }
 }
 
