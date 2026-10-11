@@ -1,5 +1,36 @@
 # @pictor-sdk/video-android
 
+## 0.1.6
+
+### Patch Changes
+
+- A resume re-primes when no frame can satisfy it
+
+  Coming back from the background — opening the system document picker from
+  "Add music", or pressing Home — the renderer has stopped latching while the
+  transport kept counting, so the newest frame can sit a frame or two behind the
+  clock, past the readiness gate's 40 ms backward tolerance. `play()` armed the
+  hold at the clock, which asked for a frame the paused decoder would never
+  produce and that a seek to the position it already reports need not produce
+  either. The hold timed out after three seconds, the transport stayed stopped,
+  and every later press of play re-armed the same impossible wait.
+
+  Measured on a Pixel 7: targets 46,667 us and 53,334 us ahead of the newest
+  frame against the 40,000 us tolerance, wedging two runs in five, with the three
+  that recovered all inside it.
+
+  Re-primed rather than relaxed. When nothing latched can satisfy the hold,
+  playback seeks to the timestamp of the frame already on screen — a real
+  position, and a different one from the clock, so the decoder emits for it — and
+  the gate releases on a frame produced for this epoch. The tolerances are
+  untouched, nothing starts on an unverified frame, and an ordinary start or seek
+  takes the path it always did.
+
+  A readiness timeout now also clears the playback intent, so the state stops
+  reporting a transport that intends to play and never will, and the failure
+  reaches the host as `CompositionPlaybackState.readinessFailure`, which it
+  previously had no way to see. `primedResumes` counts the recoveries.
+
 ## 0.1.5
 
 ### Patch Changes
