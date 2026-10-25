@@ -70,6 +70,57 @@ export type TimelineActionName =
   | 'moveLater'
   | 'delete'
 
+/**
+ * What a control is called when it belongs to one clip among several.
+ *
+ * A clip list renders the same four controls on every row, and labelling them
+ * by what they do alone makes them indistinguishable: a screen reader moving
+ * through three clips announces "Delete clip, Delete clip, Delete clip", with
+ * nothing saying which one goes, and deleting is not undone by moving on. The
+ * row above each set is already named "clip 2 of 3"; this carries that into the
+ * controls so each says what it acts on.
+ *
+ * The visible text stays short — a button reading "Delete clip 2 of 3" would
+ * not fit, and sighted users have the row's position on screen already.
+ *
+ * It also makes the controls addressable by name, which is what lets a test ask
+ * for a specific row's delete rather than the first one that matches. A
+ * scenario that meant to remove the middle clip removed the first instead, and
+ * the result looked exactly like a product defect until the labels were
+ * noticed.
+ *
+ * @experimental
+ */
+export function describeClipAction(
+  action: TimelineActionName | 'trim' | 'hideTrim',
+  position: number,
+  count: number,
+): string {
+  const clip = `clip ${position} of ${count}`
+  switch (action) {
+    case 'select':
+      return `Select ${clip}`
+    case 'moveEarlier':
+      return `Move ${clip} earlier`
+    case 'moveLater':
+      return `Move ${clip} later`
+    case 'delete':
+      return `Delete ${clip}`
+    case 'trim':
+      return `Trim ${clip}`
+    case 'hideTrim':
+      return `Hide trim controls for ${clip}`
+    case 'trimStartEarlier':
+      return `Trim ${clip} start earlier`
+    case 'trimStartLater':
+      return `Trim ${clip} start later`
+    case 'trimEndEarlier':
+      return `Trim ${clip} end earlier`
+    case 'trimEndLater':
+      return `Trim ${clip} end later`
+  }
+}
+
 /** One clip, as a screen reader meets it. @experimental */
 export interface ClipSemantics {
   clipId: string

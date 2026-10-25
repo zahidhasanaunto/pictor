@@ -17,6 +17,7 @@ import { createModalFocusCoordinator } from './modalFocus'
 import {
   MIN_TOUCH_TARGET_DP,
   clipListFocus,
+  describeClipAction,
   describeClips,
   describeTrimHandle,
   type ClipListEvent,
@@ -328,15 +329,35 @@ export function VideoClipList(props: VideoClipListProps): React.ReactElement {
               </Pressable>
 
               <View style={styles.controls}>
-                <Control label="Move earlier" theme={theme} onPress={() => perform(node.clipId, 'moveEarlier')} />
-                <Control label="Move later" theme={theme} onPress={() => perform(node.clipId, 'moveLater')} />
+                <Control
+                  label="Move earlier"
+                  accessibilityLabel={describeClipAction('moveEarlier', node.position, node.count)}
+                  theme={theme}
+                  onPress={() => perform(node.clipId, 'moveEarlier')}
+                />
+                <Control
+                  label="Move later"
+                  accessibilityLabel={describeClipAction('moveLater', node.position, node.count)}
+                  theme={theme}
+                  onPress={() => perform(node.clipId, 'moveLater')}
+                />
                 <Control
                   label={open ? 'Hide trim controls' : 'Trim'}
+                  accessibilityLabel={describeClipAction(
+                    open ? 'hideTrim' : 'trim',
+                    node.position,
+                    node.count,
+                  )}
                   theme={theme}
                   expanded={open}
                   onPress={() => setExpanded(open ? null : node.clipId)}
                 />
-                <Control label="Delete clip" theme={theme} onPress={() => perform(node.clipId, 'delete')} />
+                <Control
+                  label="Delete clip"
+                  accessibilityLabel={describeClipAction('delete', node.position, node.count)}
+                  theme={theme}
+                  onPress={() => perform(node.clipId, 'delete')}
+                />
               </View>
 
               {open && (
@@ -404,16 +425,24 @@ const ACTION_LABELS: Record<TimelineActionName, string> = {
 
 const Control = React.forwardRef<View, {
   label: string
+  /** Spoken name, when the visible text is too short to say what it acts on. */
+  accessibilityLabel?: string
   theme: TimelineTheme
   onPress: () => void
   compact?: boolean
   expanded?: boolean
-}>(function Control({ label, theme, onPress, compact = false, expanded }, ref) {
+}>(function Control(
+  { label, accessibilityLabel, theme, onPress, compact = false, expanded },
+  ref,
+) {
   return (
     <Pressable
       ref={ref}
       accessibilityRole="button"
-      accessibilityLabel={label}
+      // Separate from the visible text, which has a button's width to fit in.
+      // See `describeClipAction`: four identical labels per row is four times
+      // the same announcement with nothing to tell them apart.
+      accessibilityLabel={accessibilityLabel ?? label}
       accessibilityState={expanded === undefined ? undefined : { expanded }}
       onPress={onPress}
       // The floor is on the control itself rather than on a hitSlop: a slop is

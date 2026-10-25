@@ -12,6 +12,7 @@ import {
   announceTrim,
   clipListFocus,
   createAnnouncer,
+  describeClipAction,
   describeClips,
   describeTrimHandle,
   focusAfterDelete,
@@ -463,5 +464,41 @@ describe('where focus goes in the clip list', () => {
     expect(clipListFocus(p, { kind: 'close', selectedId: null, visibleIds: ['a'] })).toEqual({
       target: 'openList',
     })
+  })
+})
+
+describe('describeClipAction', () => {
+  it('names the clip a row control acts on', () => {
+    expect(describeClipAction('delete', 2, 3)).toBe('Delete clip 2 of 3')
+    expect(describeClipAction('moveEarlier', 1, 3)).toBe('Move clip 1 of 3 earlier')
+    expect(describeClipAction('moveLater', 3, 3)).toBe('Move clip 3 of 3 later')
+  })
+
+  it('distinguishes every row, which is the whole point', () => {
+    /*
+      Three rows used to offer three controls all called "Delete clip". A screen
+      reader announced the same thing three times with nothing to say which clip
+      went, and a scenario asking for the middle one deleted the first — a
+      result that looked exactly like a product defect.
+    */
+    const spoken = [1, 2, 3].map((position) => describeClipAction('delete', position, 3))
+    expect(new Set(spoken).size).toBe(3)
+  })
+
+  it('says which clip the trim toggle belongs to, in both states', () => {
+    expect(describeClipAction('trim', 2, 3)).toBe('Trim clip 2 of 3')
+    expect(describeClipAction('hideTrim', 2, 3)).toBe('Hide trim controls for clip 2 of 3')
+  })
+
+  it('covers the actions a row can carry', () => {
+    const actions = [
+      'select', 'trimStartEarlier', 'trimStartLater', 'trimEndEarlier',
+      'trimEndLater', 'moveEarlier', 'moveLater', 'delete',
+    ] as const
+    for (const action of actions) {
+      const label = describeClipAction(action, 1, 2)
+      expect(label).toContain('clip 1 of 2')
+      expect(label[0]).toBe(label[0]?.toUpperCase())
+    }
   })
 })
