@@ -1,0 +1,187 @@
+TIMXEL REEL PLAYBACK INVESTIGATION — 2026-10-02
+
+Purpose
+
+Reproduce and diagnose the user's Android Reel editor failure. Investigate
+first and deliver a report before implementing fixes. iOS hardware work remains
+deferred. Do not publish, merge, or change product behavior during this task.
+
+Read the applicable repository instructions and inspect both working trees
+before acting. Preserve unrelated and uncommitted changes.
+
+Repositories on this Mac
+
+- Pictor: /Users/zahidhasan/Desktop/Projects/own/pictor
+- Timxel: /Users/zahidhasan/Desktop/Projects/own/timxel/timxel
+
+Verify these paths and the current branches rather than assuming old state.
+The Pixel previously used serial 35041FDH200554; discover the connected device.
+
+Current user report — not resolved
+
+In Timxel, selecting the first video works. After selecting another video,
+playback becomes completely blank and audio does not work. Earlier observations
+also included audio continuing after deleting the last clip, and a moving
+playhead while the replacement video's picture remained frozen.
+
+The user says Pictor's example app works. Reproduce this comparison rather than
+assuming either an SDK defect or a Timxel defect.
+
+An earlier report claimed published video-android 0.1.5 passed six scenarios.
+The user subsequently reproduced the failure. Those passes do not close this
+bug. Verify what the actual installed app contains; do not rely on that report
+or on package.json alone.
+
+1. Preserve and inspect the current failure
+
+If the broken Timxel session is still on the Pixel, inspect it before restarting,
+rebuilding, reinstalling or navigating away. Record what can be observed without
+discarding it. Do not capture personal media shown in an existing session;
+reproduce with generated fixtures instead when needed.
+
+Record the device OS, installed app/build identity and installed artifact's SDK
+version evidence. Distinguish an identified build from an inferred one. Inspect
+the source commit, lockfile, local-SDK mode, autolinking and bundled module paths.
+If the installed artifact cannot be tied to a source commit, say so explicitly.
+
+2. Reproduce through the REAL picker route
+
+Generate moving clips A/B/C with distinct visible content, burned-in frame
+numbers and different audible tones. Use the same files in both apps. Include
+a silent clip as a separate control. Confirm durations and decoded audio first.
+
+"Select another" is ambiguous. Exercise all supported sequences:
+
+A. Pick A -> editor -> Add clips -> pick B -> play.
+B. Pick A -> play -> Add clips -> pick B -> play.
+C. Pick A -> remove A -> pick B -> play.
+D. Pick A -> return to the initial picker -> select B -> reopen editor -> play.
+E. Select A and B together in the initial picker, if supported.
+
+For every sequence, observe before opening the picker, immediately after
+returning, after pressing Play and across the clip boundary. Record expected
+clip, actual frame/picture, audible tone, playhead, duration and selected clip.
+The selected clip and the clip under the playhead are not necessarily the same.
+
+Repeat while paused and playing; repeat removal after playback ends. Run at
+least three consecutive cycles without restarting the app, plus a separate
+cold-launch run. Record every attempt, including failures.
+
+Do not substitute dev-route media injection for primary acceptance: it can
+bypass the picker, navigation and ownership transitions implicated here.
+
+3. Controlled comparison with Pictor's example
+
+Run equivalent sequences with the same fixture files. First identify differences
+in SDK versions, local versus published packages, build mode, minification,
+native peers and media intake. A working example on different SDK code is useful
+evidence, but is not a controlled comparison. Document any limitations in making
+the two hosts comparable without changing product behavior.
+
+Trace and compare:
+
+- Picker output, source URI lifetime/readability and required access grants.
+- Project contents, clip ordering and duration after each action.
+- Picker return, navigation and foreground/background events.
+- Composition rebuilds, generation identity and playback intent.
+- Canvas/surface mount, readiness and ownership.
+- Decoder frame delivery, presentation timestamps and clip identity.
+- Renderer frame-acceptance/rejection decisions and retained image ownership.
+- Original-audio player ownership, mute/volume, playback state and audio focus.
+- Cleanup on deletion/unmount, pending seeks, cancellation and stale callbacks.
+
+Check whether adding/replacing media releases something the new composition
+still needs or leaves transport attached to the old composition. These are
+hypotheses, not established causes. Locate the first observed divergence.
+
+4. Related state-transition matrix
+
+After the exact reproduction, cover these cases and any other existing editor
+controls relevant to the failure:
+
+- Empty editor: remove only clip, transport state, add again, cancel picker,
+  failed selection, undo/redo removal.
+- Multiple clips: remove first/middle/last/currently playing clip; remove before
+  or after the playhead; add/reorder clips; play across every boundary.
+- Transport: repeated play/pause, end/replay, forward/backward seek, scrub then
+  immediately play, rapid seek/remove/add operations.
+- Editing: drag both trim edges, timeline pinch, split, duplicate, speed change,
+  undo/redo. Confirm actual resulting media behavior and project state.
+- Lifecycle: open/cancel picker, leave/re-enter editor, background/resume while
+  playing, paused and loading.
+- Audio: original sound, muted clip, silent clip, added music; remove a source
+  and confirm its audio does not continue unintentionally.
+- Overlays: text/stickers remain synchronized after insertion/removal/trim and
+  undo/redo.
+- Export: after replacing A with B, decode the fresh result and confirm B, not
+  stale A. Check cancel/retry and draft preservation. Do not publish the result.
+
+Mark every case PASS, FAIL, BLOCKED or NOT TESTED. Unsupported UI actions should
+be marked not applicable with a reason, not a product failure. Do not claim
+exhaustive coverage based on a small passing sample.
+
+5. Evidence and diagnostic discipline
+
+At each boundary, answer:
+
+1) Did the picker return valid, readable media?
+2) Did the intended clip enter the document?
+3) Did the native composition accept the new document?
+4) Did the decoder produce frames for it?
+5) Were frames rejected as stale or assigned to the wrong generation/clip?
+6) Did the renderer receive frames but draw blank?
+7) Was audio absent, muted, paused, unreadable or owned by the wrong player?
+
+Use timestamped, run-scoped evidence with fixture/clip identities and generation
+numbers. Reuse existing probes and image/audio analysis. Check that screenshots,
+logs and exports belong to this run and that export files are fresh.
+
+A moving clock is not video playback. No crash is not successful rendering.
+Native playing=true is not audible audio. A screenshot difference is not proof
+of the correct clip. Verify fixture frame identity and sound independently.
+
+For audio, prove the generated file contains its tone and that the device can
+play it. Compare both apps at the same device volume/output route. If audio
+capture is unavailable, label the measurement limitation and request a listening
+check; do not claim audio acceptance from player state alone. Quantify any
+post-deletion audio tail in time, not an unexplained count of samples.
+
+Temporary diagnostics or harness changes are allowed only when needed for
+observation. Keep them separate, disclose them and do not weaken assertions.
+Do not log personal media paths, credentials or signed URLs. Do not patch SDK
+behavior, bypass frame guards, add sleeps, force remounts or suppress errors.
+
+6. Device and data safety
+
+- Generated media only; never select, copy, export or upload personal media.
+- Suppress gallery screenshots, including failure attachments.
+- Verify the foreground app before input/capture; stop on an unrelated app or
+  unknown system dialog. Do not guess coordinates to dismiss it.
+- No publication, app-data clear, uninstall, native clean or emulator.
+- Preserve the initial broken session before installing any diagnostic build.
+- Later installations must be updates preserving app data; do not uninstall to
+  work around a signature mismatch.
+- Delete only exact fixture files/asset IDs and records created by this task.
+- If the Pixel is locked/disconnected, report the blocker. Code inspection is
+  not a replacement for physical-device reproduction.
+
+7. Deliverable — stop before fixing
+
+Produce a report for review containing:
+
+- Exact reproduction steps, frequency, run IDs and installed build identities.
+- Expected versus observed behavior, with frame and audio evidence.
+- Timxel versus example comparison and any uncontrolled differences.
+- Complete matrix with evidence references and explicit untested cases.
+- Earliest observed state divergence, confirmed facts versus hypotheses.
+- Responsible files/functions and event sequence, where evidence supports it.
+- Proposed minimal fixes, priority and regression tests; no implementation yet.
+- Temporary diagnostics/harness changes and any remaining artifacts.
+- iOS/shared-code implications, without starting iOS hardware work.
+
+Save the report using the repositories' existing QA/report conventions and give
+the user its path. Do not declare the issue resolved until the exact real-picker
+sequence produces advancing correct video AND correct audio on the Pixel.
+
+STOP AFTER THE INVESTIGATION REPORT. Await review before coding product fixes,
+publishing packages or merging branches.

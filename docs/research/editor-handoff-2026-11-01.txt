@@ -1,0 +1,104 @@
+EDITOR HANDOFF — PAUSED FOR API WORK
+Recorded 2026-11-01
+
+User direction
+Pause editor work for the next few days and focus on the API. Resume editor work
+only when requested. Android remains the primary development/test platform;
+iOS final hardware verification is deferred. Do not merge or publish merely
+because work is paused.
+
+Local repository state inspected today (no remote fetch performed)
+- Pictor: /Users/zahidhasan/Desktop/Projects/own/pictor
+  staging at 21021ad (clip-row accessible labels), following 22be1e3
+  (video-android 0.1.6 release) and 0bc20dd (resume readiness fix).
+  Existing untracked file: docs/research/timxel-reel-playback-investigation.txt.
+- Timxel: /Users/zahidhasan/Desktop/Projects/own/timxel/timxel
+  feat/reel-editor-ios at 1f63cb7, following 5b9f27e (published 0.1.6 pin).
+  Working tree clean. Exact pins: video-android 0.1.6, video-ios 0.1.0;
+  pnpm.overrides absent. Branches match their locally recorded remote refs.
+- No fresh registry, remote PR, device or signing verification performed today.
+
+Implemented
+Story editor on both platforms. Reel editing includes multiple clips, trim,
+seek, playback, speed, text/music, export and existing composer/publication
+integration. iOS backend is implemented and video-ios 0.1.0 was published.
+Post-reset iOS published-package/device acceptance remains deferred; do not
+describe iOS as missing a backend or freshly accepted.
+
+Android music-picker resume defect: fixed and released
+Real Add music launches another Activity. After cancel/return at a non-zero
+position, Play could arm a fresh-frame gate without priming a frame capable of
+satisfying it. Playback intent became true, but video/audio remained stopped.
+The fix re-primes when necessary, preserving stale-frame rejection.
+
+Evidence distinctions to retain:
+- Deterministic prerequisite injection: old behavior wedged twice (933/813 ms
+  gaps); fixed behavior recovered five cycles, primedResumes increased 1..5,
+  frames advanced and previous-epoch frames remained rejected.
+- Natural fixed runs: 20 music-picker and 10 Home/resume cycles passed. The old
+  build also passed natural controls that day. These show regression safety,
+  not that the race naturally reproduced or the recovery path ran.
+- Real generated music selection returned and played video/audio across A->B.
+- Published 0.1.6 smoke: six regression scenarios and ten Add-music cycles
+  passed; 220 tests/typecheck/isolation passed. primedResumes remained zero in
+  those natural cycles. Artifact/registry/lockfile integrity was verified then.
+- Injection was removed/excluded from the release. No further SDK publication
+  is required for this playback fix.
+
+Important correction found in latest committed QA
+The supposed export-copy failure was NOT a confirmed product defect.
+Timxel commit 1f63cb7 withdraws that claim: the manual run never pressed the
+EXPORT COMPLETION SHEET's Done. It had pressed the clip action bar's Done
+before exporting. keepExport runs only after the completion Done requests the
+handoff, so cache/reel-exports being empty beforehand is expected.
+Do not investigate or "fix" that withdrawn claim as though it were established.
+
+Still open when editor work resumes
+1. Real-picker music -> export -> completion-sheet Done -> composer handoff
+   remains unverified for that selected file. The decoded music export used
+   the same fixture attached through the dev harness, a different route.
+2. Earlier blank-preview/replacement complaint is not explicitly closed. The
+   music-picker defect may explain it, but that link is unproven. Recheck the
+   exact user sequence if it recurs; preserve the live failing session first.
+3. Timeline pinch was BLOCKED by instrumentation's sequential pointer arrival
+   interacting with Gesture.Race; not established as a product failure.
+   Arrange a physical pinch instead of changing arbitration for the harness.
+4. Final iOS published-package build/device checks and signing setup deferred.
+5. Review outstanding matrix rows and example comparison in the investigation
+   report before claiming full coverage. No new device/vendor coverage claimed.
+6. Pictor's latest clip-row label change (21021ad) is newer than the adapter
+   release commit. Do not assume it is present in published video-ui or Timxel;
+   verify its release/integration status when relevant.
+
+Longer-term follow-ups
+Persistent upload retry, in-app Story deletion, broader Android device coverage,
+and resource/performance improvements. An unrecoverable Android encoder wedge
+may retire/abandon a thread: recovery is not equivalent to complete cleanup.
+
+Evidence to read before resuming
+Timxel:
+- docs/qa/music-picker-playback-wedge-2026-10-02.md
+  Read later sections/corrections, not just earlier outstanding-work entries.
+- docs/qa/reel-playback-investigation-2026-10-02.md
+- docs/qa/ios-release-android-smoke-2026-09-27.md
+- docs/qa/reel-editor-followups.md (some older entries may be superseded).
+Preserved artifacts were reported under:
+/Users/zahidhasan/Desktop/Projects/own/pictor-releases/
+including video-android-0.1.6 and timxel-under-test-2026-10-02.
+Check existence and hashes before relying on them.
+
+Safety and working rules
+- Generated media only; never select/copy/upload personal images, videos/audio.
+- Inspect a live broken session before restart, install or instrumentation.
+  Probe installation may preserve the APK but instrumentation can restart the
+  app and destroy the failing session.
+- Guard foreground app; suppress gallery/picker screenshots and personal logs.
+- No app-data clear, uninstall, native clean or emulator.
+- Test actual frame identity and audio, not just clock movement/player flags.
+- Use run-scoped streamed logs and fresh exports; old ring-buffer logs/files
+  caused false conclusions in prior runs.
+- Local SDK mode is allowed for development, but never commit local overrides.
+- User publishes audited npm tarballs. No merge without explicit direction.
+
+Next active topic is API work. Await the user's concrete API task; do not infer
+an editor fix, backend migration, deployment or broad refactor from this pause.
