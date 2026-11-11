@@ -1669,7 +1669,10 @@ internal class ExportGate(private val context: Context) {
             val sweptStaging = GateDestination.sweepStaging(target)
             val staging = GateDestination.stagingFor(target, System.nanoTime())
             synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(staging) }
-            val stageError = GateDestination.stage(output, staging, keepGoing = { !cancelled })
+            val stageError = GateDestination.stage(
+                output, staging, keepGoing = { !cancelled },
+                beatEpoch = ExportHeartbeat.currentEpoch(),
+            )
             if (stageError != null) {
                 releaseTemp(staging)
                 return failed(
