@@ -271,6 +271,22 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0, backgroundColor: '#00000055' }}
       />
 
+      {/*
+        Empty canvas finishes editing.
+
+        A tap outside the text is the gesture people already use to stop
+        typing, and without a surface here it fell through to the canvas and
+        left the composer up. The input and the controls are later siblings, so
+        they sit above this and still receive their own touches; a drag lifts
+        before `onPress` fires, so moving a layer never dismisses the session.
+      */}
+      <Pressable
+        accessibilityRole="button"
+        accessibilityLabel="Finish editing text"
+        onPress={onDone}
+        style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
+      />
+
       {/* The invisible editing surface. The visible glyphs are the Skia layer
           underneath; this owns the caret, selection handles and IME. */}
       <TextInput

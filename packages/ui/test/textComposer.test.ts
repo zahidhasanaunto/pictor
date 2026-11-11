@@ -60,6 +60,20 @@ describe('composing disables canvas gestures', () => {
   })
 })
 
+describe('tap outside finishes editing', () => {
+  const source = readFileSync('src/composer/TextComposer.tsx', 'utf8')
+
+  it('puts a full-canvas surface under the input that commits on press', () => {
+    // The input and controls are later siblings, so they stay above this. A drag
+    // lifts before onPress fires, which is why moving a layer is not a dismiss.
+    const backdrop = source.indexOf('accessibilityLabel="Finish editing text"')
+    const input = source.lastIndexOf('<TextInput')
+    expect(backdrop).toBeGreaterThan(-1)
+    expect(backdrop).toBeLessThan(input)
+    expect(source.slice(backdrop, input)).toContain('onPress={onDone}')
+  })
+})
+
 describe('style controls cover what the renderer supports', () => {
   // The renderer supports stroke and shadow, so the default composer exposes
   // them rather than leaving capability the UI cannot reach.
