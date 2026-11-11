@@ -426,12 +426,21 @@ describe('collecting across a whole program', () => {
     expect(plan.invalid[0]!.reason).toMatch(/already used by overlay 'a'/)
   })
 
-  it('refuses one overlay naming different resources in different segments', () => {
+  it('prepares one overlay naming different frame resources once each', () => {
+    const prepared: string[] = []
     const registry = createOverlayRegistry([
-      renderer(['sticker'], (id) => ({
-        status: 'ready',
-        resource: resource({ overlayId: id, resourceId: id, file: `/tmp/${id}` }),
-      })),
+      {
+        types: ['sticker'],
+        measure: () => ({ status: 'ready', size: { width: 300, height: 120 } }),
+        draw: () => 'drawn',
+        prepareExport: (id, _resource, context) => {
+          prepared.push(context.resourceId)
+          return {
+            status: 'ready',
+            resource: resource({ overlayId: id, resourceId: context.resourceId, file: `/tmp/${context.resourceId}` }),
+          }
+        },
+      },
     ])
     const moved = {
       commands: [
@@ -453,7 +462,9 @@ describe('collecting across a whole program', () => {
       {},
       2,
     )
-    expect(plan.invalid[0]!.reason).toMatch(/names resource 'a' in one segment and 'different' in another/)
+    expect(plan.invalid).toHaveLength(0)
+    expect(plan.resources.map((item) => item.resourceId)).toEqual(['a', 'different'])
+    expect(prepared).toEqual(['a', 'different'])
   })
 
   it('does not let a segment timestamp reach the renderer', () => {
@@ -463,9 +474,9 @@ describe('collecting across a whole program', () => {
         types: ['sticker'],
         measure: () => ({ status: 'ready', size: { width: 300, height: 120 } }),
         draw: () => 'drawn',
-        prepareExport: (_id, _res, context) => {
+        prepareExport: (id, _res, context) => {
           seen.push(context.timeUs)
-          return { status: 'ready', resource: resource() }
+          return { status: 'ready', resource: resource({ overlayId: id, resourceId: context.resourceId }) }
         },
       },
     ])

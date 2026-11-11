@@ -175,6 +175,23 @@ export {
 export type { OverlayTransformDraft } from './scene'
 
 export {
+  ANIMATED_MAX_FRAMES,
+  ANIMATED_MAX_LOOP_US,
+  ANIMATED_MIN_FRAME_DELAY_US,
+  ANIMATED_NORMALISED_FRAME_DELAY_US,
+  ANIMATED_RASTER_BUDGET_BYTES,
+  animatedFrameAt,
+  animatedFrameBoundaries,
+  animatedFrameResourceId,
+  parseGifFrameSchedule,
+  validateAnimatedFrameSchedule,
+  type AnimatedFrameSchedule,
+  type AnimatedScheduleFailure,
+  type AnimatedScheduleResult,
+  type GifScheduleResult,
+} from './animatedImage'
+
+export {
   resolveVideoScene,
   sceneClipIdForWindow,
   sceneMatrixFor,

@@ -1,4 +1,4 @@
-import type { SceneCommand, Size, VideoScene } from '@pictor-sdk/video-core'
+import { ANIMATED_RASTER_BUDGET_BYTES, type SceneCommand, type Size, type VideoScene } from '@pictor-sdk/video-core'
 import {
   revisionOf,
   type OverlayRenderer, rendererForType, type OverlayExportResource, type OverlayRegistry,
@@ -80,7 +80,12 @@ export function prepareOverlayExports(
     const prepared = renderer.prepareExport(
       command.overlayId,
       resources[command.resourceId],
-      { projectSize: scene.projectSize, timeUs: scene.timeUs, rasterScale },
+      {
+        projectSize: scene.projectSize,
+        timeUs: scene.timeUs,
+        rasterScale,
+        resourceId: command.resourceId,
+      },
     )
     if (prepared.status === 'pending') {
       plan.pending.push(command.overlayId)
@@ -183,7 +188,6 @@ export function prepareProgramOverlayExports(
     times.
   */
   const order: { overlayId: string; resourceId: string; kind: string }[] = []
-  const byOverlay: Record<string, string> = {}
   const owner: Record<string, string> = {}
   const plan: OverlayExportPlan = { resources: [], pending: [], invalid: [] }
 
@@ -192,34 +196,26 @@ export function prepareProgramOverlayExports(
     for (let k = 0; k < commands.length; k += 1) {
       const command = commands[k]!
       if (command.op !== 'overlay') continue
-      const seen = byOverlay[command.overlayId]
-      if (seen !== undefined) {
-        if (seen !== command.resourceId) {
+      /*
+        An overlay may name several resources over time.
+
+        An animated image names one resource per distinct frame, so the scene
+        program selects a different id at different instants. Those are distinct
+        byte sets and must each be prepared once; rejecting the second id as a
+        contradiction — right for a single static raster — would make animation
+        impossible.
+      */
+      const claimed = owner[command.resourceId]
+      if (claimed !== undefined) {
+        if (claimed !== command.overlayId) {
           plan.invalid.push({
             overlayId: command.overlayId,
             kind: command.kind,
-            reason: `overlay '${command.overlayId}' names resource '${seen}' in one segment and '${command.resourceId}' in another`,
+            reason: `resource id '${command.resourceId}' is already used by overlay '${claimed}'`,
           })
         }
         continue
       }
-      /*
-        One id, one set of bytes.
-
-        Ids address bytes on the far side of a boundary. Two overlays claiming
-        one id would have the backend upload whichever arrived last and draw it
-        under both names — the wrong picture twice, with nothing malformed.
-      */
-      const claimed = owner[command.resourceId]
-      if (claimed !== undefined) {
-        plan.invalid.push({
-          overlayId: command.overlayId,
-          kind: command.kind,
-          reason: `resource id '${command.resourceId}' is already used by overlay '${claimed}'`,
-        })
-        continue
-      }
-      byOverlay[command.overlayId] = command.resourceId
       owner[command.resourceId] = command.overlayId
       order.push({ overlayId: command.overlayId, resourceId: command.resourceId, kind: command.kind })
     }
@@ -238,20 +234,23 @@ export function prepareProgramOverlayExports(
     `measure` is the right question to ask first: it answers ready, pending or
     invalid from what the renderer already knows, without producing bytes.
   */
-  const context = {
+  const contextFor = (resourceId: string) => ({
     projectSize,
-    // Deliberately zero. One static raster per overlay: which segment it was
-    // prepared from must not be able to change it.
+    // Deliberately zero. Which segment a resource was named in must not change
+    // what it contains.
     timeUs: 0,
     rasterScale,
-  }
+    resourceId,
+  })
 
   /** The renderers this batch depends on, and the revision each was read at. */
   const revisions = new Map<OverlayRenderer, number>()
+  const measuredOverlays = new Map<string, 'ready' | 'pending' | 'invalid'>()
   const preflighted: {
     entry: { overlayId: string; resourceId: string; kind: string }
     renderer: OverlayRenderer
   }[] = []
+  let estimatedBytes = 0
 
   for (let i = 0; i < order.length; i += 1) {
     const entry = order[i]!
@@ -273,16 +272,30 @@ export function prepareProgramOverlayExports(
       continue
     }
     if (!revisions.has(renderer)) revisions.set(renderer, revisionOf(renderer))
-    const measured = renderer.measure(entry.overlayId, resources[entry.resourceId], context)
-    if (measured.status === 'invalid') {
-      // Terminal. Never reported as pending, however it arrived: waiting for
-      // something that cannot resolve is advice that never comes good.
-      plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: measured.reason })
-      continue
+    let state = measuredOverlays.get(entry.overlayId)
+    if (state === undefined) {
+      const measured = renderer.measure(
+        entry.overlayId,
+        resources[entry.resourceId],
+        contextFor(entry.resourceId),
+      )
+      if (measured.status === 'invalid') {
+        // Terminal. Never reported as pending, however it arrived: waiting for
+        // something that cannot resolve is advice that never comes good.
+        plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: measured.reason })
+        state = 'invalid'
+      } else if (measured.status === 'pending') {
+        plan.pending.push(entry.overlayId)
+        state = 'pending'
+      } else {
+        state = 'ready'
+      }
+      measuredOverlays.set(entry.overlayId, state)
     }
-    if (measured.status === 'pending') {
-      plan.pending.push(entry.overlayId)
-      continue
+    if (state !== 'ready') continue
+    const estimate = renderer.estimateExportBytes?.(entry.overlayId, resources[entry.resourceId], contextFor(entry.resourceId))
+    if (typeof estimate === 'number' && Number.isFinite(estimate) && estimate > 0) {
+      estimatedBytes += estimate
     }
     preflighted.push({ entry, renderer })
   }
@@ -290,6 +303,22 @@ export function prepareProgramOverlayExports(
   // Nothing is staged while anything is unresolved or refused. Every name the
   // caller needs is already collected.
   if (plan.pending.length > 0 || plan.invalid.length > 0) return plan
+
+  /*
+    The animated-raster budget is checked before the first sidecar exists.
+
+    A renderer that knows its frame dimensions can answer this from the resource
+    alone. Refusing after staging would still be correct but would have written
+    up to the budget first.
+  */
+  if (estimatedBytes > ANIMATED_RASTER_BUDGET_BYTES) {
+    plan.invalid.push({
+      overlayId: '*',
+      kind: 'overlay',
+      reason: `animated raster budget exceeded: ${estimatedBytes} bytes is over the ${ANIMATED_RASTER_BUDGET_BYTES}-byte limit`,
+    })
+    return plan
+  }
 
   /** Roll the attempt back, so a partial batch never survives. */
   const unwind = () => {
@@ -299,9 +328,14 @@ export function prepareProgramOverlayExports(
     plan.resources.length = 0
   }
 
+  let stagedBytes = 0
   for (let i = 0; i < preflighted.length; i += 1) {
     const { entry, renderer } = preflighted[i]!
-    const prepared = renderer.prepareExport!(entry.overlayId, resources[entry.resourceId], context)
+    const prepared = renderer.prepareExport!(
+      entry.overlayId,
+      resources[entry.resourceId],
+      contextFor(entry.resourceId),
+    )
     if (prepared.status === 'pending') {
       unwind()
       plan.pending.push(entry.overlayId)
@@ -318,7 +352,29 @@ export function prepareProgramOverlayExports(
       plan.invalid.push({ overlayId: entry.overlayId, kind: entry.kind, reason: problem })
       return plan
     }
+    if (prepared.resource.resourceId !== entry.resourceId) {
+      unwind()
+      plan.invalid.push({
+        overlayId: entry.overlayId,
+        kind: entry.kind,
+        reason: `renderer prepared '${prepared.resource.resourceId}' for resource '${entry.resourceId}'`,
+      })
+      return plan
+    }
     plan.resources.push(prepared.resource)
+    stagedBytes += prepared.resource.byteLength
+  }
+
+  // For renderers that could not estimate, the post-staging total is the
+  // backstop; it unwinds and leaves nothing behind.
+  if (stagedBytes > ANIMATED_RASTER_BUDGET_BYTES) {
+    unwind()
+    plan.invalid.push({
+      overlayId: '*',
+      kind: 'overlay',
+      reason: `animated raster budget exceeded: ${stagedBytes} bytes is over the ${ANIMATED_RASTER_BUDGET_BYTES}-byte limit`,
+    })
+    return plan
   }
 
   /*

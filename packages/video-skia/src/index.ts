@@ -110,6 +110,17 @@ export {
   type OverlayExportPlan,
 } from './overlayExport'
 
+export { animatedFrameSignature, composedFrameKeyMatches } from './animatedPreview'
+
+export {
+  animatedFrameResources,
+  createAnimatedImageOverlayRenderer,
+  type AnimatedFrameResource,
+  type AnimatedOverlayRenderer,
+  type AnimatedOverlayRendererOptions,
+  type DecodedAnimatedImage,
+} from './animatedOverlay'
+
 export {
   RetentionLayer,
   runRetentionCycle,

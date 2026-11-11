@@ -211,6 +211,14 @@ export interface OverlayExportContext extends OverlayRenderContext {
    * computed in project units and must not consult this.
    */
   rasterScale: number
+  /**
+   * The resource this preparation is for.
+   *
+   * A static overlay names one; an animated one names one per distinct frame.
+   * Passed so a renderer can stage each frame under its own stable id without
+   * re-deriving the id from an opaque payload.
+   */
+  resourceId: string
 }
 
 export interface OverlayRenderer {
@@ -271,6 +279,19 @@ export interface OverlayRenderer {
     resource: unknown,
     context: OverlayExportContext,
   ): OverlayExportPreparation
+
+  /**
+   * A conservative estimate of what `prepareExport` will stage, in bytes.
+   *
+   * Optional. An animated renderer supplies it so an over-budget batch can be
+   * refused before any sidecar is written; `null`/absent means the planner can
+   * only check the total after staging.
+   */
+  estimateExportBytes?(
+    overlayId: string,
+    resource: unknown,
+    context: OverlayExportContext,
+  ): number | null
 
   measure(
     overlayId: string,

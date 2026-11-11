@@ -6,6 +6,7 @@ import { forwardAssetErrors } from './assetError'
 import { createRenderer, type SkiaRenderer } from './renderer'
 import { rendererForStore } from './rendererStore'
 import { type PreviewLayerCrop, type PreviewLayerTransform } from './renderDocument'
+import type { SkiaAnimatedDecoder } from './animatedImage'
 
 /** What `<EditorCanvas>` accepts. Children are drawn over the canvas, in its coordinates. */
 export interface EditorCanvasProps {
@@ -24,6 +25,8 @@ export interface EditorCanvasProps {
   previewCrops?: readonly PreviewLayerCrop[]
   /** @experimental Whether interactive selection chrome is rendered. */
   showSelectionChrome?: boolean
+  /** @experimental Decoder for animated GIF stickers. */
+  animatedDecoder?: SkiaAnimatedDecoder
 }
 
 /**
@@ -69,13 +72,52 @@ export function EditorCanvas({
   previewTransforms,
   previewCrops,
   showSelectionChrome = true,
+  animatedDecoder,
 }: EditorCanvasProps) {
   const store = useEditorStore()
   const { document, selection } = useEditor()
   const [viewport, setViewport] = useState<{ width: number; height: number } | null>(null)
   const [, setAssetTick] = useState(0)
+  const [clockUs, setClockUs] = useState(0)
 
-  const renderer = rendererForStore(store, createRenderer)
+  const renderer = rendererForStore(store, (registry) =>
+    createRenderer(registry, { animatedDecoder }),
+  )
+
+  /** Longest loop among animated layers; zero when the document has none. */
+  const animationLoopUs = useMemo(() => {
+    let longest = 0
+    for (const layer of document.layers) {
+      if (layer.type !== 'sticker') continue
+      const data = layer.data as { animated?: boolean; animation?: { loopDurationUs?: number } }
+      if (data.animated !== true) continue
+      const loop = data.animation?.loopDurationUs ?? 0
+      if (Number.isFinite(loop) && loop > longest) longest = loop
+    }
+    return longest
+  }, [document.layers])
+
+  /*
+    A looping clock while any animated layer exists.
+
+    Static documents never start it, so adding this costs them nothing. The
+    clock is wall time modulo the longest loop, in seconds because that is what
+    RenderOptions.time has always meant; each layer applies its own modulo.
+  */
+  useEffect(() => {
+    if (!(animationLoopUs > 0)) {
+      setClockUs(0)
+      return
+    }
+    const started = Date.now()
+    let frame = 0
+    const tick = () => {
+      setClockUs(Math.round((Date.now() - started) * 1000) % animationLoopUs)
+      frame = requestAnimationFrame(tick)
+    }
+    frame = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(frame)
+  }, [animationLoopUs])
 
   useEffect(() => renderer.assets.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
   useEffect(() => renderer.fonts.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
@@ -126,6 +168,7 @@ export function EditorCanvas({
                 showSelectionChrome,
                 previewTransforms,
                 previewCrops,
+                ...(animationLoopUs > 0 ? { time: clockUs / 1_000_000 } : {}),
               })}
             </Canvas>
             {children}

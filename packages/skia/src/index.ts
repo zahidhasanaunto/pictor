@@ -1,5 +1,19 @@
 export { EditorCanvas, useCanvasMetrics, useRenderer, type CanvasMetrics, type EditorCanvasProps } from './EditorCanvas'
-export { createRenderer, UnresolvedAssetsError, type SkiaRenderer } from './renderer'
+export {
+  createRenderer,
+  UnresolvedAssetsError,
+  type CreateRendererOptions,
+  type SkiaRenderer,
+} from './renderer'
+export {
+  createSkiaAnimatedDecoder,
+  releaseDecodedAnimatedImage,
+  type AnimatedDecodeResult,
+  type AnimatedImageFactoryLike,
+  type DecodedAnimatedImage,
+  type NativeAnimatedImage,
+  type SkiaAnimatedDecoder,
+} from './animatedImage'
 export {
   renderDocumentNode,
   registerBuiltinRenderer,
@@ -39,7 +53,18 @@ export {
   type CropPreviewState,
   type CropPreviewVerdict,
 } from './cropPreviewState'
-export { createAssetCache, sourceToUri, type AssetCache } from './assets'
+export {
+  createAssetCache,
+  sourceToUri,
+  type AssetCache,
+  type AssetCacheOptions,
+} from './assets'
+export {
+  storyDocumentToVideoProject,
+  type StoryStaticRun,
+  type StoryVideoConversion,
+  type StoryVideoConversionOptions,
+} from './storyVideo'
 // Only the error type is public: consumers need it to identify an asset
 // failure in `onError`. The store, the onError forwarder and the export
 // preloader are internal plumbing and test seams — keeping them unexported

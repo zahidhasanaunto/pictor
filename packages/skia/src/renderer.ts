@@ -11,6 +11,7 @@ import {
 import { ImageFormat, type SkImage } from '@shopify/react-native-skia'
 import { createElement, type ReactNode } from 'react'
 import { createAssetCache, type AssetCache } from './assets'
+import type { SkiaAnimatedDecoder } from './animatedImage'
 import { createFontStore, type FontStore } from './fonts'
 import { createTextMeasurePublisher, type TextMeasureStore } from './textMeasureStore'
 import { CommitTextMeasurements } from './CommitTextMeasurements'
@@ -76,14 +77,23 @@ function layerAssetSources(layer: Layer, registry: EditorRegistry): unknown[] {
 
 const formatMap = { jpeg: ImageFormat.JPEG, png: ImageFormat.PNG, webp: ImageFormat.WEBP } as const
 
+/** Options for {@link createRenderer}. @experimental */
+export interface CreateRendererOptions {
+  /** Decoder for animated GIF sources. Omit when the host has no animation. */
+  animatedDecoder?: SkiaAnimatedDecoder
+}
+
 /**
  * Build a renderer for a registry.
  *
  * Prefer `useRenderer()` inside an editor, which returns the shared one; call
  * this directly only when rendering outside a React tree.
  */
-export function createRenderer(registry: EditorRegistry): SkiaRenderer {
-  const assets = createAssetCache()
+export function createRenderer(
+  registry: EditorRegistry,
+  options: CreateRendererOptions = {},
+): SkiaRenderer {
+  const assets = createAssetCache({ animatedDecoder: options.animatedDecoder })
   const fonts = createFontStore()
   fonts.ensure(registry)
   const measurementPublisher = createTextMeasurePublisher()
@@ -114,7 +124,30 @@ export function createRenderer(registry: EditorRegistry): SkiaRenderer {
       })),
       (source) => assets.ensure(source),
     )
-    if (failures.length > 0) throw new UnresolvedAssetsError(failures)
+    /*
+      An animated sticker needs its frames, not just a first-frame still.
+
+      A build without an animated decoder fails the export naming the layer;
+      it must never quietly export the placeholder or the first frame.
+    */
+    const animatedFailures: string[] = []
+    for (const layer of doc.layers) {
+      if (layer.type !== 'sticker') continue
+      const data = layer.data as StickerLayerData
+      if (data.animated !== true) continue
+      if (!assets.ensureAnimation) {
+        animatedFailures.push(layer.id)
+        continue
+      }
+      try {
+        await assets.ensureAnimation(data.source)
+      } catch {
+        animatedFailures.push(layer.id)
+      }
+    }
+    if (failures.length > 0 || animatedFailures.length > 0) {
+      throw new UnresolvedAssetsError([...failures, ...animatedFailures])
+    }
   }
 
   async function exportDocument(doc: EditorDocument, spec: ExportSpec): Promise<Uint8Array> {

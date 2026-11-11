@@ -21,7 +21,7 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/core
 
-234 exported names.
+235 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -225,6 +225,7 @@ only when someone deliberately marks it.
 | `SnapResult` | interface | yes | pre-1.0 |
 | `snapRotation` | function | yes | pre-1.0 |
 | `snapWithHysteresis` | function | yes | pre-1.0 |
+| `StickerAnimationFacts` | interface | yes | pre-1.0 |
 | `StickerLayerData` | interface | yes | pre-1.0 |
 | `STORY_PROFILE` | const | yes | pre-1.0 |
 | `Stroke` | interface | yes | pre-1.0 |
@@ -262,12 +263,15 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/skia
 
-70 exported names.
+83 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
 | `analyzeLux` | function | yes | pre-1.0 |
+| `AnimatedDecodeResult` | type | yes | experimental |
+| `AnimatedImageFactoryLike` | interface | yes | experimental |
 | `AssetCache` | interface | yes | pre-1.0 |
+| `AssetCacheOptions` | interface | yes | experimental |
 | `AssetLoadError` | class | yes | pre-1.0 |
 | `buildColorPipelineFilter` | function | yes | pre-1.0 |
 | `buildTextParagraph` | function | yes | experimental |
@@ -277,6 +281,8 @@ only when someone deliberately marks it.
 | `createFontStore` | function | yes | pre-1.0 |
 | `createLegacyFontStore` | unknown | unknown | unknown |
 | `createRenderer` | function | yes | pre-1.0 |
+| `CreateRendererOptions` | interface | yes | experimental |
+| `createSkiaAnimatedDecoder` | function | yes | experimental |
 | `createSkiaFontStore` | function | yes | experimental |
 | `createTextMeasureStore` | function | yes | pre-1.0 |
 | `croppedBoxHeight` | function | yes | experimental |
@@ -285,6 +291,7 @@ only when someone deliberately marks it.
 | `CropPreviewPlacement` | interface | yes | experimental |
 | `CropPreviewState` | interface | yes | experimental |
 | `CropPreviewVerdict` | type | yes | experimental |
+| `DecodedAnimatedImage` | interface | yes | experimental |
 | `EditorCanvas` | function | yes | pre-1.0 |
 | `EditorCanvasProps` | interface | yes | pre-1.0 |
 | `FontFaceRecord` | interface | yes | experimental |
@@ -302,6 +309,7 @@ only when someone deliberately marks it.
 | `LegacyFontStore` | unknown | unknown | unknown |
 | `LutInput` | interface | yes | pre-1.0 |
 | `LUX_SAMPLE_SIZE` | const | yes | pre-1.0 |
+| `NativeAnimatedImage` | interface | yes | experimental |
 | `PipelineOptions` | interface | yes | pre-1.0 |
 | `pipelinePaint` | function | yes | pre-1.0 |
 | `placeLayer` | function | yes | pre-1.0 |
@@ -310,6 +318,7 @@ only when someone deliberately marks it.
 | `PreviewLayerCrop` | interface | yes | experimental |
 | `PreviewLayerTransform` | interface | yes | experimental |
 | `registerBuiltinRenderer` | function | yes | experimental |
+| `releaseDecodedAnimatedImage` | function | yes | experimental |
 | `renderDocumentNode` | function | yes | pre-1.0 |
 | `renderDrawLayer` | function | yes | pre-1.0 |
 | `RenderOptions` | interface | yes | pre-1.0 |
@@ -320,10 +329,15 @@ only when someone deliberately marks it.
 | `resolveExportSize` | function | yes | pre-1.0 |
 | `sameCrop` | function | yes | experimental |
 | `samplePixelColor` | function | yes | pre-1.0 |
+| `SkiaAnimatedDecoder` | interface | yes | experimental |
 | `SkiaRenderer` | interface | yes | pre-1.0 |
 | `SourceCrop` | interface | yes | experimental |
 | `sourceToUri` | function | yes | pre-1.0 |
 | `SourceTransform` | type | yes | experimental |
+| `storyDocumentToVideoProject` | function | yes | experimental |
+| `StoryStaticRun` | interface | yes | experimental |
+| `StoryVideoConversion` | interface | yes | experimental |
+| `StoryVideoConversionOptions` | interface | yes | experimental |
 | `SYSTEM_FACE` | const | yes | experimental |
 | `TextFillBox` | interface | yes | experimental |
 | `textFillBoxes` | function | yes | experimental |
@@ -448,7 +462,7 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/video-core
 
-253 exported names.
+267 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
@@ -457,6 +471,17 @@ only when someone deliberately marks it.
 | `acceptAudioSource` | function | yes | experimental |
 | `activeAt` | function | yes | pre-1.0 |
 | `ActiveItems` | interface | yes | pre-1.0 |
+| `ANIMATED_MAX_FRAMES` | const | yes | pre-1.0 |
+| `ANIMATED_MAX_LOOP_US` | const | yes | pre-1.0 |
+| `ANIMATED_MIN_FRAME_DELAY_US` | const | yes | pre-1.0 |
+| `ANIMATED_NORMALISED_FRAME_DELAY_US` | const | yes | pre-1.0 |
+| `ANIMATED_RASTER_BUDGET_BYTES` | const | yes | pre-1.0 |
+| `animatedFrameAt` | function | yes | experimental |
+| `animatedFrameBoundaries` | function | yes | experimental |
+| `animatedFrameResourceId` | function | yes | experimental |
+| `AnimatedFrameSchedule` | interface | yes | experimental |
+| `AnimatedScheduleFailure` | type | yes | experimental |
+| `AnimatedScheduleResult` | type | yes | experimental |
 | `assignAudioLanes` | function | yes | experimental |
 | `assignOverlayLanes` | function | yes | experimental |
 | `AUDIO_DECLICK_US` | const | yes | experimental |
@@ -526,6 +551,7 @@ only when someone deliberately marks it.
 | `frameMarkerRegion` | function | yes | experimental |
 | `frameToMicros` | function | yes | pre-1.0 |
 | `gainAt` | function | yes | experimental |
+| `GifScheduleResult` | type | yes | experimental |
 | `hitTestOverlays` | function | yes | experimental |
 | `isDuration` | function | yes | pre-1.0 |
 | `isJsonValue` | function | yes | pre-1.0 |
@@ -571,6 +597,7 @@ only when someone deliberately marks it.
 | `OverlaySpan` | interface | yes | experimental |
 | `OverlayTransformDraft` | interface | yes | experimental |
 | `panToTime` | function | yes | pre-1.0 |
+| `parseGifFrameSchedule` | function | yes | experimental |
 | `planClipShards` | function | yes | experimental |
 | `playableDuration` | function | yes | pre-1.0 |
 | `PLAYBACK_STATE` | const | yes | experimental |
@@ -653,6 +680,7 @@ only when someone deliberately marks it.
 | `useVideoSelector` | function | yes | experimental |
 | `useVideoStore` | function | yes | experimental |
 | `usToPx` | function | yes | pre-1.0 |
+| `validateAnimatedFrameSchedule` | function | yes | experimental |
 | `validateAudioMixProgram` | function | yes | experimental |
 | `validateProject` | function | yes | pre-1.0 |
 | `validateResampleRequest` | function | yes | experimental |
@@ -961,23 +989,31 @@ only when someone deliberately marks it.
 
 ## @pictor-sdk/video-skia
 
-81 exported names.
+89 exported names.
 
 | name | kind | documented | stability |
 | --- | --- | --- | --- |
+| `AnimatedFrameResource` | interface | yes | experimental |
+| `animatedFrameResources` | function | yes | experimental |
+| `animatedFrameSignature` | function | yes | experimental |
+| `AnimatedOverlayRenderer` | type | yes | experimental |
+| `AnimatedOverlayRendererOptions` | interface | yes | experimental |
 | `applySceneMatrix` | function | yes | experimental |
 | `applyTransformList` | function | yes | experimental |
 | `cachedMeasurement` | function | yes | experimental |
 | `CacheEntry` | interface | yes | experimental |
 | `colorFromHex` | function | yes | experimental |
 | `ComposedFrame` | interface | yes | experimental |
+| `composedFrameKeyMatches` | function | yes | experimental |
 | `ComposedFrameOptions` | interface | yes | experimental |
 | `ComposeOutcome` | type | yes | experimental |
 | `composeOutcomeRank` | function | yes | pre-1.0 |
 | `composeVideoFrame` | function | yes | experimental |
 | `Corner` | interface | yes | experimental |
+| `createAnimatedImageOverlayRenderer` | function | yes | experimental |
 | `createOverlayMeasurementCache` | function | yes | experimental |
 | `createOverlayRegistry` | function | yes | experimental |
+| `DecodedAnimatedImage` | interface | yes | experimental |
 | `decodeTextureMatrix` | function | yes | experimental |
 | `describeResourceProblem` | function | yes | experimental |
 | `DESTINATION_CORNERS` | const | yes | experimental |
@@ -1398,4 +1434,4 @@ only when someone deliberately marks it.
 
 | exported names | documented | stable | pre-1.0 | experimental | unknown |
 | --- | --- | --- | --- | --- | --- |
-| 1305 | 1286 | 0 | 487 | 814 | 4 |
+| 1341 | 1322 | 0 | 493 | 844 | 4 |

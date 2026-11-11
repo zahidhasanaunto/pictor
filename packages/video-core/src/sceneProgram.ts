@@ -1,3 +1,4 @@
+import { animatedFrameBoundaries } from './animatedImage'
 import { layout, projectDuration } from './timeline'
 import { resolveVideoScene, VIDEO_SCENE_VERSION, type ResolveSceneOptions, type SceneCommand } from './scene'
 import type { Micros } from './time'
@@ -71,7 +72,11 @@ export interface VideoSceneProgram {
  * else: a clip's *content* changes continuously and its *identity* does not, and
  * only identity decides a segment.
  */
-function boundariesOf(project: VideoProject, durationUs: Micros): number[] {
+function boundariesOf(
+  project: VideoProject,
+  durationUs: Micros,
+  schedules: ResolveSceneOptions['animatedSchedules'],
+): number[] {
   const seen: Record<string, true> = {}
   const out: number[] = []
   const add = (t: number) => {
@@ -90,6 +95,13 @@ function boundariesOf(project: VideoProject, durationUs: Micros): number[] {
   for (const overlay of project.overlays) {
     add(overlay.start)
     add(overlay.start + overlay.duration)
+    const schedule = schedules?.[overlay.id]
+    if (schedule) {
+      const end = Math.min(durationUs, overlay.start + overlay.duration)
+      for (const boundary of animatedFrameBoundaries(schedule, overlay.start, end)) {
+        add(boundary)
+      }
+    }
   }
   add(durationUs)
   out.sort((a, b) => a - b)
@@ -131,7 +143,7 @@ export function compileVideoSceneProgram(
     return { version: VIDEO_SCENE_PROGRAM_VERSION, projectSize, durationUs: 0, segments: [] }
   }
 
-  const edges = boundariesOf(project, durationUs)
+  const edges = boundariesOf(project, durationUs, options.animatedSchedules)
   const segments: VideoSceneSegment[] = []
   for (let i = 0; i < edges.length - 1; i += 1) {
     const fromUs = edges[i]!

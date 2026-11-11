@@ -8,9 +8,11 @@ import { useMemo } from 'react'
 import { useFrameCallback, useSharedValue, type SharedValue } from 'react-native-reanimated'
 import {
   resolveVideoScene,
+  type AnimatedFrameSchedule,
   type OverlayTransformDraft,
   type VideoProject,
 } from '@pictor-sdk/video-core'
+import { animatedFrameSignature } from './animatedPreview'
 import { createOverlayMeasurementCache, revisionOf, type OverlayRegistry } from './overlays'
 import { composeVideoFrame } from './composeFrame'
 import type { TextureTransformList } from './textureMatrix'
@@ -116,6 +118,8 @@ export interface ComposedFrameOptions {
   project: VideoProject
   /** Project time on the UI runtime. */
   playheadUs: SharedValue<number>
+  /** Animated-image schedules, keyed by overlay id. */
+  animatedSchedules?: Readonly<Record<string, AnimatedFrameSchedule>>
   /** Painted by the scene's `clear` command. */
   background?: string
   /**
@@ -280,6 +284,8 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
   const forRevision = useSharedValue(-1)
   /** The draft signature the current picture was recorded at. */
   const forDraft = useSharedValue(0)
+  /** The animated frame-index signature the picture was recorded at. */
+  const forAnimatedFrame = useSharedValue(-1)
   // Hoisted so the worklet captures a value, not a member access.
   const renderers = options.overlayRenderers
 
@@ -320,6 +326,19 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       draftKey = t.x * 7919 + t.y * 104729 + t.scale * 1299709 + t.rotation * 15485863 + 1
     }
 
+    /*
+      Animated overlays change while the latched video frame does not.
+
+      The picture key therefore includes the selected frame index for every
+      animated schedule. It advances only when a frame boundary is crossed, so
+      static projects keep their old reuse behaviour exactly.
+    */
+    const animatedFrameKey = animatedFrameSignature(
+      options.animatedSchedules,
+      project.overlays,
+      Math.round(playheadUs.value),
+    )
+
     if (
       picture.value !== null &&
       stamp === forStamp.value &&
@@ -328,6 +347,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
       project === forProject.value &&
       overlayRevision === forRevision.value &&
       draftKey === forDraft.value &&
+      animatedFrameKey === forAnimatedFrame.value &&
       width === forWidth.value &&
       height === forHeight.value
     ) {
@@ -347,6 +367,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
         // `undefined` when nothing is being dragged, which is every frame of an
         // ordinary preview and every frame of an export.
         overlayTransformDraft: live === null ? undefined : live,
+        animatedSchedules: options.animatedSchedules,
       }),
       resources: { video: source, overlays: overlayResources },
       width,
@@ -395,6 +416,7 @@ export function useComposedVideoFrame(options: ComposedFrameOptions): ComposedFr
     forProject.value = project
     forRevision.value = overlayRevision
     forDraft.value = draftKey
+    forAnimatedFrame.value = animatedFrameKey
     forWidth.value = width
     forHeight.value = height
     recordings.value += 1

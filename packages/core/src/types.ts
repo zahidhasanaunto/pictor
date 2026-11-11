@@ -396,10 +396,27 @@ export interface DrawLayerData {
   strokes: Stroke[]
 }
 
+/**
+ * The schedule facts a restored animated sticker needs.
+ *
+ * Deliberately facts, not decoded frames: frames are a rebuildable cache. The
+ * timing rule lives in the shared animation helpers; this shape only carries
+ * what must survive a save.
+ */
+export interface StickerAnimationFacts {
+  frameCount: number
+  /** Full loop duration in integer microseconds. */
+  loopDurationUs: number
+  /** Per-frame durations in integer microseconds, in file order. */
+  frameDurationsUs: number[]
+}
+
 /** A sticker image. `tint` recolours a monochrome asset. */
 export interface StickerLayerData {
   source: unknown
   animated?: boolean
+  /** Present when `animated` is true; validated against D-021 on restore. */
+  animation?: StickerAnimationFacts
   intrinsic: Size
   tint?: string
 }

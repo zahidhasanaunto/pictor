@@ -2,6 +2,7 @@ import { Image as RNImage } from 'react-native'
 import { Skia, type SkImage } from '@shopify/react-native-skia'
 import { AssetLoadError, describeUri } from './assetError'
 import { createAssetStore } from './assetStore'
+import type { DecodedAnimatedImage, SkiaAnimatedDecoder } from './animatedImage'
 import { isDataUri, parseDataUri } from './math/dataUri'
 
 /**
@@ -13,6 +14,13 @@ import { isDataUri, parseDataUri } from './math/dataUri'
 export interface AssetCache {
   /** Synchronous lookup — null while loading, or after a failed load. */
   resolve(source: unknown): SkImage | null
+  /**
+   * Synchronous lookup of a decoded animation, when an animated decoder is
+   * configured. Null while loading, after failure, or for a static-only cache.
+   */
+  resolveAnimation?(source: unknown): DecodedAnimatedImage | null
+  /** Kick off (or join) animated decoding; rejects if it cannot decode. */
+  ensureAnimation?(source: unknown): Promise<DecodedAnimatedImage>
   /** Kick off (or join) loading; rejects if the source cannot be decoded. */
   ensure(source: unknown): Promise<SkImage>
   /** Notified whenever any pending asset finishes loading. */
@@ -66,13 +74,22 @@ export function sourceToUri(source: unknown): string | null {
   return null
 }
 
+/** Options for {@link createAssetCache}. @experimental */
+export interface AssetCacheOptions {
+  /** Decoder for animated sources. Without it, animated layers stay not-ready. */
+  animatedDecoder?: SkiaAnimatedDecoder
+}
+
 /**
  * A decoded-image cache keyed by source.
  *
  * Keyed structurally for strings and asset ids, and by identity for objects, so
  * an inline `{ uri }` recreated each render does not decode the image again.
+ * When an animated decoder is configured, the same cache also holds decoded
+ * animations, and a failure to decode one is reported through the same error
+ * subscription as a still.
  */
-export function createAssetCache(): AssetCache {
+export function createAssetCache(options: AssetCacheOptions = {}): AssetCache {
   const objectKeys = new WeakMap<object, string>()
   let nextObjectKey = 0
 
@@ -107,11 +124,67 @@ export function createAssetCache(): AssetCache {
     return image
   }
 
-  return createAssetStore<SkImage>({
+  const stills = createAssetStore<SkImage>({
     keyFor,
     load,
     // an SkImage passed straight through is already decoded
     passthrough: (source) => (isSkImage(source) ? source : null),
     wrapError: (error, source, key) => new AssetLoadError(key, sourceToUri(source), error),
   })
+
+  if (!options.animatedDecoder) return stills
+
+  async function loadAnimation(source: unknown): Promise<DecodedAnimatedImage> {
+    const uri = sourceToUri(source)
+    if (!uri) throw new Error(`unresolvable animated source: ${String(source)}`)
+    const inline = parseDataUri(uri)
+    if (!inline && isDataUri(uri)) {
+      throw new Error('unsupported data URI: only base64 payloads are supported')
+    }
+    const data = inline ? Skia.Data.fromBase64(inline.base64) : await Skia.Data.fromURI(uri)
+    const result = options.animatedDecoder!.decode(data)
+    if (result.status === 'invalid') throw new Error(result.reason)
+    if (result.status === 'cancelled') throw new Error('animated decode was cancelled')
+    return result.decoded
+  }
+
+  const animations = createAssetStore<DecodedAnimatedImage>({
+    keyFor: (source) => `animated:${keyFor(source)}`,
+    load: (source) => loadAnimation(source),
+    // A host may already hold decoded frames and hand them straight through.
+    passthrough: (source) =>
+      typeof source === 'object' &&
+      source !== null &&
+      Array.isArray((source as { frames?: unknown }).frames) &&
+      (source as { schedule?: unknown }).schedule !== undefined
+        ? (source as DecodedAnimatedImage)
+        : null,
+    wrapError: (error, source, key) => new AssetLoadError(key, sourceToUri(source), error),
+  })
+
+  return {
+    ...stills,
+    resolveAnimation: (source) => animations.resolve(source),
+    ensureAnimation: (source) => animations.ensure(source),
+    subscribe(listener) {
+      const stopStill = stills.subscribe(listener)
+      const stopAnimated = animations.subscribe(listener)
+      return () => {
+        stopStill()
+        stopAnimated()
+      }
+    },
+    subscribeErrors(listener) {
+      const stopStill = stills.subscribeErrors(listener)
+      const stopAnimated = animations.subscribeErrors(listener)
+      return () => {
+        stopStill()
+        stopAnimated()
+      }
+    },
+    invalidate(source) {
+      stills.invalidate(source)
+      animations.invalidate(source)
+    },
+  }
 }

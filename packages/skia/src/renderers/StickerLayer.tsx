@@ -1,18 +1,29 @@
 import { type StickerLayerData } from '@pictor-sdk/core'
+import { animatedFrameAt } from '@pictor-sdk/video-core'
 import { BlendColor, Group, Image as SkiaImage, Paint, Rect } from '@shopify/react-native-skia'
 import React from 'react'
 import { placeLayer } from '../math/layout'
 import { type SkiaRenderContext } from './types'
 
 /**
- * Sticker layer: static images (and the first frame of animated sources —
- * DECISION: animation playback is out of scope until the timeline exists).
- * Optional tint multiplies a color over the sticker (template stickers).
+ * Sticker layer: static images and animated GIF frames.
+ *
+ * An animated layer is never drawn as its first frame when decoding is not
+ * ready. It draws a clearly inactive placeholder instead, so a missing decoder
+ * cannot masquerade as a valid still. Frame choice comes from the shared timing
+ * helper, using the playhead time supplied by the renderer.
  */
 export function renderStickerLayer(ctx: SkiaRenderContext): React.ReactNode {
   const { layer, document } = ctx
   const data = layer.data as StickerLayerData
-  const image = ctx.assets.resolve(data.source)
+  const animated = data.animated === true && data.animation !== undefined
+  const decoded = animated ? ctx.assets.resolveAnimation?.(data.source) ?? null : null
+  const frame = animated
+    ? decoded !== null
+      ? decoded.frames[animatedFrameAt(decoded.schedule, Math.round((ctx.time ?? 0) * 1_000_000))] ?? null
+      : null
+    : null
+  const image = animated ? frame : ctx.assets.resolve(data.source)
 
   const intrinsic =
     image !== null
@@ -37,7 +48,7 @@ export function renderStickerLayer(ctx: SkiaRenderContext): React.ReactNode {
   if (image === null) {
     return (
       <Group key={layer.id} transform={transform}>
-        <Rect x={0} y={0} width={p.width} height={p.height} color="#22222266" />
+        <Rect x={0} y={0} width={p.width} height={p.height} color={animated ? '#55222222' : '#22222266'} />
       </Group>
     )
   }

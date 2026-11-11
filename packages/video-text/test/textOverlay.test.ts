@@ -552,6 +552,7 @@ describe('rasterising for export', () => {
     projectSize: PROJECT,
     timeUs: 0,
     rasterScale,
+    resourceId: 'o1',
   })
 
   beforeEach(() => {

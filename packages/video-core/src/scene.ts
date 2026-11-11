@@ -1,3 +1,4 @@
+import { animatedFrameAt, animatedFrameResourceId, type AnimatedFrameSchedule } from './animatedImage'
 import { activeAt } from './timeline'
 import { clipIdForWindow, isPlayableWindow } from './playlist'
 import type { Micros } from './time'
@@ -170,6 +171,14 @@ export interface ResolveSceneOptions {
    * document.
    */
   overlayTransformDraft?: OverlayTransformDraft
+  /**
+   * Animated-image schedules, keyed by overlay id.
+   *
+   * Frame selection is a timing rule and therefore belongs here, not in a
+   * renderer or a backend. A schedule enters the resolver as data, exactly as a
+   * transform does; an overlay with no entry stays a single static resource.
+   */
+  animatedSchedules?: Readonly<Record<string, AnimatedFrameSchedule>>
 }
 
 /**
@@ -293,7 +302,10 @@ export function resolveVideoScene(
 
   // One lookup. The clip, its transform, its opacity and the overlays on screen
   // all come from here, so they cannot describe different instants.
-  const scene = activeAt(project, timeUs)
+  // `timeUs` is rounded once here, then the same value decides the active clip
+  // and every animated frame below. A resolver never invents a second clock.
+  const resolvedTimeUs = Math.max(0, Math.round(timeUs))
+  const scene = activeAt(project, resolvedTimeUs)
 
   const active = scene.clip
   if (active !== null) {
@@ -337,17 +349,26 @@ export function resolveVideoScene(
 
   const prepared = options.preparedOverlayIds
   const draft = options.overlayTransformDraft
+  const schedules = options.animatedSchedules
   let z = 0
   for (let i = 0; i < scene.overlays.length; i += 1) {
     const overlay: VideoOverlay = scene.overlays[i]!
     if (prepared !== undefined && prepared.indexOf(overlay.id) < 0) continue
+    const schedule = schedules?.[overlay.id]
+    // The local clock starts at the overlay's own timeline start. Frame choice
+    // stays in this resolver so preview and export cannot select differently.
+    const frameIndex = schedule
+      ? animatedFrameAt(schedule, Math.max(0, resolvedTimeUs - overlay.start))
+      : 0
     commands.push({
       op: 'overlay',
       overlayId: overlay.id,
       kind: overlay.type,
       // Symbolic: the backend looks this up in whatever it prepared. The scene
       // never holds a paragraph, an image or a texture.
-      resourceId: overlay.id,
+      resourceId: schedule
+        ? animatedFrameResourceId(overlay.id, frameIndex)
+        : overlay.id,
       // Overlay extent is not known to the resolver — a text block sizes to its
       // content — so placement carries the centre and the backend applies its
       // measured half-extent. The rotation and scale are settled here.
@@ -370,7 +391,7 @@ export function resolveVideoScene(
 
   return {
     version: VIDEO_SCENE_VERSION,
-    timeUs: Math.max(0, Math.round(timeUs)),
+    timeUs: resolvedTimeUs,
     projectSize: { width: project.size.width, height: project.size.height },
     commands,
   }

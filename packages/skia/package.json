@@ -33,12 +33,14 @@
   },
   "peerDependencies": {
     "@pictor-sdk/core": "workspace:^",
+    "@pictor-sdk/video-core": "workspace:^",
     "@shopify/react-native-skia": ">=1.5.0",
     "react": ">=18.0.0",
     "react-native": ">=0.76.0"
   },
   "devDependencies": {
     "@pictor-sdk/core": "workspace:*",
+    "@pictor-sdk/video-core": "workspace:*",
     "@shopify/react-native-skia": "^2.0.0",
     "@testing-library/react": "^16.3.2",
     "@types/react": "^19.0.0",
