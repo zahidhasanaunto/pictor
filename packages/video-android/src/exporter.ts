@@ -190,6 +190,18 @@ export interface Media3ExporterOptions {
    * @experimental
    */
   videoSpeedVia?: 'cadence' | 'media3'
+  /**
+   * Render one photo clip to the PNG a photo-story export encodes.
+   *
+   * A photo project has no video source for the base frame, so the host renders
+   * it through the same document renderer the preview uses and returns a local
+   * PNG path. Without this a photo project is refused exactly as before.
+   *
+   * Only a project consisting of exactly one photo is accepted: a sequence of
+   * stills is a slideshow with its own timeline rules, and silently treating it
+   * as one long still would be a different composition.
+   */
+  renderPhotoBase?(source: MediaSource, clipId: string): Promise<string>
 }
 
 /** Why an export will not start. @experimental */
@@ -212,12 +224,22 @@ const DEFAULT_FPS = 30
  * Each of these has a milestone. Until then the export fails naming the clip or
  * the field, because the alternative is a file that looks finished.
  */
-function describeUnsupported(project: VideoProject, spec: VideoExportSpec): string[] {
+function describeUnsupported(
+  project: VideoProject,
+  spec: VideoExportSpec,
+  options: Media3ExporterOptions,
+): string[] {
   const reasons: string[] = []
 
   for (const clip of project.clips) {
     if (clip.kind === 'photo') {
-      reasons.push(`clip '${clip.id}' is a photo, which this exporter does not encode yet`)
+      if (!options.renderPhotoBase) {
+        reasons.push(`clip '${clip.id}' is a photo, and no photo renderer was supplied`)
+      } else if (project.clips.length !== 1) {
+        reasons.push(
+          `clip '${clip.id}' is a photo in a project of ${project.clips.length} clips; only a single-photo story is supported`,
+        )
+      }
       continue
     }
   }
@@ -273,7 +295,7 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       if (issues.length > 0) {
         throw new VideoExportRejected(issues.map((issue) => issue.message))
       }
-      const unsupported = describeUnsupported(project, spec)
+      const unsupported = describeUnsupported(project, spec, options)
       if (unsupported.length > 0) throw new VideoExportRejected(unsupported)
 
       /*
@@ -286,6 +308,114 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
       const decision = resolveDestination(spec.destination)
       if (decision.destination === null) throw new VideoExportRejected(decision.reasons)
       const destination = decision.destination
+
+      /*
+        A photo story is encoded as one still, not as a video of the same
+        length. The compiled program still carries the animated overlays, and
+        native draws them over the image through the same scene path.
+      */
+      const photoOnly = project.clips.length === 1 && project.clips[0]!.kind === 'photo'
+      if (photoOnly) {
+        const clip = project.clips[0]!
+        if (!options.renderPhotoBase) {
+          throw new VideoExportRejected([`clip '${clip.id}' is a photo, and no photo renderer was supplied`])
+        }
+        const pngPath = await options.renderPhotoBase(clip.source, clip.id)
+        job.checkpoint('resolving')
+        const photoProgram = compileVideoSceneProgram(project)
+        if (photoProgram.segments.length === 0) {
+          throw new VideoExportRejected(['the compiled program has no segments'])
+        }
+        const named = new Set<string>()
+        for (const segment of photoProgram.segments) {
+          for (const command of segment.commands) {
+            if (command.op === 'overlay') named.add(command.overlayId)
+          }
+        }
+        const overlayPlan: OverlayPreparationResult = options.prepareOverlays
+          ? options.prepareOverlays(photoProgram, project.size, 1)
+          : {
+              resources: [],
+              pending: [],
+              invalid: [...named].map((overlayId) => ({
+                overlayId,
+                kind: 'unknown',
+                reason: 'no prepareOverlays was supplied, so this overlay has no portable form',
+              })),
+            }
+        const stagedNow = overlayPlan.resources.map((resource) => resource.file)
+        if (overlayPlan.pending.length > 0) {
+          options.releaseResources?.(stagedNow)
+          throw new VideoExportRejected(
+            overlayPlan.pending.map(
+              (id: string) => `overlay '${id}' is still preparing; export would omit it`,
+            ),
+          )
+        }
+        if (overlayPlan.invalid.length > 0) {
+          options.releaseResources?.(stagedNow)
+          throw new VideoExportRejected(
+            overlayPlan.invalid.map(
+              (bad: { overlayId: string; kind: string; reason: string }) =>
+                `overlay '${bad.overlayId}' (${bad.kind}): ${bad.reason}`,
+            ),
+          )
+        }
+        job.checkpoint('overlays')
+        let outcome: { ok: boolean; uri: string; error: string }
+        try {
+          outcome = JSON.parse(
+            await nativeModule().exportRunPhotoProjectAsync(
+              job.id,
+              pngPath,
+              JSON.stringify({
+                version: VIDEO_SCENE_PROGRAM_VERSION,
+                projectSize: { width: project.size.width, height: project.size.height },
+                durationUs: photoProgram.durationUs,
+                segments: photoProgram.segments,
+              }),
+              JSON.stringify(overlayPlan.resources),
+              projectDuration(project),
+              180,
+              destination.kind === 'file'
+                ? JSON.stringify({
+                    kind: 'file',
+                    path: destination.path,
+                    overwrite: destination.overwrite,
+                  })
+                : '',
+            ),
+          ) as { ok: boolean; uri: string; error: string }
+        } finally {
+          options.releaseResources?.(stagedNow)
+        }
+        if (!outcome.ok) {
+          const error = outcome.error || 'the export failed'
+          if (isRefusal(error)) throw new VideoExportRejected([error])
+          throw new VideoExportFailed(job.id, 'encoding', error)
+        }
+        const probe = JSON.parse(nativeModule().exportProbeOutput(outcome.uri)) as {
+          readable: boolean
+          error?: string
+        }
+        if (!probe.readable) {
+          throw new VideoExportFailed(
+            job.id,
+            'publishing',
+            `${describeTarget(outcome.uri)} could not be read back: ${probe.error ?? 'no video track'}`,
+          )
+        }
+        if (destination.kind === 'file') return { kind: 'file', uri: outcome.uri }
+        const temporaryUri = outcome.uri
+        return {
+          kind: 'temporary',
+          uri: temporaryUri,
+          release: async () => {
+            await Promise.resolve()
+            nativeModule().exportReleaseTemporaryOutput(temporaryUri)
+          },
+        }
+      }
 
       const playable = project.clips.filter((clip) => isPlayableWindow(clip))
       if (playable.length === 0) throw new VideoExportRejected(['the project has no playable clips'])

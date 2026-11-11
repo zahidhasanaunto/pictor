@@ -248,6 +248,24 @@ export interface Spec extends TurboModule {
    *
    * Resolves with the same JSON outcome the blocking call returns. @experimental
    */
+  /**
+   * Export one still photograph with animated overlays.
+   *
+   * `pngPath` is a local PNG the host rendered; native never draws the base
+   * twice. No audio track is produced, so this is the photo-story path rather
+   * than a shortened video export that happened to have no sound.
+   *
+   * @experimental
+   */
+  exportRunPhotoProjectAsync(
+    jobId: string,
+    pngPath: string,
+    programJson: string,
+    overlaysJson: string,
+    durationUs: number,
+    timeoutSeconds: number,
+    destinationJson: string,
+  ): Promise<string>
   exportRunProjectAsync(
     jobId: string,
     shardsJson: string,

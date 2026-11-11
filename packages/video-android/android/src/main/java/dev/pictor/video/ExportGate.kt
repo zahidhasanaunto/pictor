@@ -1599,6 +1599,112 @@ internal class ExportGate(private val context: Context) {
     }
 
     /**
+     * Export a single still photograph with animated overlays.
+     *
+     * The still is encoded directly from the PNG through the same image path
+     * `runStill` proves, and the overlays are the same compiled scene program a
+     * video project uses. There is no audio and no mux: a photo story gets a
+     * silent MP4 whose duration is the story duration.
+     *
+     * Publication is the same staged rename as `runProject`, because the failure
+     * that matters is identical — a half-written file replacing a good one.
+     */
+    fun runPhotoProject(
+        pngBytes: ByteArray,
+        programJson: String,
+        overlaysJson: String,
+        durationUs: Long,
+        timeoutSeconds: Long = 180,
+        destinationJson: String = "",
+    ): Outcome {
+        val target = if (destinationJson.isEmpty()) null else GateDestination.parse(destinationJson)
+        if (target != null) {
+            GateDestination.validate(target)?.let {
+                refusals.incrementAndGet()
+                return failed(it, 0, Thread.currentThread().name)
+            }
+        }
+        if (durationUs <= 0) {
+            refusals.incrementAndGet()
+            return failed("photo duration must be positive", 0, Thread.currentThread().name)
+        }
+        val (compiled, invalid) = SceneProgramNative.parse(programJson)
+        if (compiled == null) {
+            refusals.incrementAndGet()
+            return failed("program rejected: " + (invalid?.reason ?: "unknown"), 0, Thread.currentThread().name)
+        }
+        val (resources, badResource) = OverlayResources.parse(context, overlaysJson)
+        if (resources == null) {
+            refusals.incrementAndGet()
+            return failed(
+                "overlay resources rejected: " + (badResource?.reason ?: "unknown"),
+                0, Thread.currentThread().name,
+            )
+        }
+        for (id in compiled.requiredResourceIds()) {
+            if (!resources.entries.containsKey(id)) {
+                refusals.incrementAndGet()
+                return failed(
+                    "overlay resource '" + id + "' is referenced by the program but not supplied",
+                    0, Thread.currentThread().name,
+                )
+            }
+        }
+        val still = File.createTempFile(TEMP_PREFIX + "photo-", ".png", context.cacheDir)
+        synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(still) }
+        var videoUri: String? = null
+        try {
+            still.writeBytes(pngBytes)
+            val video = runSequence(
+                listOf(still.absolutePath), timeoutSeconds, compiled,
+                withSkia = true, stillDurationUs = durationUs, overlays = resources,
+            )
+            if (!video.ok) return video
+            videoUri = video.uri
+            if (target == null) return video.copy(hasAudio = false)
+            if (cancelled) {
+                return failed("cancelled during publishing", 0, Thread.currentThread().name)
+            }
+            val output = File(video.uri)
+            val sweptStaging = GateDestination.sweepStaging(target)
+            val staging = GateDestination.stagingFor(target, System.nanoTime())
+            synchronized(created) { tempFilesCreated.incrementAndGet(); created.add(staging) }
+            val stageError = GateDestination.stage(output, staging, keepGoing = { !cancelled })
+            if (stageError != null) {
+                releaseTemp(staging)
+                return failed(
+                    if (stageError == "cancelled") "cancelled during publishing" else stageError,
+                    0, Thread.currentThread().name,
+                )
+            }
+            val stagedProbe = GateDestination.probe(staging.absolutePath)
+            if (!stagedProbe.optBoolean("readable", false)) {
+                releaseTemp(staging)
+                return failed(
+                    "the staged file could not be read back: " + stagedProbe.optString("error", "no video track"),
+                    0, Thread.currentThread().name,
+                )
+            }
+            GateDestination.publish(staging, target)?.let {
+                releaseTemp(staging)
+                return failed(it, 0, Thread.currentThread().name)
+            }
+            synchronized(created) {
+                if (created.remove(staging)) tempFilesReleased.incrementAndGet()
+            }
+            return video.copy(
+                uri = target.path,
+                fileBytes = File(target.path).length(),
+                hasAudio = false,
+                boundary = if (sweptStaging > 0) "sweptStaging=" + sweptStaging else video.boundary,
+            )
+        } finally {
+            releaseTemp(still)
+            videoUri?.let { releaseTemp(File(it)) }
+        }
+    }
+
+    /**
      * One audio-only pass over the whole timeline.
      *
      * The video pipeline is separate and already proven: video shards carry

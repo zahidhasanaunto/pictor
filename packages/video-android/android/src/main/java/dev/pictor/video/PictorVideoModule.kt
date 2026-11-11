@@ -370,6 +370,50 @@ class PictorVideoModule(reactContext: ReactApplicationContext) :
     }
 
     /**
+     * Export a photo story: one still, animated overlays, no audio.
+     *
+     * The base is PNG bytes because a photo story has no video source. Animated
+     * overlays are the same resource list the video exporter prepares, so the
+     * still path cannot drift into a second renderer.
+     */
+    @androidx.media3.common.util.UnstableApi
+    override fun exportRunPhotoProjectAsync(
+        jobId: String,
+        pngPath: String,
+        programJson: String,
+        overlaysJson: String,
+        durationUs: Double,
+        timeoutSeconds: Double,
+        destinationJson: String,
+        promise: com.facebook.react.bridge.Promise,
+    ) {
+        val running = gate ?: ExportGate(reactApplicationContext).also { gate = it }
+        if (!running.beginJob(jobId)) {
+            promise.resolve(
+                org.json.JSONObject().put("ok", false)
+                    .put("error", "an export is already running").toString(),
+            )
+            return
+        }
+        exportExecutor.execute {
+            val outcome = try {
+                val bytes = java.io.File(pngPath).readBytes()
+                val result = running.runPhotoProject(
+                    bytes, programJson, overlaysJson, durationUs.toLong(),
+                    timeoutSeconds.toLong(), destinationJson,
+                )
+                report(result, running)
+            } catch (e: Throwable) {
+                org.json.JSONObject().put("ok", false)
+                    .put("error", e.javaClass.simpleName + ": " + e.message).toString()
+            } finally {
+                running.endJob()
+            }
+            promise.resolve(outcome)
+        }
+    }
+
+    /**
      * Run an export off the bridge, so it can be cancelled while it runs.
      *
      * A blocking export holds the JS thread for the whole encode, which makes
