@@ -157,6 +157,15 @@ export interface InputBoxRequest {
   measured?: Box | null
   /** Lines in the value — the estimate used until a measurement arrives. */
   lines: number
+  /**
+   * The canvas rectangle, when the host already knows it.
+   *
+   * A host that draws a *cover* canvas (a story filling the screen, with the
+   * sides clipped) cannot use a contain fit here: the glyphs would sit one
+   * inset below the caret. Such a host passes the rectangle it draws into.
+   * Omitted means contain, which is what the bare editor does.
+   */
+  canvas?: CanvasRect
 }
 
 export interface InputBox extends CanvasRect {
@@ -179,7 +188,11 @@ export interface InputBox extends CanvasRect {
  * the line count is the estimate, which is exact until a line wraps.
  */
 export function composerInputBox(request: InputBoxRequest): InputBox {
-  const canvas = fitCanvasRect(request.container, request.document)
+  const provided = request.canvas
+  const canvas =
+    provided && provided.width > 0 && provided.height > 0
+      ? provided
+      : fitCanvasRect(request.container, request.document)
   const fontSize = Math.max(1, request.fontSize * canvas.width)
   const lineHeight = Math.max(1, fontSize * request.lineHeight)
 
@@ -209,5 +222,66 @@ export function composerInputBox(request: InputBoxRequest): InputBox {
     height: Math.max(1, height),
     fontSize,
     lineHeight,
+  }
+}
+
+/** A line rectangle as React Native's `onTextLayout` reports it, in dp. */
+export interface CaretLine {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface CaretRect {
+  left: number
+  top: number
+  width: number
+  height: number
+}
+
+/** Width of the drawn caret, in dp. Two points reads at phone density. */
+export const CARET_WIDTH = 2
+
+/**
+ * Opacity of the native input's glyphs.
+ *
+ * Android's IME paints composing text black even when the input's colour is
+ * transparent, so the whole input is hidden there and only the Skia layer is
+ * visible. Other platforms keep the native input's own glyphs aligned under the
+ * Skia layer; there is no composing ghost to hide.
+ */
+export function composerInputOpacity(platform: string): number {
+  return platform === 'android' ? 0 : 1
+}
+
+/**
+ * Place the visible caret at the end of a measured line.
+ *
+ * The native input is fully hidden on Android because its IME paints composing
+ * glyphs black even when its text colour is transparent. Hiding it also hides
+ * the native caret, so the composer draws one over the same glyphs. A hidden
+ * `Text` containing the text before the selection is laid out with the input's
+ * own width and style; the last line's end is where the caret belongs.
+ *
+ * Returns null until a line has been measured, rather than guessing a position
+ * and then jumping when the measurement arrives.
+ */
+export function composerCaretBox(box: InputBox, line: CaretLine | null): CaretRect | null {
+  if (
+    !line ||
+    !Number.isFinite(line.x) ||
+    !Number.isFinite(line.y) ||
+    !Number.isFinite(line.width) ||
+    !Number.isFinite(line.height)
+  ) {
+    return null
+  }
+  const height = Math.max(1, line.height || box.lineHeight)
+  return {
+    left: box.left + line.x + line.width - CARET_WIDTH / 2,
+    top: box.top + line.y,
+    width: CARET_WIDTH,
+    height,
   }
 }

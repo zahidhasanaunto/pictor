@@ -60,28 +60,6 @@ describe('composing disables canvas gestures', () => {
   })
 })
 
-describe('tap outside finishes editing', () => {
-  const source = readFileSync('src/composer/TextComposer.tsx', 'utf8')
-
-  it('puts a full-canvas tap under the input with a movement limit', () => {
-    // The input and controls are later siblings, so they stay above this. The
-    // gesture fails once the finger travels, so a drag is not a dismiss.
-    const backdrop = source.indexOf('accessibilityLabel="Finish editing text"')
-    const input = source.lastIndexOf('<TextInput')
-    expect(backdrop).toBeGreaterThan(-1)
-    expect(backdrop).toBeLessThan(input)
-    const slice = source.slice(backdrop, input)
-    expect(source).toContain('<Pressable')
-    expect(source).toContain('onPressIn')
-    expect(slice).toContain('Math.hypot(dx, dy) > 8')
-    expect(slice).toContain('if (!tapMoved.current) onDone()')
-  })
-
-  it('hides the native input glyphs on Android so only Skia draws text', () => {
-    expect(source).toContain("opacity: Platform.OS === 'android' ? 0 : 1")
-  })
-})
-
 describe('style controls cover what the renderer supports', () => {
   // The renderer supports stroke and shadow, so the default composer exposes
   // them rather than leaving capability the UI cannot reach.

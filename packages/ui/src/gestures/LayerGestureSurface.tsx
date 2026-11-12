@@ -26,11 +26,18 @@ import {
 } from './layerGestureWorklet'
 import { useInteractionState } from './interactionState'
 import { type GestureSnapEvent } from './controller'
+import { selectedLayerTapId } from './selectionTap'
 
 /** Overrides for overlay-layer gestures, defaulting to the profile's settings. */
 export interface LayerGestureSurfaceProps {
   /** Fired once per snap engagement — hook up haptics here if you want them. */
   onSnap?: (event: GestureSnapEvent) => void
+  /**
+   * Fired when a tap lands on a layer that was already selected when the
+   * gesture began. Hosts use this for a second-tap action such as opening the
+   * text composer; the SDK itself stays unaware of what a layer means.
+   */
+  onSelectedLayerTap?: (layerId: string) => void
 }
 
 /**
@@ -49,8 +56,8 @@ export interface LayerGestureSurfaceProps {
  * - **One history entry.** The document is written exactly once, when the
  *   gesture settles, and not at all if nothing actually moved.
  */
-export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
-  const { document, dispatch, profile } = useEditor()
+export function LayerGestureSurface({ onSnap, onSelectedLayerTap }: LayerGestureSurfaceProps) {
+  const { document, dispatch, profile, selection } = useEditor()
   const store = useEditorStore()
   const metrics = useCanvasMetrics()
   // Destructure the setters: the context value's identity changes on every
@@ -195,11 +202,12 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
    * callbacks + a mutable snapshot gives both fresh data and a gesture object
    * that never needs rebuilding.
    */
-  const latest = useRef({ document, metrics, store, dispatch, onSnap, profile })
-  latest.current = { document, metrics, store, dispatch, onSnap, profile }
+  const latest = useRef({ document, metrics, store, dispatch, onSnap, profile, selection, onSelectedLayerTap })
+  latest.current = { document, metrics, store, dispatch, onSnap, profile, selection, onSelectedLayerTap }
 
   const grabbedId = useRef<string | null>(null)
   const grabbedFrom = useRef<Transform | null>(null)
+  const tapWasSelected = useRef(false)
   const snapState = useRef<LayerSnapState>(NO_SNAP)
 
   const onGrabLayer = useCallback((id: string) => {
@@ -214,8 +222,16 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
     setLayerDragActive(true)
   }, [setPreview, setLayerDragActive, previewTransform])
 
-  const onSelectAt = useCallback((xDp: number, yDp: number) => {
-    const { document: doc, metrics: m, store: s } = latest.current
+  /**
+   * Record whether the layer under the first touch was already selected.
+   *
+   * This has to happen on touch-down, not when the pan grabs: a tap does not
+   * activate the pan, so a snapshot taken there never existed and every tap
+   * looked like a first tap. It also runs before the pan's grab selects the
+   * layer, which is what would otherwise turn a first tap into a second one.
+   */
+  const snapshotTapAt = useCallback((xDp: number, yDp: number) => {
+    const { document: doc, metrics: m, store: s, selection: selected } = latest.current
     if (!m) return
     const layerInteraction = latest.current.profile.interaction?.layers
     const hit = hitTestDocument(
@@ -224,7 +240,24 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
       s.registry,
       (layer, index) => isDirectManipulationLayer(layer, index, layerInteraction),
     )
+    tapWasSelected.current = Boolean(hit && selected.includes(hit.id))
+  }, [])
+
+  const onSelectAt = useCallback((xDp: number, yDp: number) => {
+    const { document: doc, metrics: m, store: s } = latest.current
+    if (!m) return
+    const wasSelected = tapWasSelected.current
+    tapWasSelected.current = false
+    const layerInteraction = latest.current.profile.interaction?.layers
+    const hit = hitTestDocument(
+      doc,
+      { x: xDp / m.width, y: yDp / m.height },
+      s.registry,
+      (layer, index) => isDirectManipulationLayer(layer, index, layerInteraction),
+    )
     s.select(hit && !hit.locked ? [hit.id] : [])
+    const editId = selectedLayerTapId(hit ?? null, wasSelected)
+    if (editId) latest.current.onSelectedLayerTap?.(editId)
   }, [])
 
   const onSnapChanged = useCallback(
@@ -388,6 +421,8 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
       .onTouchesDown((e) => {
         'worklet'
         livePointers.value = e.allTouches.length
+        const touch = e.changedTouches[0] ?? e.allTouches[0]
+        if (touch) runOnJS(snapshotTapAt)(touch.x, touch.y)
       })
       .onTouchesUp((e) => {
         'worklet'
@@ -493,6 +528,7 @@ export function LayerGestureSurface({ onSnap }: LayerGestureSurfaceProps) {
     deleteTarget,
     aspect,
     onGrabLayer,
+    snapshotTapAt,
     onSelectAt,
     onSnapChanged,
     onHoverChanged,

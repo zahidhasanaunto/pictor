@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  CARET_WIDTH,
   HIDDEN_KEYBOARD,
+  composerCaretBox,
+  composerInputOpacity,
   composerContentHeight,
   composerInputBox,
   composerInsets,
@@ -203,5 +206,72 @@ describe('composerInputBox', () => {
     const box = composerInputBox({ ...REQUEST, container: { width: 0, height: 0 } })
     expect(box.width).toBeGreaterThan(0)
     expect(box.height).toBeGreaterThan(0)
+  })
+
+  it('uses a host-supplied cover rectangle instead of a contain fit', () => {
+    // A story canvas fills the viewport and clips the sides. Fitting the
+    // input with contain would push it down by the letterbox inset.
+    const cover = { width: 514, height: 914, left: -51, top: 0 }
+    const box = composerInputBox({ ...REQUEST, canvas: cover })
+    expect(box.width).toBe(514)
+    expect(box.left).toBe(-51)
+    expect(box.top + box.height / 2).toBeCloseTo(0.42 * 914, 6)
+  })
+})
+
+describe('composerInputOpacity', () => {
+  it('hides the native glyphs on Android so only Skia draws text', () => {
+    expect(composerInputOpacity('android')).toBe(0)
+  })
+
+  it('leaves the aligned native glyphs visible on other platforms', () => {
+    expect(composerInputOpacity('ios')).toBe(1)
+  })
+})
+
+describe('composerCaretBox', () => {
+  const STORY = { width: 1080, height: 1920 }
+  const CONTAINER = { width: 411, height: 914 }
+  const box = composerInputBox({
+    container: CONTAINER,
+    document: STORY,
+    fontSize: 0.08,
+    lineHeight: 1.2,
+    centerY: 0.42,
+    lines: 1,
+  })
+
+  it('places the caret at the end of the measured line', () => {
+    const caret = composerCaretBox(box, { x: 120, y: 4, width: 90, height: 30 })
+    expect(caret).toEqual({
+      left: box.left + 120 + 90 - CARET_WIDTH / 2,
+      top: box.top + 4,
+      width: CARET_WIDTH,
+      height: 30,
+    })
+  })
+
+  it('follows a line that grew as the user typed', () => {
+    const short = composerCaretBox(box, { x: 100, y: 0, width: 10, height: 30 })!
+    const long = composerCaretBox(box, { x: 100, y: 0, width: 200, height: 30 })!
+    expect(long.left).toBeGreaterThan(short.left)
+  })
+
+  it('tracks a wrapped second line instead of staying on the first', () => {
+    const first = composerCaretBox(box, { x: 0, y: 0, width: 300, height: 30 })!
+    const second = composerCaretBox(box, { x: 0, y: 30, width: 120, height: 30 })!
+    expect(second.top).toBe(first.top + 30)
+    expect(second.left).toBeLessThan(first.left)
+  })
+
+  it('waits for a measurement instead of guessing', () => {
+    // a guessed caret would jump when the real line arrives
+    expect(composerCaretBox(box, null)).toBeNull()
+    expect(composerCaretBox(box, { x: 0, y: 0, width: Number.NaN, height: 30 })).toBeNull()
+  })
+
+  it('uses the line height when the platform reports none', () => {
+    const caret = composerCaretBox(box, { x: 0, y: 0, width: 0, height: 0 })!
+    expect(caret.height).toBe(box.lineHeight)
   })
 })

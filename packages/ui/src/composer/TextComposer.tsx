@@ -17,17 +17,24 @@ import {
   TextInput,
   View,
   type TextInputSelectionChangeEventData,
+  type TextLayoutEventData,
+  type TextStyle,
   type NativeSyntheticEvent,
 } from 'react-native'
 import { Slider } from '../components/Slider'
 import { useTheme } from '../theme'
 import { useRenderer } from '@pictor-sdk/skia'
 import {
+  composerCaretBox,
   composerInputBox,
+  composerInputOpacity,
   composerInsets,
   HIDDEN_KEYBOARD,
+  type CanvasRect,
+  type CaretLine,
   type ComposerInsets,
 } from './keyboardLayout'
+import { pressMoved } from './tapGesture'
 import { useTextSession, type TextSessionController } from './useTextSession'
 
 const SWATCHES = ['#ffffff', '#000000', '#ed4956', '#ffe25c', '#78de85', '#4dc4ff', '#a15fed']
@@ -60,6 +67,11 @@ export interface TextComposerProps {
   onDone(): void
   /** Abandon, restoring the document. */
   onCancel(): void
+  /**
+   * The canvas rectangle in this composer's coordinates, when the host draws a
+   * cover canvas. Omitted, the composer assumes a centred contain fit.
+   */
+  canvas?: CanvasRect
 }
 
 /**
@@ -70,13 +82,15 @@ export interface TextComposerProps {
  * `renderDocument` — so what is on screen while composing is what exports.
  *
  * The `TextInput` itself is invisible and stretched over the canvas: it owns
- * the caret, the platform selection handles and the IME, while the *visible*
- * text is the real Skia layer underneath. That is what keeps preview and export
- * identical without giving up native text editing.
+ * focus and the IME, while the *visible* text is the real Skia layer
+ * underneath. On Android the platform paints composing glyphs black regardless
+ * of the input's colour, so the input is fully hidden and a caret is drawn at
+ * the measured selection instead. That is what keeps preview and export
+ * identical without giving up text editing.
  *
  * @experimental
  */
-export function TextComposer({ session, insets, onDone, onCancel }: TextComposerProps) {
+export function TextComposer({ session, insets, onDone, onCancel, canvas }: TextComposerProps) {
   const theme = useTheme()
   const store = useEditorStore()
   const { document } = useEditor()
@@ -88,6 +102,8 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
   const [selectionRange, setSelectionRange] = useState<{ start: number; end: number } | undefined>(
     undefined,
   )
+  const [focused, setFocused] = useState(false)
+  const [caretLine, setCaretLine] = useState<CaretLine | null>(null)
 
   const data = session.data
   const span = session.span
@@ -133,6 +149,7 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
         centerY: session.layer?.transform.y ?? 0.42,
         measured,
         lines: session.value.split('\n').length,
+        ...(canvas ? { canvas } : {}),
       }),
     [
       container,
@@ -142,6 +159,7 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
       session.layer?.transform.y,
       session.value,
       measured,
+      canvas,
     ],
   )
   const fonts = useMemo(() => fontChoices(store.registry.fonts), [store.registry.fonts])
@@ -149,8 +167,19 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
   // Focus once the overlay is up. A frame's delay lets the mount settle so the
   // keyboard animates in rather than appearing half-drawn.
   useEffect(() => {
-    const handle = setTimeout(() => input.current?.focus(), 50)
+    const handle = setTimeout(() => {
+      input.current?.focus()
+      // Opening an existing layer should put the caret after its text, not at
+      // the start, which is what an untouched native input defaults to.
+      if (session.kind === 'existing' && session.value.length > 0) {
+        const end = session.value.length
+        setSelectionRange({ start: end, end })
+        input.current?.setNativeProps({ selection: { start: end, end } })
+      }
+    }, 50)
     return () => clearTimeout(handle)
+    // Once, when the session opens; later value changes come from typing.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const onSelectionChange = useCallback(
@@ -159,6 +188,35 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
     },
     [],
   )
+
+  const caretAt = selectionRange?.end ?? session.value.length
+  const caretSource = session.value.slice(0, Math.max(0, caretAt))
+
+  /*
+    Measure where the caret belongs.
+
+    The hidden input cannot draw its own caret on Android without also drawing
+    its glyphs, so the visible caret is an overlay. A second, fully transparent
+    Text holds everything before the selection with the same font, size, width
+    and alignment as the input. React Native reports the laid-out lines; the end
+    of the last one is the caret position. This tracks wrapping and every
+    alignment because the platform is doing the layout, not an estimate here.
+  */
+  const onCaretLayout = useCallback((event: NativeSyntheticEvent<TextLayoutEventData>) => {
+    const lines = event.nativeEvent.lines
+    const last = lines[lines.length - 1]
+    setCaretLine(
+      last
+        ? { x: last.x, y: last.y, width: last.width, height: last.height }
+        : null,
+    )
+  }, [])
+
+  const caret = composerCaretBox(layout, caretLine)
+  const letterSpacing =
+    span?.letterSpacing && span.fontSize > 0
+      ? (span.letterSpacing * layout.fontSize) / span.fontSize
+      : undefined
 
   /**
    * Apply a style without disturbing the caret.
@@ -255,8 +313,7 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
     point compared: past eight points this was a drag, so it does not finish the
     session.
   */
-  const tapStart = useRef<{ x: number; y: number } | null>(null);
-  const tapMoved = useRef(false);
+  const tapStart = useRef<{ x: number; y: number } | null>(null)
 
   const controlRow = {
     flexDirection: 'row' as const,
@@ -298,29 +355,57 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
           tapStart.current = {
             x: event.nativeEvent.pageX,
             y: event.nativeEvent.pageY,
-          };
-          tapMoved.current = false;
+          }
         }}
-        onPressOut={(event) => {
-          const start = tapStart.current;
-          if (!start) return;
-          const dx = event.nativeEvent.pageX - start.x;
-          const dy = event.nativeEvent.pageY - start.y;
-          if (Math.hypot(dx, dy) > 8) tapMoved.current = true;
-        }}
-        onPress={() => {
-          if (!tapMoved.current) onDone();
+        onPress={(event) => {
+          const start = tapStart.current
+          const end = { x: event.nativeEvent.pageX, y: event.nativeEvent.pageY }
+          if (!pressMoved(start, end)) onDone()
         }}
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
       />
 
-      {/* The invisible editing surface. The visible glyphs are the Skia layer
-          underneath; this owns the caret, selection handles and IME. */}
+      {/*
+        Caret measurement. Transparent and non-interactive; it never exports
+        and never duplicates a glyph, because it is painted at zero opacity.
+      */}
+      <Text
+        key={`${caretSource}:${caretAt}`}
+        accessible={false}
+        importantForAccessibility="no-hide-descendants"
+        pointerEvents="none"
+        onTextLayout={onCaretLayout}
+        style={{
+          position: 'absolute',
+          left: layout.left,
+          width: layout.width,
+          top: layout.top,
+          height: layout.height,
+          opacity: 0,
+          fontSize: layout.fontSize,
+          lineHeight: layout.lineHeight,
+          fontFamily: span?.fontFamily,
+          fontWeight: span?.fontWeight
+            ? (`${span.fontWeight}` as TextStyle['fontWeight'])
+            : undefined,
+          letterSpacing,
+          textAlign: data?.align ?? 'center',
+          padding: 0,
+        }}
+      >
+        {`${caretSource}\u200B`}
+      </Text>
+
+      {/* The editing surface. Its glyphs are hidden on Android because the IME
+          paints composing text black regardless of colour; the Skia layer is
+          the only visible copy. It still owns focus, selection and the IME. */}
       <TextInput
         ref={input}
         value={session.value}
         onChangeText={session.setValue}
         onSelectionChange={onSelectionChange}
+        onFocus={() => setFocused(true)}
+        onBlur={() => setFocused(false)}
         multiline
         // Enter inserts a newline. Without this, a submit blurs the input and
         // the session ends on the first line break the user types.
@@ -352,12 +437,7 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
           // rgba rather than the 'transparent' keyword because the keyword is
           // not reliably honoured for TextInput colour on Android.
           color: 'rgba(0,0,0,0)',
-          // Android still paints IME/composing glyphs with the input's own text
-          // paint, ignoring its colour. Hiding the whole input is the only way
-          // to guarantee exactly one visible copy; the Skia layer underneath
-          // keeps the caret's location visually meaningful through the inserted
-          // text and the keyboard remains focused.
-          opacity: Platform.OS === 'android' ? 0 : 1,
+          opacity: composerInputOpacity(Platform.OS),
           fontSize: layout.fontSize,
           lineHeight: layout.lineHeight,
           textAlign: data?.align ?? 'center',
@@ -369,6 +449,25 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
         selectionColor={theme.colors.accent}
         cursorColor={theme.colors.accent}
       />
+
+      {/* Android hides the native caret with the input, so draw the replacement
+          at the measured end of the text before the selection. Preview-only; it
+          is not inside renderDocument. */}
+      {focused && caret ? (
+        <View
+          pointerEvents="none"
+          accessible={false}
+          style={{
+            position: 'absolute',
+            left: caret.left,
+            top: caret.top,
+            width: caret.width,
+            height: caret.height,
+            borderRadius: caret.width / 2,
+            backgroundColor: theme.colors.accent,
+          }}
+        />
+      ) : null}
 
       {/* Top bar: Cancel / Done, below the status bar and any notch. */}
       <View
@@ -559,6 +658,7 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
 export function TextComposerHost({
   Composer = TextComposer,
   safeArea,
+  canvas,
 }: {
   /** Replace the default composer without replacing the canvas or editor. */
   Composer?: React.ComponentType<TextComposerProps>
@@ -570,6 +670,8 @@ export function TextComposerHost({
    * its bar at the very top, which on a device with a notch means under one.
    */
   safeArea?: { top?: number; bottom?: number }
+  /** The canvas rectangle, for a host that draws a cover canvas. */
+  canvas?: CanvasRect
 }) {
   const { setActiveTool } = useEditor()
   const session = useTextSession()
@@ -623,6 +725,7 @@ export function TextComposerHost({
       insets={insets}
       onDone={() => finish(true)}
       onCancel={() => finish(false)}
+      {...(canvas ? { canvas } : {})}
     />
   )
 }
