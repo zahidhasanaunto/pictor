@@ -1703,7 +1703,15 @@ internal class ExportGate(private val context: Context) {
             )
         } finally {
             releaseTemp(still)
-            videoUri?.let { releaseTemp(File(it)) }
+            /*
+              A temporary belongs to the caller.
+
+              The adapter probes the returned uri before it reports success, so
+              releasing it here deletes the file out from under that probe —
+              which is exactly an unopenable "success". Only a published file
+              leaves a temp of ours to clean up.
+            */
+            if (target != null) videoUri?.let { releaseTemp(File(it)) }
         }
     }
 
