@@ -30,6 +30,7 @@ import {
   composerInputOpacity,
   composerInsets,
   HIDDEN_KEYBOARD,
+  sameCaretLine,
   type CanvasRect,
   type CaretLine,
   type ComposerInsets,
@@ -123,7 +124,14 @@ export function TextComposer({ session, insets, onDone, onCancel, canvas }: Text
       setMeasured(null)
       return
     }
-    const refresh = () => setMeasured(renderer.textMeasures.get(layerId) ?? null)
+    const refresh = () => {
+      const next = renderer.textMeasures.get(layerId) ?? null
+      setMeasured((previous) =>
+        previous && next && previous.width === next.width && previous.height === next.height
+          ? previous
+          : next,
+      )
+    }
     const unsubscribe = renderer.textMeasures.subscribe(refresh)
     refresh()
     return unsubscribe
@@ -184,7 +192,12 @@ export function TextComposer({ session, insets, onDone, onCancel, canvas }: Text
 
   const onSelectionChange = useCallback(
     (event: NativeSyntheticEvent<TextInputSelectionChangeEventData>) => {
-      setSelectionRange(event.nativeEvent.selection)
+      const next = event.nativeEvent.selection
+      setSelectionRange((previous) =>
+        previous && previous.start === next.start && previous.end === next.end
+          ? previous
+          : next,
+      )
     },
     [],
   )
@@ -205,11 +218,17 @@ export function TextComposer({ session, insets, onDone, onCancel, canvas }: Text
   const onCaretLayout = useCallback((event: NativeSyntheticEvent<TextLayoutEventData>) => {
     const lines = event.nativeEvent.lines
     const last = lines[lines.length - 1]
-    setCaretLine(
-      last
-        ? { x: last.x, y: last.y, width: last.width, height: last.height }
-        : null,
-    )
+    const next = last
+      ? { x: last.x, y: last.y, width: last.width, height: last.height }
+      : null
+    /*
+      Layout events can fire again after the state update they cause. Returning
+      the previous object for an unchanged measurement lets React bail out;
+      always allocating a new one re-rendered the composer from inside its own
+      layout pass and reached "Maximum update depth exceeded" after a size
+      change.
+    */
+    setCaretLine((previous) => (sameCaretLine(previous, next) ? previous : next))
   }, [])
 
   const caret = composerCaretBox(layout, caretLine)

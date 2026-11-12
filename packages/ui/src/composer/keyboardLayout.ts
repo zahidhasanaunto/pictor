@@ -233,6 +233,25 @@ export interface CaretLine {
   height: number
 }
 
+/**
+ * Whether two layout reports describe the same caret line.
+ *
+ * `onTextLayout` can fire again after the state update it causes. The composer
+ * uses this to return the previous object for an unchanged line, so React can
+ * bail out instead of re-rendering from inside its own layout pass.
+ */
+export function sameCaretLine(previous: CaretLine | null, next: CaretLine | null): boolean {
+  return (
+    previous === next ||
+    (previous !== null &&
+      next !== null &&
+      previous.x === next.x &&
+      previous.y === next.y &&
+      previous.width === next.width &&
+      previous.height === next.height)
+  )
+}
+
 export interface CaretRect {
   left: number
   top: number

@@ -3,6 +3,7 @@ import {
   CARET_WIDTH,
   HIDDEN_KEYBOARD,
   composerCaretBox,
+  sameCaretLine,
   composerInputOpacity,
   composerContentHeight,
   composerInputBox,
@@ -273,5 +274,20 @@ describe('composerCaretBox', () => {
   it('uses the line height when the platform reports none', () => {
     const caret = composerCaretBox(box, { x: 0, y: 0, width: 0, height: 0 })!
     expect(caret.height).toBe(box.lineHeight)
+  })
+})
+
+describe('sameCaretLine', () => {
+  it('keeps the previous measurement when the line has not changed', () => {
+    const line = { x: 1, y: 2, width: 3, height: 4 }
+    expect(sameCaretLine(line, { ...line })).toBe(true)
+    expect(sameCaretLine(null, null)).toBe(true)
+  })
+
+  it('accepts a changed line and rejects a missing one', () => {
+    const line = { x: 1, y: 2, width: 3, height: 4 }
+    expect(sameCaretLine(line, { ...line, width: 5 })).toBe(false)
+    expect(sameCaretLine(line, null)).toBe(false)
+    expect(sameCaretLine(null, line)).toBe(false)
   })
 })

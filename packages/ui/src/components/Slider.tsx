@@ -60,8 +60,9 @@ export function Slider({
   valueRef.current = value
 
   const onLayout = (e: LayoutChangeEvent) => {
-    setWidth(e.nativeEvent.layout.width)
-    widthRef.current = e.nativeEvent.layout.width
+    const next = e.nativeEvent.layout.width
+    widthRef.current = next
+    setWidth((previous) => (previous === next ? previous : next))
   }
 
   const handlers = useMemo(() => {
