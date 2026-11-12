@@ -42,6 +42,26 @@ function command(overlayId: string, resourceId: string): SceneOverlay {
   }
 }
 
+describe('the animated renderer runs on the UI runtime', () => {
+  it('marks measure and draw as worklets', () => {
+    /*
+      The composition calls both from inside its own worklet. A plain function
+      there is not called at all: Reanimated throws "Tried to synchronously call
+      a non-worklet function", which took the whole app down the first time an
+      animated sticker reached the preview.
+    */
+    const renderer = createAnimatedImageOverlayRenderer()
+    for (const [name, fn] of Object.entries({
+      measure: renderer.measure,
+      draw: renderer.draw,
+    })) {
+      expect(fn.toString(), `${name} must be marked 'worklet'`).toMatch(
+        /^[^{]*\{\s*(['"])worklet\1/,
+      )
+    }
+  })
+})
+
 describe('the animated renderer stages each distinct frame once', () => {
   it('prepares two frame resources for one overlay and never once per segment', () => {
     const staged: string[] = []

@@ -247,6 +247,17 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
     return () => subscription.remove()
   }, [onCancel, insets.keyboardVisible])
 
+  /*
+    A tap, with the movement measured ourselves.
+
+    Pressable alone can report a press after a short move, and the canvas is
+    exactly where a person drags. The touch-down point is kept and the release
+    point compared: past eight points this was a drag, so it does not finish the
+    session.
+  */
+  const tapStart = useRef<{ x: number; y: number } | null>(null);
+  const tapMoved = useRef(false);
+
   const controlRow = {
     flexDirection: 'row' as const,
     alignItems: 'center' as const,
@@ -274,16 +285,32 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
       {/*
         Empty canvas finishes editing.
 
-        A tap outside the text is the gesture people already use to stop
-        typing, and without a surface here it fell through to the canvas and
-        left the composer up. The input and the controls are later siblings, so
-        they sit above this and still receive their own touches; a drag lifts
-        before `onPress` fires, so moving a layer never dismisses the session.
+        The input and the controls are later siblings, so they sit above this
+        and still receive their own touches. A measured drag leaves the session open.
       */}
       <Pressable
+        accessible
+        collapsable={false}
         accessibilityRole="button"
         accessibilityLabel="Finish editing text"
-        onPress={onDone}
+        onAccessibilityTap={onDone}
+        onPressIn={(event) => {
+          tapStart.current = {
+            x: event.nativeEvent.pageX,
+            y: event.nativeEvent.pageY,
+          };
+          tapMoved.current = false;
+        }}
+        onPressOut={(event) => {
+          const start = tapStart.current;
+          if (!start) return;
+          const dx = event.nativeEvent.pageX - start.x;
+          const dy = event.nativeEvent.pageY - start.y;
+          if (Math.hypot(dx, dy) > 8) tapMoved.current = true;
+        }}
+        onPress={() => {
+          if (!tapMoved.current) onDone();
+        }}
         style={{ position: 'absolute', left: 0, right: 0, top: 0, bottom: 0 }}
       />
 
@@ -325,6 +352,12 @@ export function TextComposer({ session, insets, onDone, onCancel }: TextComposer
           // rgba rather than the 'transparent' keyword because the keyword is
           // not reliably honoured for TextInput colour on Android.
           color: 'rgba(0,0,0,0)',
+          // Android still paints IME/composing glyphs with the input's own text
+          // paint, ignoring its colour. Hiding the whole input is the only way
+          // to guarantee exactly one visible copy; the Skia layer underneath
+          // keeps the caret's location visually meaningful through the inserted
+          // text and the keyboard remains focused.
+          opacity: Platform.OS === 'android' ? 0 : 1,
           fontSize: layout.fontSize,
           lineHeight: layout.lineHeight,
           textAlign: data?.align ?? 'center',

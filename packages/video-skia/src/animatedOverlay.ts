@@ -85,6 +85,7 @@ export type AnimatedOverlayRenderer = OverlayRenderer & {
 }
 
 function frameResource(resource: unknown): AnimatedFrameResource | null {
+  'worklet'
   if (!resource || typeof resource !== 'object') return null
   const candidate = resource as Partial<AnimatedFrameResource>
   if (!candidate.image || !candidate.size) return null
@@ -111,6 +112,7 @@ export function createAnimatedImageOverlayRenderer(
     resource: unknown,
     _context: { projectSize: { width: number; height: number }; timeUs: Micros },
   ): OverlayMeasurement {
+    'worklet'
     const frame = frameResource(resource)
     if (!frame) return { status: 'invalid', reason: 'the frame resource is not decoded' }
     return { status: 'ready', size: frame.size }
@@ -126,6 +128,7 @@ export function createAnimatedImageOverlayRenderer(
       size: { width: number; height: number },
       _context: { projectSize: { width: number; height: number }; timeUs: Micros },
     ): void {
+      'worklet'
       const frame = frameResource(resource)
       if (!frame) return
       canvas.drawImageRectOptions(

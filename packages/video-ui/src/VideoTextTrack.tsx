@@ -112,6 +112,10 @@ export interface VideoTextTrackProps {
   onCommitSpan?(overlayId: string, span: { start: number; duration: number }): void
   /** The text a bar is labelled with. */
   labelOf(overlayId: string): string
+  /** Overlay kinds shown on this track. Defaults to captions only. */
+  types?: readonly string[]
+  /** Accessible name for the track. */
+  trackLabel?: string
 }
 
 /**
@@ -165,9 +169,15 @@ const ACTIONS: readonly TextBarAction[] = [
 export function VideoTextTrack(props: VideoTextTrackProps) {
   const { project, pxPerSecond, theme } = props
 
+  const shownTypes = props.types ?? ['text']
   const lanes = useMemo(
-    () => assignOverlayLanes(project.overlays, { type: 'text' }),
-    [project.overlays],
+    () =>
+      assignOverlayLanes(
+        project.overlays.filter((overlay) => shownTypes.includes(overlay.type)),
+      ),
+    // The array is rebuilt by the caller only when its contents change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [project.overlays, shownTypes.join('|')],
   )
   const bars = useMemo(() => textBarRects(lanes, pxPerSecond), [lanes, pxPerSecond])
   const laneCount = overlayLaneCount(lanes)
@@ -216,11 +226,12 @@ export function VideoTextTrack(props: VideoTextTrackProps) {
   const spanOf = useMemo(() => {
     const map: Record<string, { start: number; duration: number }> = {}
     for (const o of project.overlays) {
-      if (o.type !== 'text') continue
+      if (!shownTypes.includes(o.type)) continue
       map[o.id] = { start: o.start, duration: o.duration }
     }
     return map
-  }, [project.overlays])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.overlays, shownTypes.join('|')])
 
   /**
    * Turn the finger's displacement into one command, on the JS runtime.
@@ -310,7 +321,7 @@ export function VideoTextTrack(props: VideoTextTrackProps) {
     <GestureDetector gesture={retime}>
     <View
       style={[styles.track, { height: props.height }]}
-      accessibilityLabel="Text track"
+      accessibilityLabel={props.trackLabel ?? "Text track"}
       collapsable={false}
     >
       <TrackSlider
