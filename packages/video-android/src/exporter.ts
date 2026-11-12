@@ -16,6 +16,7 @@ import {
   validateAudioMixProgram,
   validateProject,
   VIDEO_SCENE_PROGRAM_VERSION,
+  type AnimatedFrameSchedule,
   type ExportSourceContext,
   type MediaSource,
   type ResampleRequest,
@@ -217,6 +218,24 @@ export class VideoExportRejected extends Error {
 /** The frame rate an export runs at when the spec does not say. */
 const DEFAULT_FPS = 30
 
+/**
+ * Timings carried by animated stickers in this project.
+ *
+ * Without them the compiled scene names the overlay once, so native is handed
+ * the overlay's base id instead of a per-frame resource and refuses the first
+ * frame it cannot find. The schedule lives on the overlay's own data, which is
+ * where the app that built the story put it.
+ */
+function animatedSchedulesFor(project: VideoProject): Record<string, AnimatedFrameSchedule> {
+  const schedules: Record<string, AnimatedFrameSchedule> = {}
+  for (const overlay of project.overlays) {
+    if (overlay.type !== 'sticker') continue
+    const data = overlay.data as { animation?: AnimatedFrameSchedule } | null
+    if (data && data.animation) schedules[overlay.id] = data.animation
+  }
+  return schedules
+}
+
 
 /**
  * What this slice cannot encode, stated rather than skipped.
@@ -322,7 +341,9 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
         }
         const pngPath = await options.renderPhotoBase(clip.source, clip.id)
         job.checkpoint('resolving')
-        const photoProgram = compileVideoSceneProgram(project)
+        const photoProgram = compileVideoSceneProgram(project, {
+          animatedSchedules: animatedSchedulesFor(project),
+        })
         if (photoProgram.segments.length === 0) {
           throw new VideoExportRejected(['the compiled program has no segments'])
         }
@@ -447,7 +468,9 @@ export function createMedia3VideoExporter(options: Media3ExporterOptions): Video
         targetFps: fps,
       }))
       const plan = planClipShards(requests, fps)
-      const program = compileVideoSceneProgram(project)
+      const program = compileVideoSceneProgram(project, {
+        animatedSchedules: animatedSchedulesFor(project),
+      })
       if (program.segments.length === 0) {
         throw new VideoExportRejected(['the compiled program has no segments'])
       }
