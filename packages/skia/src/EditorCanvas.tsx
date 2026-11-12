@@ -80,8 +80,10 @@ export function EditorCanvas({
   const [, setAssetTick] = useState(0)
   const [clockUs, setClockUs] = useState(0)
 
-  const renderer = rendererForStore(store, (registry) =>
-    createRenderer(registry, { animatedDecoder }),
+  const renderer = rendererForStore(
+    store,
+    (registry) => createRenderer(registry, { animatedDecoder }),
+    (candidate) => !animatedDecoder || candidate.assets.ensureAnimation != null,
   )
 
   /** Longest loop among animated layers; zero when the document has none. */
@@ -121,6 +123,24 @@ export function EditorCanvas({
 
   useEffect(() => renderer.assets.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
   useEffect(() => renderer.fonts.subscribe(() => setAssetTick((t) => t + 1)), [renderer])
+
+  /*
+    Start decoding animations the document needs for the live canvas.
+
+    Export calls preloadAssets, but the preview render is synchronous: a
+    sticker whose frames have never been ensured would otherwise draw its
+    inactive placeholder forever, however often the canvas re-renders.
+    Failures are already announced through the asset error subscription.
+  */
+  useEffect(() => {
+    for (const layer of document.layers) {
+      if (layer.type !== 'sticker') continue
+      const data = layer.data as { animated?: boolean; source?: unknown }
+      if (data.animated !== true) continue
+      const ensure = renderer.assets.ensureAnimation
+      if (ensure) void ensure(data.source).catch(() => undefined)
+    }
+  }, [document.layers, renderer])
 
   // Read the handler through a ref so swapping `onError` never tears down the
   // subscription — or, through the renderer dep, the renderer behind it.
