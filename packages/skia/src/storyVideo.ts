@@ -1,5 +1,5 @@
 import type { EditorDocument, Layer, StickerLayerData } from '@pictor-sdk/core'
-import type { Micros, VideoOverlay, VideoProject } from '@pictor-sdk/video-core'
+import { VIDEO_SCHEMA_VERSION, type Micros, type VideoOverlay, type VideoProject } from '@pictor-sdk/video-core'
 
 /**
  * Turn a still story into a video project, once, without flattening it.
@@ -170,7 +170,7 @@ export function storyDocumentToVideoProject(
     overlays,
     audio: [],
     durationPolicy: 'sequence',
-    schemaVersion: 1,
+    schemaVersion: VIDEO_SCHEMA_VERSION,
   }
 
   return { project, baseDocument, staticRuns, animatedLayerIds, durationUs }

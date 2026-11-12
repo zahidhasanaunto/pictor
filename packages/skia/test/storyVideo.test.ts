@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { EditorDocument, Layer } from '@pictor-sdk/core'
+import { VIDEO_SCHEMA_VERSION } from '@pictor-sdk/video-core'
 import { storyDocumentToVideoProject } from '../src/storyVideo'
 
 const layer = (id: string, type: string, data: Record<string, unknown> = {}): Layer =>
@@ -38,6 +39,8 @@ describe('a still story becomes a photo-base video project', () => {
     expect(result.project.overlays.map((item) => item.id)).toEqual(['anim', 'story-run-text'])
     expect(result.project.clips[0]!.kind).toBe('photo')
     expect(result.project.clips[0]!.sourceOut).toBe(5_000_000)
+    expect(result.project.schemaVersion).toBe(VIDEO_SCHEMA_VERSION)
+    expect(result.baseDocument.background).toEqual({ kind: 'color', color: '#ffeeee' })
     expect(result.durationUs).toBe(5_000_000)
   })
 
