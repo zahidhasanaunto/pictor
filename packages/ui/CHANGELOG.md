@@ -1,5 +1,11 @@
 # @pictor-sdk/ui
 
+## 0.4.0
+
+### Minor Changes
+
+- Keep text editing in place with a measured Android caret, finish on empty-canvas taps, and expose selected-layer taps.
+
 ## 0.3.0
 
 ### Minor Changes

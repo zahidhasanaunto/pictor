@@ -1,5 +1,11 @@
 # @pictor-sdk/video-core
 
+## 0.2.0
+
+### Minor Changes
+
+- Add bounded GIF frame parsing and schedules and resolve animated image frames in the shared video scene.
+
 ## 0.1.2
 
 ### Patch Changes

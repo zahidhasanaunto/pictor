@@ -1,5 +1,11 @@
 # @pictor-sdk/video-android
 
+## 0.2.0
+
+### Minor Changes
+
+- Support photo-base video export and retain staged inputs through probing; consume the animated scene contract.
+
 ## 0.1.6
 
 ### Patch Changes

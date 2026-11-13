@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/video-ios",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Optional iOS video playback and export adapter for Pictor.",
   "license": "MIT",
   "repository": {

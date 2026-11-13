@@ -1,5 +1,11 @@
 # @pictor-sdk/skia
 
+## 0.4.0
+
+### Minor Changes
+
+- Decode and render animated GIF layers using media time; add photo-base story video conversion and export staging.
+
 ## 0.3.0
 
 ### Minor Changes

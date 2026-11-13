@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/luts-classic",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "A classic LUT pack for Pictor: 12 original looks as 512x512 strips.",
   "license": "MIT",
   "sideEffects": false,

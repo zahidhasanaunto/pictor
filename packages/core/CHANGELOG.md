@@ -1,5 +1,11 @@
 # @pictor-sdk/core
 
+## 0.3.0
+
+### Minor Changes
+
+- Add optional animated sticker metadata to the image document contract.
+
 ## 0.2.0
 
 ### Minor Changes

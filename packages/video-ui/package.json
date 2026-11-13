@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/video-ui",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Customizable React Native timeline components for Pictor video, built entirely on the public headless API.",
   "license": "MIT",
   "sideEffects": false,

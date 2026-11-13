@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { MIN_SDK_VERSION } from '../../../packages/video-android/plugin/gradleProperties.js'
 
 /**
  * What a prebuild actually produced, when there is one to look at.
@@ -31,7 +32,7 @@ describeGenerated('the generated Android project carries what the config asked f
     const properties = read('gradle.properties')
     const match = properties.match(/^android\.minSdkVersion=(\d+)$/m)
     expect(match).not.toBeNull()
-    expect(Number(match![1])).toBeGreaterThanOrEqual(29)
+    expect(Number(match![1])).toBeGreaterThanOrEqual(MIN_SDK_VERSION)
   })
 
   it('has the example-only profiling marker', () => {

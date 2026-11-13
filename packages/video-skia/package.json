@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/video-skia",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "Time-aware Skia presentation for Pictor video. Zero native code.",
   "license": "MIT",
   "main": "./dist/index.js",

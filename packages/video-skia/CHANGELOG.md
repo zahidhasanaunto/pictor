@@ -1,5 +1,11 @@
 # @pictor-sdk/video-skia
 
+## 0.2.0
+
+### Minor Changes
+
+- Render animated overlays on the UI runtime and stage one raster per distinct export frame with bounded memory.
+
 ## 0.1.1
 
 ### Patch Changes

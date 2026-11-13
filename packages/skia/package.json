@@ -1,6 +1,6 @@
 {
   "name": "@pictor-sdk/skia",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Skia renderer for the Pictor photo editor: canvas, layer renderers, LUT + adjustment pipeline, export.",
   "license": "MIT",
   "sideEffects": false,
