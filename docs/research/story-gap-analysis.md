@@ -82,7 +82,7 @@ research doc.
 ## 4. Milestone 2 — Story base-media interaction
 
 > **Delivered.** All eight acceptance criteria below are met and verified on a
-> Pixel 7 release build; see the milestone tracker in the README for the
+> Pixel 7 release build; see the [milestone tracker](../MILESTONES.md) for the
 > measurements and the remaining limitations.
 
 ### What the audit found
@@ -141,7 +141,7 @@ from the *rotated* media box: along an axis where the media is larger than the
 canvas the anchor may travel by the overflow, and along an axis where it is
 smaller the anchor was pinned to centre. **Superseded:** that pinning made the
 Story default immovable, so the media is now freely positionable and the anchor
-is held only to the canvas — see the Milestone 2 notes in the README. Beyond
+is held only to the canvas — see the Milestone 2 notes in the [milestone tracker](../MILESTONES.md). Beyond
 bounds, movement is rubber-banded; on release the transform settles to the
 clamped value over a bounded animation.
 

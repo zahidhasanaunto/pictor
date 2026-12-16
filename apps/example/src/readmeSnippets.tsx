@@ -3,7 +3,22 @@
  * (IMPLEMENTATION Phase 5). If the README drifts from the API, this file
  * breaks the typecheck.
  */
-import { EditorProvider, useEditor, useLuts, type EditorPlugin, type EditorProfile, type LutDefinition } from '@pictor-sdk/core'
+import {
+  EditorProvider,
+  POST_PROFILE as CORE_POST_PROFILE,
+  useEditor,
+  useLuts,
+  type EditorPlugin,
+  type EditorProfile,
+  type LutDefinition,
+} from '@pictor-sdk/core'
+import {
+  createVideoClip,
+  createVideoHistory,
+  createVideoProject,
+  secondsToMicros,
+  serializeVideo,
+} from '@pictor-sdk/video-core'
 import { lutsClassic } from '@pictor-sdk/luts-classic'
 import * as ImagePicker from 'expo-image-picker'
 import { EditorCanvas } from '@pictor-sdk/skia'
@@ -59,7 +74,7 @@ function MyFilterStrip() {
 
 export function MyEditor() {
   return (
-    <EditorProvider profile={POST_PROFILE} plugins={[lutsClassic]}>
+    <EditorProvider profile={CORE_POST_PROFILE} plugins={[lutsClassic]}>
       <EditorCanvas style={{ flex: 1 }} />
       <MyFilterStrip />
     </EditorProvider>
@@ -90,6 +105,21 @@ export const STORY: EditorProfile = {
   aspects: [9 / 16],
   tools: ['sticker', 'text', 'draw', 'filter', 'adjust'],
   export: { format: 'jpeg', quality: 0.9 },
+}
+
+// ── Video ───────────────────────────────────────────────────────────
+export function buildVideoDraft(introUri: string) {
+  const intro = createVideoClip(
+    'video',
+    { uri: introUri },
+    { duration: secondsToMicros(6), size: { width: 1080, height: 1920 } },
+  )
+  const history = createVideoHistory(createVideoProject({ clips: [intro] }))
+
+  history.apply({ type: 'clip/trim', id: intro.id, sourceIn: 0, sourceOut: secondsToMicros(3) })
+  history.apply({ type: 'history/undo' })
+
+  return serializeVideo(history.present)
 }
 
 // ── Image inputs and normalization ──────────────────────────────────

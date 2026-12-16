@@ -160,7 +160,7 @@ Transformer creates a fresh GL thread and EGL context per export, and that the
 existing composition, which runs on the Reanimated UI runtime, cannot be called
 from there synchronously. C's whole claim was "the same composition function";
 without the call it degrades into a C++ reimplementation, which is B's cost with
-A's divergence. See the V3.3 section of the README.
+A's divergence. See the V3.3 section of [`docs/MILESTONES.md`](../MILESTONES.md).
 
 ## Slices
 
