@@ -6,6 +6,8 @@
 
 **A composable photo and video editor for React Native, built on [Skia](https://shopify.github.io/react-native-skia/).**
 
+[Website](https://zahidhasanaunto.github.io/pictor/) · [npm](https://www.npmjs.com/package/@pictor-sdk/core) · [API surface](./docs/API-SURFACE.md)
+
 Pictor is a library, not an app. Embed it as the post, story or reel editor in
 your own product: drop in the default UI for a polished editing experience, or
 discard the UI entirely and build your own on the same headless core. Filters,
